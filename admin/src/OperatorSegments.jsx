@@ -1,61 +1,86 @@
-import React, { useState } from 'react';
-import { Card, formatTime, PageStatus, Pagination, queryPath, Table, usePage, usePager } from './OperatorUI.jsx';
+import React, { useEffect, useRef, useState } from 'react';
+import { Card, PageStatus, Pagination, queryPath, Table, usePage, usePager } from './OperatorUI.jsx';
+import { consoleHref, followConsoleLink } from './consoleLocation.js';
+import { useLocale } from './i18n/LocaleProvider.jsx';
+import { segmentDescription } from './segmentDescription.js';
 
 const base = '/v1/admin/segments';
 
 function SegmentMembers({ path, api, refreshKey }) {
+  const { t, time } = useLocale();
   const pager = usePager();
-  const page = usePage(api, queryPath(`${path}/members`, { after: pager.cursor }), refreshKey);
+  const page = usePage(api, queryPath(path + '/members', { after: pager.cursor }), refreshKey);
   return <section>
     <PageStatus page={page} />
     {page.data && <>
-      <div className="details"><small>成员计算时间 {formatTime(page.data.as_of)}</small></div>
-      <Table headers={['账号', '注册时间']} empty="没有匹配的账号" rows={page.data.members.map((member) =>
+      <div className="details"><small>{t('segment.membersAsOf', { time: time(page.data.as_of, true) })}</small></div>
+      <Table headers={[t('segment.account'), t('segment.joined')]} empty={t('segment.noMembers')} rows={page.data.members.map((member) =>
         <tr key={member.id}><td><b>{member.display_name}</b><small className="mono identifier">{member.id}</small></td>
-          <td>{formatTime(member.created_at)}</td></tr>)} />
+          <td>{time(member.created_at, true)}</td></tr>)} />
       {(pager.previous || page.data.next) && <div className="details account-pages">
-        <Pagination pager={pager} next={page.data.next} label="下一页成员" previousLabel="上一页成员" />
+        <Pagination pager={pager} next={page.data.next} />
       </div>}
     </>}
   </section>;
 }
 
 function SegmentDetails({ id, api, canReadMembers, refreshKey, close }) {
+  const { t, time, number } = useLocale();
   const [membersOpen, setMembersOpen] = useState(false);
-  const path = `${base}/${encodeURIComponent(id)}`;
-  const count = usePage(api, `${path}/count`, refreshKey);
-  return <Card title={id} action={<button className="secondary" onClick={close}>关闭分群详情</button>}>
+  const path = base + '/' + encodeURIComponent(id);
+  const count = usePage(api, path + '/count', refreshKey);
+  return <Card className="segment-details" title={id}
+    action={<button className="secondary" onClick={close}>{t('segment.close')}</button>}>
     <PageStatus page={count} />
     {count.data && <div className="details">
       <dl className="key-values">
-        <div><dt>匹配账号数</dt><dd>{count.data.count}</dd></div>
-        <div><dt>计数时间</dt><dd>{formatTime(count.data.as_of)}</dd></div>
+        <div><dt>{t('segment.count')}</dt><dd>{number(count.data.count)}</dd></div>
+        <div><dt>{t('segment.counted')}</dt><dd>{time(count.data.as_of, true)}</dd></div>
       </dl>
-      <button className="secondary" onClick={count.refresh}>重新计数</button>
+      <div className="button-row">
+        <button className="secondary" onClick={count.refresh}>{t('segment.recount')}</button>
+        {canReadMembers && <button className="secondary" aria-expanded={membersOpen}
+          onClick={() => setMembersOpen(!membersOpen)}>{t(membersOpen ? 'segment.hideMembers' : 'segment.showMembers')}</button>}
+      </div>
     </div>}
-    {canReadMembers && <>
-      <div className="details"><button className="secondary" aria-expanded={membersOpen}
-        onClick={() => setMembersOpen(!membersOpen)}>{membersOpen ? '收起成员' : '查看成员'}</button></div>
-      {membersOpen && <SegmentMembers path={path} api={api} refreshKey={refreshKey} />}
-    </>}
+    {canReadMembers && membersOpen && <SegmentMembers path={path} api={api} refreshKey={refreshKey} />}
   </Card>;
 }
 
-export function OperatorSegments({ api, canReadMembers, refreshKey }) {
-  const [selected, setSelected] = useState('');
+export function OperatorSegments({ api, canReadMembers, refreshKey, active, open }) {
+  const { t } = useLocale();
   const catalog = usePage(api, base, refreshKey);
-  const removed = catalog.data && !catalog.data.segments.some(({ id }) => id === selected);
-  const active = removed ? '' : selected;
-  return <div className={active ? 'split' : undefined}>
-    <Card title="分群列表">
+  const detail = useRef(null);
+  const launcher = useRef(null);
+  useEffect(() => {
+    if (!active) return;
+    detail.current?.focus({ preventScroll: true });
+    detail.current?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
+
+  function close() {
+    open('');
+    launcher.current?.focus();
+    launcher.current = null;
+  }
+
+  return <div className={active ? 'split segment-workspace' : 'segment-workspace'}>
+    <Card title={t('segment.directory')}>
       <PageStatus page={catalog} />
-      {catalog.data && <Table headers={['分群键', '规则说明', '操作']} empty="服务器未登记分群" rows={catalog.data.segments.map((segment) =>
+      {catalog.data && <Table headers={['segment.id', 'segment.rule', 'segment.action'].map((key) => t(key))}
+        empty={t('segment.empty')} rows={catalog.data.segments.map((segment) =>
         <tr key={segment.id} className={segment.id === active ? 'selected' : undefined}>
-          <td className="mono identifier">{segment.id}</td><td className="message-body">{segment.description || '—'}</td>
-          <td><button className="secondary" aria-label={`查询分群 ${segment.id}`} onClick={() => setSelected(segment.id)}>查询</button></td>
+          <td className="mono identifier">{segment.id}</td><td className="message-body">{segmentDescription(t, segment) || '—'}</td>
+          <td><a className="secondary" href={consoleHref('segments', segment.id)}
+            aria-label={t('segment.openId', { id: segment.id })} aria-current={segment.id === active ? 'location' : undefined}
+            onClick={(event) => followConsoleLink(event, () => {
+              launcher.current = event.currentTarget;
+              open(segment.id);
+            })}>{t('segment.open')}</a></td>
         </tr>)} />}
     </Card>
-    {active && <SegmentDetails key={active} id={active} api={api} canReadMembers={canReadMembers}
-      refreshKey={refreshKey} close={() => setSelected('')} />}
+    {active && <div ref={detail} className="segment-details-region" tabIndex={-1} role="region" aria-label={t('segment.details')}>
+      <SegmentDetails key={active} id={active} api={api} canReadMembers={canReadMembers} refreshKey={refreshKey} close={close} />
+    </div>}
   </div>;
 }

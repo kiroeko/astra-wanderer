@@ -1,5 +1,16 @@
-import React, { useState } from 'react';
-import { usePage } from './OperatorUI.jsx';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Card, PageStatus, Table, usePage } from './OperatorUI.jsx';
+import { operatorTimeInput, utcInstant } from './i18n/catalog.js';
+import { useLocale } from './i18n/LocaleProvider.jsx';
+import { segmentDescription } from './segmentDescription.js';
+
+const configPath = '/v1/admin/configs';
+const definitionsPath = '/v1/admin/config-definitions';
+const configKeyPattern = '[A-Za-z0-9_.\\u002d]{1,48}';
+
+function definitionTitle(t, item) {
+  return item.key === 'farm-harvest' ? t('config.farm.title') : item.schema.title;
+}
 
 const fieldTypes = ['string', 'integer', 'number', 'boolean'];
 const rootKeywords = ['$schema', '$id', 'type', 'title', 'description', 'properties', 'required', 'additionalProperties', 'default'];
@@ -45,25 +56,25 @@ function writeFields(values, fields) {
   return entries.length ? `{\n${entries.join(',\n')}\n}` : '{}';
 }
 
-function fieldHint(field) {
-  return [field.description, field.minimum != null && `最小值 ${field.minimum}`,
-    field.maximum != null && `最大值 ${field.maximum}`, field.minLength != null && `最短 ${field.minLength} 个字符`,
-    field.maxLength != null && `最长 ${field.maxLength} 个字符`].filter(Boolean).join(' · ');
-}
-
-function FieldInput({ name, field, required, values, update }) {
+function FieldInput({ configKey, name, field, required, values, update }) {
+  const { t, number } = useLocale();
   const included = required || Object.hasOwn(values, name);
   const value = Object.hasOwn(values, name) ? values[name] : '';
-  const title = field.title || name;
-  const hint = fieldHint(field);
+  const farmTurnips = configKey === 'farm-harvest' && name === 'turnip_quantity';
+  const title = farmTurnips ? t('config.farm.turnipTitle') : field.title || name;
+  const description = farmTurnips ? t('config.farm.turnipDescription') : field.description;
+  const limits = Object.entries(field)
+    .filter(([key]) => ['minimum', 'maximum', 'minLength', 'maxLength'].includes(key))
+    .map(([key, limit]) => t('config.field.' + key, { limit: number(limit) }));
+  const hint = [description, ...limits].filter(Boolean).join(' · ');
   return <div className="config-field">
     {!required && <label className="config-include"><input type="checkbox" checked={included}
       onChange={(e) => update(name, e.target.checked ? (field.type === 'boolean' ? 'false' : '') : undefined)} />
-      填写 {title}</label>}
-    <label>{title}{required && '（必填）'}
+      {t('config.field.include', { title })}</label>}
+    <label>{required ? t('config.field.required', { title }) : title}
       {field.type === 'boolean' ? <select disabled={!included} value={value} required={included}
-        onChange={(e) => update(name, e.target.value)}><option value="">请选择</option>
-        <option value="true">是</option><option value="false">否</option></select> :
+        onChange={(e) => update(name, e.target.value)}><option value="">{t('config.field.choose')}</option>
+        <option value="true">{t('config.field.yes')}</option><option value="false">{t('config.field.no')}</option></select> :
         <input disabled={!included} type={field.type === 'string' ? 'text' : 'number'} value={value}
           min={field.minimum} max={field.maximum} step={field.type === 'integer' ? 1 : 'any'}
           required={included && (field.type !== 'string' || !Object.hasOwn(values, name) || field.minLength > 0)}
@@ -72,16 +83,17 @@ function FieldInput({ name, field, required, values, update }) {
   </div>;
 }
 
-export function ConfigReleaseEditor({ definitions, writable, action, api, refreshKey }) {
+function ConfigReleaseEditor({ definitions, definitionsLoaded, writable, action, api, refreshKey, changed }) {
+  const { t, time, number, errorText } = useLocale();
   const [selected, select] = useState('');
   const [customKey, setCustomKey] = useState('');
   const [drafts, setDrafts] = useState(new Map());
-  const [error, setError] = useState('');
+  const [error, setError] = useState(null);
   const [segmentId, setSegmentId] = useState('');
   const segmentPage = usePage(api, writable ? '/v1/admin/config-segments' : null, refreshKey);
   const segments = segmentPage.data?.segments;
   const segment = segments?.find(({ id }) => id === segmentId);
-  const canPublish = !segmentId || Boolean(segment);
+  const canPublish = definitionsLoaded && (!segmentId || Boolean(segment));
   const key = selected || customKey.trim();
   const definition = definitions.find((item) => item.key === key);
   const fields = selected ? simpleFields(definition?.schema) : null;
@@ -90,9 +102,10 @@ export function ConfigReleaseEditor({ definitions, writable, action, api, refres
   const raw = draft.fields && fields ? writeFields(draft.fields, fields) : draft.raw;
   const editable = readFields(raw, fields);
   const required = definition?.schema?.required ?? [];
+  const currentDescription = segment ? segmentDescription(t, segment) : '';
   function change(next) {
     setDrafts((previous) => new Map(previous).set(selected, next));
-    setError('');
+    setError(null);
   }
   function update(name, value) {
     const next = { ...draft.fields, [name]: value };
@@ -104,58 +117,154 @@ export function ConfigReleaseEditor({ definitions, writable, action, api, refres
     if (!canPublish) return;
     try {
       if (!isObject(JSON.parse(raw))) throw new Error();
-    } catch { setError('配置需要有效的 JSON 对象。请检查字段值或切换到 JSON 编辑。'); return; }
+    } catch {
+      setError({ key: 'config.invalidJSON' });
+      return;
+    }
     const form = new FormData(event.currentTarget);
     const rollout = Number(form.get('rollout'));
-    const time = form.get('effective');
-    const metadata = JSON.stringify({ key, effective_at: time ? new Date(time).toISOString() : null,
+    let effective;
+    try { effective = utcInstant(form.get('effective')); }
+    catch {
+      setError({ key: 'config.invalidSchedule' });
+      return;
+    }
+    const metadata = JSON.stringify({ key, effective_at: effective || null,
       rollout_percent: rollout, ...(segmentId ? { segment_id: segmentId } : {}) });
     // Embed the validated JSON text itself; parsing and re-stringifying would round large values.
-    action({ title: '发布配置', target: `${key} · ${segmentId ? `分群 ${segmentId}` : '全服'} · 覆盖 ${rollout}%`,
-      path: '/v1/admin/configs', method: 'POST',
-      requestKey: crypto.randomUUID(), rawBody: `${metadata.slice(0, -1)},"value":${raw}}` });
+    action({
+      title: { key: 'config.publish' },
+      target: { key: 'config.review', values: {
+        key, scope: segmentId ? { key: 'config.segmentScope', values: { id: segmentId } } : { key: 'config.allPlayers' },
+        percent: number(rollout), effective: effective ? time(effective, true) : { key: 'config.immediate' },
+      } },
+      path: configPath,
+      method: 'POST',
+      requestKey: crypto.randomUUID(),
+      rawBody: metadata.slice(0, -1) + ',"value":' + raw + '}',
+      refreshGlobal: false,
+      onSuccess: () => {
+        setError(null);
+        changed();
+        return { key: 'config.published' };
+      },
+      onError: (failure) => {
+        if (failure.status !== 400 || !failure.detail) return false;
+        setError({ key: 'config.invalidServer', diagnostic: failure.detail });
+        return true;
+      },
+    });
   }
+
+  function reset() {
+    action({
+      title: { key: 'config.resetTitle' },
+      target: { key: 'config.resetEffect', values: { key } },
+      path: configPath + '/' + encodeURIComponent(key),
+      method: 'DELETE',
+      requestKey: crypto.randomUUID(),
+      destructive: true,
+      refreshGlobal: false,
+      onSuccess: () => {
+        setError(null);
+        changed();
+        return { key: 'config.resetSaved' };
+      },
+    });
+  }
+
   return <form className="season-form config-editor" onSubmit={publish}>
-    <label>配置键<select aria-label="配置键" value={selected} onChange={(e) => { select(e.target.value); setError(''); }}>
-      <option value="">{writable ? '自定义配置键' : '选择已注册配置'}</option>
-      {definitions.map((item) => <option key={item.key} value={item.key}>{item.key}{item.schema.title && ` · ${item.schema.title}`}</option>)}
+    <label>{t('config.key')}<select aria-label={t('config.key')} value={selected} onChange={(event) => { select(event.target.value); setError(null); }}>
+      <option value="">{t(writable ? 'config.customOption' : 'config.registeredOption')}</option>
+      {definitions.map((item) => {
+        const title = definitionTitle(t, item);
+        return <option key={item.key} value={item.key}>{title ? t('config.definition', { key: item.key, title }) : item.key}</option>;
+      })}
     </select></label>
-    {!selected && writable && <label>自定义键<input maxLength="48" pattern="[A-Za-z0-9_.\u002d]+" required
-      value={customKey} onChange={(e) => { setCustomKey(e.target.value); setError(''); }} /></label>}
+    {!selected && writable && <label>{t('config.customKey')}<input maxLength={48} pattern={configKeyPattern} required
+      value={customKey} onChange={(event) => { setCustomKey(event.target.value); setError(null); }} /></label>}
     {definition && <section className="config-schema">{definition.schema.description && <p>{definition.schema.description}</p>}
-      <details><summary>查看字段规则与默认值</summary><pre>{definition.schemaJSON ?? JSON.stringify(definition.schema, null, 2)}</pre>
-        {Object.hasOwn(definition, 'default_value') && <><b>默认值</b><pre>{definition.defaultJSON ?? '请使用支持无损 JSON 数字的浏览器查看默认值。'}</pre></>}
+      <details><summary>{t('config.viewSchema')}</summary><pre>{definition.schemaJSON ?? JSON.stringify(definition.schema, null, 2)}</pre>
+        {Object.hasOwn(definition, 'default_value') && <><b>{t('config.default')}</b>
+          <pre>{definition.defaultJSON ?? t('config.preciseBrowser')}</pre></>}
       </details></section>}
     {writable && <>
-      <label>生效时间<input name="effective" type="datetime-local" /></label>
-      <label>发布范围<select value={segmentId} disabled={!segments && !segmentId}
-        onChange={(e) => { setSegmentId(e.target.value); setError(''); }}>
-        <option value="">全服</option>
-        {segmentId && !segment && <option value={segmentId} disabled>{segmentId} · 分群不可用</option>}
+      <label>{t('config.effectiveUTC')}<input name="effective" {...operatorTimeInput} max="9999-12-31T23:59:59" step="1"
+        onChange={() => setError(null)} /></label>
+      <label>{t('config.scope')}<select aria-label={t('config.scope')} value={segmentId} disabled={!segments && !segmentId}
+        onChange={(event) => { setSegmentId(event.target.value); setError(null); }}>
+        <option value="">{t('config.allPlayers')}</option>
+        {segmentId && !segment && <option value={segmentId} disabled>{t('config.segmentUnavailable', { id: segmentId })}</option>}
         {segments?.map(({ id }) => <option value={id} key={id}>{id}</option>)}
       </select></label>
-      <label>{segmentId ? '分群内覆盖比例 (%)' : '覆盖比例 (%)'}
-        <input name="rollout" type="number" min="1" max="100" defaultValue="100" required /></label>
-      {segmentPage.loading && <small role="status">正在读取分群…</small>}
-      {segmentPage.error && <div className="button-row">
-        <small role="alert">分群目录暂不可用。{segmentPage.error}</small>
-        <button type="button" className="secondary" onClick={segmentPage.refresh}>重试</button>
+      <label>{t(segmentId ? 'config.segmentRollout' : 'config.rollout')}
+        <input name="rollout" type="number" min="1" max="100" defaultValue="100" required onChange={() => setError(null)} /></label>
+      {segmentPage.loading && <small role="status">{t('config.loadingSegments')}</small>}
+      {segmentPage.failure && <div className="button-row">
+        <small role="alert">{t('config.segmentError')} {errorText(segmentPage.failure)}</small>
+        <button type="button" className="secondary" onClick={segmentPage.refresh}>{t('common.retry')}</button>
       </div>}
-      {segment?.description && <small>{segment.description}</small>}
+      {currentDescription && <small>{currentDescription}</small>}
       <div className="config-value">
         {fields && <button type="button" className="secondary" disabled={!draft.fields && !editable}
-          onClick={() => change({ raw, fields: draft.fields ? null : editable })}>{draft.fields ? '编辑 JSON' : '按字段编辑'}</button>}
-        {fields && !draft.fields && !editable && <small>当前内容请在 JSON 中编辑，以保留原有字段和数值。</small>}
+          onClick={() => change({ raw, fields: draft.fields ? null : editable })}>
+          {t(draft.fields ? 'config.editJSON' : 'config.editFields')}
+        </button>}
+        {fields && !draft.fields && !editable && <small>{t('config.keepRaw')}</small>}
         {draft.fields && fields ? fields.map(([name, field]) =>
-          <FieldInput key={name} name={name} field={field} required={required.includes(name)} values={draft.fields} update={update} />) :
-          <label>JSON 配置<textarea className="mono" rows="5" value={raw} required
-            onChange={(e) => change({ raw: e.target.value, fields: null })} /></label>}
+          <FieldInput key={name} configKey={key} name={name} field={field} required={required.includes(name)} values={draft.fields} update={update} />) :
+          <label>{t('config.json')}<textarea className="mono" rows="5" value={raw} required
+            onChange={(event) => change({ raw: event.target.value, fields: null })} /></label>}
       </div>
-      <div className="modal-actions"><button className="primary" disabled={!canPublish}>发布配置</button>
+      <div className="button-row">
+        <button className="primary" disabled={!canPublish}>{t('config.publish')}</button>
         <button type="button" className="secondary" disabled={!/^[A-Za-z0-9_.-]{1,48}$/.test(key)}
-          onClick={() => action({ title: '恢复配置默认值', target: `${key} 的全服和分群版本将停止生效，包含尚未生效的发布。历史记录会保留。`,
-            path: `/v1/admin/configs/${encodeURIComponent(key)}`, method: 'DELETE', requestKey: crypto.randomUUID() })}>恢复默认</button></div>
-      {error && <span role="alert">{error}</span>}
+          onClick={reset}>{t('config.reset')}</button>
+      </div>
+      {error && <div className="notice error config-error" role="alert">
+        <p>{t(error.key)}</p>
+        {error.diagnostic && <small className="mono">{error.diagnostic}</small>}
+      </div>}
     </>}
   </form>;
+}
+
+export function OperatorConfigReleases({ writable, action, api, refreshKey }) {
+  const { t, time, number } = useLocale();
+  const readHistory = useCallback(async (path) => {
+    const raw = await api(path, { responseType: 'text' });
+    const releases = JSON.parse(raw);
+    if (typeof JSON.rawJSON !== 'function') {
+      return releases.map((release) => ({ ...release, valueText: JSON.stringify(release.value) }));
+    }
+    const exact = JSON.parse(raw, (_key, value, context) =>
+      typeof value === 'number' ? JSON.rawJSON(context.source) : value);
+    return releases.map((release, index) => ({ ...release, valueText: JSON.stringify(exact[index].value) }));
+  }, [api]);
+  const history = usePage(readHistory, configPath, refreshKey);
+  const definitions = usePage(api, definitionsPath, refreshKey);
+  const [loadedDefinitions, setLoadedDefinitions] = useState([]);
+  useEffect(() => {
+    if (definitions.data) setLoadedDefinitions(definitions.data);
+  }, [definitions.data]);
+  return <>
+    <Card title={t('config.history')}>
+      <PageStatus page={history} />
+      {history.data && <Table headers={['config.key', 'config.revision', 'config.effectiveUTC', 'config.scope',
+        'config.rollout', 'config.content'].map((key) => t(key))}
+        empty={t('config.empty')} rows={history.data.map((release) => <tr key={release.id}>
+          <td className="mono identifier">{release.key}</td><td className="mono">{release.id}</td>
+          <td>{time(release.effective_at, true)}</td>
+          <td>{release.reset ? t('config.allScopes') : release.segment_id
+            ? <span className="mono identifier">{release.segment_id}</span> : t('config.allPlayers')}</td>
+          <td>{release.reset ? '—' : t('config.percentage', { percent: number(release.rollout_percent) })}</td>
+          <td className="message-body">{release.reset ? t('config.reset') : release.valueText}</td>
+        </tr>)} />}
+    </Card>
+    <Card title={t(writable ? 'config.publishTitle' : 'config.registeredTitle')}>
+      <PageStatus page={definitions} />
+      <ConfigReleaseEditor definitions={definitions.data ?? loadedDefinitions} definitionsLoaded={Boolean(definitions.data)} writable={writable}
+        action={action} api={api} refreshKey={refreshKey} changed={history.refresh} />
+    </Card>
+  </>;
 }

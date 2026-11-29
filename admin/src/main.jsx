@@ -11,19 +11,19 @@ import { Tournaments } from './OperatorTournaments.jsx';
 import { invitationPath, staffPath, StaffPanel } from './OperatorStaff.jsx';
 import { allowedTab, OperatorNavigation } from './OperatorNavigation.jsx';
 import { useConsoleLocation } from './consoleLocation.js';
-import { ConfigReleaseEditor } from './ConfigReleaseEditor.jsx';
 import { HostConfig, HostResources, MatchQueues } from './OperatorHosts.jsx';
 import { OperatorAnalytics } from './OperatorAnalytics.jsx';
-import { Badge, Card, formatTime, roleLevel, roleName, Table } from './OperatorUI.jsx';
+import { Badge, Card, roleLevel, roleName, Table } from './OperatorUI.jsx';
 import { AnnouncementsPanel, NotificationsPanel } from './OperatorNotices.jsx';
 import { OperatorOperations } from './OperatorOperations.jsx';
 import { OperatorPurchases } from './OperatorPurchases.jsx';
 import { OperatorRankings } from './OperatorRankings.jsx';
-import { OperatorSegments } from './OperatorSegments.jsx';
 import { OperatorRoomDirectory, RoomStatus, SeatMeter } from './OperatorRoomDirectory.jsx';
 import { RuntimeSettings } from './RuntimeSettings.jsx';
 import './style.css';
 
+const OperatorConfigReleases = lazy(() => import('./ConfigReleaseEditor.jsx').then((module) => ({ default: module.OperatorConfigReleases })));
+const OperatorSegments = lazy(() => import('./OperatorSegments.jsx').then((module) => ({ default: module.OperatorSegments })));
 const OperatorGuilds = lazy(() => import('./OperatorGuilds.jsx').then((module) => ({ default: module.OperatorGuilds })));
 const ChatReview = lazy(() => import('./ChatReview.jsx').then((module) => ({ default: module.ChatReview })));
 const OperatorAudit = lazy(() => import('./OperatorAudit.jsx').then((module) => ({ default: module.OperatorAudit })));
@@ -86,22 +86,11 @@ function Seasons({ seasons, modes, mode, setMode, writable, action }) {
     <button className="primary">{t('season.create')}</button></form></Card>}</>;
 }
 
-function ConfigReleases({ releases, definitions, writable, action, api, refreshKey }) {
-  return <><Card title="业务配置版本"><Table headers={['配置键', '版本', '生效时间', '发布范围', '覆盖比例', '内容']} rows={releases.map((release) =>
-    <tr key={release.id}><td>{release.key}</td><td className="mono">{release.id}</td><td>{formatTime(release.effective_at)}</td>
-      <td>{release.reset ? '全部范围' : release.segment_id ? <span className="mono identifier">{release.segment_id}</span> : '全服'}</td>
-      <td>{release.rollout_percent}%</td><td className="message-body">{release.reset ? '恢复默认' : JSON.stringify(release.value)}</td></tr>)} /></Card>
-    <Card title={writable ? '发布业务配置' : '已注册业务配置'}>
-      <ConfigReleaseEditor definitions={definitions} writable={writable} action={action} api={api} refreshKey={refreshKey} />
-    </Card></>;
-}
-
 const templatesPath = '/v1/admin/acl/templates';
 const permissionNames = {
   'accounts.identity': '查看账号登录身份', 'accounts.social.read': '查看账号社交关系', 'accounts.social.write': '解除好友或撤销申请',
   'accounts.identity.unlink': '解除渠道身份绑定',
   'accounts.profile.write': '修改玩家昵称',
-  'segments.read': '查看玩家分群',
   'hosts.profile': '采样宿主 CPU 并下载结果',
   'accounts.export': '导出账号归档', 'accounts.import': '导入账号归档', 'accounts.delete': '注销玩家账号',
   'characters.reconcile': '按流水修复资产余额',
@@ -119,7 +108,7 @@ const localizedPermissionKeys = [
   'accounts.sessions.read', 'accounts.sessions.disconnect', 'accounts.sessions.revoke', 'runtime.read', 'runtime.write',
   'announcements.read', 'announcements.send', 'notifications.read', 'notifications.delete', 'audit.read',
   'chat.read', 'chat.delete', 'chat.private', 'chat.purge',
-  'guilds.read', 'guilds.write', 'guilds.delete', 'guilds.export',
+  'guilds.read', 'guilds.write', 'guilds.delete', 'guilds.export', 'segments.read', 'configs.read', 'configs.write',
 ];
 
 function AccessTemplates({ page, action, more }) {
@@ -169,8 +158,6 @@ function Console({ session, logout, api }) {
   const [nodes, setNodes] = useState([]);
   const [node, setNode] = useState('');
   const [seasons, setSeasons] = useState(null);
-  const [releases, setReleases] = useState([]);
-  const [configDefinitions, setConfigDefinitions] = useState([]);
   const [modes, setModes] = useState(null);
   const [mode, setMode] = useState('arena');
   const [notice, setNotice] = useState(null);
@@ -238,12 +225,6 @@ function Console({ session, logout, api }) {
       if (active === 'seasons') {
         const data = await api('/v1/admin/seasons/' + encoded(mode));
         if (current()) setSeasons({ mode, data });
-      }
-      if (active === 'configs' && granted('configs.read')) {
-        const [releases, definitions] = await Promise.all([api('/v1/admin/configs'), api('/v1/admin/config-definitions')]);
-        if (!current()) return;
-        setReleases(releases);
-        setConfigDefinitions(definitions);
       }
       if (active === 'acl' || active === 'staff' || active === 'accounts' && granted('acl.manage')) {
         const data = await api(templatesPath);
@@ -343,7 +324,10 @@ function Console({ session, logout, api }) {
           can={can} templates={templatePage.templates} action={openConfirmation} api={api} refreshKey={assetRefresh}
           deletionTracking={accountDeletionTracking} setDeletionTracking={setAccountDeletionTracking}
           activeId={activeId('accounts')} open={(id) => setTab('accounts', id)} navigate={setTab} /></Suspense>}
-        {tab === 'segments' && <OperatorSegments api={api} canReadMembers={can('accounts.read')} refreshKey={assetRefresh} />}
+        {tab === 'segments' && <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+          <OperatorSegments api={api} canReadMembers={can('accounts.read')} refreshKey={assetRefresh}
+            active={activeId('segments')} open={(id) => setTab('segments', id)} />
+        </Suspense>}
         {tab === 'chat' && <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
           <ChatReview key={String(can('chat.private'))} api={api} canDelete={can('chat.delete')}
             canReadPrivate={can('chat.private')} canPurge={can('chat.purge')} action={openConfirmation} refreshKey={assetRefresh} />
@@ -365,8 +349,9 @@ function Console({ session, logout, api }) {
         {tab === 'configs' && <>
           {can('runtime.read') && <RuntimeSettings api={api} refreshKey={assetRefresh} writable={can('runtime.write')} action={openConfirmation}
             openRooms={can('rooms.read') ? () => setTab('rooms') : null} />}
-          {can('configs.read') && <ConfigReleases releases={releases} definitions={configDefinitions} writable={can('configs.write')}
-            action={openConfirmation} api={api} refreshKey={assetRefresh} />}
+          {can('configs.read') && <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+            <OperatorConfigReleases writable={can('configs.write')} action={openConfirmation} api={api} refreshKey={assetRefresh} />
+          </Suspense>}
         </>}
         {tab === 'tournaments' && <Tournaments modes={modes ?? []} writable={can('tournaments.write')} action={openConfirmation} api={api}
           refreshKey={assetRefresh} activeId={activeId('tournaments')}

@@ -217,7 +217,11 @@ tr.selected td { background: #f1f5ff; }
 .config-schema summary { cursor: pointer; color: var(--accent); margin: .4rem 0; }
 .config-schema pre { overflow: auto; }
 .config-value { display: grid; justify-items: start; gap: .7rem; }
-.config-value > label, .config-field { width: min(100%, 42rem); }
+.config-value > label, .config-error { flex-basis: 100%; display: grid; justify-items: start; overflow-wrap: anywhere; margin-bottom: 0; }
+.segment-workspace td a { text-decoration: none; white-space: nowrap; }
+.segment-details-region:focus-visible { outline: 2px solid #5b83f5; outline-offset: -2px; }
+.segment-details h2 { overflow-wrap: anywhere; }
+.config-field { width: min(100%, 42rem); }
 .config-value textarea { width: 100%; }
 .config-field { display: grid; gap: .3rem; }
 .config-field .config-include { display: flex; align-items: center; gap: .4rem; }
@@ -384,6 +388,7 @@ tr.selected td { background: #f1f5ff; }
 @media (max-width: 1090px) {
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .guild-catalog { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .segment-details-region { order: -1; }
   .reward-detail, .operator-message-workspace > .card:nth-child(2) { order: -1; }
   .split { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .room-workspace > .card:nth-child(2), .account-directory > .card:nth-child(2) { grid-row: 1; }
