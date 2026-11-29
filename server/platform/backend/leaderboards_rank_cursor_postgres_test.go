@@ -2,6 +2,7 @@ package backend
 
 import (
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
 )
 
@@ -45,19 +47,19 @@ func TestPostgresScoreboardCursorFromRankAcrossHosts(t *testing.T) {
 	for _, order := range []scoring.Order{scoring.Ascending, scoring.Descending} {
 		t.Run(string(order), func(t *testing.T) {
 			setClock(boundary.Add(-time.Second))
-			definition := ScoreboardDefinition{Key: "rank-cursor-" + rand.Text(), Name: "Rank cursor", Order: order, Rule: scoring.Replace, ResetSeconds: 60}
-			board, err := writer.CreateScoreboard(ctx, definition)
+			definition := scoreboards.Definition{Key: "rank-cursor-" + rand.Text(), Name: "Rank cursor", Order: order, Rule: scoring.Replace, ResetSeconds: 60}
+			board, err := writer.Scoreboards.Create(ctx, definition)
 			if err != nil {
 				t.Fatal(err)
 			}
 			key := board.Key
 			const firstWindow = uint64(1)
 			for i, score := range scores {
-				if _, err := writer.SubmitScoreInWindow(ctx, board.ID, characters[i], fmt.Sprintf("seed-%d", i), firstWindow, score[0], score[1]); err != nil {
+				if _, err := writer.Scoreboards.SubmitInWindow(ctx, board.ID, characters[i], fmt.Sprintf("seed-%d", i), firstWindow, score[0], score[1]); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if removed, err := writer.DeleteScoreInWindow(ctx, board.ID, characters[5], "hide-before-seek", firstWindow); !removed || err != nil {
+			if removed, err := writer.Scoreboards.DeleteEntryInWindow(ctx, board.ID, characters[5], "hide-before-seek", firstWindow); !removed || err != nil {
 				t.Fatalf("hide fixture score: %v %v", removed, err)
 			}
 			expected := []string{characters[0], tie[0], tie[1], characters[4], characters[1]}
@@ -79,22 +81,20 @@ func TestPostgresScoreboardCursorFromRankAcrossHosts(t *testing.T) {
 			if order == scoring.Descending {
 				otherOrder.Order = scoring.Ascending
 			}
-			wrongOrder, err := encodeScoreCursor(otherOrder, firstWindow, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			wrongOrder := base64.RawURLEncoding.EncodeToString([]byte(
+				fmt.Sprintf(`{"board":%q,"window":%d,"order":%q}`, otherOrder.ID, firstWindow, otherOrder.Order)))
 			request(secondHTTP, viewer, requestPath+"?after="+wrongOrder, 400, nil)
 
 			for rank := 1; rank <= len(expected)+1; rank++ {
-				cursor, err := writer.ScoreboardCursorFromRank(ctx, key, nil, int64(rank))
+				cursor, err := writer.Scoreboards.CursorFromRank(ctx, key, nil, int64(rank))
 				if err != nil || cursor == "" {
 					t.Fatalf("rank %d produced no scoped cursor: %q %v", rank, cursor, err)
 				}
-				throughStore, err := reader.ScoreboardEntries(ctx, key, cursor, 1)
+				throughStore, err := reader.Scoreboards.Entries(ctx, key, nil, cursor, 1)
 				if err != nil {
 					t.Fatal(err)
 				}
-				var throughHTTP ScoreboardPage
+				var throughHTTP scoreboards.Page
 				request(firstHTTP, viewer, fmt.Sprintf("%s?from_rank=%d&limit=1", requestPath, rank), 200, &throughHTTP)
 				if throughStore.Window.ID != firstWindow || throughHTTP.Window.ID != firstWindow ||
 					throughHTTP.Next != throughStore.Next || len(throughHTTP.Entries) != len(throughStore.Entries) {
@@ -107,8 +107,8 @@ func TestPostgresScoreboardCursorFromRankAcrossHosts(t *testing.T) {
 					continue
 				}
 				entry := throughStore.Entries[0]
-				entry.revision = 0 // Public HTTP deliberately omits the operator revision.
-				if !slices.Equal(throughHTTP.Entries, []ScoreboardEntry{entry}) || entry.Character != expected[rank-1] ||
+				entry.Revision = 0 // Public HTTP deliberately omits the operator revision.
+				if !slices.Equal(throughHTTP.Entries, []scoreboards.Entry{entry}) || entry.Character != expected[rank-1] ||
 					entry.Rank != uint64(rank) {
 					t.Fatalf("rank %d expected character %s, got %+v / %+v", rank, expected[rank-1], entry, throughHTTP.Entries)
 				}
@@ -118,68 +118,68 @@ func TestPostgresScoreboardCursorFromRankAcrossHosts(t *testing.T) {
 				}
 			}
 			for _, invalidRank := range []int64{-1, 0} {
-				if _, err := writer.ScoreboardCursorFromRank(ctx, key, nil, invalidRank); !errors.Is(err, ErrInvalid) {
+				if _, err := writer.Scoreboards.CursorFromRank(ctx, key, nil, invalidRank); !errors.Is(err, scoreboards.ErrInvalid) {
 					t.Fatalf("rank %d: %v", invalidRank, err)
 				}
 			}
-			if _, err := writer.ScoreboardCursorFromRank(ctx, key, nil, int64(len(expected)+2)); !errors.Is(err, ErrNotFound) {
+			if _, err := writer.Scoreboards.CursorFromRank(ctx, key, nil, int64(len(expected)+2)); !errors.Is(err, scoreboards.ErrNotFound) {
 				t.Fatalf("rank without a predecessor was not rejected: %v", err)
 			}
 
-			var firstPage ScoreboardPage
+			var firstPage scoreboards.Page
 			request(firstHTTP, viewer, requestPath+"?from_rank=2&limit=2", 200, &firstPage)
 			if firstPage.Entries[0].Rank != 2 || firstPage.Entries[1].Rank != 3 || firstPage.Next == "" {
 				t.Fatalf("rank seek did not return a regular continuation: %+v", firstPage)
 			}
-			trusted, err := writer.ScoreboardCursorFromRank(ctx, key, nil, 2)
+			trusted, err := writer.Scoreboards.CursorFromRank(ctx, key, nil, 2)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if removed, err := writer.DeleteScoreInWindow(ctx, board.ID, expected[0], "delete-anchor", firstWindow); !removed || err != nil {
+			if removed, err := writer.Scoreboards.DeleteEntryInWindow(ctx, board.ID, expected[0], "delete-anchor", firstWindow); !removed || err != nil {
 				t.Fatalf("delete cursor predecessor: %v %v", removed, err)
 			}
 			setClock(boundary) // Cursor use crosses the real UTC boundary.
-			if _, err := reader.SubmitScoreInWindow(ctx, board.ID, characters[5], "new-window", 2, 999, 0); err != nil {
+			if _, err := reader.Scoreboards.SubmitInWindow(ctx, board.ID, characters[5], "new-window", 2, 999, 0); err != nil {
 				t.Fatal(err)
 			}
-			var old ScoreboardPage
+			var old scoreboards.Page
 			request(secondHTTP, viewer, requestPath+"?after="+trusted+"&limit=1", 200, &old)
 			if old.Window.ID != firstWindow || !old.Window.Closed || len(old.Entries) != 1 ||
 				old.Entries[0].Character != expected[1] || old.Entries[0].Rank != 1 {
 				t.Fatalf("old cursor needed its deleted predecessor or leaked the active window: %+v", old)
 			}
 			request(secondHTTP, viewer, requestPath+"?after="+trusted+"&window=2", 400, nil)
-			var continued ScoreboardPage
+			var continued scoreboards.Page
 			request(secondHTTP, viewer, requestPath+"?after="+firstPage.Next, 200, &continued)
 			if continued.Window.ID != firstWindow || len(continued.Entries) != 2 ||
 				continued.Entries[0].Character != expected[3] || continued.Entries[0].Rank != 3 {
 				t.Fatalf("issued page cursor did not continue from the closed matching window: %+v", continued)
 			}
 			window := firstWindow
-			top, err := reader.ScoreboardCursorFromRank(ctx, key, &window, 1)
+			top, err := reader.Scoreboards.CursorFromRank(ctx, key, &window, 1)
 			if err != nil || top == "" {
 				t.Fatalf("rank one must pin a historical window: %q %v", top, err)
 			}
-			var topPage ScoreboardPage
+			var topPage scoreboards.Page
 			request(firstHTTP, viewer, requestPath+"?after="+top+"&limit=1", 200, &topPage)
 			if topPage.Window.ID != window || topPage.Entries[0].Character != expected[1] {
 				t.Fatalf("explicit top cursor leaked to the active window: %+v", topPage)
 			}
-			var current ScoreboardPage
+			var current scoreboards.Page
 			request(firstHTTP, viewer, requestPath+"?from_rank=1", 200, &current)
 			if current.Window.ID != 2 || len(current.Entries) != 1 || current.Entries[0].Character != characters[5] {
 				t.Fatalf("default rank seek did not use the new active window: %+v", current)
 			}
 
-			if err := writer.DeleteScoreboard(ctx, board.ID); err != nil {
+			if err := writer.Scoreboards.Delete(ctx, board.ID); err != nil {
 				t.Fatal(err)
 			}
-			rebuilt, err := writer.CreateScoreboard(ctx, definition)
+			rebuilt, err := writer.Scoreboards.Create(ctx, definition)
 			if err != nil || rebuilt.ID == board.ID {
 				t.Fatalf("recreate scoreboard: %+v %v", rebuilt, err)
 			}
 			request(secondHTTP, viewer, requestPath+"?after="+top, 400, nil)
-			var empty ScoreboardPage
+			var empty scoreboards.Page
 			request(secondHTTP, viewer, requestPath+"?from_rank=1", 200, &empty)
 			if len(empty.Entries) != 0 || empty.Entries == nil || empty.Next != "" {
 				t.Fatalf("rank one on an empty board did not return an empty page: %+v", empty)

@@ -52,39 +52,6 @@ func (s *Store) LookupLeaderboard(ctx context.Context, mode, season string, char
 	return readLeaderboardEntries(rows, len(characters))
 }
 
-// LookupScoreboard returns public absolute ranks from the chosen or current window.
-func (s *Store) LookupScoreboard(ctx context.Context, key string, windowID *uint64, characters []string) (ScoreboardPage, error) {
-	if !validRankLookup(characters) {
-		return ScoreboardPage{}, ErrInvalid
-	}
-	return readScoreboard(ctx, s, key, func(tx *sql.Tx, board Scoreboard, clock scoreboardClock) (ScoreboardPage, error) {
-		window, err := clock.selectedWindow(windowID)
-		if err != nil {
-			return ScoreboardPage{}, err
-		}
-		rows, err := tx.QueryContext(ctx, `WITH ranked AS (
-			SELECT e.character_id, e.published_score, e.published_secondary_score, e.submissions,
-			row_number() OVER (ORDER BY `+scoreOrdering(board.Order, false, "e.published_score", "e.published_secondary_score")+`) AS place
-			FROM scoreboard_entries e WHERE e.board_id = $1 AND e.window_id = $2 AND e.published_active
-		) SELECT ranked.character_id, c.name, ranked.published_score, ranked.published_secondary_score, ranked.submissions, ranked.place
-		FROM ranked JOIN characters c ON c.id = ranked.character_id
-		WHERE ranked.character_id = ANY($3::varchar[]) ORDER BY ranked.place`, board.ID, window.ID, characters)
-		if err != nil {
-			return ScoreboardPage{}, err
-		}
-		defer rows.Close()
-		page := ScoreboardPage{Board: board, Window: window, Entries: make([]ScoreboardEntry, 0, len(characters))}
-		for rows.Next() {
-			var entry ScoreboardEntry
-			if err := rows.Scan(&entry.Character, &entry.Name, &entry.Score, &entry.Secondary, &entry.Submissions, &entry.Rank); err != nil {
-				return ScoreboardPage{}, err
-			}
-			page.Entries = append(page.Entries, entry)
-		}
-		return page, rows.Err()
-	})
-}
-
 // LookupTournamentRanks reads the public ranks of the supplied characters in one tournament.
 func (s *Store) LookupTournamentRanks(ctx context.Context, tournament string, characters []string) ([]TournamentRank, error) {
 	if !ValidKey(tournament, 64) || !validRankLookup(characters) {

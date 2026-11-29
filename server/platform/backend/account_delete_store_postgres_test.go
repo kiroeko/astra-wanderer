@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
 )
 
@@ -60,11 +61,11 @@ func TestPostgresAccountPurgePreservesSharedState(t *testing.T) {
 	if _, err := store.MultiUpdate(ctx, operation); err != nil {
 		t.Fatal(err)
 	}
-	board, err := store.CreateScoreboard(ctx, ScoreboardDefinition{Key: rand.Text(), Name: "Fixture", Order: scoring.Descending, Rule: scoring.Replace})
+	board, err := store.Scoreboards.Create(ctx, scoreboards.Definition{Key: rand.Text(), Name: "Fixture", Order: scoring.Descending, Rule: scoring.Replace})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.SubmitScore(ctx, board.ID, target.ID, "score", 5, 0); err != nil {
+	if _, err := store.Scoreboards.Submit(ctx, board.ID, target.ID, "score", 5, 0); err != nil {
 		t.Fatal(err)
 	}
 
@@ -128,7 +129,7 @@ func TestPostgresAccountPurgePreservesSharedState(t *testing.T) {
 		Scan(&departedBalances); err != nil || departedBalances != 0 {
 		t.Fatalf("purge kept %d departed currency balances: %v", departedBalances, err)
 	}
-	if _, err := store.SubmitScore(ctx, board.ID, target.ID, "score", 5, 0); !errors.Is(err, ErrNotFound) {
+	if _, err := store.Scoreboards.Submit(ctx, board.ID, target.ID, "score", 5, 0); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("deleted score was kept in the retry receipt: %v", err)
 	}
 	var pending pendingReward

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
 )
 
@@ -178,14 +179,14 @@ func TestPostgresRESTStorageSocialAndRankingHooks(t *testing.T) {
 					looks.Add(1)
 					return nil
 				}),
-			NewOperationHook[PageHookInput, ScoreboardDirectory]("scoreboards.directory", func(_ context.Context, _ OperationCaller, input *PageHookInput) error {
+			NewOperationHook[PageHookInput, scoreboards.Directory]("scoreboards.directory", func(_ context.Context, _ OperationCaller, input *PageHookInput) error {
 				if input.Limit == 77 {
 					input.Limit = 1001
 				} else {
 					input.Limit = 1
 				}
 				return nil
-			}, func(_ context.Context, _ OperationCaller, _ PageHookInput, _ ScoreboardDirectory) error {
+			}, func(_ context.Context, _ OperationCaller, _ PageHookInput, _ scoreboards.Directory) error {
 				ranks.Add(1)
 				return nil
 			}),
@@ -226,13 +227,13 @@ func TestPostgresRESTStorageSocialAndRankingHooks(t *testing.T) {
 		t.Fatalf("lookup hook bypassed public visibility or observed unauthenticated input: %+v", found)
 	}
 	for range 2 {
-		if _, err := primary.CreateScoreboard(ctx, ScoreboardDefinition{Key: "hooks-" + rand.Text(), Name: "Hook", Order: scoring.Descending, Rule: scoring.Replace}); err != nil {
+		if _, err := primary.Scoreboards.Create(ctx, scoreboards.Definition{Key: "hooks-" + rand.Text(), Name: "Hook", Order: scoring.Descending, Rule: scoring.Replace}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	const directory = "/v1/scoreboards?limit="
 	roomTestRequest(t, ctx, a, http.MethodGet, directory+"77", viewer.AccessToken, "", 400, nil)
-	var page ScoreboardDirectory
+	var page scoreboards.Directory
 	roomTestRequest(t, ctx, b, http.MethodGet, directory+"20", viewer.AccessToken, "", 200, &page)
 	if len(page.Boards) != 1 || ranks.Load() != 1 {
 		t.Fatalf("rank family hooks failed revalidation or pagination: %+v", page)

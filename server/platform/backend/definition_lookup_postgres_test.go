@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
 )
 
@@ -18,36 +19,36 @@ func TestPostgresDefinitionLookupsAcrossHosts(t *testing.T) {
 	defer stop()
 
 	t.Run("scoreboards", func(t *testing.T) {
-		one, err := first.CreateScoreboard(ctx, ScoreboardDefinition{
+		one, err := first.Scoreboards.Create(ctx, scoreboards.Definition{
 			Key: rand.Text(), Name: "First board", Order: scoring.Ascending, Rule: scoring.Best,
 			ResetSeconds: 60, MaxSubmissions: 7,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		two, err := second.CreateScoreboard(ctx, ScoreboardDefinition{
+		two, err := second.Scoreboards.Create(ctx, scoreboards.Definition{
 			Key: rand.Text(), Name: "Second board", Order: scoring.Descending, Rule: scoring.Increment,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		boards, err := first.LookupScoreboards(ctx, []string{two.ID, one.Key, rand.Text(), one.ID, two.ID})
+		boards, err := first.Scoreboards.LookupDefinitions(ctx, []string{two.ID, one.Key, rand.Text(), one.ID, two.ID})
 		if err != nil || len(boards) != 2 || boards[0].ID != two.ID || boards[1].ID != one.ID ||
-			boards[0].ScoreboardDefinition != two.ScoreboardDefinition || boards[1].ScoreboardDefinition != one.ScoreboardDefinition {
+			boards[0].Definition != two.Definition || boards[1].Definition != one.Definition {
 			t.Fatalf("exact board lookup returned %+v: %v", boards, err)
 		}
-		if err := first.DeleteScoreboard(ctx, one.ID); err != nil {
+		if err := first.Scoreboards.Delete(ctx, one.ID); err != nil {
 			t.Fatal(err)
 		}
-		recreated, err := second.CreateScoreboard(ctx, one.ScoreboardDefinition)
+		recreated, err := second.Scoreboards.Create(ctx, one.Definition)
 		if err != nil || recreated.ID == one.ID {
 			t.Fatalf("recreating the board did not produce a new instance: %+v %v", recreated, err)
 		}
-		boards, err = first.LookupScoreboards(ctx, []string{one.ID, recreated.ID})
+		boards, err = first.Scoreboards.LookupDefinitions(ctx, []string{one.ID, recreated.ID})
 		if err != nil || len(boards) != 1 || boards[0].ID != recreated.ID {
 			t.Fatalf("retired board ID resolved against its replacement: %+v %v", boards, err)
 		}
-		checkDefinitionLookupArguments(t, ctx, first.LookupScoreboards, recreated.ID)
+		checkDefinitionLookupArguments(t, ctx, first.Scoreboards.LookupDefinitions, recreated.ID, scoreboards.ErrInvalid)
 	})
 
 	t.Run("tournaments", func(t *testing.T) {
@@ -81,7 +82,7 @@ func TestPostgresDefinitionLookupsAcrossHosts(t *testing.T) {
 			events[1].EntrantCount != 1 || events[1].MaxEntrants != 3 || events[1].MaxAttempts != 2 {
 			t.Fatalf("exact tournament lookup or retained history changed: %+v %v", events, err)
 		}
-		checkDefinitionLookupArguments(t, ctx, second.LookupTournaments, one.ID)
+		checkDefinitionLookupArguments(t, ctx, second.LookupTournaments, one.ID, ErrInvalid)
 	})
 
 	t.Run("guilds", func(t *testing.T) {
@@ -120,16 +121,16 @@ func TestPostgresDefinitionLookupsAcrossHosts(t *testing.T) {
 		if err != nil || len(guilds) != 1 || guilds[0].ID != one.ID {
 			t.Fatalf("deleted guild was returned: %+v %v", guilds, err)
 		}
-		checkDefinitionLookupArguments(t, ctx, second.LookupGuilds, one.ID)
+		checkDefinitionLookupArguments(t, ctx, second.LookupGuilds, one.ID, ErrInvalid)
 	})
 }
 
-func checkDefinitionLookupArguments[T any](t *testing.T, ctx context.Context, lookup func(context.Context, []string) ([]T, error), existing string) {
+func checkDefinitionLookupArguments[T any](t *testing.T, ctx context.Context, lookup func(context.Context, []string) ([]T, error), existing string, invalid error) {
 	t.Helper()
 	if found, err := lookup(ctx, nil); err != nil || found == nil || len(found) != 0 {
 		t.Fatalf("empty batch = %+v, %v", found, err)
 	}
-	if _, err := lookup(ctx, []string{existing, "bad id"}); !errors.Is(err, ErrInvalid) {
+	if _, err := lookup(ctx, []string{existing, "bad id"}); !errors.Is(err, invalid) {
 		t.Fatalf("malformed ID accepted: %v", err)
 	}
 	if found, err := lookup(ctx, []string{rand.Text()}); err != nil || len(found) != 0 {
@@ -142,7 +143,7 @@ func checkDefinitionLookupArguments[T any](t *testing.T, ctx context.Context, lo
 	if found, err := lookup(ctx, limit[:maxDefinitionLookup]); err != nil || len(found) != 1 {
 		t.Fatalf("limit-sized batch did not deduplicate: %+v %v", found, err)
 	}
-	if _, err := lookup(ctx, limit); !errors.Is(err, ErrInvalid) {
+	if _, err := lookup(ctx, limit); !errors.Is(err, invalid) {
 		t.Fatalf("oversized batch accepted: %v", err)
 	}
 }

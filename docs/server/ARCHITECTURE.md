@@ -84,6 +84,7 @@ Go 依赖由玩法指向平台服务和核心，由平台服务指向核心。�
 | `services/competition/seasons` | 117 行（cloc） | Go 标准库 | 持有赛季表的创建、同模式重叠校验、翻页、按 ID 校验模式和按结算时间归属分数。运营授权与签名游标由平台 HTTP 层装配。 |
 | `services/competition/scoring` | 78 行（cloc） | Go 标准库 | 通用分数榜和赛事共用主分、次分的排序规则、更新和整数边界。 |
 | `services/competition/schedule` | 48 行（cloc） | Go 标准库、gronx | 通用分数榜和周期赛事共用 UTC 时间桶、Cron 校验与时间边界计算。 |
+| `services/competition/scoreboards` | 1,225 行（cloc） | Go 标准库、`core/keys`、竞赛计分和日历包 | 持有独立比分榜的定义、成绩、收据、排名读取、窗口重置和公开成绩修正。HTTP 授权、运营审计和玩法编排由调用方装配。 |
 | `services/economy/assets` | 158 行（cloc） | `core/keys` | 钱包读写、变化规则、投影修复与资产流水写入。调用方提供保留的主币种，获得角色锁后传入同一个事务。运营授权、库存写入与跨领域结算由上层协调。 |
 | `services/identity` | 184 行（cloc） | `services/identity/credentials` | 账号和身份模型、账号行锁、会话签发、认证、轮换与注销。HTTP 钩子、运营授权及跨宿主实时连接处置由上层装配。 |
 | `services/identity/credentials` | 73 行（cloc） | `x/crypto/argon2` | 密码记录、并发派生预算、访问令牌与一次性口令。 |
@@ -92,9 +93,9 @@ Go 依赖由玩法指向平台服务和核心，由平台服务指向核心。�
 
 发布在授权事务中调用公告包，只有第一次写入才同时登记审计。投递在同一事务追加玩家通知、提交实时唤醒修订并保存游标。后台任务在调用方保持自己的超时与轮询节奏。双宿主 PostgreSQL 与 Redis 验证了定向和全服投递、续页、幂等、软删除与实时唤醒。[公告与通知](BACKEND.md#运营公告与玩家通知) · [公告包](../../server/platform/services/liveops/announcements) · [双宿主检查](../../server/scripts/postgres_announcement_checks.py)
 
-创建赛季时在同一事务锁住对应模式，再检查时间区间。房间成绩在原来的计分事务内按实际结束时间查询赛季。赛季查询、榜单和赛事共用的规则已经独立构建，榜单存取与赛事编排仍由平台后端持有。[榜单与赛季](LEADERBOARDS.md) · [赛事](TOURNAMENTS.md) · [赛季双宿主检查](../../server/platform/backend/competition_seasons_postgres_test.go)
+创建赛季时在同一事务锁住对应模式，再检查时间区间。房间成绩在原来的计分事务内按实际结束时间查询赛季。独立比分榜共享榜行锁、窗口和收据规则。运营修正和关闭窗回调可以在调用方提供的事务内提交效果。模式胜场与赛事仍在平台后端，其结算使用各自的规则和数据。[榜单与赛季](LEADERBOARDS.md) · [赛事](TOURNAMENTS.md) · [赛季双宿主检查](../../server/platform/backend/competition_seasons_postgres_test.go)
 
-这批九个领域包共 1,051 行手写 Go。`platform/backend` 仍有约 3.9 万行手写 Go，包含尚未迁移的完整领域和应用装配。后续以数据所有权与事务边界划分，一次移动一个能独立交付和验证的领域。一个目录保留几百行或几千行取决于代码实际需要一起变更的范围。[交付与剩余范围](IMPROVEMENTS.md)
+这批十个领域包共 2,276 行手写 Go。`platform/backend` 仍有约 3.7 万行手写 Go，包含尚未迁移的完整领域和应用装配。后续以数据所有权与事务边界划分，一次移动一个能独立交付和验证的领域。一个目录保留几百行或几千行取决于代码实际需要一起变更的范围。[交付与剩余范围](IMPROVEMENTS.md)
 
 ## 拆分顺序与验收
 

@@ -1,4 +1,4 @@
-package backend
+package scoreboards
 
 import (
 	"time"
@@ -29,29 +29,29 @@ func calendarWindowAt(expression string, created, now time.Time) (uint64, error)
 	return 1, nil
 }
 
-func (clock scoreboardClock) calendarWindow(id uint64) (ScoreboardWindow, error) {
+func (clock scoreboardClock) calendarWindow(id uint64) (Window, error) {
 	if id == 0 || id > clock.current {
-		return ScoreboardWindow{}, ErrNotFound
+		return Window{}, ErrNotFound
 	}
 	start := clock.created
 	if id != 1 {
 		start = calendarWindowStart(id)
 		if !start.After(clock.created) {
-			return ScoreboardWindow{}, ErrNotFound
+			return Window{}, ErrNotFound
 		}
 		due, err := schedule.IsCronBoundary(clock.cron, start)
 		if err != nil {
-			return ScoreboardWindow{}, err
+			return Window{}, err
 		}
 		if !due {
-			return ScoreboardWindow{}, ErrNotFound
+			return Window{}, ErrNotFound
 		}
 	}
 	end, err := schedule.NextCron(clock.cron, start)
 	if err != nil {
-		return ScoreboardWindow{}, err
+		return Window{}, err
 	}
-	return ScoreboardWindow{ID: id, StartsAt: start, EndsAt: &end, Closed: id < clock.current}, nil
+	return Window{ID: id, StartsAt: start, EndsAt: &end, Closed: id < clock.current}, nil
 }
 
 func (clock scoreboardClock) previousCalendarWindow(id uint64) (uint64, error) {

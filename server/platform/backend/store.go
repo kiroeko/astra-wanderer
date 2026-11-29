@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 )
@@ -25,6 +26,7 @@ var (
 )
 
 type Store struct {
+	Scoreboards          scoreboards.Repository
 	db                   *sql.DB
 	pool                 DatabasePoolConfig
 	passwords            *credentials.Passwords
@@ -107,7 +109,7 @@ func OpenPostgreSQLWithPool(ctx context.Context, dsn string, pool DatabasePoolCo
 		return nil, fmt.Errorf("connect to PostgreSQL: %w", err)
 	}
 	publisherContext, stopPublishers := context.WithCancel(context.Background())
-	return &Store{db: db, pool: pool, passwords: credentials.NewPasswords(),
+	return &Store{db: db, Scoreboards: scoreboards.New(db), pool: pool, passwords: credentials.NewPasswords(),
 		livePublisherConfig: config.Copy(), livePublisherContext: publisherContext, stopLivePublishers: stopPublishers,
 	}, nil
 }

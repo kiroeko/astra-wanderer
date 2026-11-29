@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
 )
@@ -68,27 +69,27 @@ func TestPostgresPublicRankLookupAcrossHosts(t *testing.T) {
 	}
 	roomTestRequest(t, ctx, hosts[1], http.MethodPost, path, viewer.AccessToken, string(oversize), http.StatusBadRequest, nil)
 	for _, order := range []scoring.Order{scoring.Ascending, scoring.Descending} {
-		board, err := first.CreateScoreboard(ctx, ScoreboardDefinition{Key: "lookup-" + rand.Text(), Name: "Lookup ranks", Order: order, Rule: scoring.Replace})
+		board, err := first.Scoreboards.Create(ctx, scoreboards.Definition{Key: "lookup-" + rand.Text(), Name: "Lookup ranks", Order: order, Rule: scoring.Replace})
 		if err != nil {
 			t.Fatal(err)
 		}
 		for index, score := range []int64{scoring.MaxScore, 20, 20, -1} {
-			if _, err := first.SubmitScore(ctx, board.ID, players[index], "lookup-"+players[index], score, int64(index%2)); err != nil {
+			if _, err := first.Scoreboards.Submit(ctx, board.ID, players[index], "lookup-"+players[index], score, int64(index%2)); err != nil {
 				t.Fatal(err)
 			}
 		}
-		full, err := first.ScoreboardEntries(ctx, board.Key, "", 50)
+		full, err := first.Scoreboards.Entries(ctx, board.Key, nil, "", 50)
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := make([]ScoreboardEntry, 0, 2)
+		want := make([]scoreboards.Entry, 0, 2)
 		for _, row := range full.Entries {
 			if row.Character == players[3] || row.Character == players[2] {
-				row.revision = 0
+				row.Revision = 0
 				want = append(want, row)
 			}
 		}
-		var found ScoreboardPage
+		var found scoreboards.Page
 		path := "/v1/scoreboards/" + board.Key + "/lookup?window=0"
 		roomTestRequest(t, ctx, hosts[1], http.MethodPost, path, viewer.AccessToken, input, http.StatusOK, &found)
 		if found.Board.ID != board.ID || found.Window.ID != full.Window.ID || !slices.Equal(found.Entries, want) || found.Next != "" {
@@ -128,22 +129,22 @@ func TestPostgresScoreboardPagingTiesAndAuthorityDeletion(t *testing.T) {
 	slices.Sort(ties)
 	for _, order := range []scoring.Order{scoring.Ascending, scoring.Descending} {
 		t.Run(string(order), func(t *testing.T) {
-			definition := ScoreboardDefinition{Key: "rank-" + rand.Text(), Name: "Rank test", Order: order, Rule: scoring.Replace}
-			board, err := store.CreateScoreboard(ctx, definition)
+			definition := scoreboards.Definition{Key: "rank-" + rand.Text(), Name: "Rank test", Order: order, Rule: scoring.Replace}
+			board, err := store.Scoreboards.Create(ctx, definition)
 			if err != nil {
 				t.Fatal(err)
 			}
-			duplicate, err := store.CreateScoreboard(ctx, definition)
+			duplicate, err := store.Scoreboards.Create(ctx, definition)
 			if err != nil || duplicate != board {
 				t.Fatalf("same definition changed board identity: %+v, %v", duplicate, err)
 			}
 			changed := definition
 			changed.Name = "Different"
-			if _, err := store.CreateScoreboard(ctx, changed); !errors.Is(err, ErrConflict) {
+			if _, err := store.Scoreboards.Create(ctx, changed); !errors.Is(err, scoreboards.ErrConflict) {
 				t.Fatalf("existing definition was overwritten: %v", err)
 			}
 			for _, entry := range entries {
-				if _, err := store.SubmitScore(ctx, board.ID, entry.id, "initial."+entry.name, entry.score, entry.secondary); err != nil {
+				if _, err := store.Scoreboards.Submit(ctx, board.ID, entry.id, "initial."+entry.name, entry.score, entry.secondary); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -154,7 +155,7 @@ func TestPostgresScoreboardPagingTiesAndAuthorityDeletion(t *testing.T) {
 			var actual []string
 			var cursor, firstCursor string
 			for range 3 {
-				page, err := store.ScoreboardEntries(ctx, board.Key, cursor, 2)
+				page, err := store.Scoreboards.Entries(ctx, board.Key, nil, cursor, 2)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -173,7 +174,7 @@ func TestPostgresScoreboardPagingTiesAndAuthorityDeletion(t *testing.T) {
 				t.Fatalf("unexpected pagination order: %v, want %v (last cursor %q)", actual, wanted, cursor)
 			}
 			for _, position := range []int{0, 2, 4} {
-				window, err := store.ScoreboardAround(ctx, board.Key, wanted[position], 3)
+				window, err := store.Scoreboards.Around(ctx, board.Key, wanted[position], nil, 3)
 				if err != nil || len(window.Entries) != 3 {
 					t.Fatalf("score window at %d: %+v, %v", position, window, err)
 				}
@@ -185,41 +186,41 @@ func TestPostgresScoreboardPagingTiesAndAuthorityDeletion(t *testing.T) {
 				}
 			}
 			checkPostgresScoreboardHTTP(t, store, email, password, board, wanted[0])
-			removed, err := store.DeleteScore(ctx, board.ID, wanted[0], "remove.first")
+			removed, err := store.Scoreboards.DeleteEntry(ctx, board.ID, wanted[0], "remove.first")
 			if err != nil || !removed {
 				t.Fatalf("remove score: %v, %v", removed, err)
 			}
-			page, err := store.ScoreboardEntries(ctx, board.Key, "", 10)
+			page, err := store.Scoreboards.Entries(ctx, board.Key, nil, "", 10)
 			if err != nil || len(page.Entries) != 4 || page.Entries[0].Character != wanted[1] || page.Entries[0].Rank != 1 {
 				t.Fatalf("deletion did not rerank the survivors: %+v, %v", page, err)
 			}
-			if _, err := store.SubmitScore(ctx, board.ID, wanted[0], "resubmit", 42, 18); err != nil {
+			if _, err := store.Scoreboards.Submit(ctx, board.ID, wanted[0], "resubmit", 42, 18); err != nil {
 				t.Fatal(err)
 			}
-			if removed, err := store.DeleteScore(ctx, board.ID, wanted[0], "remove.first"); err != nil || !removed {
+			if removed, err := store.Scoreboards.DeleteEntry(ctx, board.ID, wanted[0], "remove.first"); err != nil || !removed {
 				t.Fatalf("replay did not return original remove receipt: %v, %v", removed, err)
 			}
-			if _, err := store.ScoreboardAround(ctx, board.Key, wanted[0], 1); err != nil {
+			if _, err := store.Scoreboards.Around(ctx, board.Key, wanted[0], nil, 1); err != nil {
 				t.Fatalf("replaying the deletion erased a later entry: %v", err)
 			}
-			if err := store.DeleteScoreboard(ctx, board.ID); err != nil {
+			if err := store.Scoreboards.Delete(ctx, board.ID); err != nil {
 				t.Fatal(err)
 			}
-			recreated, err := store.CreateScoreboard(ctx, definition)
+			recreated, err := store.Scoreboards.Create(ctx, definition)
 			if err != nil || recreated.ID == board.ID {
 				t.Fatalf("board recreation reused an instance: %+v, %v", recreated, err)
 			}
-			if _, err := store.SubmitScore(ctx, board.ID, wanted[0], "resubmit", 42, 18); !errors.Is(err, ErrNotFound) {
+			if _, err := store.Scoreboards.Submit(ctx, board.ID, wanted[0], "resubmit", 42, 18); !errors.Is(err, scoreboards.ErrNotFound) {
 				t.Fatalf("old submission reached the replacement board: %v", err)
 			}
-			if _, err := store.ScoreboardEntries(ctx, board.Key, firstCursor, 2); !errors.Is(err, ErrInvalid) {
+			if _, err := store.Scoreboards.Entries(ctx, board.Key, nil, firstCursor, 2); !errors.Is(err, scoreboards.ErrInvalid) {
 				t.Fatalf("old pagination cursor reached the replacement board: %v", err)
 			}
 		})
 	}
 }
 
-func checkPostgresScoreboardHTTP(t *testing.T, store *Store, email, password string, board Scoreboard, first string) {
+func checkPostgresScoreboardHTTP(t *testing.T, store *Store, email, password string, board scoreboards.Board, first string) {
 	t.Helper()
 	ctx := t.Context()
 	session, err := store.Login(ctx, email, password)
@@ -243,19 +244,19 @@ func checkPostgresScoreboardHTTP(t *testing.T, store *Store, email, password str
 	path := "/v1/scoreboards/" + board.Key
 	send(http.MethodGet, path, "", http.StatusUnauthorized)
 	send(http.MethodPost, path, session.AccessToken, http.StatusMethodNotAllowed)
-	var result ScoreboardPage
+	var result scoreboards.Page
 	if err := json.Unmarshal(send(http.MethodGet, path+"/around/"+first+"?limit=1", session.AccessToken, http.StatusOK), &result); err != nil ||
 		result.Board.ID != board.ID || len(result.Entries) != 1 || result.Entries[0].Character != first || result.Entries[0].Rank != 1 {
 		t.Fatalf("invalid scoreboard HTTP response: %+v, %v", result, err)
 	}
-	var directory ScoreboardDirectory
+	var directory scoreboards.Directory
 	if err := json.Unmarshal(send(http.MethodGet, "/v1/scoreboards?limit=100", session.AccessToken, http.StatusOK), &directory); err != nil ||
 		!slices.Contains(directory.Boards, board) {
 		t.Fatalf("board missing from public directory: %+v, %v", directory, err)
 	}
 }
 
-func newScoreboardHTTPTestAPI(t *testing.T, store *Store, host string, resets *ScoreboardResetDispatcher) *API {
+func newScoreboardHTTPTestAPI(t *testing.T, store *Store, host string, resets *scoreboards.ResetDispatcher) *API {
 	t.Helper()
 	config := netcode.DefaultServerConfig(nil)
 	config.RequireReservations = true
@@ -291,16 +292,16 @@ func TestPostgresScoreboardRulesAndConcurrentRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	boardFor := func(order scoring.Order, rule scoring.Rule) Scoreboard {
+	boardFor := func(order scoring.Order, rule scoring.Rule) scoreboards.Board {
 		t.Helper()
-		board, err := store.CreateScoreboard(ctx, ScoreboardDefinition{Key: "score-" + rand.Text(), Name: "Scoring", Order: order, Rule: rule})
+		board, err := store.Scoreboards.Create(ctx, scoreboards.Definition{Key: "score-" + rand.Text(), Name: "Scoring", Order: order, Rule: rule})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return board
 	}
-	score := func(target *Store, board Scoreboard, key string, primary, secondary int64) (ScoreSubmission, error) {
-		return target.SubmitScore(ctx, board.ID, character.ID, key, primary, secondary)
+	score := func(target *Store, board scoreboards.Board, key string, primary, secondary int64) (scoreboards.Submission, error) {
+		return target.Scoreboards.Submit(ctx, board.ID, character.ID, key, primary, secondary)
 	}
 	replace := boardFor(scoring.Descending, scoring.Replace)
 	if _, err := score(store, replace, "first", 20, 5); err != nil {
@@ -330,13 +331,13 @@ func TestPostgresScoreboardRulesAndConcurrentRetry(t *testing.T) {
 	if got, err := score(store, decrement, "penalty", 3, 2); err != nil || got.Score != -3 || got.Secondary != -2 {
 		t.Fatalf("decrement could not produce a signed penalty: %+v, %v", got, err)
 	}
-	if _, err := score(store, decrement, "invalid", -4, 1); !errors.Is(err, ErrInvalid) {
+	if _, err := score(store, decrement, "invalid", -4, 1); !errors.Is(err, scoreboards.ErrInvalid) {
 		t.Fatalf("decrement accepted a negative magnitude: %v", err)
 	}
 
 	increment := boardFor(scoring.Descending, scoring.Increment)
 	type reply struct {
-		score ScoreSubmission
+		score scoreboards.Submission
 		err   error
 	}
 	start, replies := make(chan struct{}), make(chan reply, 8)
@@ -357,7 +358,7 @@ func TestPostgresScoreboardRulesAndConcurrentRetry(t *testing.T) {
 			t.Fatalf("concurrent retries applied more than once: %+v", got)
 		}
 	}
-	if _, err := score(peer, increment, "retry.same", 6, 2); !errors.Is(err, ErrConflict) {
+	if _, err := score(peer, increment, "retry.same", 6, 2); !errors.Is(err, scoreboards.ErrConflict) {
 		t.Fatalf("same key accepted changed score: %v", err)
 	}
 	for i := range 8 {
@@ -375,7 +376,7 @@ func TestPostgresScoreboardRulesAndConcurrentRetry(t *testing.T) {
 	if err != nil || atBound.Score != scoring.MaxScore {
 		t.Fatalf("concurrent increments lost updates or were not applied: %+v, %v", atBound, err)
 	}
-	if _, err := score(peer, increment, "too-far", 1, 0); !errors.Is(err, ErrConflict) {
+	if _, err := score(peer, increment, "too-far", 1, 0); !errors.Is(err, scoreboards.ErrConflict) {
 		t.Fatalf("counter silently overflowed: %v", err)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strconv"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
 )
 
@@ -95,8 +96,8 @@ func (a *API) registerScoreboardRoutes() {
 		}
 		scope := RankScopeHookInput{Resource: r.PathValue("board"), Window: rankWindowHook(window)}
 		page, err := runRankLookupREST(a, r, user, "scoreboards.lookup", scope, characters,
-			func(ctx context.Context, projected []string) (ScoreboardPage, error) {
-				return a.store.LookupScoreboard(ctx, scope.Resource, window, projected)
+			func(ctx context.Context, projected []string) (scoreboards.Page, error) {
+				return a.store.Scoreboards.Lookup(ctx, scope.Resource, window, projected)
 			})
 		return Respond(w, page, err)
 	})
@@ -107,8 +108,8 @@ func (a *API) registerScoreboardRoutes() {
 		}
 		input := PageHookInput{Cursor: r.URL.Query().Get("after"), Limit: limit}
 		page, err := runGameREST(a, r, user, "scoreboards.directory", input,
-			func(ctx context.Context, projected PageHookInput) (ScoreboardDirectory, error) {
-				return a.store.ListScoreboards(ctx, projected.Cursor, projected.Limit)
+			func(ctx context.Context, projected PageHookInput) (scoreboards.Directory, error) {
+				return a.store.Scoreboards.List(ctx, projected.Cursor, projected.Limit)
 			})
 		return Respond(w, page, err)
 	})
@@ -133,14 +134,14 @@ func (a *API) registerScoreboardRoutes() {
 		}
 		scope := RankScopeHookInput{Resource: r.PathValue("board"), Window: rankWindowHook(window), FromRank: rank}
 		page, err := runRankPageREST(a, r, user, "scoreboards.list", scope, after, limit,
-			func(ctx context.Context, projected PageHookInput) (ScoreboardPage, error) {
+			func(ctx context.Context, projected PageHookInput) (scoreboards.Page, error) {
 				if rank != 0 {
 					if projected.Cursor != "" {
-						return ScoreboardPage{}, ErrInvalid
+						return scoreboards.Page{}, ErrInvalid
 					}
-					return a.store.scoreboardEntriesFromRank(ctx, scope.Resource, window, rank, projected.Limit)
+					return a.store.Scoreboards.EntriesFromRank(ctx, scope.Resource, window, rank, projected.Limit)
 				}
-				return a.store.scoreboardEntries(ctx, scope.Resource, window, projected.Cursor, projected.Limit)
+				return a.store.Scoreboards.Entries(ctx, scope.Resource, window, projected.Cursor, projected.Limit)
 			})
 		return Respond(w, page, err)
 	})
@@ -155,11 +156,11 @@ func (a *API) registerScoreboardRoutes() {
 		}
 		scope := RankScopeHookInput{Resource: r.PathValue("board"), Character: r.PathValue("character"), Window: rankWindowHook(window)}
 		page, err := runRankPageREST(a, r, user, "scoreboards.around", scope, "", limit,
-			func(ctx context.Context, projected PageHookInput) (ScoreboardPage, error) {
+			func(ctx context.Context, projected PageHookInput) (scoreboards.Page, error) {
 				if projected.Cursor != "" {
-					return ScoreboardPage{}, ErrInvalid
+					return scoreboards.Page{}, ErrInvalid
 				}
-				return a.store.scoreboardAround(ctx, scope.Resource, scope.Character, window, projected.Limit)
+				return a.store.Scoreboards.Around(ctx, scope.Resource, scope.Character, window, projected.Limit)
 			})
 		return Respond(w, page, err)
 	})
@@ -177,12 +178,12 @@ func (a *API) registerScoreboardRoutes() {
 		}
 		scope := RankScopeHookInput{Resource: r.PathValue("board")}
 		page, err := runRankPageREST(a, r, user, "scoreboards.windows", scope, strconv.FormatUint(before, 10), limit,
-			func(ctx context.Context, projected PageHookInput) (ScoreboardWindowsPage, error) {
+			func(ctx context.Context, projected PageHookInput) (scoreboards.WindowsPage, error) {
 				boundary, err := strconv.ParseUint(projected.Cursor, 10, 64)
 				if err != nil {
-					return ScoreboardWindowsPage{}, ErrInvalid
+					return scoreboards.WindowsPage{}, ErrInvalid
 				}
-				return a.store.ScoreboardWindows(ctx, scope.Resource, boundary, projected.Limit)
+				return a.store.Scoreboards.Windows(ctx, scope.Resource, boundary, projected.Limit)
 			})
 		return Respond(w, page, err)
 	})

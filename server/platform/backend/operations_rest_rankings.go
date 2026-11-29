@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
 )
 
@@ -40,11 +41,11 @@ func rankingRESTOperations() []Operation {
 		restOperation[RankScopeHookInput, []seasons.Season]("leaderboards.seasons"),
 		restOperation[RankPageHookInput, LeaderboardPage]("leaderboards.list"),
 		restOperation[RankPageHookInput, LeaderboardPage]("leaderboards.around"),
-		restOperation[RankLookupHookInput, ScoreboardPage]("scoreboards.lookup"),
-		restOperation[PageHookInput, ScoreboardDirectory]("scoreboards.directory"),
-		restOperation[RankPageHookInput, ScoreboardPage]("scoreboards.list"),
-		restOperation[RankPageHookInput, ScoreboardPage]("scoreboards.around"),
-		restOperation[RankPageHookInput, ScoreboardWindowsPage]("scoreboards.windows"),
+		restOperation[RankLookupHookInput, scoreboards.Page]("scoreboards.lookup"),
+		restOperation[PageHookInput, scoreboards.Directory]("scoreboards.directory"),
+		restOperation[RankPageHookInput, scoreboards.Page]("scoreboards.list"),
+		restOperation[RankPageHookInput, scoreboards.Page]("scoreboards.around"),
+		restOperation[RankPageHookInput, scoreboards.WindowsPage]("scoreboards.windows"),
 		restOperation[TournamentDirectoryHookInput, TournamentDirectory]("tournaments.directory"),
 		restOperation[RankPageHookInput, TournamentRankPage]("tournaments.ranks"),
 		restOperation[RankLookupHookInput, TournamentRankPage]("tournaments.lookup"),

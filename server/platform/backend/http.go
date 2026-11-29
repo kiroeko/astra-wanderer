@@ -18,6 +18,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/hoststats"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
 
@@ -55,7 +56,7 @@ type APIOptions struct {
 	Events              *PlatformEvents
 	Operations          []Operation
 	OperationHooks      []OperationHook
-	ScoreboardResets    *ScoreboardResetDispatcher
+	ScoreboardResets    *scoreboards.ResetDispatcher
 	TournamentLifecycle *TournamentLifecycleDispatcher
 	HostStartup         HostStartupConfig
 	MetricsScrapeToken  string
@@ -95,7 +96,7 @@ type API struct {
 	realtimeHTTP              realtimeHTTPRegistry
 	events                    *PlatformEvents
 	operations                operationRegistry
-	scoreboardResets          *ScoreboardResetDispatcher
+	scoreboardResets          *scoreboards.ResetDispatcher
 	tournamentLifecycle       *TournamentLifecycleDispatcher
 	hostStartup               HostStartupConfig
 	hostResources             *hoststats.Sampler
@@ -116,7 +117,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	if rooms.node.Role != "" && rooms.node.Role != NodeCombined && rooms.directory == nil {
 		return nil, ErrInvalid
 	}
-	if options.ScoreboardResets != nil && options.ScoreboardResets.store != store {
+	if options.ScoreboardResets != nil && !options.ScoreboardResets.Uses(store.Scoreboards) {
 		return nil, ErrInvalid
 	}
 	if options.TournamentLifecycle != nil && options.TournamentLifecycle.store != store {
@@ -575,7 +576,7 @@ func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 	status, code := http.StatusInternalServerError, "internal"
 	var appError *HTTPError
 	switch {
-	case errors.Is(err, ErrInvalid), errors.Is(err, netcode.ErrInvalidAdmission):
+	case errors.Is(err, ErrInvalid), errors.Is(err, scoreboards.ErrInvalid), errors.Is(err, netcode.ErrInvalidAdmission):
 		status, code = http.StatusBadRequest, "invalid"
 	case errors.Is(err, ErrUnauthorized):
 		status, code = http.StatusUnauthorized, "unauthorized"
@@ -585,13 +586,13 @@ func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 		status, code = http.StatusServiceUnavailable, "password_recovery_unavailable"
 	case errors.Is(err, ErrForbidden):
 		status, code = http.StatusForbidden, "forbidden"
-	case errors.Is(err, ErrNotFound):
+	case errors.Is(err, ErrNotFound), errors.Is(err, scoreboards.ErrNotFound):
 		status, code = http.StatusNotFound, "not_found"
 	case errors.Is(err, netcode.ErrRoomClosed):
 		status, code = http.StatusGone, "room_closed"
 	case errors.Is(err, netcode.ErrRoomFull):
 		status, code = http.StatusConflict, "room_full"
-	case errors.Is(err, netcode.ErrIdentityInUse), errors.Is(err, ErrConflict):
+	case errors.Is(err, netcode.ErrIdentityInUse), errors.Is(err, ErrConflict), errors.Is(err, scoreboards.ErrConflict):
 		status, code = http.StatusConflict, "conflict"
 	case errors.As(err, &appError):
 		status, code = appError.Status, appError.Code

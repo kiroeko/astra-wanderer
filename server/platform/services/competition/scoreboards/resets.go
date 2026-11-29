@@ -1,4 +1,4 @@
-package backend
+package scoreboards
 
 import (
 	"context"
@@ -8,17 +8,19 @@ import (
 	"log/slog"
 	"maps"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 )
 
-type ScoreboardReset struct {
-	Board        Scoreboard
-	ClosedWindow ScoreboardWindow
-	NextWindow   ScoreboardWindow
+type Reset struct {
+	Board        Board
+	ClosedWindow Window
+	NextWindow   Window
 }
 
 // TopEntries reads the original ranked entries for settlement in the callback
 // transaction. Historical moderation changes the published view separately.
-func (r ScoreboardReset) TopEntries(ctx context.Context, tx *sql.Tx, limit int) ([]ScoreboardEntry, error) {
+func (r Reset) TopEntries(ctx context.Context, tx *sql.Tx, limit int) ([]Entry, error) {
 	if limit < 1 || limit > 100 {
 		return nil, ErrInvalid
 	}
@@ -35,26 +37,26 @@ func (r ScoreboardReset) TopEntries(ctx context.Context, tx *sql.Tx, limit int) 
 	return entries, nil
 }
 
-// ScoreboardResetHandler writes its effects through tx. The dispatcher commits
+// ResetHandler writes its effects through tx. The dispatcher commits
 // them with the listener's checkpoint. The handler can run again after rollback.
 // It must observe ctx and leave commit and rollback to the dispatcher.
-type ScoreboardResetHandler func(ctx context.Context, tx *sql.Tx, reset ScoreboardReset) error
+type ResetHandler func(ctx context.Context, tx *sql.Tx, reset Reset) error
 
-type ScoreboardResetDispatcher struct {
-	store    *Store
-	handlers map[string]ScoreboardResetHandler
+type ResetDispatcher struct {
+	repo     Repository
+	handlers map[string]ResetHandler
 	keys     []string
 }
 
-// NewScoreboardResetDispatcher binds stable listener keys to trusted handlers.
+// NewResetDispatcher binds stable listener keys to trusted handlers.
 // Hosts sharing a binding must implement the same settlement for that key.
-func NewScoreboardResetDispatcher(store *Store, handlers map[string]ScoreboardResetHandler) (*ScoreboardResetDispatcher, error) {
-	if store == nil || len(handlers) < 1 || len(handlers) > 64 {
+func NewResetDispatcher(repo Repository, handlers map[string]ResetHandler) (*ResetDispatcher, error) {
+	if repo.db == nil || len(handlers) < 1 || len(handlers) > 64 {
 		return nil, ErrInvalid
 	}
-	d := &ScoreboardResetDispatcher{store: store, handlers: maps.Clone(handlers), keys: make([]string, 0, len(handlers))}
+	d := &ResetDispatcher{repo: repo, handlers: maps.Clone(handlers), keys: make([]string, 0, len(handlers))}
 	for key, handler := range handlers {
-		if !ValidKey(key, 64) || handler == nil {
+		if !keys.Valid(key, 64) || handler == nil {
 			return nil, ErrInvalid
 		}
 		d.keys = append(d.keys, key)
@@ -62,14 +64,14 @@ func NewScoreboardResetDispatcher(store *Store, handlers map[string]ScoreboardRe
 	return d, nil
 }
 
-// RegisterScoreboardResetListener subscribes a durable listener to the close
+// RegisterResetListener subscribes a durable listener to the close
 // of the current window and each subsequent window of a recurring board.
 // Re-registering the same instance and key preserves its checkpoint.
-func (s *Store) RegisterScoreboardResetListener(ctx context.Context, boardID, key string) error {
-	if !validScoreboardID(boardID) || !ValidKey(key, 64) {
+func (s Repository) RegisterResetListener(ctx context.Context, boardID, key string) error {
+	if !ValidID(boardID) || !keys.Valid(key, 64) {
 		return ErrInvalid
 	}
-	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
+	_, err := inTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
 		board, err := scanScoreboard(tx.QueryRowContext(ctx, `SELECT `+scoreboardColumns+`
 			FROM scoreboards WHERE id = $1 FOR SHARE`, boardID))
 		if err != nil {
@@ -93,11 +95,14 @@ func (s *Store) RegisterScoreboardResetListener(ctx context.Context, boardID, ke
 	return err
 }
 
+// Uses reports whether the dispatcher shares the authority's repository.
+func (d *ResetDispatcher) Uses(repo Repository) bool { return d.repo == repo }
+
 type resetListener struct{ board, key string }
 
 // Dispatch attempts at most limit callbacks. Repeated passes can catch up
 // missed windows without blocking the room or matchmaking maintenance loops.
-func (d *ScoreboardResetDispatcher) Dispatch(ctx context.Context, limit int) (int, error) {
+func (d *ResetDispatcher) Dispatch(ctx context.Context, limit int) (int, error) {
 	if limit < 1 || limit > 100 {
 		return 0, ErrInvalid
 	}
@@ -130,8 +135,8 @@ func (d *ScoreboardResetDispatcher) Dispatch(ctx context.Context, limit int) (in
 	return completed, result
 }
 
-func (d *ScoreboardResetDispatcher) due(ctx context.Context, limit int) ([]resetListener, error) {
-	rows, err := d.store.db.QueryContext(ctx, `SELECT board_id, listener_key FROM scoreboard_reset_listeners
+func (d *ResetDispatcher) due(ctx context.Context, limit int) ([]resetListener, error) {
+	rows, err := d.repo.db.QueryContext(ctx, `SELECT board_id, listener_key FROM scoreboard_reset_listeners
 		WHERE listener_key = ANY($1::text[]) AND next_at <= statement_timestamp()
 		ORDER BY next_at, board_id, listener_key LIMIT $2`, d.keys, limit)
 	if err != nil {
@@ -149,11 +154,11 @@ func (d *ScoreboardResetDispatcher) due(ctx context.Context, limit int) ([]reset
 	return listeners, rows.Err()
 }
 
-func (d *ScoreboardResetDispatcher) dispatchOne(ctx context.Context, listener resetListener) (bool, error) {
+func (d *ResetDispatcher) dispatchOne(ctx context.Context, listener resetListener) (bool, error) {
 	work, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	var failedWindow uint64
-	settled, err := InTx(work, d.store, func(tx *sql.Tx) (bool, error) {
+	settled, err := inTx(work, d.repo, func(tx *sql.Tx) (bool, error) {
 		// All score writers take a shared lock on this board before checking
 		// the clock. Its exclusive lock fences writes accepted just before
 		// the boundary, as well as other dispatchers and board deletion.
@@ -169,7 +174,7 @@ func (d *ScoreboardResetDispatcher) dispatchOne(ctx context.Context, listener re
 		err = tx.QueryRowContext(work, `SELECT next_window_id FROM scoreboard_reset_listeners
 			WHERE board_id = $1 AND listener_key = $2 AND next_at <= statement_timestamp() FOR UPDATE`,
 			listener.board, listener.key).Scan(&windowID)
-		if IsMissing(err) {
+		if isMissing(err) {
 			return false, nil
 		}
 		if err != nil {
@@ -194,7 +199,7 @@ func (d *ScoreboardResetDispatcher) dispatchOne(ctx context.Context, listener re
 		if err != nil {
 			return false, err
 		}
-		event := ScoreboardReset{Board: board, ClosedWindow: closed, NextWindow: next}
+		event := Reset{Board: board, ClosedWindow: closed, NextWindow: next}
 		if err := invokeScoreboardReset(work, tx, d.handlers[listener.key], event); err != nil {
 			failedWindow = windowID
 			return false, err
@@ -206,7 +211,7 @@ func (d *ScoreboardResetDispatcher) dispatchOne(ctx context.Context, listener re
 	if failedWindow != 0 && ctx.Err() == nil {
 		// Pace a failed listener. Condition on its checkpoint so a peer
 		// succeeding after the rollback keeps its newly advanced deadline.
-		_, retryErr := d.store.db.ExecContext(ctx, `UPDATE scoreboard_reset_listeners
+		_, retryErr := d.repo.db.ExecContext(ctx, `UPDATE scoreboard_reset_listeners
 			SET next_at = statement_timestamp() + INTERVAL '5 seconds'
 			WHERE board_id = $1 AND listener_key = $2 AND next_window_id = $3 AND next_at <= statement_timestamp()`,
 			listener.board, listener.key, failedWindow)
@@ -215,7 +220,7 @@ func (d *ScoreboardResetDispatcher) dispatchOne(ctx context.Context, listener re
 	return settled, err
 }
 
-func invokeScoreboardReset(ctx context.Context, tx *sql.Tx, handler ScoreboardResetHandler, event ScoreboardReset) (err error) {
+func invokeScoreboardReset(ctx context.Context, tx *sql.Tx, handler ResetHandler, event Reset) (err error) {
 	defer func() {
 		if recover() != nil {
 			err = errors.New("scoreboard reset callback panicked")
@@ -228,7 +233,7 @@ func invokeScoreboardReset(ctx context.Context, tx *sql.Tx, handler ScoreboardRe
 }
 
 // Run polls immediately and then once a second until the host shuts down.
-func (d *ScoreboardResetDispatcher) Run(ctx context.Context, logger *slog.Logger) {
+func (d *ResetDispatcher) Run(ctx context.Context, logger *slog.Logger) {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -239,7 +244,7 @@ func (d *ScoreboardResetDispatcher) Run(ctx context.Context, logger *slog.Logger
 		_, err := d.Dispatch(work, 32)
 		cancel()
 		if err != nil && ctx.Err() == nil {
-			logger.Warn("Scoreboard reset processing delayed", "error", err)
+			logger.Warn("Board reset processing delayed", "error", err)
 		}
 		select {
 		case <-ctx.Done():

@@ -10,12 +10,6 @@ const requestedDefinitions = `WITH requested AS (
 	GROUP BY id
 ) `
 
-// LookupScoreboards reads standalone board definitions by their instance IDs.
-func (s *Store) LookupScoreboards(ctx context.Context, ids []string) ([]Scoreboard, error) {
-	return lookupDefinitions(ctx, s, ids, validScoreboardID, `SELECT `+scoreboardColumns+`
-		FROM requested JOIN scoreboards ON id = target_id`, scanScoreboard)
-}
-
 // LookupTournaments reads tournament instances, including historical and canceled instances.
 func (s *Store) LookupTournaments(ctx context.Context, ids []string) ([]Tournament, error) {
 	return lookupDefinitions(ctx, s, ids, validDefinitionID, `SELECT `+tournamentColumns+`

@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 )
 
 func TestPostgresScoreboardResetDispatchIsFencedAndAtomic(t *testing.T) {
@@ -26,17 +28,17 @@ func TestPostgresScoreboardResetDispatchIsFencedAndAtomic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	board, err := writer.CreateScoreboard(ctx, ScoreboardDefinition{Key: "reset-" + rand.Text(), Name: "Settlement", ResetSeconds: 10})
+	board, err := writer.Scoreboards.Create(ctx, scoreboards.Definition{Key: "reset-" + rand.Text(), Name: "Settlement", ResetSeconds: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
 	awardKey, reportKey := "award-"+rand.Text(), "report-"+rand.Text()
 	for _, key := range []string{awardKey, reportKey} {
-		if err := writer.RegisterScoreboardResetListener(ctx, board.ID, key); err != nil {
+		if err := writer.Scoreboards.RegisterResetListener(ctx, board.ID, key); err != nil {
 			t.Fatal(err)
 		}
 	}
-	record := func(ctx context.Context, tx *sql.Tx, reset ScoreboardReset, key string) error {
+	record := func(ctx context.Context, tx *sql.Tx, reset scoreboards.Reset, key string) error {
 		if reset.Board.ID != board.ID || !reset.ClosedWindow.Closed || reset.ClosedWindow.EndsAt == nil ||
 			!reset.ClosedWindow.EndsAt.Equal(reset.NextWindow.StartsAt) || reset.NextWindow.ID != reset.ClosedWindow.ID+1 {
 			return fmt.Errorf("inconsistent reset event %+v", reset)
@@ -47,7 +49,7 @@ func TestPostgresScoreboardResetDispatchIsFencedAndAtomic(t *testing.T) {
 				return err
 			}
 			if len(entries) != 1 || entries[0].Character != character.ID || entries[0].Score != 900 ||
-				entries[0].Secondary != 0 || entries[0].revision != 1 || entries[0].Rank != 1 || entries[0].Submissions != 1 {
+				entries[0].Secondary != 0 || entries[0].Revision != 1 || entries[0].Rank != 1 || entries[0].Submissions != 1 {
 				return fmt.Errorf("settlement missed a final score: %+v", entries)
 			}
 		}
@@ -64,16 +66,16 @@ func TestPostgresScoreboardResetDispatchIsFencedAndAtomic(t *testing.T) {
 			t.Fatalf("committed effects for %s/%d: %d, %v, want %d", key, window, total, err, want)
 		}
 	}
-	writeAward := func(ctx context.Context, tx *sql.Tx, reset ScoreboardReset) error {
+	writeAward := func(ctx context.Context, tx *sql.Tx, reset scoreboards.Reset) error {
 		return record(ctx, tx, reset, awardKey)
 	}
-	writeReport := func(ctx context.Context, tx *sql.Tx, reset ScoreboardReset) error {
+	writeReport := func(ctx context.Context, tx *sql.Tx, reset scoreboards.Reset) error {
 		return record(ctx, tx, reset, reportKey)
 	}
 	started, release := make(chan struct{}), make(chan struct{})
 	simulatedFailure := errors.New("settlement interrupted before commit")
-	first := newScoreboardResetTestDispatcher(t, writer, map[string]ScoreboardResetHandler{
-		awardKey: func(ctx context.Context, tx *sql.Tx, reset ScoreboardReset) error {
+	first := newScoreboardResetTestDispatcher(t, writer, map[string]scoreboards.ResetHandler{
+		awardKey: func(ctx context.Context, tx *sql.Tx, reset scoreboards.Reset) error {
 			if err := writeAward(ctx, tx, reset); err != nil {
 				return err
 			}
@@ -86,7 +88,7 @@ func TestPostgresScoreboardResetDispatchIsFencedAndAtomic(t *testing.T) {
 			}
 		},
 	})
-	second := newScoreboardResetTestDispatcher(t, peer, map[string]ScoreboardResetHandler{awardKey: writeAward, reportKey: writeReport})
+	second := newScoreboardResetTestDispatcher(t, peer, map[string]scoreboards.ResetHandler{awardKey: writeAward, reportKey: writeReport})
 	assertScoreboardResetDispatch(t, ctx, second, 4, 0)
 
 	// Hold the same shared board lock used by score writers. This score was
@@ -116,9 +118,9 @@ func TestPostgresScoreboardResetDispatchIsFencedAndAtomic(t *testing.T) {
 		WHERE board_id = $1 AND window_id = 1 AND character_id = $2`, board.ID, character.ID); err != nil {
 		t.Fatal(err)
 	}
-	corrected, err := peer.ScoreboardEntriesInWindow(ctx, board.Key, 1, "", 2)
+	corrected, err := peer.Scoreboards.Entries(ctx, board.Key, new(uint64(1)), "", 2)
 	if err != nil || len(corrected.Entries) != 1 || corrected.Entries[0].Score != 10 ||
-		corrected.Entries[0].Secondary != 5 || corrected.Entries[0].revision != 2 {
+		corrected.Entries[0].Secondary != 5 || corrected.Entries[0].Revision != 2 {
 		t.Fatalf("historical correction missing from published view: %+v (%v)", corrected, err)
 	}
 	if _, err := writer.db.ExecContext(ctx, `UPDATE scoreboard_entries
@@ -126,7 +128,7 @@ func TestPostgresScoreboardResetDispatchIsFencedAndAtomic(t *testing.T) {
 		WHERE board_id = $1 AND window_id = 1 AND character_id = $2`, board.ID, character.ID); err != nil {
 		t.Fatal(err)
 	}
-	hidden, err := peer.ScoreboardEntriesInWindow(ctx, board.Key, 1, "", 2)
+	hidden, err := peer.Scoreboards.Entries(ctx, board.Key, new(uint64(1)), "", 2)
 	if err != nil || len(hidden.Entries) != 0 {
 		t.Fatalf("historical hide left a published entry: %+v (%v)", hidden, err)
 	}
@@ -153,7 +155,7 @@ func TestPostgresScoreboardResetDispatchIsFencedAndAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	count(awardKey, 1, 0)
-	if err := peer.RegisterScoreboardResetListener(ctx, board.ID, awardKey); err != nil {
+	if err := peer.Scoreboards.RegisterResetListener(ctx, board.ID, awardKey); err != nil {
 		t.Fatal(err)
 	}
 	advance(boundary.Add(time.Second))
@@ -173,7 +175,7 @@ func TestPostgresScoreboardResetDispatchIsFencedAndAtomic(t *testing.T) {
 		count(awardKey, id, 1)
 		count(reportKey, id, 1)
 	}
-	if err := writer.DeleteScoreboard(ctx, board.ID); err != nil {
+	if err := writer.Scoreboards.Delete(ctx, board.ID); err != nil {
 		t.Fatal(err)
 	}
 	var listeners int
@@ -188,13 +190,13 @@ func TestPostgresScoreboardResetCalendarRecoversAfterHostCancellation(t *testing
 	defer cancel()
 	advance := testPostgresRankClock(t, ctx, first, second)
 	advance(time.Date(2024, time.January, 30, 1, 0, 0, 0, time.UTC))
-	definition := ScoreboardDefinition{Key: "calendar-reset-" + rand.Text(), Name: "Calendar reset", ResetCron: "@monthly"}
-	board, err := first.CreateScoreboard(ctx, definition)
+	definition := scoreboards.Definition{Key: "calendar-reset-" + rand.Text(), Name: "Calendar reset", ResetCron: "@monthly"}
+	board, err := first.Scoreboards.Create(ctx, definition)
 	if err != nil {
 		t.Fatal(err)
 	}
 	listenerKey := "calendar-" + rand.Text()
-	if err := first.RegisterScoreboardResetListener(ctx, board.ID, listenerKey); err != nil {
+	if err := first.Scoreboards.RegisterResetListener(ctx, board.ID, listenerKey); err != nil {
 		t.Fatal(err)
 	}
 	operator, err := first.CreateAccount(ctx, rand.Text()+"@example.test", "Reset actor", rand.Text(), Player)
@@ -202,7 +204,7 @@ func TestPostgresScoreboardResetCalendarRecoversAfterHostCancellation(t *testing
 		t.Fatal(err)
 	}
 	advance(time.Date(2024, time.April, 1, 0, 0, 0, 0, time.UTC))
-	apply := func(ctx context.Context, tx *sql.Tx, reset ScoreboardReset) error {
+	apply := func(ctx context.Context, tx *sql.Tx, reset scoreboards.Reset) error {
 		if reset.Board.ID != board.ID || !reset.ClosedWindow.Closed || reset.ClosedWindow.EndsAt == nil ||
 			!reset.ClosedWindow.EndsAt.Equal(reset.NextWindow.StartsAt) {
 			return fmt.Errorf("incorrect calendar reset %+v", reset)
@@ -213,8 +215,8 @@ func TestPostgresScoreboardResetCalendarRecoversAfterHostCancellation(t *testing
 	}
 	hostContext, stopHost := context.WithCancel(ctx)
 	defer stopHost()
-	interrupted := newScoreboardResetTestDispatcher(t, first, map[string]ScoreboardResetHandler{
-		listenerKey: func(ctx context.Context, tx *sql.Tx, reset ScoreboardReset) error {
+	interrupted := newScoreboardResetTestDispatcher(t, first, map[string]scoreboards.ResetHandler{
+		listenerKey: func(ctx context.Context, tx *sql.Tx, reset scoreboards.Reset) error {
 			if err := apply(ctx, tx, reset); err != nil {
 				return err
 			}
@@ -232,7 +234,7 @@ func TestPostgresScoreboardResetCalendarRecoversAfterHostCancellation(t *testing
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}
-	restarted := newScoreboardResetTestDispatcher(t, second, map[string]ScoreboardResetHandler{listenerKey: apply})
+	restarted := newScoreboardResetTestDispatcher(t, second, map[string]scoreboards.ResetHandler{listenerKey: apply})
 	api := newScoreboardHTTPTestAPI(t, second, "settlement-replacement", restarted)
 	loopCtx, stopLoop := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -267,16 +269,16 @@ func TestPostgresScoreboardResetCalendarRecoversAfterHostCancellation(t *testing
 	}
 }
 
-func newScoreboardResetTestDispatcher(t *testing.T, host *Store, handlers map[string]ScoreboardResetHandler) *ScoreboardResetDispatcher {
+func newScoreboardResetTestDispatcher(t *testing.T, host *Store, handlers map[string]scoreboards.ResetHandler) *scoreboards.ResetDispatcher {
 	t.Helper()
-	dispatcher, err := NewScoreboardResetDispatcher(host, handlers)
+	dispatcher, err := scoreboards.NewResetDispatcher(host.Scoreboards, handlers)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return dispatcher
 }
 
-func assertScoreboardResetDispatch(t *testing.T, ctx context.Context, dispatcher *ScoreboardResetDispatcher, limit, want int) {
+func assertScoreboardResetDispatch(t *testing.T, ctx context.Context, dispatcher *scoreboards.ResetDispatcher, limit, want int) {
 	t.Helper()
 	if done, err := dispatcher.Dispatch(ctx, limit); err != nil || done != want {
 		t.Fatalf("dispatch with limit %d completed %d, %v, want %d", limit, done, err, want)

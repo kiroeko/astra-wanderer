@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 )
 
 func TestPostgresOperatorScoreboardCorrections(t *testing.T) {
@@ -56,16 +58,16 @@ func TestPostgresOperatorScoreboardCorrections(t *testing.T) {
 	definition := fmt.Sprintf(`{"key":%q,"name":" Operator scoreboard ","reset_seconds":3600,"max_submissions":2,"reason":" Register test board "}`, key)
 	check(request(first, reader, "POST", base, "create", definition), 403, nil)
 	check(request(first, admin, "POST", base, "", definition), 400, nil)
-	var board, replay Scoreboard
+	var board, replay scoreboards.Board
 	check(request(first, admin, "POST", base, "create", definition), 200, &board)
 	check(request(second, admin, "POST", base, "create", strings.Replace(definition, `" Operator scoreboard "`, `"Operator scoreboard"`, 1)), 200, &replay)
-	if !validScoreboardID(board.ID) || replay != board || board.Name != "Operator scoreboard" {
+	if !scoreboards.ValidID(board.ID) || replay != board || board.Name != "Operator scoreboard" {
 		t.Fatalf("create and cross-node replay: board=%+v replay=%+v", board, replay)
 	}
 	check(request(second, admin, "POST", base, "create", strings.Replace(definition, "Register test board", "Change purpose", 1)), 409, nil)
 	check(request(second, admin, "POST", base, "duplicate", definition), 409, nil)
 	check(request(second, player, "GET", base, "", ""), 403, nil)
-	var directory ScoreboardDirectory
+	var directory scoreboards.Directory
 	check(request(second, reader, "GET", base+"?limit=100", "", ""), 200, &directory)
 	if len(directory.Boards) == 0 {
 		t.Fatal("operator directory has no scoreboards")
@@ -73,20 +75,20 @@ func TestPostgresOperatorScoreboardCorrections(t *testing.T) {
 
 	leader, runner := character("Leader"), character("Runner")
 	for i, id := range []string{leader, runner} {
-		if _, err := store.SubmitScoreInWindow(ctx, board.ID, id, "initial-"+id, 1, int64(20-i*10), 0); err != nil {
+		if _, err := store.Scoreboards.SubmitInWindow(ctx, board.ID, id, "initial-"+id, 1, int64(20-i*10), 0); err != nil {
 			t.Fatal(err)
 		}
 	}
-	window := func() ScoreboardWindowsPage {
+	window := func() scoreboards.WindowsPage {
 		t.Helper()
-		var data ScoreboardWindowsPage
+		var data scoreboards.WindowsPage
 		check(request(second, reader, "GET", base+"/"+key+"/windows", "", ""), 200, &data)
 		return data
 	}
 	if got := window(); got.Current.ID != 1 || len(got.Closed) != 0 {
 		t.Fatalf("window before reset: %+v", got)
 	}
-	if err := store.RegisterScoreboardResetListener(ctx, board.ID, "operator-rank-test"); err != nil {
+	if err := store.Scoreboards.RegisterResetListener(ctx, board.ID, "operator-rank-test"); err != nil {
 		t.Fatal(err)
 	}
 	var page operatorScoreboardPage
@@ -115,7 +117,7 @@ func TestPostgresOperatorScoreboardCorrections(t *testing.T) {
 	}
 	stale := secondPage.Entries[0].Revision
 	// A worse attempt leaves the visible score alone but changes its quota and revision.
-	if submission, err := peer.SubmitScoreInWindow(ctx, board.ID, runner, "worse", 1, 0, 0); err != nil || submission.Applied {
+	if submission, err := peer.Scoreboards.SubmitInWindow(ctx, board.ID, runner, "worse", 1, 0, 0); err != nil || submission.Applied {
 		t.Fatalf("worse attempt: %+v (%v)", submission, err)
 	}
 	check(request(first, admin, "PUT", path, "stale", update(stale)), 409, nil)
@@ -138,7 +140,7 @@ func TestPostgresOperatorScoreboardCorrections(t *testing.T) {
 	}
 	check(request(second, reader, "GET", base+"/"+key+"?window=99&character_id="+runner, "", ""), 404, nil)
 	check(request(second, reader, "GET", base+"/missing-"+key+"?character_id="+runner, "", ""), 404, nil)
-	if _, err := peer.SubmitScoreInWindow(ctx, board.ID, runner, "after-removal", 1, 30, 0); !errors.Is(err, ErrScoreQuotaExceeded) {
+	if _, err := peer.Scoreboards.SubmitInWindow(ctx, board.ID, runner, "after-removal", 1, 30, 0); !errors.Is(err, scoreboards.ErrQuotaExceeded) {
 		t.Fatalf("entry removal affected attempt quota: %v", err)
 	}
 
@@ -164,7 +166,7 @@ func TestPostgresOperatorScoreboardCorrections(t *testing.T) {
 		(SELECT COUNT(*) FROM scoreboard_reset_listeners WHERE board_id = $1)`, board.ID).Scan(&counts); err != nil || counts != 0 {
 		t.Fatalf("retired scoreboard still has entries or listeners: %d (%v)", counts, err)
 	}
-	var replacement Scoreboard
+	var replacement scoreboards.Board
 	check(request(second, admin, "POST", base, "recreate", definition), 200, &replacement)
 	check(request(second, admin, "DELETE", deletePath, "retire", retirement), 204, nil)
 	check(request(second, admin, "DELETE", deletePath, "stale-retirement", retirement), 404, nil)

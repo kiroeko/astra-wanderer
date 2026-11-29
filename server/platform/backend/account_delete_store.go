@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/announcements"
 )
 
@@ -407,9 +408,11 @@ func purgeAccountEconomy(ctx context.Context, tx *sql.Tx, account string, charac
 			counts AS (SELECT tournament_id, COUNT(*) AS removed_count FROM removed GROUP BY tournament_id)
 			UPDATE tournaments t SET entrant_count = entrant_count - counts.removed_count FROM counts WHERE t.id = counts.tournament_id`,
 		`UPDATE tournaments SET winner_id = NULL WHERE winner_id = ANY($1::varchar[])`,
-		`UPDATE scoreboard_requests SET response_data = NULL WHERE response_data->'submission'->>'character_id' = ANY($1::varchar[])`,
 		`INSERT INTO deleted_characters (id) SELECT unnest($1::varchar[]) ON CONFLICT (id) DO NOTHING`,
 	}, characters); err != nil {
+		return err
+	}
+	if err := scoreboards.ClearCharacterReceiptsTx(ctx, tx, characters); err != nil {
 		return err
 	}
 	return scrubAccountReceipts(ctx, tx, account, characters)
