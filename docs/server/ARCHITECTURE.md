@@ -21,7 +21,7 @@ Astra 保留两个 Go 模块和一套 PostgreSQL。平台模块可独立构建�
 
 ## 核心层已落地
 
-`server/platform/core` 包含八个生产 Go 包。下表以 Windows 生产构建列出标准库以外的直接依赖。手写 Go 代码行用 cloc 2.08 统计，省略测试、生成代码与 C++ 原生桥。
+`server/platform/core` 包含九个生产 Go 包。下表以 Windows 生产构建列出标准库以外的直接依赖。手写 Go 代码行用 cloc 2.08 统计，省略测试、生成代码与 C++ 原生桥。
 
 | 包 | 手写 Go 代码行 | 直接依赖 |
 | --- | ---: | --- |
@@ -48,7 +48,7 @@ server/
   platform/
     go.mod
     core/
-      netcode/ gns/ wire/ keys/
+      netcode/ gns/ wire/ keys/ nativeabi/
       hostlifecycle/ hoststats/ outbox/ livebus/
     services/
       rooms/ identity/ community/

@@ -21,7 +21,7 @@ flowchart LR
 
 | 目录 | 内容 |
 | --- | --- |
-| [platform/](../../server/platform/) | 独立 Go 模块。[核心层](ARCHITECTURE.md#核心层已落地)包含 [房间、同步和回放](../../server/platform/core/netcode/)、[账号、房间服务和平台 PostgreSQL](../../server/platform/backend/)、[持久交付队列](../../server/platform/core/outbox/)、[GNS 原生传输](../../server/platform/core/gns/) 与 [Go 网络消息](../../server/platform/core/wire/)。 |
+| [platform/](../../server/platform/) | 独立 Go 模块。[核心层](../../server/platform/core/)含房间循环、同步、GNS 和持久队列，[通用领域](../../server/platform/services/)各自维护规则和存取，[平台后端](../../server/platform/backend/)装配 HTTP、PostgreSQL 和跨域事务。 |
 | [game/](../../server/game/) | [玩法目录](../../server/game/catalog/) 注册模式、角色模板和默认规则。游戏侧维护存档映射、结算、领取、传送和游戏表。子目录维护 [战斗数据](../../server/game/combat/)、[探索规则](../../server/game/exploration/)、[农场](../../server/game/farm/) 及 [C++ 模拟适配](../../server/game/native/)。 |
 | [cmd/](../../server/cmd/) | `astra` 组合平台和游戏，执行配置检查、迁移、开服和回放。`arena`、`playtest` 提供本地演练入口。 |
 | [bridge/](../../server/bridge/) | 产品 CMake 入口将 [GNS C 接口](../../server/platform/core/gns/bridge/) 和 [模拟 C 接口](../../server/game/native/bridge/) 装配为 Windows 的 `astra_native.dll` 或 Linux 的 `libastra_native.so`。 |
