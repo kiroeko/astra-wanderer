@@ -40,6 +40,7 @@ func (s *Store) deleteOperatorNotification(ctx context.Context, actor Identity, 
 func (a *API) registerOperatorNotificationRoutes() {
 	const base = "/v1/admin/notifications"
 	a.operator("GET "+base, "notifications.read", a.operatorNotificationList)
+	a.operator("POST "+base+"/online", sendOnlineNotificationPermission, a.sendOperatorOnlineNotification)
 	a.operator("GET "+base+"/{id}", "notifications.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		id, err := parseOperatorInboxID(r.PathValue("id"))
 		if err != nil {

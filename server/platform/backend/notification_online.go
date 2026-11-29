@@ -82,39 +82,48 @@ func (s *Store) SendOnlineNotifications(ctx context.Context, notifications []inb
 // one message. A batch larger than the broadcast limit is rejected before
 // delivery. Connections accepted after the snapshot cannot receive the message.
 func (s *Store) BroadcastOnlineNotification(ctx context.Context, kind string, data json.RawMessage) (int, error) {
-	if !ValidKey(kind, 32) {
-		return 0, ErrInvalid
-	}
-	data, err := inbox.NormalizeData(data)
-	if err != nil {
-		return 0, onlineNotificationInputError(err)
-	}
-	message, err := encodeOnlineNotification(kind, data)
-	if err != nil {
-		return 0, err
-	}
-	payload, err := json.Marshal([]onlineNotificationMessage{message})
+	payload, err := prepareSingleOnlineNotification(kind, data)
 	if err != nil {
 		return 0, err
 	}
 	return InTx(ctx, s, func(tx *sql.Tx) (int, error) {
-		ids, accounts, err := onlineBroadcastAudience(ctx, tx)
+		ids, accounts, err := onlineNotificationAudience(ctx, tx, nil)
 		if err != nil || len(ids) == 0 {
 			return 0, err
 		}
-		// Hold the same recipient locks as targeted publishing. Accounts
-		// deleted since the snapshot will be filtered out on delivery.
-		if _, err := tx.ExecContext(ctx, `SELECT id FROM accounts WHERE id = ANY($1)
-			AND deletion_requested_at IS NULL ORDER BY id FOR NO KEY UPDATE`, accounts); err != nil {
+		if err := lockOnlineBroadcastAccounts(ctx, tx, accounts); err != nil {
 			return 0, err
 		}
 		return enqueueOnlineNotifications(ctx, tx, nil, ids, payload)
 	})
 }
 
-func onlineBroadcastAudience(ctx context.Context, tx *sql.Tx) ([]string, []string, error) {
+func prepareSingleOnlineNotification(kind string, data json.RawMessage) ([]byte, error) {
+	if !ValidKey(kind, 32) {
+		return nil, ErrInvalid
+	}
+	data, err := inbox.NormalizeData(data)
+	if err != nil {
+		return nil, onlineNotificationInputError(err)
+	}
+	message, err := encodeOnlineNotification(kind, data)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal([]onlineNotificationMessage{message})
+}
+
+func lockOnlineBroadcastAccounts(ctx context.Context, tx *sql.Tx, accounts []string) error {
+	// Accounts deleted since the snapshot will be filtered out on delivery.
+	_, err := tx.ExecContext(ctx, `SELECT id FROM accounts WHERE id = ANY($1)
+		AND deletion_requested_at IS NULL ORDER BY id FOR NO KEY UPDATE`, accounts)
+	return err
+}
+
+func onlineNotificationAudience(ctx context.Context, tx *sql.Tx, selected []string) ([]string, []string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT sub.id, sub.account_id FROM online_notification_subscriptions sub`+
-		activeOnlineNotificationSubscription+` ORDER BY sub.account_id, sub.id LIMIT $1`, maxOnlineBroadcastSubscriptions+1)
+		activeOnlineNotificationSubscription+` AND ($2::text[] IS NULL OR sub.account_id = ANY($2))
+		ORDER BY sub.account_id, sub.id LIMIT $1`, maxOnlineBroadcastSubscriptions+1, selected)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -76,7 +76,7 @@
 | `GetNotification` | 已有 | 专用读权限按编号查询收件账号、通知正文、已读及撤回时间。运营界面可核对单条记录。[运营通知](../BACKEND.md#运营公告与玩家通知) · [上游通知][notification] |
 | `ListNotifications` | 已有 | 运营可跨账号或者按一个收件人按编号翻页。真实 PostgreSQL 验证跨宿主分页与权限边界。[运营通知](../BACKEND.md#运营公告与玩家通知) · [上游通知][notification] |
 | `DeleteNotification` | 已有 | 管理员按编号撤回单条持久通知。通知状态、SSE 修订和脱敏审计同事务提交，源事件重放继续保留原事件键。[双宿主验收](../../../server/scripts/postgres_announcement_checks.py) · [上游通知][notification] |
-| `SendNotification` | 部分 | 已有网页定向和全服持久公告。后台分批投递，管理员可查进度，玩家可离线补读。仅向在线会话交付的临时消息尚未覆盖。[运营公告](../BACKEND.md#运营公告与玩家通知) · [上游通知][notification] |
+| `SendNotification` | 部分 | 网页支持单账号及全服持久公告，也可向指定账号列表或全部活跃订阅发送临时消息。临时消息回执按入队连接数计，保留请求去重及权限审计。持久公告的多账号列表仍由受信 Go 批量通知覆盖。[运营页面](../BACKEND.md#运营公告与玩家通知) · [上游通知][notification] |
 
 ## 对象存储、排行榜及账务
 

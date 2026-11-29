@@ -37,8 +37,9 @@ var permissionMinimums = map[string]identity.Role{
 	"storage.moderate": identity.Moderator, "storage.grants": identity.Admin,
 	"announcements.read": identity.Operator, "announcements.send": identity.Admin,
 	"notifications.read": identity.Operator, "notifications.delete": identity.Admin,
-	"acl.manage":      identity.Admin,
-	"operations.read": identity.Operator, "operations.invoke": identity.Operator, "operations.mutate": identity.Operator,
+	"notifications.send_online": identity.Admin,
+	"acl.manage":                identity.Admin,
+	"operations.read":           identity.Operator, "operations.invoke": identity.Operator, "operations.mutate": identity.Operator,
 	"analytics.read": identity.Operator,
 }
 

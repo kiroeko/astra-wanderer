@@ -14,7 +14,6 @@ import { allowedTab, OperatorNavigation } from './OperatorNavigation.jsx';
 import { useConsoleLocation } from './consoleLocation.js';
 import { HostConfig, HostResources, MatchQueues } from './OperatorHosts.jsx';
 import { Badge, Card, roleLevel, Table } from './OperatorUI.jsx';
-import { AnnouncementsPanel, NotificationsPanel } from './OperatorNotices.jsx';
 import { OperatorRoomDirectory, RoomStatus, SeatMeter } from './OperatorRoomDirectory.jsx';
 import { RuntimeSettings } from './RuntimeSettings.jsx';
 import './style.css';
@@ -31,6 +30,8 @@ const StoragePanel = lazy(() => import('./StoragePanel.jsx').then((module) => ({
 const OperatorAnalytics = lazy(() => import('./OperatorAnalytics.jsx').then((module) => ({ default: module.OperatorAnalytics })));
 const OperatorOperations = lazy(() => import('./OperatorOperations.jsx').then((module) => ({ default: module.OperatorOperations })));
 const OperatorPurchases = lazy(() => import('./OperatorPurchases.jsx').then((module) => ({ default: module.OperatorPurchases })));
+const AnnouncementsPanel = lazy(() => import('./OperatorNotices.jsx').then((module) => ({ default: module.AnnouncementsPanel })));
+const NotificationsPanel = lazy(() => import('./OperatorNotices.jsx').then((module) => ({ default: module.NotificationsPanel })));
 
 const encoded = encodeURIComponent;
 
@@ -293,13 +294,16 @@ function Console({ session, logout, api }) {
             canDelete={can('guilds.delete')} canExport={can('guilds.export')} selected={activeId('guilds')}
             open={(id) => setTab('guilds', id)} />
         </Suspense>}
-        {tab === 'announcements' && <AnnouncementsPanel api={api} writable={can('announcements.send')}
-          action={openConfirmation} refreshKey={assetRefresh} selected={activeId('announcements')}
-          open={(id) => setTab('announcements', id)} />}
-        {tab === 'notifications' && <NotificationsPanel api={api} deletable={can('notifications.delete')}
-          action={openConfirmation} refreshKey={assetRefresh} selected={activeId('notifications')}
-          open={(id) => setTab('notifications', id)}
-          openAnnouncement={can('announcements.read') ? (id) => setTab('announcements', id) : null} />}
+        {tab === 'announcements' && <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+          <AnnouncementsPanel api={api} writable={can('announcements.send')} action={openConfirmation}
+            refreshKey={assetRefresh} selected={activeId('announcements')} open={(id) => setTab('announcements', id)} />
+        </Suspense>}
+        {tab === 'notifications' && <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+          <NotificationsPanel api={api} deletable={can('notifications.delete')} sendOnline={can('notifications.send_online')}
+            action={openConfirmation} refreshKey={assetRefresh} selected={activeId('notifications')}
+            open={(id) => setTab('notifications', id)}
+            openAnnouncement={can('announcements.read') ? (id) => setTab('announcements', id) : null} />
+        </Suspense>}
         {tab === 'seasons' && <Seasons seasons={seasons?.mode === mode ? seasons.data : []} modes={modes ?? []} mode={mode} setMode={setMode} writable={can('seasons.write')} action={openConfirmation} />}
         {tab === 'configs' && <>
           {can('runtime.read') && <RuntimeSettings api={api} refreshKey={assetRefresh} writable={can('runtime.write')} action={openConfirmation}

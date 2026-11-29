@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Card, Table } from './OperatorUI.jsx';
 import { consoleHref, followConsoleLink } from './consoleLocation.js';
 import { useLocale } from './i18n/LocaleProvider.jsx';
+import { OperatorOnlineNotice } from './OperatorOnlineNotice.jsx';
 
 const announcementsPath = '/v1/admin/announcements';
 const notificationsPath = '/v1/admin/notifications';
@@ -292,7 +293,7 @@ function RemoveNotification({ record, action, removed }) {
   </form>;
 }
 
-export function NotificationsPanel({ api, action, deletable, refreshKey, selected, open, openAnnouncement }) {
+export function NotificationsPanel({ api, action, deletable, sendOnline, refreshKey, selected, open, openAnnouncement }) {
   const { t, time } = useLocale();
   const [account, setAccount] = useState('');
   const [updated, setUpdated] = useState(0);
@@ -305,6 +306,7 @@ export function NotificationsPanel({ api, action, deletable, refreshKey, selecte
 
   return <div className={selected ? 'split operator-message-workspace' : undefined}>
     <Card title={t('inbox.title')}>
+      {sendOnline && <OperatorOnlineNotice action={action} />}
       <div className="operator-message-search">
         <form className="inline-form" onSubmit={(event) => {
           event.preventDefault();

@@ -206,8 +206,13 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 | `POST /v1/admin/announcements` | `announcements.send`。提交 `audience`（`account` 或 `all`）、`title`、`body`。定向发布填写 `account_id`。 |
 | `GET /v1/admin/notifications`、`GET /v1/admin/notifications/{id}` | `notifications.read`。列表可按 `account_id` 查收件人，用 `before` 和 `limit` 翻页。详情可查已撤回的通知。 |
 | `DELETE /v1/admin/notifications/{id}` | `notifications.delete`。提供 1 至 160 字符的 `reason`，从指定玩家收件箱隐藏这条通知，并唤醒在线客户端。 |
+| `POST /v1/admin/notifications/online` | `notifications.send_online`。提交 `audience`（`accounts` 或 `all`）、`title`、`body`、`reason` 及 `Idempotency-Key`。定向时填 1 至 64 个不同的 `account_ids`。返回 `queued_feeds`。 |
 
 运营角色默认可读，管理员可发布和撤回。运营接口中的公告和通知编号用十进制字符串。撤回保留原事件键，重复请求和源事件重试不会重新显示通知。发布审计记录操作者和受众，撤回审计记录操作者、收件账号和原因，正文留在通知详情。付款、奖励、队伍等原事件继续由各自系统负责。[双宿主验收](../../server/scripts/postgres_announcement_checks.py) · [运营台](../admin/README.md)
+
+在线通知只投递给请求捕获的活跃订阅。`queued_feeds` 表示当前进入短期队列的连接数。同账号的多个订阅分别计数。客户端订阅在线投递后会收到 `operator_notice`，数据含 `format_version: 1` 与 `data.title`、`data.body`。标题最多 100 个字符，正文最多 1,000 个字符，规范化后的消息数据上限为 4 KiB。连接断开或短期队列过期后，客户端通过收件箱查不到这条临时通知。
+
+同一操作者用同键重试相同内容会得到原连接数，换发送对象或内容并复用旧键返回 409。收件账号的排序不影响请求身份。入队、请求回执和审计在同一事务提交。审计记录原因、受众范围与目标数，标题、正文及目标账号列表只用于此次投递。[双宿主验收](../../server/platform/backend/operator_notification_online_postgres_test.go)
 
 ### 批量业务通知与在线投递
 
