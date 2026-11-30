@@ -1,8 +1,10 @@
 import React, { lazy, Suspense, useState } from 'react';
 import { X } from 'lucide-react';
-import { Badge, Card, PageStatus, Pagination, queryPath, Table, useDetailFocus, usePage, usePager } from './OperatorUI.jsx';
+import { AdvancedFilters, Badge, Card, PageStatus, Pagination, queryPath, Table, useDetailFocus, usePage, usePager } from './OperatorUI.jsx';
 import { RoomInspection } from './RoomInspection.jsx';
 import { consoleHref, followConsoleLink } from './consoleLocation.js';
+import { modeAdmissionPath } from './RuntimeSettings.jsx';
+import { modeLabel } from './i18n/catalog.js';
 import { useLocale } from './i18n/LocaleProvider.jsx';
 
 const path = '/v1/admin/rooms';
@@ -101,7 +103,40 @@ function RoomDetails({ id, api, can, action, refreshKey, open, close, focusRef }
   </Card>;
 }
 
-export function OperatorRoomDirectory({ nodes, can, action, api, refreshKey, activeId, open }) {
+function RoomAdmission({ host, policies, mode, hostId, openPolicies }) {
+  const { t, number } = useLocale();
+  const node = host.data?.node;
+  const matchmaker = node?.role === 'matchmaker';
+  const items = policies.data?.filter((entry) => !mode || entry.mode === mode);
+  const summarized = mode ? items : items?.filter((entry) => entry.paused);
+  return <Card title={t('room.admissionContext')} action={openPolicies &&
+    <a className="secondary" href={consoleHref('configs')} onClick={(event) => followConsoleLink(event, openPolicies)}>
+      {t('room.configureAdmission')}</a>}>
+    <div className="details room-admission">
+      <div>
+        <h3>{t(hostId ? 'room.hostAdmission' : 'room.entryAdmission')}</h3>
+        <PageStatus page={host} />
+        {node && <>
+          <div className="button-row"><strong>{node.id}</strong>
+            <Badge tone={host.data.draining ? 'amber' : 'neutral'}>{t(host.data.draining ? 'app.nodeDraining' : 'room.notDraining')}</Badge></div>
+          {host.data.draining && <p>{t(matchmaker ? 'room.matchmakerDraining' : 'room.hostDraining')}</p>}
+        </>}
+      </div>
+      {openPolicies && <div>
+        <h3>{t('runtime.admission.title')}</h3>
+        <PageStatus page={policies} />
+        {items?.length ? <div className="button-row">
+          {!mode && <Badge tone={items.length === summarized.length ? 'neutral' : 'green'}>
+            {t('room.openModes', { count: number(items.length - summarized.length) })}</Badge>}
+          {summarized.map((entry) => <Badge key={entry.mode} tone={entry.paused ? 'amber' : 'green'}>
+            {modeLabel(t, entry.mode)} · {t(entry.paused ? 'runtime.paused' : 'runtime.open')}</Badge>)}
+        </div> : items && <p>{t('room.unknownAdmission')}</p>}
+      </div>}
+    </div>
+  </Card>;
+}
+
+export function OperatorRoomDirectory({ nodes, can, action, api, refreshKey, activeId, open, openPolicies }) {
   const { t, number } = useLocale();
   const [filter, setFilter] = useState({});
   const [error, setError] = useState('');
@@ -109,6 +144,15 @@ export function OperatorRoomDirectory({ nodes, can, action, api, refreshKey, act
   const pager = usePager();
   const detailFocus = useDetailFocus(activeId);
   const page = usePage(api, queryPath(path, { ...filter, after: pager.cursor }), refreshKey);
+  const hosts = nodes.filter(({ role }) => role !== 'matchmaker');
+  const hostId = filter.node || (hosts.length === 1 ? hosts[0].id : '');
+  const host = usePage(api, '/v1/admin/dashboard/summary' + (hostId ? '?node=' + encodeURIComponent(hostId) : ''), refreshKey);
+  const policies = usePage(api, openPolicies ? modeAdmissionPath : null, refreshKey);
+  const pausedMode = filter.mode && policies.data?.some((entry) => entry.mode === filter.mode && entry.paused);
+  const pausedHost = hostId && host.data?.draining && host.data.node.role !== 'matchmaker';
+  const empty = pausedMode ? t('room.emptyModePaused', { mode: modeLabel(t, filter.mode) }) : pausedHost
+    ? t('room.emptyHostDraining', { host: hostId }) : t(Object.values(filter).some(Boolean) ? 'room.empty' : 'room.noRunningRooms');
+  const advancedCount = Object.entries(filter).filter(([key, value]) => key !== 'name' && key !== 'node' && value).length;
 
   function setSearch(next) {
     setFilter(next);
@@ -162,14 +206,21 @@ export function OperatorRoomDirectory({ nodes, can, action, api, refreshKey, act
   }
 
   return <>
-    <Card title={t('room.filters')}>
-      <form className="room-filter-form" onSubmit={apply} onReset={() => setSearch({})}>
-        <div className="room-filter-fields">
-          <label>{t('room.id')}<input name="id" maxLength={64} pattern={keyPattern} /></label>
+    <RoomAdmission host={host} policies={policies} mode={filter.mode} hostId={hostId} openPolicies={openPolicies} />
+    <div className={activeId ? 'split room-workspace' : undefined}>
+      <Card title={t('room.directory')} focusRef={detailFocus.directory} accessibleName={t('room.directory')}>
+      <form className="room-filter-form" aria-label={t('room.filters')} onSubmit={apply} onReset={() => setSearch({})}>
+        <div className="filter-row">
           <label>{t('room.name')}<input name="name" maxLength={64} /></label>
           <label>{t('room.hostId')}<input name="node" maxLength={64} list="room-host-ids" pattern={keyPattern} /></label>
-          <datalist id="room-host-ids">{nodes.filter(({ role }) => role !== 'matchmaker').map(({ id }) => <option key={id} value={id} />)}</datalist>
-          <label>{t('tournament.mode')}<input name="mode" maxLength={64} pattern={keyPattern} /></label>
+          <datalist id="room-host-ids">{hosts.map(({ id }) => <option key={id} value={id} />)}</datalist>
+          <button className="secondary">{t('room.applyFilters')}</button>
+          <button className="secondary" type="reset">{t('tournament.clearFilters')}</button>
+        </div>
+        <AdvancedFilters activeCount={advancedCount}><div className="room-filter-fields">
+          <label>{t('room.id')}<input name="id" maxLength={64} pattern={keyPattern} /></label>
+          <label>{t('tournament.mode')}<input name="mode" maxLength={64} list="room-mode-keys" pattern={keyPattern} /></label>
+          <datalist id="room-mode-keys">{policies.data?.map(({ mode }) => <option key={mode} value={mode} label={modeLabel(t, mode)} />)}</datalist>
           <label>{t('room.visibility')}<select name="visibility">
             <option value="">{t('room.visibility.all')}</option><option value="public">{t('room.visibility.rootPublic')}</option>
             <option value="unlisted">{t('room.visibility.rootUnlisted')}</option><option value="child">{t('room.visibility.child')}</option>
@@ -177,18 +228,13 @@ export function OperatorRoomDirectory({ nodes, can, action, api, refreshKey, act
           <label>{t('room.minConnected')}<input type="number" name="min_connected" min="0" max="64" step="1" /></label>
           <label>{t('room.maxConnected')}<input type="number" name="max_connected" min="0" max="64" step="1" /></label>
           <label>{t('room.labels')}<input name="labels" maxLength={600} placeholder="language=zh,purpose=practice" /></label>
-        </div>
+        </div></AdvancedFilters>
         {error && <p className="notice error" role="alert">{t(error)}</p>}
-        <div className="button-row"><button className="primary">{t('room.applyFilters')}</button>
-          <button className="secondary" type="reset">{t('tournament.clearFilters')}</button></div>
       </form>
-    </Card>
-    <div className={activeId ? 'split room-workspace' : undefined}>
-      <Card title={t('room.directory')} focusRef={detailFocus.directory} accessibleName={t('room.directory')}>
         <PageStatus page={page} />
         {page.data && <Table headers={['nav.rooms', 'room.host', 'room.visibility', 'overview.status', 'overview.seats', 'room.details'].map((key) => t(key))}
-          empty={t('room.empty')} rows={page.data.rooms.map((room) => <tr key={room.id} className={room.id === activeId ? 'selected' : undefined}>
-            <td><b>{room.name}</b><small>{room.mode}</small><small className="mono identifier">{room.id}</small>
+          empty={empty} rows={page.data.rooms.map((room) => <tr key={room.id} className={room.id === activeId ? 'selected' : undefined}>
+            <td><b>{room.name}</b><small>{modeLabel(t, room.mode)}</small><small className="mono identifier">{room.id}</small>
               <small>{Object.entries(room.labels ?? {}).map(([key, value]) => key + '=' + value).join(' · ')}</small></td>
             <td className="mono identifier">{room.node.id}</td><td><RoomVisibility room={room} /></td>
             <td><RoomStatus room={room} /></td><td><SeatMeter room={room} />

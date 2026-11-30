@@ -46,6 +46,7 @@ small { color: var(--muted); font-size: .8125rem; }
 .primary:hover:not(:disabled) { background: #2848af; }
 .secondary { color: #283954; background: #fff; border-color: #ccd6e4; }
 .secondary:hover:not(:disabled) { color: #254bb6; background: #f1f5ff; }
+a.secondary { text-decoration: none; }
 .danger { color: #a92c39; background: #fff8f8; border-color: #efd0d4; }
 .danger:hover:not(:disabled) { background: #fbe9eb; }
 .icon-button { padding: .35rem; color: inherit; background: transparent; min-width: 36px; }
@@ -154,6 +155,33 @@ small { color: var(--muted); font-size: .8125rem; }
 .card { min-width: 0; margin-bottom: 1.1rem; border: 1px solid var(--border); border-radius: 11px; background: white; box-shadow: 0 2px 4px #233b5c06; }
 .card-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; min-height: 65px; padding: .9rem 1.1rem; }
 .card-heading h2 { font-size: 1.015rem; }
+.section-links { display: flex; flex-wrap: wrap; gap: .3rem; margin-bottom: .85rem; }
+.section-links a {
+  display: inline-flex; align-items: center; min-height: 38px; padding: .4rem .75rem;
+  border: 1px solid var(--border); border-radius: 7px; background: white; color: inherit; font-size: .875rem;
+  text-decoration: none;
+}
+.section-links a[aria-current="page"] { border-color: var(--accent); color: var(--accent); background: #edf2ff; font-weight: 680; }
+.button-row .labeled-control { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin: 0; }
+.advanced-filters { margin: .15rem 0 .75rem; }
+.advanced-filters > summary { width: fit-content; cursor: pointer; color: var(--accent); font-weight: 650; }
+.advanced-filters[open] > summary { margin-bottom: .7rem; }
+.filter-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .6rem; width: 100%; }
+.filter-row > label { flex: 1 1 14rem; max-width: 23rem; margin-bottom: 0; }
+.utc-date-field { display: grid; gap: .35rem; min-width: 0; }
+.utc-date-field > label { margin: 0; }
+.utc-date-control { position: relative; display: flex; gap: .3rem; min-width: 0; }
+.utc-date-control > input[type="text"] { flex: 1 1 auto; width: 12.5rem; min-width: 0; font: .875rem "Cascadia Mono", Consolas, monospace; }
+.utc-calendar { flex: 0 0 auto; padding-inline: .55rem; }
+.utc-native-picker { position: absolute; inset-inline-end: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.season-form.inline-create { margin: 0 1.1rem .75rem; padding: .85rem; border: 1px solid var(--border); border-radius: 8px; background: #f7f9fc; }
+.account-context { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; padding: 0 1.1rem .85rem; }
+.account-sections { border-top: 1px solid var(--border); padding: .75rem 1.1rem 0; }
+.account-directory[hidden] { display: none; }
+.room-admission { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); gap: 1rem; padding-top: 0; }
+.room-admission h3 { margin: 0 0 .55rem; font-size: .875rem; color: var(--muted); }
+.room-admission p { margin-top: .35rem; }
+.host-metric-cards { display: none; }
 .stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .95rem; }
 .stat-grid.matching-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .stat { display: flex; align-items: flex-start; gap: .85rem; min-height: 109px; padding: 1rem; }
@@ -170,7 +198,8 @@ table { width: 100%; border-collapse: collapse; text-align: left; font-size: .87
 th { padding: .71rem 1.1rem; background: #f2f5fa; color: #465972; font-weight: 680; white-space: nowrap; }
 td { padding: .7rem 1.1rem; border-top: 1px solid #e9eef5; }
 td small { display: block; margin-top: .22rem; }
-td.empty { height: 119px; color: var(--muted); text-align: center; }
+.table-empty { display: grid; place-items: center; min-height: 76px; padding: .9rem 1rem; color: var(--muted);
+  border-top: 1px solid var(--border); text-align: center; font-size: .875rem; }
 tr.selected td { background: #f1f5ff; }
 .badge { display: inline-block; vertical-align: middle; padding: .24rem .55rem; border-radius: 999px; font-size: .75rem; font-weight: 685; white-space: nowrap; }
 .badge.neutral { background: #edf1f6; color: #435671; }
@@ -402,17 +431,27 @@ tr.selected td { background: #f1f5ff; }
 
 @media (max-width: 690px) {
   .console, .login-page { grid-template-columns: minmax(0, 1fr); }
-  .login-page { grid-template-rows: auto 1fr; }
+  .console, .login-page { grid-template-rows: auto 1fr; }
   .login-side { padding: 1.15rem 1.25rem; }
   .login-compass { width: 135px; right: 1%; bottom: -46%; }
-  .sidebar { height: auto; position: static; padding: .75rem; }
-  .sidebar > .brand { margin: 0 .25rem .75rem; }
+  .sidebar { height: auto; position: static; padding: .75rem; grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto; gap: .5rem .7rem; align-items: center; }
+  .sidebar > .brand { grid-column: 1; margin: 0; min-width: 0; }
   .sidebar-toggle { display: flex; align-items: center; gap: .5rem; color: inherit; background: #22324b; border: 1px solid #4f6cab68;
-    border-radius: 7px; min-height: 40px; padding: .5rem .7rem; text-align: left; font: inherit; }
+    border-radius: 7px; min-height: 40px; padding: .5rem .7rem; text-align: left; font: inherit; grid-column: 2; }
   .sidebar-toggle span { flex: 1; }
-  .sidebar nav { display: none; }
-  .sidebar nav[data-expanded="true"] { display: block; max-height: 48dvh; margin-top: .5rem; }
-  .sidebar-foot { margin-top: .65rem; padding-top: .65rem; }
+  .sidebar nav { grid-column: 1 / -1; display: none; }
+  .sidebar nav[data-expanded="true"] { display: block; max-height: 55dvh; }
+  .sidebar-foot { grid-column: 1 / -1; margin-top: 0; padding-top: .5rem; }
+  .room-filter-form .filter-row > label { flex-basis: 8rem; }
+  .host-metric-table { display: none; }
+  .host-metric-cards { display: grid; gap: .7rem; padding-top: 0; }
+  .host-metric-cards section { padding: .7rem .8rem; border: 1px solid var(--border); border-radius: 8px; }
+  .host-metric-cards h3 { margin: 0 0 .6rem; }
+  .host-metric-cards dl { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem .9rem; }
+  .host-metric-cards dt { color: var(--muted); font-size: .8rem; }
+  .host-metric-cards dd { margin: .18rem 0 0; overflow-wrap: anywhere; }
+  .host-metric-cards dd small { display: block; }
   .stat { gap: .55rem; padding: .73rem; min-height: 90px; }
   .stat strong { font-size: 1.42rem; }
   .stat-grid { gap: .6rem; }

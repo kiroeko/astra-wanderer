@@ -1,8 +1,9 @@
 import React, { useRef, useState } from 'react';
-import { operatorTimeInput, utcInstant } from './i18n/catalog.js';
+import { utcInstant } from './i18n/catalog.js';
 import english from './i18n/messages/en.json';
 import { useLocale } from './i18n/LocaleProvider.jsx';
-import { Badge, Card, PageStatus, Pagination, queryPath, Table, usePage, usePager } from './OperatorUI.jsx';
+import { AdvancedFilters, Badge, Card, PageStatus, Pagination, queryPath, Table, usePage, usePager } from './OperatorUI.jsx';
+import { UtcDateTimeInput } from './UtcDateTimeInput.jsx';
 
 const auditPath = '/v1/admin/audit';
 const pageSize = 20;
@@ -95,17 +96,21 @@ export function OperatorAudit({ api, refreshKey, open }) {
     <Card title={t('audit.filters')} action={<button className="secondary" type="button" aria-expanded={showActors}
       onClick={() => setShowActors(!showActors)}>{t('audit.findActor')}</button>}>
       <form className="details" onSubmit={apply}>
-        <div className="audit-fields">
+        <div className="filter-row">
           <label>{t('audit.actorId')}<input ref={actorInput} name="actor_id" value={draft.actor_id} maxLength={64} pattern={keyPattern} onChange={update} /></label>
+          <button className="secondary">{t('room.applyFilters')}</button>
+          <button className="secondary" type="button" onClick={clear}>{t('audit.clear')}</button>
+        </div>
+        <AdvancedFilters activeCount={[filters.action, filters.target, filters.from, filters.until].filter(Boolean).length}><div className="audit-fields">
           <label>{t('audit.action')}<input name="action" value={draft.action} maxLength={64} pattern={keyPattern} list="audit-actions" onChange={update} /></label>
           <datalist id="audit-actions">{[...actionKeys].map((key) => <option key={key} value={key} label={actionName(key)} />)}</datalist>
           <label>{t('audit.target')}<input name="target" value={draft.target} maxLength={160} onChange={update} /></label>
-          <label>{t('audit.from')}<input {...operatorTimeInput} name="from" step="1" value={draft.from} onChange={update} /></label>
-          <label>{t('audit.until')}<input {...operatorTimeInput} name="until" step="1" value={draft.until} onChange={update} /></label>
-        </div>
+          <UtcDateTimeInput name="from" label={t('audit.from')} seconds value={draft.from}
+            onValueChange={(from) => setDraft((current) => ({ ...current, from }))} />
+          <UtcDateTimeInput name="until" label={t('audit.until')} seconds value={draft.until}
+            onValueChange={(until) => setDraft((current) => ({ ...current, until }))} />
+        </div></AdvancedFilters>
         {error && <p className="notice error" role="alert">{t(error)}</p>}
-        <div className="button-row"><button className="primary">{t('room.applyFilters')}</button>
-          <button className="secondary" type="button" onClick={clear}>{t('audit.clear')}</button></div>
       </form>
     </Card>
     {showActors && <AuditActors api={api} refreshKey={refreshKey} close={closeActorSearch} choose={(actorId) => {

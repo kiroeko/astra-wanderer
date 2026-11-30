@@ -6,7 +6,7 @@ import {
 import { useOperatorSession } from './api.js';
 import { AccessTemplates, templatesPath } from './AccessTemplates.jsx';
 import { LanguageSelect, LocaleProvider, useLocale } from './i18n/LocaleProvider.jsx';
-import { formatMessage, operatorTimeInput, utcInstant } from './i18n/catalog.js';
+import { formatMessage } from './i18n/catalog.js';
 import { Brand, Login } from './OperatorLogin.jsx';
 import { Tournaments } from './OperatorTournaments.jsx';
 import { invitationPath, staffPath, StaffPanel } from './OperatorStaff.jsx';
@@ -15,6 +15,7 @@ import { useConsoleLocation } from './consoleLocation.js';
 import { HostConfig, HostResources, MatchQueues } from './OperatorHosts.jsx';
 import { Badge, Card, roleLevel, Table } from './OperatorUI.jsx';
 import { OperatorRoomDirectory, RoomStatus, SeatMeter } from './OperatorRoomDirectory.jsx';
+import { OperatorSeasons } from './OperatorSeasons.jsx';
 import { RuntimeSettings } from './RuntimeSettings.jsx';
 import './style.css';
 
@@ -63,31 +64,6 @@ function Overview({ data, openRooms }) {
   </>;
 }
 
-function Seasons({ seasons, modes, mode, setMode, writable, action }) {
-  const { t, time } = useLocale();
-  return <><Card title={t('season.directory')} action={<select value={mode} onChange={(event) => setMode(event.target.value)}
-    aria-label={t('tournament.mode')}>
-    {modes.map((item) => <option key={item.key} value={item.key}>{item.name || item.key}</option>)}</select>}>
-    <Table headers={['name', 'starts', 'ends', 'status'].map((key) => t('tournament.' + key))} rows={seasons.map((season) => {
-      const previous = Date.parse(season.ends_at) <= Date.now();
-      const future = Date.parse(season.starts_at) > Date.now();
-      return <tr key={season.id}><td><b>{season.name}</b></td><td>{time(season.starts_at)}</td><td>{time(season.ends_at)}</td>
-        <td><Badge tone={previous ? 'neutral' : future ? 'amber' : 'green'}>
-          {t(previous ? 'season.ended' : future ? 'tournament.phase.scheduled' : 'tournament.phase.running')}</Badge></td></tr>;
-    })} />
-  </Card>{writable && <Card title={t('season.create')}><form className="season-form" onSubmit={(event) => {
-    event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    const name = String(fields.get('name')).trim();
-    action({ title: { key: 'season.create' }, target: name, path: '/v1/admin/seasons', method: 'POST', body: {
-      mode, name, starts_at: utcInstant(fields.get('starts')), ends_at: utcInstant(fields.get('ends')),
-    } });
-  }}><label>{t('season.name')}<input name="name" maxLength="32" required /></label>
-    <label>{t('tournament.startsUTC')}<input name="starts" {...operatorTimeInput} required /></label>
-    <label>{t('tournament.endsUTC')}<input name="ends" {...operatorTimeInput} required /></label>
-    <button className="primary">{t('season.create')}</button></form></Card>}</>;
-}
-
 function Console({ session, logout, api }) {
   const { t, errorText, time } = useLocale();
   const [location, setTab] = useConsoleLocation();
@@ -101,9 +77,7 @@ function Console({ session, logout, api }) {
   const [dashboard, setDashboard] = useState(null);
   const [nodes, setNodes] = useState([]);
   const [node, setNode] = useState('');
-  const [seasons, setSeasons] = useState(null);
   const [modes, setModes] = useState(null);
-  const [mode, setMode] = useState('arena');
   const [notice, setNotice] = useState(null);
   const [confirmation, setConfirmation] = useState(null);
   const [confirmationError, setConfirmationError] = useState('');
@@ -170,14 +144,10 @@ function Console({ session, logout, api }) {
         }
       }
       if (overviewOnly || !current()) return;
-      if (active === 'seasons' || active === 'tournaments') {
+      if (active === 'tournaments') {
         const data = await api('/v1/admin/modes');
         if (!current()) return;
         setModes(data);
-      }
-      if (active === 'seasons') {
-        const data = await api('/v1/admin/seasons/' + encoded(mode));
-        if (current()) setSeasons({ mode, data });
       }
       if (active === 'acl' || active === 'staff' || active === 'accounts' && granted('acl.manage')) {
         const data = await api(templatesPath);
@@ -199,7 +169,7 @@ function Console({ session, logout, api }) {
     refresh();
     const interval = setInterval(() => refresh(true), 5500);
     return () => { clearInterval(interval); dashboardRequest.current++; pageRequest.current++; };
-  }, [selectedTab, tab, mode, dashboardPath, api]);
+  }, [selectedTab, tab, dashboardPath, api]);
 
   async function confirm() {
     if (!confirmation || busy) return;
@@ -276,13 +246,15 @@ function Console({ session, logout, api }) {
         </div>}
         {tab === 'overview' && <Overview data={dashboard} openRooms={() => setTab('rooms')} />}
         {tab === 'rooms' && <OperatorRoomDirectory nodes={nodes} can={can} action={openConfirmation} api={api} refreshKey={assetRefresh}
-          activeId={activeId('rooms')} open={(id) => setTab('rooms', id)} />}
+          activeId={activeId('rooms')} open={(id) => setTab('rooms', id)}
+          openPolicies={can('runtime.read') ? () => setTab('configs') : null} />}
         {tab === 'rewards' && <Suspense fallback={<p role="status">{t('common.loading')}</p>}><RewardDeliveries api={api} can={can}
           action={openConfirmation} refreshKey={assetRefresh} activeId={activeId('rewards')} navigate={setTab} /></Suspense>}
         {tab === 'accounts' && <Suspense fallback={<p role="status">{t('common.loading')}</p>}><AccountDirectory key={String(can('accounts.identity'))} level={level} ownId={session.id}
           can={can} templates={templatePage.templates} action={openConfirmation} api={api} refreshKey={assetRefresh}
           deletionTracking={accountDeletionTracking} setDeletionTracking={setAccountDeletionTracking}
-          activeId={activeId('accounts')} open={(id) => setTab('accounts', id)} navigate={setTab} /></Suspense>}
+          activeId={activeId('accounts')} section={location.params.section} open={(id, params) => setTab('accounts', id, params)}
+          navigate={setTab} /></Suspense>}
         {tab === 'segments' && <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
           <OperatorSegments api={api} canReadMembers={can('accounts.read')} refreshKey={assetRefresh}
             active={activeId('segments')} open={(id) => setTab('segments', id)} />
@@ -306,7 +278,9 @@ function Console({ session, logout, api }) {
             open={(id) => setTab('notifications', id)}
             openAnnouncement={can('announcements.read') ? (id) => setTab('announcements', id) : null} />
         </Suspense>}
-        {tab === 'seasons' && <Seasons seasons={seasons?.mode === mode ? seasons.data : []} modes={modes ?? []} mode={mode} setMode={setMode} writable={can('seasons.write')} action={openConfirmation} />}
+        {tab === 'seasons' && <OperatorSeasons api={api} refreshKey={assetRefresh} mode={location.params.mode}
+          chooseMode={(mode) => setTab('seasons', '', { mode })} openRankings={can('rankings.read') ? (params) => setTab('rankings', '', params) : null}
+          writable={can('seasons.write')} action={openConfirmation} />}
         {tab === 'configs' && <>
           {can('runtime.read') && <RuntimeSettings api={api} refreshKey={assetRefresh} writable={can('runtime.write')} action={openConfirmation}
             openRooms={can('rooms.read') ? () => setTab('rooms') : null} />}
@@ -319,7 +293,7 @@ function Console({ session, logout, api }) {
           open={(id) => setTab('tournaments', id)} />}
         {tab === 'rankings' && <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
           <OperatorRankings api={api} writable={can('rankings.write')} deletable={can('rankings.delete')}
-            action={openConfirmation} refreshKey={assetRefresh} />
+            action={openConfirmation} refreshKey={assetRefresh} params={location.params} open={(params) => setTab('rankings', '', params)} />
         </Suspense>}
         {tab === 'host-config' && <HostConfig api={api} />}
         {tab === 'storage' && <Suspense fallback={<p role="status">{t('common.loading')}</p>}><StoragePanel api={api} manageGrants={can('storage.grants')}

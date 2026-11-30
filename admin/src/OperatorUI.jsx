@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { followConsoleLink } from './consoleLocation.js';
 import { useLocale } from './i18n/LocaleProvider.jsx';
 
 export const roleLevel = { player: 0, moderator: 1, operator: 2, admin: 3 };
@@ -9,8 +10,9 @@ export function Badge({ tone = 'neutral', children }) {
 
 export function Table({ headers, rows, empty }) {
   const { t } = useLocale();
+  if (!rows.length) return <p className="table-empty">{empty ?? t('common.empty')}</p>;
   return <div className="table-scroll"><table><thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead>
-    <tbody>{rows.length ? rows : <tr><td className="empty" colSpan={headers.length}>{empty ?? t('common.empty')}</td></tr>}</tbody>
+    <tbody>{rows}</tbody>
   </table></div>;
 }
 
@@ -18,6 +20,22 @@ export function Card({ title, action, children, className = '', focusRef, access
   return <section className={`card ${className}`} ref={focusRef} tabIndex={focusRef ? -1 : undefined} aria-label={accessibleName}>
     <div className="card-heading"><h2>{title}</h2>{action}</div>{children}
   </section>;
+}
+
+export function SectionLinks({ label, sections, selected, href, open }) {
+  return <nav className="section-links" aria-label={label}>
+    {sections.map(([key, name]) => <a key={key} href={href(key)} aria-current={selected === key ? 'page' : undefined}
+      onClick={(event) => followConsoleLink(event, () => open(key))}>{name}</a>)}
+  </nav>;
+}
+
+export function AdvancedFilters({ activeCount, children }) {
+  const { t, number } = useLocale();
+  return <details className="advanced-filters" onInvalid={(event) => { event.currentTarget.open = true; }}>
+    <summary>{t('common.advancedFilters')}{activeCount > 0 &&
+      <span className="muted"> · {t('common.activeFilters', { count: number(activeCount) })}</span>}</summary>
+    {children}
+  </details>;
 }
 
 export function FilePicker({ accept, label, chooseLabel, file, disabled, autoFocus, onChange }) {
@@ -83,13 +101,17 @@ export function usePage(api, path, refreshKey) {
   return { ...(current ? result : {}), loading: Boolean(path) && !current, refresh: () => setRetry((previous) => previous + 1) };
 }
 
-export function usePager() {
-  const [pages, setPages] = useState(['']);
+export function usePager(scope = '') {
+  const [history, setHistory] = useState({ scope, pages: [''] });
+  const pages = history.scope === scope ? history.pages : [''];
+  const update = (change) => setHistory((current) => ({
+    scope, pages: change(current.scope === scope ? current.pages : ['']),
+  }));
   return {
     cursor: pages.at(-1),
-    previous: pages.length > 1 ? () => setPages((current) => current.slice(0, -1)) : null,
-    next: (cursor) => setPages((current) => [...current, cursor]),
-    reset: () => setPages(['']),
+    previous: pages.length > 1 ? () => update((current) => current.slice(0, -1)) : null,
+    next: (cursor) => update((current) => [...current, cursor]),
+    reset: () => setHistory({ scope, pages: [''] }),
   };
 }
 

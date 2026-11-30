@@ -37,5 +37,12 @@ test('confirmation text and API failures can be relocalized after they are store
 
 test('an operator schedule input always denotes the labeled UTC time', () => {
   assert.equal(utcInstant('2026-01-03T05:30'), '2026-01-03T05:30:00.000Z');
+  assert.equal(utcInstant('2028-02-29 05:30:47.12'), '2028-02-29T05:30:47.120Z');
   assert.equal(utcInstant(''), '');
+});
+
+test('UTC schedule input rejects invalid dates and ambiguous formats', () => {
+  for (const value of ['2027-02-29 12:00', '2026-05-21 24:00', '05/21/2026 12:00', '2026-05-21T12:00Z']) {
+    assert.throws(() => utcInstant(value), RangeError);
+  }
 });

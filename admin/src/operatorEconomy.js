@@ -1,6 +1,4 @@
-import { operatorTimeInput, utcInstant } from './i18n/catalog.js';
-
-export const economicDateInput = { ...operatorTimeInput, min: '0001-01-01T00:00:00', max: '9999-12-31T23:59:59', step: '1' };
+import { utcInstant } from './i18n/catalog.js';
 
 export function economicInterval(fields) {
   let from, until;

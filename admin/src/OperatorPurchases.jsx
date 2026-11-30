@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { Badge, Card, PageStatus, Pagination, queryPath, Table, useDetailFocus, usePage, usePager } from './OperatorUI.jsx';
 import { commerceAmount, commerceKeyPattern, commerceLabel, CommerceReasonAction, providerName } from './CommerceUI.jsx';
 import { useLocale } from './i18n/LocaleProvider.jsx';
-import { economicDateInput, economicInterval, exactAmount } from './operatorEconomy.js';
+import { economicInterval, exactAmount } from './operatorEconomy.js';
+import { UtcDateTimeInput } from './UtcDateTimeInput.jsx';
 import { OperatorSubscriptions } from './OperatorSubscriptions.jsx';
 import { OperatorSettlement } from './OperatorSettlement.jsx';
 
@@ -138,8 +139,8 @@ function PurchaseOrders({ api, refreshKey, canReconcile, canRefund, action, init
           <label>{t('purchase.provider')}<input name="provider" maxLength={24} pattern={commerceKeyPattern} placeholder="steam" /></label>
           <label>{t('guild.accountId')}<input name="account_id" maxLength={64} pattern={commerceKeyPattern} /></label>
           <label>{t('purchase.order')}<input name="order_id" maxLength={64} pattern={commerceKeyPattern} /></label>
-          <label>{t('economy.fromUTC')}<input name="from" {...economicDateInput} /></label>
-          <label>{t('economy.untilUTC')}<input name="until" {...economicDateInput} /></label>
+          <UtcDateTimeInput label={t('economy.fromUTC')} name="from" minYear={1} seconds />
+          <UtcDateTimeInput label={t('economy.untilUTC')} name="until" minYear={1} seconds />
         </div>
         {error && <p className="notice error" role="alert">{t(error)}</p>}
         <div className="button-row"><button className="primary">{t('room.applyFilters')}</button>

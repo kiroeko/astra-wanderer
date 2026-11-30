@@ -35,7 +35,7 @@ test('the deployed console opens its menus with the running API', async ({ page 
         await openView(page, view);
       }
       if (view === 'seasons') {
-        const select = page.getByRole('combobox', { name: 'Game mode', exact: true });
+        const select = page.getByRole('combobox', { name: 'Ranked mode', exact: true });
         await expect(select.locator('option').first()).toBeAttached();
         const modes = await select.locator('option').evaluateAll((options) => options.map((option) => option.value));
         const selected = await select.inputValue();
@@ -53,6 +53,14 @@ test('the deployed console opens its menus with the running API', async ({ page 
       await expect(content.getByText('Loading…', { exact: true })).toHaveCount(0);
       await expect(content.getByRole('alert')).toHaveCount(0);
       await expect(page.locator('.login-form')).toHaveCount(0);
+      if (page.viewportSize().width === 375) {
+        const dimensions = await page.evaluate(() => ({
+          gap: document.querySelector('.topbar').getBoundingClientRect().top - document.querySelector('.sidebar').getBoundingClientRect().bottom,
+          overflow: document.scrollingElement.scrollWidth - document.documentElement.clientWidth,
+        }));
+        expect(Math.abs(dimensions.gap)).toBeLessThan(1);
+        expect(dimensions.overflow).toBeLessThanOrEqual(0);
+      }
     });
   }
 

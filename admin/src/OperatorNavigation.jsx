@@ -48,8 +48,8 @@ export function OperatorNavigation({ tab, can, open }) {
   }
 
   return <>
-    <button ref={toggle} className="sidebar-toggle" aria-expanded={expanded} aria-controls="operator-navigation" type="button"
-      onClick={() => setExpanded(!expanded)}><Menu size={19} /><span>{t('app.navigation')}</span><ChevronDown size={16} /></button>
+    <button ref={toggle} className="sidebar-toggle" aria-label={t('app.navigation')} aria-expanded={expanded} aria-controls="operator-navigation" type="button"
+      onClick={() => setExpanded(!expanded)}><Menu size={18} /><span>{t('app.menu')}</span><ChevronDown size={15} /></button>
     <nav id="operator-navigation" aria-label={t('app.navigation')} data-expanded={expanded}>
       {groups.map(([group, tabs]) => {
         const visible = tabs.filter(([, , grants]) => grants.some(can));

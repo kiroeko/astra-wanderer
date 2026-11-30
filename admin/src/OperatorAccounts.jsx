@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Search, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, Search } from 'lucide-react';
 import { AccountNotes } from './AccountNotes.jsx';
 import { AccountRelations } from './AccountRelations.jsx';
 import { AccountReconciliation, CharacterAssets } from './AccountCharacters.jsx';
@@ -8,7 +8,7 @@ import { AccountArchiveImport } from './AccountArchiveImport.jsx';
 import { AccountSaveSlots } from './AccountSaveSlots.jsx';
 import { AccountGameLogins } from './AccountGameLogins.jsx';
 import { AccountSecurity } from './AccountSecurity.jsx';
-import { Badge, Card, PageStatus, Pagination, queryPath, roleLevel, Table, useDetailFocus, usePage, usePager } from './OperatorUI.jsx';
+import { Badge, Card, PageStatus, Pagination, queryPath, roleLevel, SectionLinks, Table, useDetailFocus, usePage, usePager } from './OperatorUI.jsx';
 import { consoleHref, followConsoleLink } from './consoleLocation.js';
 import { useLocale } from './i18n/LocaleProvider.jsx';
 
@@ -76,14 +76,11 @@ function AccountNameEditor({ account, path, action, reload }) {
   </>;
 }
 
-function AccountProfile({ account, level, ownId, can, templates, action, api, onDeletion, onImport, reload }) {
+function AccountProfile({ account, manageable, can, action, reload }) {
   const { t, time } = useLocale();
   const path = `${accountsPath}/${encoded(account.id)}`;
   const banned = isBanned(account);
-  const canManage = account.id !== ownId && level > (roleLevel[account.role] ?? 0);
   return <div className="details account-details">
-    <span className="mono identifier">{account.id}</span>
-    <AccountStatus account={account} />
     <dl className="key-values">
       {can('accounts.identity') && account.username && <div><dt>{t('staff.username')}</dt><dd>{account.username}</dd></div>}
       {account.guest && <div><dt>{t('account.type')}</dt><dd>{t('account.guest')}</dd></div>}
@@ -92,9 +89,16 @@ function AccountProfile({ account, level, ownId, can, templates, action, api, on
       <div><dt>{t('account.created')}</dt><dd>{time(account.created_at)}</dd></div>
     </dl>
     {banned && <p className="notice error">{t('account.bannedUntil', { time: time(account.banned_until) })}</p>}
-    {canManage && account.role === 'player' && can('accounts.profile.write') && typeof account.profile_revision === 'string' &&
+    {manageable && account.role === 'player' && can('accounts.profile.write') && typeof account.profile_revision === 'string' &&
       <AccountNameEditor account={account} path={path} action={action} reload={reload} />}
-    {canManage && can('accounts.ban') && (banned ? <button className="secondary" onClick={() => action({
+  </div>;
+}
+
+function AccountAccessControls({ account, path, access, templates, action }) {
+  const { t } = useLocale();
+  const banned = isBanned(account);
+  return <Card title={t('account.accessControls')}><div className="details account-details">
+    {access.ban && (banned ? <button className="secondary" onClick={() => action({
       title: { key: 'account.unban' }, target: account.display_name, path: `${path}/ban`, method: 'DELETE',
     })}>{t('account.unban')}</button> : <form className="inline-form" onSubmit={(event) => {
       event.preventDefault();
@@ -105,7 +109,7 @@ function AccountProfile({ account, level, ownId, can, templates, action, api, on
       <label>{t('account.banDuration')}<input name="minutes" type="number" min="1" max="525600" defaultValue="60" required /></label>
       <label>{t('account.reason')}<input name="reason" maxLength="150" required /></label><button className="danger">{t('account.ban')}</button>
     </form>)}
-    {canManage && !account.guest && can('accounts.role') && <form className="inline-form" key={account.role} onSubmit={(event) => {
+    {access.role && <form className="inline-form" key={account.role} onSubmit={(event) => {
       event.preventDefault();
       const role = new FormData(event.currentTarget).get('role');
       action({ title: { key: 'account.updateRole' }, target: account.display_name, path: `${path}/role`, method: 'PATCH', body: { role } });
@@ -114,10 +118,10 @@ function AccountProfile({ account, level, ownId, can, templates, action, api, on
         <option value="player">{t('role.player')}</option><option value="moderator">{t('role.moderator')}</option><option value="operator">{t('role.operator')}</option>
       </select></label><button className="secondary">{t('account.saveRole')}</button>
     </form>}
-    {canManage && can('accounts.password') && roleLevel[account.role] >= 1 && <button className="secondary"
+    {access.password && <button className="secondary"
       onClick={() => action({ title: { key: 'account.issueReset' }, target: { key: 'account.resetEffect', values: { target: account.display_name } },
         path: `${path}/password-reset`, method: 'POST', showResetCode: true })}>{t('account.issueReset')}</button>}
-    {canManage && can('acl.manage') && (roleLevel[account.role] >= 1 || account.acl_template) &&
+    {access.template &&
       <form className="inline-form" key={account.acl_template ?? ''} onSubmit={(event) => {
         event.preventDefault();
         const template = String(new FormData(event.currentTarget).get('acl')).trim();
@@ -129,21 +133,17 @@ function AccountProfile({ account, level, ownId, can, templates, action, api, on
         <datalist id="account-acl-options">{templates.map((item) => <option key={item.key} value={item.key}>{item.name}</option>)}</datalist>
         <button className="secondary">{t('account.applyTemplate')}</button>
       </form>}
-    {account.role === 'player' && account.id !== ownId && <AccountDataActions account={account} path={path} api={api}
-      action={action} canExport={can('accounts.export')} canDelete={can('accounts.delete')} onDeletion={onDeletion} />}
-    {canManage && account.role === 'player' && can('accounts.import') &&
-      <button className="secondary" onClick={() => onImport(account)}>{t('account.restoreArchive')}</button>}
-  </div>;
+  </div></Card>;
 }
 
-function AccountCharacters({ account, characters, api, canGrant, canReconcile, canAnnotate, action, refreshKey }) {
+function AccountAssets({ account, characters, api, canGrant, canReconcile, canAnnotate, action, refreshKey }) {
   const { t } = useLocale();
   const [preferred, setPreferred] = useState('');
   const [repairRevision, setRepairRevision] = useState(0);
   const assetRevision = `${refreshKey}/${repairRevision}`;
   if (!characters) return null;
   const selected = characters.find((character) => character.id === preferred)?.id ?? characters[0]?.id;
-  return <Card title={t('account.characters', { name: account.display_name })} action={selected &&
+  return <Card title={t('account.assetsFor', { name: account.display_name })} action={selected &&
     <select value={selected} onChange={(event) => setPreferred(event.target.value)} aria-label={t('account.chooseCharacter')}>
       {characters.map((character) => <option key={character.id} value={character.id}>{character.name}</option>)}
     </select>}>
@@ -157,13 +157,14 @@ function AccountCharacters({ account, characters, api, canGrant, canReconcile, c
   </Card>;
 }
 
-export function AccountDirectory({ level, ownId, can, templates, action, api, refreshKey, deletionTracking, setDeletionTracking, activeId, open, navigate }) {
+export function AccountDirectory({ level, ownId, can, templates, action, api, refreshKey, deletionTracking, setDeletionTracking, activeId, section, open, navigate }) {
   const { t } = useLocale();
   const [search, setSearch] = useState('');
   const [profileRefresh, setProfileRefresh] = useState(0);
   const [archiveTarget, setArchiveTarget] = useState(null);
   const pager = usePager();
   const detailFocus = useDetailFocus(activeId);
+  const previousAccount = useRef(activeId);
   const showIdentity = can('accounts.identity');
   const showCharacters = can('characters.read');
   const showACL = can('acl.manage');
@@ -175,10 +176,35 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
   const detail = usePage(api, path, `${revision}/${showIdentity}/${showCharacters}/${showACL}`);
   const account = detail.data?.account;
   const manageSecurity = account && account.id !== ownId && level > (roleLevel[account.role] ?? 0);
+  const playerRecord = account?.role === 'player' && account.id !== ownId;
+  const exportAccount = playerRecord && can('accounts.export');
+  const deleteAccount = playerRecord && canDelete;
+  const restoreAccount = manageSecurity && playerRecord && canImport;
+  const readLogins = manageSecurity && can('accounts.sessions.read');
+  const revokeLogins = manageSecurity && can('accounts.sessions.revoke');
+  const readSaves = can('storage.read');
+  const access = {
+    ban: manageSecurity && can('accounts.ban'),
+    role: manageSecurity && !account.guest && can('accounts.role'),
+    password: manageSecurity && roleLevel[account.role] >= 1 && can('accounts.password'),
+    template: manageSecurity && showACL && (roleLevel[account.role] >= 1 || account.acl_template),
+  };
+  const editAccess = Object.values(access).some(Boolean);
+  const sections = [['overview', t('account.section.overview')]];
+  if (readLogins || showIdentity || revokeLogins || editAccess) sections.push(['security', t('account.section.security')]);
+  if (readSaves || showCharacters || exportAccount || deleteAccount || restoreAccount) sections.push(['data', t('account.section.data')]);
+  if (showCharacters) sections.push(['assets', t('account.section.assets')]);
+  const selected = sections.some(([key]) => key === section) ? section : 'overview';
+  const subpage = (key) => key === 'overview' ? {} : { section: key };
   const profileAction = (request) => action({ ...request, onSuccess: (receipt) => {
     setProfileRefresh((current) => current + 1);
     return request.onSuccess?.(receipt);
   } });
+  useEffect(() => {
+    if (!activeId && previousAccount.current) detailFocus.restore();
+    previousAccount.current = activeId;
+  }, [activeId]);
+
   function trackDeletion(id, receipt) {
     if (activeId === id) open('');
     setArchiveTarget((current) => current?.account?.id === id ? null : current);
@@ -187,7 +213,6 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
 
   function viewAccount(id, trigger) {
     if (trigger) detailFocus.remember(trigger, id);
-    if (!id) detailFocus.restore();
     open(id);
     setArchiveTarget((current) => current?.account && current.account.id !== id ? null : current);
   }
@@ -201,7 +226,7 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
         if (!archiveTarget.account) viewAccount(id);
         setArchiveTarget(null);
       }} />}
-    <div className={activeId ? 'split account-directory' : 'account-directory'}>
+    <div className="account-directory" hidden={Boolean(activeId)}>
     <Card title={t('account.directory')} focusRef={detailFocus.directory} accessibleName={t('account.directory')}
       action={(canImport || canDelete && !deletionTracking) && <div className="button-row">
       {canImport && <button className="secondary" onClick={() => setArchiveTarget({})}>{t('account.newFromArchive')}</button>}
@@ -232,28 +257,51 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
         </div>}
       </>}
     </Card>
+    </div>
     {activeId && <Card title={account?.display_name ?? t('account.details')} focusRef={detailFocus.panel}
-      accessibleName={t('account.details')} action={<button className="icon-button"
-      aria-label={t('account.closeDetails')} onClick={() => viewAccount('')}><X size={18} /></button>}>
+      accessibleName={t('account.details')} action={<a className="secondary" href={consoleHref('accounts')}
+      onClick={(event) => followConsoleLink(event, () => viewAccount(''))}><ArrowLeft size={16} />{t('account.backToDirectory')}</a>}>
       <PageStatus page={detail} />
-      {account && <AccountProfile key={account.id} account={account} level={level} ownId={ownId} can={can}
-        templates={templates} action={profileAction} api={api} onDeletion={trackDeletion}
-        onImport={(target) => setArchiveTarget({ account: target })} reload={detail.refresh} />}
+      {account && <>
+        <div className="account-context"><AccountStatus account={account} /><span className="mono identifier">{account.id}</span></div>
+        <div className="account-sections"><SectionLinks label={t('account.sections')} sections={sections} selected={selected}
+          href={(key) => consoleHref('accounts', activeId, subpage(key))} open={(key) => open(activeId, subpage(key))} /></div>
+        {selected === 'overview' && <AccountProfile key={account.id} account={account} manageable={manageSecurity}
+          can={can} action={profileAction} reload={detail.refresh} />}
+      </>}
     </Card>}
-  </div>
-    {manageSecurity && can('accounts.sessions.read') && <AccountGameLogins key={'game-logins-' + account.id} path={path}
-      api={api} action={action} can={can} navigate={navigate} refreshKey={revision} />}
-    {account && (showIdentity || manageSecurity && can('accounts.sessions.revoke')) &&
-      <AccountSecurity key={`security-${account.id}`} account={account} path={path} api={api} action={profileAction}
-        showBindings={showIdentity} canUnlink={manageSecurity && can('accounts.identity.unlink')}
-        canRevoke={manageSecurity && can('accounts.sessions.revoke')} refreshKey={revision} />}
-    {account && can('accounts.social.read') && <AccountRelations key={`relations-${account.id}`} account={account}
+    {account && selected === 'security' && <>
+      {readLogins && <AccountGameLogins key={'game-logins-' + account.id} path={path}
+        api={api} action={action} can={can} navigate={navigate} refreshKey={revision} />}
+      {(showIdentity || revokeLogins) && <AccountSecurity key={'security-' + account.id} account={account} path={path}
+        api={api} action={profileAction} showBindings={showIdentity} canUnlink={manageSecurity && can('accounts.identity.unlink')}
+        canRevoke={revokeLogins} refreshKey={revision} />}
+      {editAccess && <AccountAccessControls key={account.id} account={account} path={path} access={access}
+        templates={templates} action={profileAction} />}
+    </>}
+    {account && selected === 'overview' && can('accounts.social.read') && <AccountRelations key={'relations-' + account.id} account={account}
       api={api} canWrite={can('accounts.social.write')} action={action} refreshKey={refreshKey} />}
-    {account && can('notes.read') && <AccountNotes key={`notes-${account.id}`} account={account} api={api}
+    {account && selected === 'overview' && can('notes.read') && <AccountNotes key={'notes-' + account.id} account={account} api={api}
       canWrite={can('notes.write')} canDelete={can('notes.delete')} action={action} refreshKey={refreshKey} />}
-    {account && can('storage.read') && <AccountSaveSlots key={`slots-${account.id}`} account={account} api={api}
-      canWrite={can('storage.write')} canDelete={can('storage.delete')} action={action} refreshKey={refreshKey} />}
-    {account && showCharacters && <AccountCharacters key={`characters-${account.id}`} account={account}
+    {account && selected === 'data' && <>
+      {showCharacters && <Card title={t('account.characters', { name: account.display_name })}>
+        <Table headers={[t('ranking.character'), t('economy.template')]} empty={t('account.noCharacters')}
+          rows={(detail.data.characters ?? []).map((character) => <tr key={character.id}>
+            <td><b>{character.name}</b><small className="mono identifier">{character.id}</small></td>
+            <td>{character.template}</td>
+          </tr>)} />
+      </Card>}
+      {readSaves && <AccountSaveSlots key={'slots-' + account.id} account={account} api={api}
+        canWrite={can('storage.write')} canDelete={can('storage.delete')} action={action} refreshKey={refreshKey} />}
+      {(exportAccount || deleteAccount || restoreAccount) && <Card title={t('account.dataManagement')}>
+        <div className="details account-details">
+          <AccountDataActions account={account} path={path} api={api} action={profileAction} canExport={exportAccount}
+            canDelete={deleteAccount} onDeletion={trackDeletion} />
+          {restoreAccount && <button className="secondary" onClick={() => setArchiveTarget({ account })}>{t('account.restoreArchive')}</button>}
+        </div>
+      </Card>}
+    </>}
+    {account && selected === 'assets' && showCharacters && <AccountAssets key={'assets-' + account.id} account={account}
       characters={detail.data?.characters} api={api} canGrant={can('characters.grant')} canReconcile={can('characters.reconcile')}
       canAnnotate={can('characters.ledger.annotate')} action={action} refreshKey={refreshKey} />}
   </>;

@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Badge, Card, PageStatus, Table, queryPath, usePage } from './OperatorUI.jsx';
-import { formatMessage, operatorTimeInput, utcInstant } from './i18n/catalog.js';
+import { formatMessage, utcInstant } from './i18n/catalog.js';
+import { UtcDateTimeInput } from './UtcDateTimeInput.jsx';
 import { useLocale } from './i18n/LocaleProvider.jsx';
 
 const historyPath = '/v1/admin/chat';
@@ -9,7 +10,6 @@ const scopes = new Set(['world', 'room', 'guild', 'party', 'direct']);
 const blankFilters = { scope: '', channel: '', sender_id: '' };
 const blankDraft = { ...blankFilters, first: '', second: '' };
 const accountInput = { pattern: '[A-Za-z0-9_.\\u002d]+', maxLength: 64, autoComplete: 'off', spellCheck: false };
-const rangeInput = { ...operatorTimeInput, min: '0001-01-01T00:00', step: '1', required: true };
 
 function sameChannel(first, second) {
   return first?.scope === second?.scope && first?.channel === second?.channel;
@@ -106,8 +106,8 @@ function RemovalForm({ target, action, close, complete }) {
   return <Card title={t(titleKey)}><form className="details chat-removal" onSubmit={submit}>
     <p className="identifier">{formatMessage(t, channel)}</p>
     {range && <div className="storage-fields chat-filter-fields">
-      <label>{t('chat.fromUTC')}<input name="from" {...rangeInput} autoFocus /></label>
-      <label>{t('chat.beforeUTC')}<input name="before" {...rangeInput} /></label>
+      <UtcDateTimeInput label={t('chat.fromUTC')} name="from" minYear={1} seconds required autoFocus />
+      <UtcDateTimeInput label={t('chat.beforeUTC')} name="before" minYear={1} seconds required />
     </div>}
     <label>{t('chat.reason')}<input name="reason" maxLength={320} required autoFocus={!range} /></label>
     {error && <p className="notice error" role="alert">{t(error)}</p>}

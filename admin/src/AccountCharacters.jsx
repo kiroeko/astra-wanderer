@@ -3,7 +3,8 @@ import { Badge, PageStatus, Pagination, queryPath, Table, usePage, usePager } fr
 import { LedgerAnnotations } from './LedgerAnnotations.jsx';
 import { formatMessage, hasMessage } from './i18n/catalog.js';
 import { useLocale } from './i18n/LocaleProvider.jsx';
-import { economicDateInput, economicInterval, exactAmount } from './operatorEconomy.js';
+import { economicInterval, exactAmount } from './operatorEconomy.js';
+import { UtcDateTimeInput } from './UtcDateTimeInput.jsx';
 
 const encoded = encodeURIComponent;
 const assetKey = /^[A-Za-z0-9_.\-]{1,64}$/;
@@ -86,8 +87,8 @@ function AccountAssetLedger({ account, api, refresh, canAnnotate, action }) {
   }}>
     <summary>{t('ledger.account')}</summary>
     <form className="inline-form" onSubmit={apply} onReset={clear}>
-      <label>{t('economy.fromUTC')}<input name="from" {...economicDateInput} /></label>
-      <label>{t('economy.untilUTC')}<input name="until" {...economicDateInput} /></label>
+      <UtcDateTimeInput label={t('economy.fromUTC')} name="from" minYear={1} seconds />
+      <UtcDateTimeInput label={t('economy.untilUTC')} name="until" minYear={1} seconds />
       <button className="primary">{t('ledger.filter')}</button><button className="secondary" type="reset">{t('audit.clear')}</button>
     </form>
     {error && <p className="notice error" role="alert">{t(error)}</p>}

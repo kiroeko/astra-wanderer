@@ -33,6 +33,11 @@ export function hasMessage(key) {
   return Object.hasOwn(catalogs[defaultLocale], key);
 }
 
+export function modeLabel(t, key, name) {
+  const label = 'mode.' + key;
+  return name || (hasMessage(label) ? t(label) : key);
+}
+
 export function describeError(locale, error) {
   const key = 'error.' + error.code;
   if (Object.hasOwn(catalogs[locale], key)) return translate(locale, key);
@@ -47,8 +52,13 @@ export function formatMessage(t, message) {
   ])));
 }
 
-export const operatorTimeInput = { type: 'datetime-local', min: '1000-01-01T00:00', max: '9999-12-31T23:59' };
-
 export function utcInstant(value) {
-  return value ? new Date(value + 'Z').toISOString() : '';
+  const text = String(value ?? '').trim();
+  if (!text) return '';
+  const parts = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/.exec(text);
+  if (!parts) throw new RangeError('Invalid UTC date and time');
+  const [, date, minutes, seconds = '00', fraction = ''] = parts;
+  const iso = date + 'T' + minutes + ':' + seconds + '.' + fraction.padEnd(3, '0') + 'Z';
+  if (new Date(iso).toISOString() !== iso) throw new RangeError('Invalid UTC date and time');
+  return iso;
 }

@@ -5,19 +5,31 @@ const detailKeys = {
   announcements: 'announcement', notifications: 'notification', guilds: 'guild', segments: 'segment',
   operations: 'operation',
 };
+const viewParams = {
+  accounts: ['section'],
+  seasons: ['mode'],
+  rankings: ['section', 'mode', 'season'],
+};
+const paramKeys = new Set(Object.values(viewParams).flat());
+const paramsFor = (view) => Object.hasOwn(viewParams, view) ? viewParams[view] : [];
 
 function currentLocation() {
   const query = new URLSearchParams(window.location.search);
   const view = query.get('view') || 'overview';
   const detail = Object.hasOwn(detailKeys, view) ? detailKeys[view] : '';
-  return { view, id: detail ? query.get(detail) || '' : '' };
+  const params = Object.fromEntries(paramsFor(view).map((key) => [key, query.get(key) || '']));
+  return { view, id: detail ? query.get(detail) || '' : '', params };
 }
 
-export function consoleHref(view, id = '') {
+export function consoleHref(view, id = '', params = {}) {
   const url = new URL(window.location.href);
   url.searchParams.set('view', view);
   for (const key of Object.values(detailKeys)) url.searchParams.delete(key);
+  for (const key of paramKeys) url.searchParams.delete(key);
   if (id && Object.hasOwn(detailKeys, view)) url.searchParams.set(detailKeys[view], id);
+  for (const key of paramsFor(view)) {
+    if (params[key]) url.searchParams.set(key, params[key]);
+  }
   return url.pathname + url.search + url.hash;
 }
 
@@ -34,11 +46,13 @@ export function useConsoleLocation() {
     window.addEventListener('popstate', restore);
     return () => window.removeEventListener('popstate', restore);
   }, []);
-  function open(view, id = '') {
+  function open(view, id = '', params) {
     const previous = currentLocation();
-    if (previous.view === view && previous.id === id) return;
-    window.history.pushState(window.history.state, '', consoleHref(view, id));
-    setLocation({ view, id });
+    const href = consoleHref(view, id, params);
+    const { pathname, search, hash } = window.location;
+    if (href === pathname + search + hash) return;
+    window.history.pushState(window.history.state, '', href);
+    setLocation(currentLocation());
     if (previous.view !== view) window.scrollTo({ top: 0 });
   }
   return [location, open];

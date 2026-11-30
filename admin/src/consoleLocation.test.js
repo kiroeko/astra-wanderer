@@ -23,6 +23,20 @@ test('an ordinary click changes the operator view without browser navigation', (
   expect(open).toHaveBeenCalledOnce();
 });
 
+test('ranking and account links keep only the state owned by the destination', () => {
+  const location = new URL('https://operator.example.test/?view=rankings&section=wins&mode=duel&season=2&source=review');
+  vi.stubGlobal('window', { location });
+
+  const account = new URL(consoleHref('accounts', 'player-1', { section: 'assets', mode: 'unused' }), location);
+  expect(Object.fromEntries(account.searchParams)).toEqual({
+    view: 'accounts', source: 'review', account: 'player-1', section: 'assets',
+  });
+  const rankings = new URL(consoleHref('rankings', '', { section: 'wins', mode: 'duel', season: '9' }), location);
+  expect(Object.fromEntries(rankings.searchParams)).toEqual({
+    view: 'rankings', source: 'review', section: 'wins', mode: 'duel', season: '9',
+  });
+});
+
 test.each([
   { button: 1 },
   { ctrlKey: true },

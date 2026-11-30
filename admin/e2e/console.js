@@ -10,11 +10,13 @@ export async function signIn(page, { username, password }) {
   await expect(passwordField).toBeVisible();
   await passwordField.fill(password);
   await form.locator('button.primary').click();
-  await expect(navigation(page).getByRole('link').first()).toBeVisible();
+  await expect(navigation(page).locator('a').first()).toBeAttached();
 }
 
 export async function openView(page, view) {
   const link = navigation(page).locator(`a[href="/?view=${view}"]`);
+  const toggle = page.locator('.sidebar-toggle');
+  if (await toggle.isVisible() && !await link.isVisible()) await toggle.click();
   const name = (await link.innerText()).trim();
   await link.click();
   await expect(link).toHaveAttribute('aria-current', 'page');

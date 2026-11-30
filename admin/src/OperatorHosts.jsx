@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Badge, Card, Table } from './OperatorUI.jsx';
 import { HostCPUProfile } from './HostCPUProfile.jsx';
+import { modeLabel } from './i18n/catalog.js';
 import { useLocale } from './i18n/LocaleProvider.jsx';
 
 const encoded = encodeURIComponent;
@@ -90,6 +91,22 @@ function QueueLatency({ latency }) {
     <small>{locale.t('host.samples', { value: locale.number(latency.samples) })}</small></>;
 }
 
+function HostMeasurements({ headers, entries, empty }) {
+  const { t } = useLocale();
+  return <>
+    <div className="host-metric-table"><Table headers={headers} empty={empty} rows={entries.map(({ key, fields }) =>
+      <tr key={key}>{fields.map((field, index) => <td key={headers[index]}>{field}</td>)}</tr>)} /></div>
+    <div className="host-metric-cards details">
+      {entries.length ? entries.map(({ key, fields }) => <section key={key}>
+        <h3>{fields[0]}</h3>
+        <dl>{fields.slice(1).map((field, index) => <div key={headers[index + 1]}>
+          <dt>{headers[index + 1]}</dt><dd>{field}</dd>
+        </div>)}</dl>
+      </section>) : <p>{empty ?? t('common.empty')}</p>}
+    </div>
+  </>;
+}
+
 export function MatchQueues({ api }) {
   const locale = useLocale();
   const { t, errorText, number } = locale;
@@ -100,12 +117,12 @@ export function MatchQueues({ api }) {
     {error ? <p className="details notice error" role="alert">{errorText(error)}</p> : report ? <>
       <div className="details"><NodeIdentity node={report.node} />
         <p>{t('host.queueScope', { value: number(report.window_seconds / 60) })}</p></div>
-      <Table headers={headers.map((key) => t(key))}
-        empty={t('host.queueEmpty')} rows={report.queues.map((queue) => <tr key={queue.mode}>
-          <td>{queue.mode}</td><td>{number(queue.queued_groups)}</td><td>{number(queue.in_flight_groups)}</td>
-          <td>{queueDuration(locale, queue.oldest_queue_seconds)}</td>
-          <td><QueueLatency latency={queue.match_wait} /></td><td><QueueLatency latency={queue.cancel_latency} /></td>
-        </tr>)} />
+      <HostMeasurements headers={headers.map((key) => t(key))} empty={t('host.queueEmpty')}
+        entries={report.queues.map((queue) => ({ key: queue.mode, fields: [
+          modeLabel(t, queue.mode), number(queue.queued_groups), number(queue.in_flight_groups),
+          queueDuration(locale, queue.oldest_queue_seconds),
+          <QueueLatency latency={queue.match_wait} />, <QueueLatency latency={queue.cancel_latency} />,
+        ] }))} />
     </> : <p className="details" role="status">{t('common.loading')}</p>}
   </Card>;
 }
@@ -245,13 +262,13 @@ export function HostConfig({ api }) {
       {report.release.native_sha256 && <div><dt>{t('host.releaseNative')}</dt><dd className="mono break-value">{report.release.native_sha256}</dd></div>}
       <div><dt>{t('host.releaseClients')}</dt><dd className="mono break-value">{report.release.client_manifests.map((digest) => <div key={digest}>{digest}</div>)}</dd></div>
     </dl></div>
-  </Card>}{network && <Card title={t('host.modeBudget')}><Table headers={modes.map((key) => t(`host.${key}`))}
-    rows={report.modes.map((mode) => <tr key={mode.key}><td>{mode.key}</td><td>{number(mode.simulation_hz)}</td>
-      <td>{number(Number(mode.move_hz.toFixed(2)))}</td><td>{number(Number(mode.snapshot_hz.toFixed(2)))}</td>
-      <td>{mode.record_interval_ticks === 0 ? t('host.manual') : number(Number(mode.record_hz.toPrecision(4)))}</td>
-      <td>{mode.record_projection_interval_ticks === 0 ? t('host.withRecords') : number(Number(mode.record_projection_hz.toPrecision(4)))}</td>
-      <td>{number(mode.max_players)} / {number(mode.max_actors)}</td>
-      <td>{number(mode.rewind_ticks)}</td><td>{setting(mode.recording)}</td></tr>)} /></Card>}
+  </Card>}{network && <Card title={t('host.modeBudget')}><HostMeasurements headers={modes.map((key) => t(`host.${key}`))}
+    entries={report.modes.map((mode) => ({ key: mode.key, fields: [
+      modeLabel(t, mode.key), number(mode.simulation_hz), number(Number(mode.move_hz.toFixed(2))), number(Number(mode.snapshot_hz.toFixed(2))),
+      mode.record_interval_ticks === 0 ? t('host.manual') : number(Number(mode.record_hz.toPrecision(4))),
+      mode.record_projection_interval_ticks === 0 ? t('host.withRecords') : number(Number(mode.record_projection_hz.toPrecision(4))),
+      number(mode.max_players) + ' / ' + number(mode.max_actors), number(mode.rewind_ticks), setting(mode.recording),
+    ] }))} /></Card>}
     {waitStages.length > 0 && <Card title={t('host.waitStages')}><Table headers={stages.map((key) => t(`host.${key}`))}
       rows={waitStages.map((stage) => <tr key={`${stage.mode}/${stage.after_seconds}`}><td>{stage.mode}</td>
         <td>{number(stage.after_seconds)}</td><td>{stage.preferred_players ? number(stage.preferred_players) : t('host.minimumPlayers')}</td>

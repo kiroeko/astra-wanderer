@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { Badge, Card, PageStatus, Table, usePage } from './OperatorUI.jsx';
-import { formatMessage } from './i18n/catalog.js';
+import { formatMessage, modeLabel } from './i18n/catalog.js';
 import { useLocale } from './i18n/LocaleProvider.jsx';
 
 const settingsPath = '/v1/admin/runtime-settings';
-const modesPath = settingsPath + '/modes';
+export const modeAdmissionPath = settingsPath + '/modes';
 const knownSettings = {
   'matchmaking.queue_limit': 'queue',
   'matchmaking.ticket_seconds': 'ticket',
@@ -59,7 +59,7 @@ function MatchmakingSettings({ action, api, refreshKey, writable }) {
 
 function ModeAdmission({ action, api, refreshKey, writable, openRooms }) {
   const { t, time } = useLocale();
-  const page = usePage(api, modesPath, refreshKey);
+  const page = usePage(api, modeAdmissionPath, refreshKey);
   const [pending, setPending] = useState(null);
   const [reason, setReason] = useState('');
   const [reasonInvalid, setReasonInvalid] = useState(false);
@@ -82,7 +82,7 @@ function ModeAdmission({ action, api, refreshKey, writable, openRooms }) {
     action({
       title: { key: paused ? 'runtime.pause' : 'runtime.resume' },
       target: { key: paused ? 'runtime.pauseEffect' : 'runtime.resumeEffect', values: { mode } },
-      path: modesPath + '/' + encodeURIComponent(mode),
+      path: modeAdmissionPath + '/' + encodeURIComponent(mode),
       method: 'PUT',
       requestKey: crypto.randomUUID(),
       body: { paused, reason: comment },
@@ -116,7 +116,7 @@ function ModeAdmission({ action, api, refreshKey, writable, openRooms }) {
     {page.data && <Table headers={['runtime.mode', 'runtime.status', 'runtime.changed',
       ...(writable ? ['runtime.actions'] : [])].map((key) => t(key))} empty={t('runtime.noModes')}
       rows={page.data.map((item) => <tr key={item.mode} className={pending?.mode === item.mode ? 'selected' : undefined}>
-        <td className="mono identifier">{item.mode}</td>
+        <td>{modeLabel(t, item.mode)}{modeLabel(t, item.mode) !== item.mode && <small className="mono">{item.mode}</small>}</td>
         <td><Badge tone={item.paused ? 'amber' : 'green'}>{t(item.paused ? 'runtime.paused' : 'runtime.open')}</Badge></td>
         <td>{time(item.changed_at)}</td>
         {writable && <td><button className="secondary" type="button"

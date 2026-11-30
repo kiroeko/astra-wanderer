@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Badge, Card, PageStatus, Pagination, queryPath, Table, useDetailFocus, usePage, usePager } from './OperatorUI.jsx';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { AdvancedFilters, Badge, Card, PageStatus, Pagination, queryPath, Table, useDetailFocus, usePage, usePager } from './OperatorUI.jsx';
 import { useLocale } from './i18n/LocaleProvider.jsx';
-import { operatorTimeInput, utcInstant } from './i18n/catalog.js';
+import { modeLabel, utcInstant } from './i18n/catalog.js';
+import { UtcDateTimeInput } from './UtcDateTimeInput.jsx';
 
 const tournamentsPath = '/v1/admin/tournaments';
 const seriesPath = tournamentsPath + '/series';
@@ -40,7 +41,7 @@ function TournamentTable({ items, activeId, open }) {
     </tr>)} />;
 }
 
-function TournamentFilters({ modes, apply }) {
+function TournamentFilters({ modes, filters, apply }) {
   const { t } = useLocale();
   return <form className="details" onSubmit={(event) => {
     event.preventDefault();
@@ -50,21 +51,24 @@ function TournamentFilters({ modes, apply }) {
       starts_before: utcInstant(fields.get('starts_before')), ends_after: utcInstant(fields.get('ends_after')),
     });
   }} onReset={() => apply({})}>
-    <div className="tournament-filters">
+    <div className="filter-row">
       <label>{t('tournament.name')}<input type="search" name="name" maxLength="32" /></label>
-      <label>{t('tournament.id')}<input type="search" name="id" maxLength="64" pattern="[A-Za-z0-9_.\u002d]+" /></label>
-      <label>{t('tournament.mode')}<select name="mode"><option value="">{t('tournament.allModes')}</option>
-        {modes.map((item) => <option key={item.key} value={item.key}>{item.name || item.key}</option>)}
-      </select></label>
-      <label>{t('tournament.startsBefore')}<input {...operatorTimeInput} name="starts_before" /></label>
-      <label>{t('tournament.endsAfter')}<input {...operatorTimeInput} name="ends_after" /></label>
-    </div>
-    <div className="button-row"><button className="primary">{t('tournament.search')}</button>
+      <button className="secondary">{t('tournament.search')}</button>
       <button type="reset" className="secondary">{t('tournament.clearFilters')}</button></div>
+    <AdvancedFilters activeCount={[filters.id, filters.mode, filters.starts_before, filters.ends_after].filter(Boolean).length}>
+      <div className="tournament-filters">
+        <label>{t('tournament.id')}<input type="search" name="id" maxLength="64" pattern="[A-Za-z0-9_.\u002d]+" /></label>
+        <label>{t('tournament.mode')}<select name="mode"><option value="">{t('tournament.allModes')}</option>
+          {modes.map((item) => <option key={item.key} value={item.key}>{modeLabel(t, item.key, item.name)}</option>)}
+        </select></label>
+        <UtcDateTimeInput name="starts_before" label={t('tournament.startsBefore')} />
+        <UtcDateTimeInput name="ends_after" label={t('tournament.endsAfter')} />
+      </div>
+    </AdvancedFilters>
   </form>;
 }
 
-function TournamentForm({ modes, action, onChange, series = false }) {
+function TournamentForm({ modes, action, formId, onSaved, close, series = false }) {
   const { t } = useLocale();
   const hasRanked = modes.some((mode) => mode.ranked);
   const [scoring, setScoring] = useState(hasRanked ? 'wins' : 'score');
@@ -92,16 +96,16 @@ function TournamentForm({ modes, action, onChange, series = false }) {
       });
     }
     action({ title: { key: titleKey }, target: name, path: series ? seriesPath : tournamentsPath, method: 'POST', body, refreshGlobal: false,
-      onSuccess: () => { onChange(); } });
+      onSuccess: onSaved });
   }
-  return <Card title={t(titleKey)}><form className="season-form" onSubmit={submit}>
-    {series && <label>{t('tournament.seriesKey')}<input name="key" maxLength="48" pattern="[A-Za-z0-9_.\u002d]+" required /></label>}
-    <label>{t('tournament.name')}<input name="name" maxLength="32" required /></label>
+  return <form id={formId} aria-label={t(titleKey)} className="season-form inline-create" onSubmit={submit}>
+    {series && <label>{t('tournament.seriesKey')}<input name="key" maxLength="48" pattern="[A-Za-z0-9_.\u002d]+" required autoFocus /></label>}
+    <label>{t('tournament.name')}<input name="name" maxLength="32" required autoFocus={!series} /></label>
     <label>{t('tournament.scoring')}<select name="scoring" value={scoring} onChange={(event) => setScoring(event.target.value)}>
       <option value="wins" disabled={!hasRanked}>{t('tournament.scoring.wins')}</option><option value="score">{t('tournament.scoring.score')}</option>
     </select></label>
     <label>{t('tournament.mode')}<select name="mode" required>
-      {candidates.map((mode) => <option key={mode.key} value={mode.key}>{mode.name || mode.key}</option>)}
+      {candidates.map((mode) => <option key={mode.key} value={mode.key}>{modeLabel(t, mode.key, mode.name)}</option>)}
     </select></label>
     {scoring === 'score' && <>
       <label>{t('tournament.order')}<select name="sort_order" defaultValue="descending">
@@ -111,8 +115,8 @@ function TournamentForm({ modes, action, onChange, series = false }) {
         {['best', 'replace', 'increment', 'decrement'].map((rule) => <option key={rule} value={rule}>{t('tournament.rule.' + rule)}</option>)}
       </select></label>
     </>}
-    <label>{t(series ? 'tournament.firstStartUTC' : 'tournament.startsUTC')}<input name="starts_at" {...operatorTimeInput} required /></label>
-    <label>{t(series ? 'tournament.plannedEndUTC' : 'tournament.endsUTC')}<input name="ends_at" {...operatorTimeInput} required={!series} /></label>
+    <UtcDateTimeInput name="starts_at" label={t(series ? 'tournament.firstStartUTC' : 'tournament.startsUTC')} required />
+    <UtcDateTimeInput name="ends_at" label={t(series ? 'tournament.plannedEndUTC' : 'tournament.endsUTC')} required={!series} />
     {series && <>
       <label>{t('tournament.duration')}<input name="duration_seconds" type="number" min="1" required /></label>
       <label>{t('tournament.schedule')}<select value={schedule} onChange={(event) => setSchedule(event.target.value)}>
@@ -132,7 +136,30 @@ function TournamentForm({ modes, action, onChange, series = false }) {
     <label>{t('tournament.attemptLimit')}<input name="max_attempts" type="number" min="0" max={maxCount} defaultValue="0" /></label>
     <small>{t('tournament.noLimitHint')}</small>
     <button className="primary">{t(titleKey)}</button>
-  </form></Card>;
+    <button className="secondary" type="button" onClick={close}>{t('common.cancel')}</button>
+  </form>;
+}
+
+function TournamentDirectoryCard({ title, modes, writable, action, onSaved, focusRef, series, children }) {
+  const { t } = useLocale();
+  const [creating, setCreating] = useState(false);
+  const trigger = useRef(null);
+  const formId = useId();
+  const close = () => {
+    setCreating(false);
+    trigger.current?.focus();
+  };
+  const canCreate = writable && modes.length > 0;
+
+  return <Card title={title} focusRef={focusRef} accessibleName={title} action={canCreate &&
+    <button className={creating ? 'secondary' : 'primary'} ref={trigger} type="button" aria-expanded={creating}
+      aria-controls={creating ? formId : undefined} onClick={() => creating ? close() : setCreating(true)}>
+      {t(creating ? 'common.closeForm' : series ? 'tournament.createSeries' : 'tournament.create')}</button>}>
+    {canCreate && creating && <TournamentForm formId={formId} modes={modes}
+      action={(operation) => action({ ...operation, focusAfterSuccess: trigger })} series={series} close={close}
+      onSaved={() => { close(); onSaved(); }} />}
+    {children}
+  </Card>;
 }
 
 function TournamentDetail({ id, api, refreshKey, writable, action, onChange, close, focusRef }) {
@@ -209,7 +236,7 @@ function SeriesInstances({ series, api, refreshKey, activeId, open, close }) {
   </Card>;
 }
 
-function TournamentSeries({ api, refreshKey, activeId, open }) {
+function TournamentSeries({ api, refreshKey, activeId, open, modes, writable, action, onSaved }) {
   const { t, time, number } = useLocale();
   const [selected, setSelected] = useState(null);
   const pager = usePager();
@@ -217,7 +244,7 @@ function TournamentSeries({ api, refreshKey, activeId, open }) {
   const displayed = page.data?.slice(0, seriesPageSize);
   const next = page.data?.length > seriesPageSize ? displayed.at(-1).key : '';
   return <>
-    <Card title={t('tournament.series')}>
+    <TournamentDirectoryCard title={t('tournament.series')} modes={modes} writable={writable} action={action} onSaved={onSaved} series>
       <PageStatus page={page} />
       {displayed && <>
         <Table headers={['series', 'mode', 'firstStart', 'schedule', 'duration', 'plannedEnd', 'instances'].map((key) => t('tournament.' + key))}
@@ -230,7 +257,7 @@ function TournamentSeries({ api, refreshKey, activeId, open }) {
           </tr>)} />
         <div className="details"><Pagination pager={pager} next={next} onMove={() => setSelected(null)} /></div>
       </>}
-    </Card>
+    </TournamentDirectoryCard>
     {selected && <SeriesInstances key={selected.key} series={selected} api={api} refreshKey={refreshKey} activeId={activeId} open={open}
       close={() => setSelected(null)} />}
   </>;
@@ -252,16 +279,15 @@ export function Tournaments({ modes, writable, action, api, refreshKey, activeId
   return <>
     {activeId && <TournamentDetail key={activeId} id={activeId} api={api} refreshKey={current} writable={writable} action={action}
       focusRef={detailFocus.panel} onChange={changed} close={() => { open(''); detailFocus.restore(); }} />}
-    <Card title={t('tournament.directory')} focusRef={detailFocus.directory} accessibleName={t('tournament.directory')}>
-      <TournamentFilters modes={modes} apply={(next) => { setFilters(next); pager.reset(); page.refresh(); }} />
+    <TournamentDirectoryCard title={t('tournament.directory')} focusRef={detailFocus.directory} modes={modes}
+      writable={writable} action={action} onSaved={changed}>
+      <TournamentFilters modes={modes} filters={filters} apply={(next) => { setFilters(next); pager.reset(); page.refresh(); }} />
       <PageStatus page={page} />
       {page.data && <>
         <TournamentTable items={page.data.tournaments} activeId={activeId} open={show} />
         <div className="details"><Pagination pager={pager} next={page.data.next_cursor} /></div>
       </>}
-    </Card>
-    {writable && modes.length > 0 && <TournamentForm modes={modes} action={action} onChange={changed} />}
-    <TournamentSeries api={api} refreshKey={current} activeId={activeId} open={show} />
-    {writable && modes.length > 0 && <TournamentForm modes={modes} action={action} onChange={changed} series />}
+    </TournamentDirectoryCard>
+    <TournamentSeries api={api} refreshKey={current} activeId={activeId} open={show} modes={modes} writable={writable} action={action} onSaved={changed} />
   </>;
 }

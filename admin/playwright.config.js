@@ -7,6 +7,10 @@ export default defineConfig({
   testDir: './e2e',
   testMatch: deployedURL ? 'deployed.spec.js' : 'console.spec.js',
   timeout: deployedURL ? 60_000 : 30_000,
+  projects: deployedURL ? [
+    { name: 'desktop', use: { viewport: { width: 1440, height: 900 } } },
+    { name: 'narrow', use: { viewport: { width: 375, height: 812 } } },
+  ] : undefined,
   use: {
     baseURL: deployedURL || previewURL,
     channel: process.env.ASTRA_ADMIN_E2E_CHANNEL || undefined,

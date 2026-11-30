@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { formatMessage } from './i18n/catalog.js';
+import { consoleHref } from './consoleLocation.js';
+import { formatMessage, modeLabel } from './i18n/catalog.js';
 import { useLocale } from './i18n/LocaleProvider.jsx';
-import { Badge, Card, PageStatus, Pagination, queryPath, Table, usePage, usePager } from './OperatorUI.jsx';
+import { Badge, Card, PageStatus, Pagination, queryPath, SectionLinks, Table, usePage, usePager } from './OperatorUI.jsx';
 
 const boardsPath = '/v1/admin/scoreboards';
 const tournamentsPath = '/v1/admin/tournaments';
@@ -298,30 +299,33 @@ function RankingCatalog({ tournament, api, action, writable, deletable, refreshK
   </>;
 }
 
-function ModeWinResults({ mode, api, refreshKey }) {
+function ModeWinResults({ mode, api, refreshKey, seasonId, chooseSeason }) {
   const { t, time, number } = useLocale();
-  const [season, setSeason] = useState(null);
+  const [remembered, setRemembered] = useState(null);
   const [character, setCharacter] = useState('');
-  const pager = usePager();
+  const pager = usePager(seasonId);
   const seasonsPager = usePager();
   const path = `/v1/admin/rankings/modes/${encodeURIComponent(mode.key)}`;
   const seasons = usePage(api, queryPath(`${path}/seasons`, { after: seasonsPager.cursor }), refreshKey);
   const wins = usePage(api, queryPath(`${path}/wins`, {
-    season: season?.id, character_id: character, after: pager.cursor,
+    season: seasonId, character_id: character, after: pager.cursor,
   }), refreshKey);
   const listed = seasons.data?.seasons ?? [];
-  const options = season && !listed.some((item) => item.id === season.id) ? [season, ...listed] : listed;
+  const options = seasonId && !listed.some((item) => String(item.id) === seasonId)
+    ? [String(remembered?.id) === seasonId ? remembered : { id: seasonId }, ...listed] : listed;
 
   return <>
     <div className="details ranking-controls">
       <div className="ranking-window-picker">
-        <label>{t('ranking.seasonScope')}<select aria-label={t('ranking.seasonScope')} value={season?.id ?? ''} onChange={(event) => {
-          setSeason(options.find((item) => item.id === event.target.value) ?? null);
-          pager.reset();
+        <label>{t('ranking.seasonScope')}<select aria-label={t('ranking.seasonScope')} value={seasonId} onChange={(event) => {
+          const next = event.target.value;
+          setRemembered(options.find((item) => String(item.id) === next) ?? null);
+          chooseSeason(next);
         }}>
           <option value="">{t('ranking.lifetimeWins')}</option>
           {options.map((item) => <option key={item.id} value={item.id}>
-            {t('ranking.seasonOption', { name: item.name, from: time(item.starts_at, true), until: time(item.ends_at, true) })}
+            {item.name ? t('ranking.seasonOption', { name: item.name, from: time(item.starts_at, true), until: time(item.ends_at, true) })
+              : t('ranking.selectedSeason', { id: item.id })}
           </option>)}
         </select></label>
         <Pagination pager={seasonsPager} next={seasons.data?.next_cursor} label={t('ranking.olderSeason')} previousLabel={t('ranking.newerSeason')} />
@@ -346,30 +350,31 @@ function ModeWinResults({ mode, api, refreshKey }) {
   </>;
 }
 
-function ModeWins({ api, refreshKey }) {
+function ModeWins({ api, refreshKey, params, open }) {
   const { t } = useLocale();
-  const [modeKey, setModeKey] = useState('');
   const page = usePage(api, '/v1/admin/modes', refreshKey);
   const ranked = page.data?.filter((mode) => mode.ranked);
-  const selected = ranked?.find((mode) => mode.key === modeKey) ?? ranked?.[0];
+  const selected = ranked?.find((mode) => mode.key === params.mode) ?? ranked?.[0];
 
   return <Card title={t('ranking.modeWins')} action={selected && <label>{t('ranking.rankedMode')}<select aria-label={t('ranking.rankedMode')} value={selected.key}
-    onChange={(event) => setModeKey(event.target.value)}>
-    {ranked.map((mode) => <option key={mode.key} value={mode.key}>{mode.name || mode.key}</option>)}
+    onChange={(event) => open({ section: 'wins', mode: event.target.value })}>
+    {ranked.map((mode) => <option key={mode.key} value={mode.key}>{modeLabel(t, mode.key, mode.name)}</option>)}
   </select></label>}>
     <PageStatus page={page} />
-    {selected ? <ModeWinResults key={selected.key} mode={selected} api={api} refreshKey={refreshKey} />
+    {selected ? <ModeWinResults key={selected.key} mode={selected} api={api} refreshKey={refreshKey}
+      seasonId={(!params.mode || params.mode === selected.key) ? params.season || '' : ''}
+      chooseSeason={(season) => open({ section: 'wins', mode: selected.key, season })} />
       : ranked && <p className="details">{t('ranking.noRankedModes')}</p>}
   </Card>;
 }
 
-export function OperatorRankings(props) {
+export function OperatorRankings({ params, open, ...props }) {
   const { t } = useLocale();
-  const [tab, setTab] = useState('boards');
-  return <><div className="button-row" role="group" aria-label={t('ranking.views')}>
-    <button className={tab === 'boards' ? 'primary' : 'secondary'} aria-pressed={tab === 'boards'} onClick={() => setTab('boards')}>{t('ranking.boards')}</button>
-    <button className={tab === 'tournaments' ? 'primary' : 'secondary'} aria-pressed={tab === 'tournaments'} onClick={() => setTab('tournaments')}>{t('ranking.events')}</button>
-    <button className={tab === 'wins' ? 'primary' : 'secondary'} aria-pressed={tab === 'wins'} onClick={() => setTab('wins')}>{t('ranking.modeWins')}</button>
-  </div>{tab === 'wins' ? <ModeWins api={props.api} refreshKey={props.refreshKey} /> :
+  const sections = [['boards', t('ranking.boards')], ['tournaments', t('ranking.events')], ['wins', t('ranking.modeWins')]];
+  const tab = sections.some(([key]) => key === params.section) ? params.section : 'boards';
+  const destination = (section) => section === tab ? params : { section };
+  return <><SectionLinks label={t('ranking.views')} sections={sections} selected={tab}
+    href={(section) => consoleHref('rankings', '', destination(section))} open={(section) => open(destination(section))} />
+    {tab === 'wins' ? <ModeWins api={props.api} refreshKey={props.refreshKey} params={params} open={open} /> :
     <RankingCatalog key={tab} tournament={tab === 'tournaments'} {...props} />}</>;
 }

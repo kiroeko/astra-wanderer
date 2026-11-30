@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Card, PageStatus, Table, usePage } from './OperatorUI.jsx';
-import { operatorTimeInput, utcInstant } from './i18n/catalog.js';
+import { utcInstant } from './i18n/catalog.js';
 import { useLocale } from './i18n/LocaleProvider.jsx';
 import { segmentDescription } from './segmentDescription.js';
+import { UtcDateTimeInput } from './UtcDateTimeInput.jsx';
 
 const configPath = '/v1/admin/configs';
 const definitionsPath = '/v1/admin/config-definitions';
@@ -189,8 +190,7 @@ function ConfigReleaseEditor({ definitions, definitionsLoaded, writable, action,
           <pre>{definition.defaultJSON ?? t('config.preciseBrowser')}</pre></>}
       </details></section>}
     {writable && <>
-      <label>{t('config.effectiveUTC')}<input name="effective" {...operatorTimeInput} max="9999-12-31T23:59:59" step="1"
-        onChange={() => setError(null)} /></label>
+      <UtcDateTimeInput label={t('config.effectiveUTC')} name="effective" seconds onValueChange={() => setError(null)} />
       <label>{t('config.scope')}<select aria-label={t('config.scope')} value={segmentId} disabled={!segments && !segmentId}
         onChange={(event) => { setSegmentId(event.target.value); setError(null); }}>
         <option value="">{t('config.allPlayers')}</option>
