@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import chinese from './messages/zh-CN.json' with { type: 'json' };
 import english from './messages/en.json' with { type: 'json' };
 import { describeError, formatMessage, preferredLocale, translate, utcInstant } from './catalog.js';

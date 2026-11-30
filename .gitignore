@@ -11,6 +11,8 @@
 /client/out/
 /admin/node_modules/
 /admin/dist/
+/admin/test-results/
+/admin/playwright-report/
 /admin/.env.local
 /admin/.env.*.local
 /server/configs/*.local.json

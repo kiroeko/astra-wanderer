@@ -20,6 +20,29 @@ npm run dev
 
 Vite 默认把 `/v1` 代理到 `http://127.0.0.1:7080`。用环境变量 `ASTRA_ADMIN_API` 指向本地开发用的其他 Go 地址。
 
+## 测试
+
+在 `admin/` 目录运行。
+
+```powershell
+npm ci
+npm test
+npx playwright install chromium --only-shell
+npm run test:e2e
+```
+
+Vitest 检查中英文文案、UTC 时间和页面导航。Playwright 会在 `127.0.0.1:4179` 启动独立的生产构建，用固定 API 数据验证登录、赛季换玩法、赛事翻页和请求失败后的重试。这组测试可以在未启动 Go 服务和 PostgreSQL 时运行。
+
+本机已有 Chrome 时，可以将 `ASTRA_ADMIN_E2E_CHANNEL` 设为 `chrome`，直接运行浏览器测试。
+
+更新运营台部署后，对实际地址再跑一次。测试使用 `server/configs/config.local.json` 中第一个配置了密码的管理员，要求能访问赛季、赛事和榜单。它会打开该账号可见的菜单，检查 JavaScript 错误、接口错误和登录状态。
+
+```powershell
+$env:ASTRA_ADMIN_E2E_URL = 'http://127.0.0.1:4173'
+npm run test:e2e
+Remove-Item Env:ASTRA_ADMIN_E2E_URL
+```
+
 ## 界面语言
 
 登录页和已登录后台都可切换简体中文与 English。语言选择顺序参考 Axiomate，优先使用浏览器保存的手动选择，其次匹配浏览器语言，最终回退到简体中文。语言在当前页面内切换，保留登录会话、当前页面和操作草稿。页面时间统一显示并标记 UTC，用户提供的名称、正文与原始 ID 按原文显示。
