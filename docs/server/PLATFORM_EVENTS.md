@@ -81,6 +81,17 @@ SSE 先发送 `disconnected`，载荷为 `{"reason":"session_disconnected"}` 或
 
 运营台「分析事件」调用 `GET /v1/admin/analytics`，使用 `analytics.read`。可按 `kind`、`mode`、`room` 筛选，通过 `limit` 和 `after` 续页。受信业务自行关联的账号字段需要额外的 `accounts.read`。事件返回按 PostgreSQL 入库序号倒序，重放补投可使较早观察的事件晚于后续事件到达。[接口权限回归](../../server/platform/backend/analytics_seats_postgres_test.go)
 
+## 玩家行为埋点的接入缺口
+
+当前宿主自动持久化房间与席位生命周期。已有受信业务写入入口、Godot SDK 的玩家事件上报入口，以及运营台查询页面。待接入的是常规玩法的生产事件、玩家报告的持久化接线，以及供异常移动复查的轨迹采样。 [宿主接线](../../server/cmd/astra/room_runtime.go) · [可用查询](../../server/platform/backend/operator_analytics.go)
+
+- **玩法结果**由服务端在裁决或提交后产生。首批覆盖区域准入及拒绝、机关完成、拾取和奖励结算。结算埋点沿用业务回执标识，重试归到同一事件。
+- **移动证据**由宿主按需采集认可的位置。围绕逻辑体拒绝或异常线索保留短片段，记录地图修订、房间、epoch、Actor、服务端 tick、前后坐标和拒绝原因。传送、跨空间和恢复基线标明轨迹断点。普通地形的穿越复查需要把连续位置和同修订的碰撞资料对照，按当时的表面或机关状态解释结果。 [三维开放世界的移动归属](ARCHITECTURE.md#三维开放世界的移动归属)
+- **客户端观察**用来补充场景接缝、加载停顿、碰撞异常等诊断。上报来源由宿主标记，客户端观察和服务端裁决各保留自己的来源和时间。启用了房间录制的对局可额外用原始 tick 输入核对。 [房间录制](REPLAY.md)
+
+接入时沿用 PostgreSQL 分析表和运营台，生产事件在玩法确定结果后投递。房间热路径采用有界队列，采样和异常片段合批交给后台，队列饱和计数。首轮验收应在实际房间触发一次受保护区域拒绝，核对运营台能查到同一局的事件和地图修订，再用数据库阻塞场景检查房间仍能推进。[现有席位非阻塞回归](../../server/platform/backend/analytics_seats_postgres_test.go)
+
 ## 对照和验证
+
 
 固定版本 Nakama 的 Event API 运行玩家前置和后置钩子，固定外部来源，并把订阅者投递到进程内有界队列。其队列满时记录丢弃并让 API 正常返回。Astra 向发布者返回可见的过载结果。真实 PostgreSQL 会话和 HTTP 的测试覆盖两个玩家、运营作用域、伪造来源、拒绝与改写、慢消费者和满队列。Go 测试另验关闭、超时、panic 隔离和数据副本。[Nakama 玩家入口](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/api_event.go#L28-L70) · [Nakama 排队与关闭](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/runtime_event.go#L32-L69) · [Astra 验收用例](../../server/platform/backend/platform_events_test.go)
