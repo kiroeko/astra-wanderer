@@ -1,6 +1,6 @@
 # Astra 游戏服务端
 
-通用游戏服务以独立 Go 模块放在 `server/platform`。项目模块 `server` 装配平台和 `server/game` 的玩法。Godot C# 客户端与 Go 宿主使用同一份网络 Protobuf，战斗属性有单独的玩法协议。Windows 和 Linux x64 宿主都加载包含 GNS 传输与共享 C++ 模拟的原生库。[网络协议](../../network/astra/v1/network.proto) · [战斗载荷](../../network/astra/game/v1/combat.proto) · [依赖方向](SCHEDULING.md)
+通用游戏服务以独立 Go 模块放在 `server/platform`。项目模块 `server` 装配平台和 `server/game` 的玩法。Godot C# 客户端与 Go 宿主使用同一份网络 Protobuf，战斗属性有单独的玩法协议。Windows x64 及 Linux amd64、arm64 宿主加载包含 GNS 传输与共享 C++ 模拟的同架构原生库。[网络协议](../../network/astra/v1/network.proto) · [战斗载荷](../../network/astra/game/v1/combat.proto) · [依赖方向](SCHEDULING.md)
 
 ```mermaid
 flowchart LR
@@ -55,17 +55,17 @@ python ./server/scripts/setup.py
 
 更新游戏协议后运行 `./network/generate.ps1`。默认使用本机 `protoc 36.2`，可通过 `-Protoc` 指定路径。Go 插件版本来自 `server/go.mod`。生成文件已随源代码保存。.NET 库使用 `Google.Protobuf 3.36.2`。
 
-## Linux x64 构建
+## Linux 构建
 
-在 x86-64 Linux 或 WSL 的 Linux shell 中准备 Python 3.10 及以上、Git、Go 1.26 及以上、CMake 3.28 及以上、Ninja、C/C++20 工具链以及 Protobuf 和 OpenSSL 开发包。Debian 或 Ubuntu 可安装 `build-essential cmake ninja-build pkg-config protobuf-compiler libprotobuf-dev libssl-dev`。在仓库根目录执行以下命令。
+在 Linux amd64 或 arm64 主机的 shell 中准备 Python 3.10 及以上、Git、Go 1.26 及以上、CMake 3.28 及以上、Ninja、C/C++20 工具链以及 Protobuf 和 OpenSSL 开发包。Debian 或 Ubuntu 可安装 `build-essential cmake ninja-build pkg-config protobuf-compiler libprotobuf-dev libssl-dev`。在仓库根目录执行以下命令。
 
 ```sh
 python3 -B server/scripts/setup.py
 cd server
-./out/linux-amd64/astra check-config
+"./out/linux-$(go env GOHOSTARCH)/astra" check-config
 ```
 
-脚本把 Go 程序和 `libastra_native.so` 放在 `server/out/linux-amd64/`。CMake 缓存在单独的 `server/out/bridge/linux-amd64/`，Windows 和 Linux 可共用下载到 `server/deps/` 的固定版本 GNS 和 EnTT 源码。已有 GNS 源码可通过 `--gns-source` 指定。构建使用 Linux 的 OpenSSL 和 C++ Protobuf，部署机器需要与产物匹配的运行库。可用 `ldd server/out/linux-amd64/libastra_native.so` 核对，优先使用与构建相同的发行版。独立 GNS 库与产品组合库分别供不同进程加载。
+脚本根据宿主架构把 Go 程序和 `libastra_native.so` 放在 `server/out/linux-amd64/` 或 `server/out/linux-arm64/`。CMake 使用对应的 `server/out/bridge/linux-<架构>/`，Windows 和 Linux 可共用下载到 `server/deps/` 的固定版本 GNS 和 EnTT 源码。已有 GNS 源码可通过 `--gns-source` 指定。部署机器需要与产物匹配的 OpenSSL 和 C++ Protobuf 运行库，可以用 `ldd` 核对。需要把源码包交给另一种架构的机器构建时，可以指定目标架构打包。[Compose 部署包](DOCKER.md#生成部署压缩包)
 
 运行 `python3 -B server/scripts/test_postgresql.py --redis` 可用当前原生库执行 Go 回归。脚本通过 Docker 启动临时 PostgreSQL 和 Redis。权威房间测试覆盖真实 UDP、两人战斗、探索八席、重连与弱网。正式启动使用相同的 v1 JSON。[Linux 部署命令](BACKEND.md#运行持久化后端)
 

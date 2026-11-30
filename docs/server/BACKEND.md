@@ -77,18 +77,19 @@ go run ./cmd/astra migrate
 go run ./cmd/astra serve
 ```
 
-Linux x64 在[构建](README.md#linux-x64-构建)后，从 `server` 目录执行以下命令。宿主自动加载同目录的原生库。显式指定私有配置文件可用于从其他目录启动。
+Linux 在构建后从 `server` 目录执行以下命令。宿主自动加载同目录的原生库。显式指定私有配置文件可用于从其他目录启动。[Linux 构建](README.md#linux-构建)
 
 ```sh
-./out/linux-amd64/astra migrate -config configs/config.local.json
-./out/linux-amd64/astra serve -config configs/config.local.json
+astra="./out/linux-$(go env GOHOSTARCH)/astra"
+"$astra" migrate -config configs/config.local.json
+"$astra" serve -config configs/config.local.json
 ```
 
 默认 HTTP 为 `127.0.0.1:7080`，UDP 为 `127.0.0.1:7000`。公网 HTTP 由受信任的反向代理或 `-tls-cert` 与 `-tls-key` 提供 HTTPS。`-public-api` 和 `-public-udp` 用于声明客户端实际访问的地址。`-direct-ip` 用于受信任的局域网。正式 UDP 部署需要与客户端采用同一对端认证配置。
 
 ### 公网部署
 
-先在私有目录为各宿主生成 Ed25519 签发密钥。以下 Windows 示例在 [构建依赖与原生库](README.md#windows-x64-构建) 后，生成 Go 程序并把原生 DLL 放在它旁边。Linux 使用 `out/linux-amd64/astra` 和 Linux 的绝对路径，宿主参数与 Windows 相同。命令中的地址和证书路径需替换为实际值。
+先在私有目录为各宿主生成 Ed25519 签发密钥。以下 Windows 示例在构建依赖与原生库后，生成 Go 程序并把原生 DLL 放在它旁边。Linux 使用对应架构的 `out/linux-<架构>/astra` 和 Linux 的绝对路径。命令中的地址和证书路径需替换为实际值。[Windows 构建](README.md#windows-x64-构建)
 
 ```powershell
 go build -o out/release/astra.exe ./cmd/astra

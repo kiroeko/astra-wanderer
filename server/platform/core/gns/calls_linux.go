@@ -1,4 +1,4 @@
-//go:build amd64 && cgo
+//go:build (amd64 || arm64) && cgo
 
 package gns
 

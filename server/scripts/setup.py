@@ -1,4 +1,4 @@
-"""Prepare the native Astra server build on Windows or Linux x64."""
+"""Prepare the native Astra server build on Windows x64 or Linux amd64/arm64."""
 
 import argparse
 import hashlib
@@ -15,11 +15,19 @@ import tempfile
 SERVER = Path(__file__).resolve().parents[1]
 DEPENDENCIES = SERVER / "deps"
 BRIDGE_BUILD = SERVER / "out" / "bridge"
-LINUX_BUNDLE = SERVER / "out" / "linux-amd64"
 GENERATOR = "Visual Studio 18 2026"
 TRIPLET = "x64-windows-static-md"
 GNS_REVISION = "fb56c96a24aaf389cd712fbdcae6a3b7e5279987"
 VCPKG_REVISION = "d87340acc46bdeda386037b38aca30136e667e47"
+
+
+def native_architecture() -> str:
+    machine = platform.machine().lower()
+    if sys.platform in ("win32", "linux") and machine in ("amd64", "x86_64"):
+        return "amd64"
+    if sys.platform == "linux" and machine in ("arm64", "aarch64"):
+        return "arm64"
+    raise RuntimeError("The Astra server build requires Windows x64 or Linux amd64/arm64.")
 
 
 def run(*command: str | Path, cwd: Path = SERVER, env: dict[str, str] | None = None) -> None:
@@ -110,18 +118,23 @@ def setup_windows(gns_source: Path, vcpkg_root: Path | None) -> None:
     print(f"\nServer ready. Native library: {dll}", flush=True)
 
 
-def setup_linux(gns_source: Path) -> None:
-    build = BRIDGE_BUILD / "linux-amd64"
+def setup_linux(gns_source: Path, architecture: str) -> None:
+    platform_name = f"linux-{architecture}"
+    build = BRIDGE_BUILD / platform_name
+    bundle = SERVER / "out" / platform_name
     run(
         "cmake", "-S", SERVER / "bridge", "-B", build, "-G", "Ninja",
         "-DCMAKE_BUILD_TYPE=Release", f"-DASTRA_GNS_SOURCE={gns_source}",
         f"-DASTRA_DEP_SOURCE_CACHE={DEPENDENCIES / 'sources'}",
     )
     run("cmake", "--build", build, "--target", "astra_native", "--parallel", str(min(4, os.cpu_count() or 1)))
-    LINUX_BUNDLE.mkdir(parents=True, exist_ok=True)
-    run("go", "build", "-o", LINUX_BUNDLE / "astra", "./cmd/astra", env=dict(os.environ, GOOS="linux", GOARCH="amd64", CGO_ENABLED="1"))
-    shutil.copyfile(build / "libastra_native.so", LINUX_BUNDLE / "libastra_native.so")
-    print(f"\nServer ready. Linux server bundle: {LINUX_BUNDLE}", flush=True)
+    bundle.mkdir(parents=True, exist_ok=True)
+    run(
+        "go", "build", "-o", bundle / "astra", "./cmd/astra",
+        env=dict(os.environ, GOOS="linux", GOARCH=architecture, CGO_ENABLED="1"),
+    )
+    shutil.copyfile(build / "libastra_native.so", bundle / "libastra_native.so")
+    print(f"\nServer ready. Linux server bundle: {bundle}", flush=True)
 
 
 def lock_setup(lock) -> None:
@@ -143,9 +156,8 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
+        architecture = native_architecture()
         windows = sys.platform == "win32"
-        if sys.platform not in ("win32", "linux") or platform.machine().lower() not in ("amd64", "x86_64"):
-            raise RuntimeError("The Astra server build requires Windows or Linux x64.")
         if not windows and args.vcpkg_root:
             raise RuntimeError("--vcpkg-root is only used by the Windows build.")
         tools = ("git", "go", "cmake") if windows else ("git", "go", "cmake", "ninja", "cc", "c++", "protoc")
@@ -172,7 +184,7 @@ def main() -> int:
             if windows:
                 setup_windows(gns_source, args.vcpkg_root.resolve() if args.vcpkg_root else None)
             else:
-                setup_linux(gns_source)
+                setup_linux(gns_source, architecture)
     except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
         print(f"\nSetup failed: {error}", file=sys.stderr)
         return 1

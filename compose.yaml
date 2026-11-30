@@ -1,3 +1,8 @@
+# Deployment archives pin the platform and image tag in this shared mapping.
+x-astra-image: &astra-image
+  image: astra-server:local
+  pull_policy: never
+
 services:
   postgres:
     image: postgres:17-bookworm
@@ -18,8 +23,7 @@ services:
     restart: unless-stopped
 
   migrate:
-    image: astra-server:local
-    pull_policy: never
+    <<: *astra-image
     command: ["migrate", "-config", "/run/secrets/astra_config"]
     depends_on:
       postgres:
@@ -28,8 +32,7 @@ services:
       - astra_config
 
   astra:
-    image: astra-server:local
-    pull_policy: never
+    <<: *astra-image
     build:
       context: .
       dockerfile: server/Dockerfile

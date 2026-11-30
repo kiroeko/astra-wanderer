@@ -254,8 +254,13 @@ def main() -> int:
         parser.error("--expedition-soak requires at least 30 seconds")
     packages = args.go_args[1:] if args.go_args[:1] == ["--"] else args.go_args
     try:
-        platform_library = "Release/astra_native.dll" if os.name == "nt" else "linux-amd64/libastra_native.so"
-        native = args.native.resolve(strict=True) if args.native else SERVER / "out/bridge" / platform_library
+        if args.native:
+            native = args.native.resolve(strict=True)
+        elif os.name == "nt":
+            native = SERVER / "out/bridge/Release/astra_native.dll"
+        else:
+            architecture = subprocess.check_output(["go", "env", "GOHOSTARCH"], cwd=SERVER, text=True).strip()
+            native = SERVER / f"out/bridge/linux-{architecture}/libastra_native.so"
         if (not packages or args.native) and not native.is_file():
             raise RuntimeError("Full PostgreSQL acceptance requires the native bridge. Build it with server/scripts/setup.py or pass --native.")
         with temporary_workspace() as work:

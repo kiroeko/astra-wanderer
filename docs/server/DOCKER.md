@@ -8,20 +8,23 @@
 
 ```sh
 python server/scripts/package_deploy.py
-python server/scripts/package_deploy.py --ref HEAD --package server --package admin --output-dir releases
+python server/scripts/package_deploy.py --package full --arch arm64
+python server/scripts/package_deploy.py --ref HEAD --package server --package admin --arch amd64 --arch arm64 --output-dir releases
 ```
 
 | `--package` | 归档内容 |
 | --- | --- |
-| `full`（默认） | Ubuntu amd64 服务端的 Compose 构建文件、部署文档和编好的 `admin/dist` |
-| `server` | Ubuntu amd64 服务端的 Compose 构建文件和部署文档 |
+| `full`（默认） | 所选架构的 Ubuntu 服务端 Compose 构建文件、部署文档和编好的 `admin/dist` |
+| `server` | 所选架构的 Ubuntu 服务端 Compose 构建文件和部署文档 |
 | `admin` | 可单独更新的运营台 `admin/dist` |
 
-可在一次命令里重复指定 `--package`。需要运营台的多个包共用同一次构建，网页使用同源 `/v1`。部署包中的地址和凭据由目标服务器在部署时配置。从 Git 读取源码也可以避开本机配置、证书、数据库卷和旧构建产物。
+可以重复指定 `--package` 和 `--arch`。服务端架构默认为 `amd64`。指定 `--arch arm64` 时可以在 x64 开发机直接生成候选源码包，包内的 Compose 会将游戏宿主和迁移任务指向 `linux/arm64` 的同一个镜像。把包交给 Ubuntu ARM64 服务器原生构建并验收。运营台静态文件对 CPU 架构通用，一个命令中的所有相关包共用同一次网页构建。
+
+部署地址和凭据由目标服务器在部署时填写。脚本从 Git 读取部署所需的文件，并排除本机配置、证书、数据库卷和旧构建产物。
 
 ## 启动
 
-在 x64 Linux 主机或 WSL 的仓库根目录运行。需要 Docker Engine、Compose 插件、Python 3.10 以上和 OpenSSL 3。Go、C++、CMake 和游戏依赖由 Docker 构建环境提供。
+在 Linux amd64 或 arm64 主机的仓库或部署目录运行。需要 Docker Engine、Compose 插件、Python 3.10 以上和 OpenSSL 3。Go、C++、CMake 和游戏依赖由 Docker 构建环境提供。
 
 ```sh
 python3 server/scripts/prepare_compose.py
@@ -50,7 +53,7 @@ wsl.exe -d Ubuntu-24.04 --exec docker compose up -d --build --wait
 
 ## 公网单机部署与运营台
 
-以下步骤以 Ubuntu 24.04 x64、同机 Caddy 和一台 `combined` 宿主为例。将下文中的 `203.0.113.10` 换成服务器的公网 IPv4。只有 IP 时，游戏和运营台共用一个 HTTPS 入口。有域名时，可以为两者分配各自的域名。安装 Docker Engine、Buildx、Compose 插件、Python 3、OpenSSL 和 Caddy，并在云安全组和宿主防火墙放行 `80/tcp`、`443/tcp` 和 `17000/udp`。[Docker 在 Ubuntu 上的安装](https://docs.docker.com/engine/install/ubuntu/) · [Caddy 安装](https://caddyserver.com/docs/install#debian-ubuntu-raspbian)
+以下步骤以 Ubuntu 24.04、同机 Caddy 和一台 `combined` 宿主为例。选择与服务器 CPU 对应的部署包。将下文中的 `203.0.113.10` 换成服务器的公网 IPv4。只有 IP 时，游戏和运营台共用一个 HTTPS 入口。有域名时，可以为两者分配各自的域名。安装 Docker Engine、Buildx、Compose 插件、Python 3、OpenSSL 和 Caddy，并在云安全组和宿主防火墙放行 `80/tcp`、`443/tcp` 和 `17000/udp`。[Docker 在 Ubuntu 上的安装](https://docs.docker.com/engine/install/ubuntu/) · [Caddy 安装](https://caddyserver.com/docs/install#debian-ubuntu-raspbian)
 
 | 用途 | 只有 IP | 使用域名 | 流向 |
 | --- | --- | --- | --- |
@@ -222,9 +225,9 @@ docker compose -f compose.yaml -f server/configs/compose.local/compose.public.ya
 
 ## 镜像和 CPU 架构
 
-[Dockerfile](../../server/Dockerfile) 的构建和运行阶段使用 Ubuntu 24.04。镜像随附运行库，宿主可以是其他支持 Docker 的 x64 Linux 发行版。当前通过验收的平台是 `linux/amd64`。Go 开服程序以及 C++、GNS、模拟的 `libastra_native.so` 在同一目标架构下构建并随镜像一起发布。
+[Dockerfile](../../server/Dockerfile) 的构建和运行阶段使用 Ubuntu 24.04。Go 开服程序与包含 C++ 模拟和 GNS 的 `libastra_native.so` 在同一目标架构下构建，镜像附带该架构的运行库。直接从 Git 源码运行 Compose 时，Docker 默认按宿主架构构建。部署包中的 Compose 将 Astra 和迁移任务的镜像标签及平台固定到打包时选择的架构。
 
-支持 Linux ARM64 时，扩展现有的 Go、CGO 和 C++ Linux 构建，并在原生 ARM64 环境验证加载共享库、启动、入房和模拟。验收后仍使用同一个 Dockerfile，通过 Buildx 为 `linux/amd64` 和 `linux/arm64` 分别构建，将两份产物放到同一个镜像标签下。Compose 引用该标签时 Docker 会自动选择与宿主匹配的版本。[Docker 多平台构建](https://docs.docker.com/build/building/multi-platform/)
+原生 ARM64 服务器是候选包的验收环境，可用同一份 Compose 验证迁移、`/readyz` 和真实客户端入房。在 x64 开发机上也可用启用 QEMU 的 Buildx 构建 ARM64 镜像。用于正式发布的多平台镜像可以把两份架构产物放到同一个注册表标签下，由 Docker 在拉取时选择。[Docker 多平台构建](https://docs.docker.com/build/building/multi-platform/)
 
 ## 容器验收
 

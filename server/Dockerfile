@@ -4,7 +4,10 @@ FROM golang:1.26-trixie AS go-toolchain
 
 FROM ubuntu:24.04 AS build
 ARG TARGETARCH
-RUN if [ "$TARGETARCH" != amd64 ]; then echo "Astra server currently supports linux/amd64" >&2; exit 1; fi
+RUN case "$TARGETARCH" in \
+        amd64|arm64) ;; \
+        *) echo "Unsupported Astra server target linux/$TARGETARCH. Use amd64 or arm64." >&2; exit 1 ;; \
+    esac
 RUN apt-get update \
     && apt-get install -y --no-install-recommends build-essential ca-certificates cmake git \
         libprotobuf-dev libssl-dev ninja-build pkg-config protobuf-compiler python3 \

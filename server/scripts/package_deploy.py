@@ -1,6 +1,7 @@
 """Build deployment archives from a committed Astra Wanderer revision."""
 
 import argparse
+from io import BytesIO
 import os
 from pathlib import Path
 import shutil
@@ -13,10 +14,12 @@ from tempfile import TemporaryDirectory
 REPO = Path(__file__).resolve().parents[2]
 DEFAULT_OUTPUT = REPO / "server" / "out" / "deploy"
 PACKAGE_SUFFIXES = {
-    "full": "ubuntu-amd64",
-    "server": "server-ubuntu-amd64",
+    "full": "ubuntu",
+    "server": "server-ubuntu",
     "admin": "admin",
 }
+LINUX_ARCHITECTURES = ("amd64", "arm64")
+COMPOSE_IMAGE_HEADER = b"x-astra-image: &astra-image\n"
 SERVER_PATHS = (
     ".gitattributes", ".gitignore", "README.md", "docs", "compose.yaml",
     "server", "simulation", "network",
@@ -74,12 +77,27 @@ def build_admin(commit: str, work: Path) -> Path:
     return dist
 
 
-def write_package(destination: Path, server: Path | None, admin: Path | None) -> None:
+def select_compose_platform(compose: bytes, architecture: str) -> bytes:
+    compose = compose.replace(b"\r\n", b"\n")
+    default_image = COMPOSE_IMAGE_HEADER + b"  image: astra-server:local\n"
+    if compose.count(default_image) == 1:
+        target = f"  image: astra-server:local-{architecture}\n  platform: linux/{architecture}\n"
+        return compose.replace(default_image, COMPOSE_IMAGE_HEADER + target.encode("ascii"), 1)
+    if architecture == "amd64" and COMPOSE_IMAGE_HEADER not in compose:
+        # Existing x64-only revisions can still be packed by --ref.
+        return compose
+    raise RuntimeError(f"Selected revision has no Compose image mapping for linux/{architecture}.")
+
+
+def write_package(destination: Path, server: Path | None, admin: Path | None, compose: bytes | None) -> None:
     with tarfile.open(destination, "w:gz") as archive:
         if server is not None:
             with tarfile.open(server) as source:
                 for entry in source:
-                    if entry.isfile():
+                    if entry.name == "compose.yaml" and compose is not None:
+                        entry.size = len(compose)
+                        archive.addfile(entry, BytesIO(compose))
+                    elif entry.isfile():
                         with source.extractfile(entry) as contents:
                             archive.addfile(entry, contents)
                     else:
@@ -88,7 +106,7 @@ def write_package(destination: Path, server: Path | None, admin: Path | None) ->
             archive.add(admin, arcname="admin/dist")
 
 
-def package_deploy(ref: str, packages: list[str], output_dir: Path) -> None:
+def package_deploy(ref: str, packages: list[str], architectures: list[str], output_dir: Path) -> None:
     commit = subprocess.check_output(
         ["git", "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"],
         cwd=REPO, text=True,
@@ -98,6 +116,7 @@ def package_deploy(ref: str, packages: list[str], output_dir: Path) -> None:
     with TemporaryDirectory(prefix="astra-deploy-") as temporary:
         work = Path(temporary)
         server = None
+        compose_by_arch = {}
         if {"full", "server"}.intersection(packages):
             server = work / "server-source.tar"
             archive_source(commit, server, SERVER_PATHS)
@@ -105,16 +124,28 @@ def package_deploy(ref: str, packages: list[str], output_dir: Path) -> None:
                 missing = SERVER_REQUIRED.difference(archive.getnames())
                 if missing:
                     raise RuntimeError(f"Revision lacks deployment files: {', '.join(sorted(missing))}")
+                with archive.extractfile("compose.yaml") as document:
+                    compose = document.read()
+                compose_by_arch = {
+                    architecture: select_compose_platform(compose, architecture)
+                    for architecture in architectures
+                }
         admin = build_admin(commit, work) if {"full", "admin"}.intersection(packages) else None
 
         output_dir.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(prefix=".astra-deploy-", dir=output_dir) as staging:
             archives = []
             for package in packages:
-                name = f"astra-wanderer-{commit[:12]}-{PACKAGE_SUFFIXES[package]}.tar.gz"
-                path = Path(staging) / name
-                write_package(path, server if package != "admin" else None, admin if package != "server" else None)
-                archives.append(path)
+                for architecture in ([None] if package == "admin" else architectures):
+                    suffix = PACKAGE_SUFFIXES[package]
+                    if architecture:
+                        suffix += f"-{architecture}"
+                    path = Path(staging) / f"astra-wanderer-{commit[:12]}-{suffix}.tar.gz"
+                    write_package(
+                        path, server if architecture else None, admin if package != "server" else None,
+                        compose_by_arch[architecture] if architecture else None,
+                    )
+                    archives.append(path)
             for path in archives:
                 print(path.replace(output_dir / path.name))
 
@@ -126,11 +157,16 @@ def main() -> int:
         "--package", action="append", choices=PACKAGE_SUFFIXES,
         help="archive type, repeat for several archives (default: full)",
     )
+    parser.add_argument(
+        "--arch", action="append", choices=LINUX_ARCHITECTURES,
+        help="Linux server target, repeat for both architectures (default: amd64)",
+    )
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT, help="archive directory (default: server/out/deploy)")
     args = parser.parse_args()
     packages = list(dict.fromkeys(args.package or ["full"]))
+    architectures = list(dict.fromkeys(args.arch or ["amd64"]))
     try:
-        package_deploy(args.ref, packages, args.output_dir.resolve())
+        package_deploy(args.ref, packages, architectures, args.output_dir.resolve())
     except (OSError, RuntimeError, subprocess.CalledProcessError, tarfile.TarError) as error:
         print(f"Deployment packaging failed: {error}", file=sys.stderr)
         return 1

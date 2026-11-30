@@ -1,4 +1,4 @@
-//go:build amd64 && (windows || (linux && cgo))
+//go:build (windows && amd64) || (linux && cgo && (amd64 || arm64))
 
 // Command astra runs the PostgreSQL-backed service and its UDP room host.
 package main
@@ -447,7 +447,7 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 func defaultNativeLibraryPath() string {
 	filename, buildDirectory := "astra_native.dll", "Release"
 	if runtime.GOOS == "linux" {
-		filename, buildDirectory = "libastra_native.so", "linux-amd64"
+		filename, buildDirectory = "libastra_native.so", "linux-"+runtime.GOARCH
 	}
 	if executable, err := os.Executable(); err == nil {
 		bundled := filepath.Join(filepath.Dir(executable), filename)

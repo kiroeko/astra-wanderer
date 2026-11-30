@@ -1,4 +1,4 @@
-//go:build amd64 && (windows || (linux && cgo))
+//go:build (windows && amd64) || (linux && cgo && (amd64 || arm64))
 
 // Package catalog composes this game's configured room modes and character templates.
 package catalog

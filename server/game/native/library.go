@@ -1,4 +1,4 @@
-//go:build amd64 && (windows || (linux && cgo))
+//go:build (windows && amd64) || (linux && cgo && (amd64 || arm64))
 
 // Package native binds the game's C++ simulation ABI.
 package native

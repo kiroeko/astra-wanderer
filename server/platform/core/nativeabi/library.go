@@ -1,4 +1,4 @@
-//go:build amd64 && (windows || (linux && cgo))
+//go:build (windows && amd64) || (linux && cgo && (amd64 || arm64))
 
 // Package nativeabi resolves the process-wide native bridge ABI.
 package nativeabi

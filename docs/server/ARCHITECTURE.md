@@ -60,7 +60,7 @@ Astra 以 PvE 协作为主，PvP 属于次要玩法。联机优先保障操作�
 
 可用 `go -C server/platform build ./core/... ./services/...` 单独构建核心层与通用服务。依赖检查也会读取当前系统未编译的 Go 文件。用例依赖所需的领域能力，HTTP 入口依赖用例。完整装配层可以接入这些包并提供主服的授权、运行钩子和观测。[包依赖检查](../../server/platform/core/architecture_test.go) · [原生装配入口](../../server/bridge/CMakeLists.txt)
 
-从 `server/platform/core/gns/bridge` 可构建独立传输库，从 `server/bridge` 可构建 Windows 与 Linux 的 GNS 和模拟组合桥。两个平台共享 Go 房间逻辑、C++ 规则和 v1 ABI，各自使用系统的动态库调用。Linux 的正式房间与匹配进程已用真实 PostgreSQL、Redis 和证书认证的 UDP 客户端验证入房、双人快照与停机。[原生联机测试](../../server/game/native/backend_udp_test.go) · [构建](README.md#linux-x64-构建)
+从 `server/platform/core/gns/bridge` 可构建独立传输库，从 `server/bridge` 可构建 Windows 与 Linux 的 GNS 和模拟组合桥。两个平台共享 Go 房间逻辑、C++ 规则和 v1 ABI，各自使用系统的动态库调用。Linux 的正式房间与匹配进程已用真实 PostgreSQL、Redis 和证书认证的 UDP 客户端验证入房、双人快照与停机。[原生联机测试](../../server/game/native/backend_udp_test.go) · [构建](README.md#linux-构建)
 
 ## 目标代码目录
 
