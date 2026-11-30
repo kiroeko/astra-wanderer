@@ -18,6 +18,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/trades"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/deletion"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
@@ -155,4 +156,57 @@ func TestPostgresStandaloneInventoryAndTrading(t *testing.T) {
 	if bag.Currencies[GoldCurrency] != 17 || len(bag.Items) != 1 {
 		t.Fatalf("cleanup changed the other participant's inventory: %+v", bag)
 	}
+
+	t.Run("retiring_account_blocks_exchange", func(t *testing.T) {
+		ctx := t.Context()
+		seller, listed := roomTestPlayer(t, ctx, fixture)
+		buyer, buyerCharacter := roomTestPlayer(t, ctx, fixture)
+		item := assets.ItemStack{Key: "retirement-medal", Quantity: 1}
+		for _, character := range []string{listed.ID, buyerCharacter.ID} {
+			if err := assetRepo.CreditReward(ctx, character, "fixture", rand.Text(), goldWalletDelta(10), item); err != nil {
+				t.Fatal(err)
+			}
+		}
+		asOwner := func(owner, character string) error {
+			_, err := InTx(ctx, fixture, func(tx *sql.Tx) (assets.Writer, error) {
+				return assets.LockOwnedActiveCharacterTx(ctx, tx, owner, character)
+			})
+			return err
+		}
+		if err := asOwner(buyer.ID, listed.ID); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("wrong owner received a character asset writer: %v", err)
+		}
+		offer, err := market.OfferTrade(ctx, seller.ID, listed.ID, buyerCharacter.ID, rand.Text(), item, 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, receipt := credentials.NewToken()
+		// Leave the account in the deletion queue so its offer and assets still exist.
+		if _, err := InTx(ctx, fixture, func(tx *sql.Tx) (deletion.Status, error) {
+			if err := identity.LockAccountForUpdate(ctx, tx, seller.ID); err != nil {
+				return deletion.Status{}, err
+			}
+			return accountDeletion.EnqueueTx(ctx, tx, seller.ID, receipt)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := asOwner(seller.ID, listed.ID); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("retiring owner received a character asset writer: %v", err)
+		}
+		roomTestRequest(t, ctx, host, "POST", "/v1/trades/"+offer.ID+"/accept", buyer.AccessToken, "", http.StatusNotFound, nil)
+		if _, err := market.OfferTrade(ctx, buyer.ID, buyerCharacter.ID, listed.ID, rand.Text(), item, 5); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("new offer to a retiring participant: %v", err)
+		}
+		var status string
+		var ledgerEntries int
+		if err := db.QueryRowContext(ctx, `SELECT status, (SELECT count(*) FROM asset_ledger
+			WHERE source='trade' AND receipt_id=$1) FROM trade_offers WHERE id=$1`, offer.ID).
+			Scan(&status, &ledgerEntries); err != nil || status != "open" || ledgerEntries != 0 {
+			t.Fatalf("rejected exchange changed offer or ledger: %s, %d (%v)", status, ledgerEntries, err)
+		}
+		inventory, err := queries.Inventory(ctx, buyer.ID, buyerCharacter.ID)
+		if err != nil || inventory.Currencies[GoldCurrency] != 10 || len(inventory.Items) != 1 || inventory.Items[0] != item {
+			t.Fatalf("rejected exchange changed buyer balance or inventory: %+v (%v)", inventory, err)
+		}
+	})
 }

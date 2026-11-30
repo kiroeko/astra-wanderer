@@ -14,7 +14,7 @@ func (r *Rooms) LockPersonalMemberCharacter(ctx context.Context, tx *sql.Tx, mem
 	if err := r.fenceMemberRoom(ctx, tx, member); err != nil {
 		return Character{}, err
 	}
-	if err := r.lockWorldWriter(ctx, tx, member, caller, character); err != nil {
+	if err := r.lockMemberAccessTx(ctx, tx, member, caller, character); err != nil {
 		return Character{}, err
 	}
 	var world string

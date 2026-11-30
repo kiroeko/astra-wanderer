@@ -34,6 +34,25 @@ func TestPostgresWorldWriteRejectsRevokedSession(t *testing.T) {
 	if err := rooms.WithMember(view.ID, login.ID, character.ID, func(MemberRoom) error { return nil }); err != nil {
 		t.Fatalf("test requires the revoked login's seat to remain connected: %v", err)
 	}
+	receipt := rand.Text()
+	err := rooms.WithMember(view.ID, login.ID, character.ID, func(member MemberRoom) error {
+		_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
+			profile, err := rooms.LockPublicMemberCharacter(ctx, tx, member, login.Identity, character.ID)
+			if err != nil {
+				return struct{}{}, err
+			}
+			return struct{}{}, creditReward(ctx, tx, profile.ID, "world-test", receipt, nil, ItemStack{Key: "revoked-seat-token", Quantity: 1})
+		})
+		return err
+	})
+	if !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("revoked login was allowed to claim an award from a connected seat: %v", err)
+	}
+	var credited bool
+	if err := store.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM asset_ledger
+		WHERE character_id=$1 AND source='world-test' AND receipt_id=$2)`, character.ID, receipt).Scan(&credited); err != nil || credited {
+		t.Fatalf("revoked seat left an asset receipt: %v (%v)", credited, err)
+	}
 	if err := rooms.UpdatePublicMemberWorld(ctx, view.ID, login.Identity, character.ID, mode.Key,
 		func(*sql.Tx, worlds.Snapshot) (json.RawMessage, error) {
 			return json.RawMessage(`{"changed":true}`), nil

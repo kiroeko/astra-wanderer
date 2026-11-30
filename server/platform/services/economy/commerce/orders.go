@@ -117,11 +117,10 @@ type Offer struct {
 	Item     assets.ItemStack `json:"item"`
 }
 
-// Fulfill writes the unique order and delivers its reward in one transaction.
-// The delivery callback must use that transaction and propagate any error.
-func (w LockedOrder) Fulfill(ctx context.Context, proof PurchaseEvidence, account, character string, offer Offer,
-	deliver func(Receipt) error) (Receipt, error) {
-	if w.tx == nil || proof.Order != w.order || deliver == nil {
+// Fulfill records the order and credits assets using the locked order's
+// transaction. The application verifies merchant evidence and authorizes the buyer.
+func (w LockedOrder) Fulfill(ctx context.Context, proof PurchaseEvidence, account, character, rewardCurrency string, offer Offer) (Receipt, error) {
+	if w.tx == nil || proof.Order != w.order || !assets.ValidCurrency(rewardCurrency) {
 		return Receipt{}, postgres.ErrInvalid
 	}
 	var reversed bool
@@ -146,6 +145,10 @@ func (w LockedOrder) Fulfill(ctx context.Context, proof PurchaseEvidence, accoun
 	if offer.Amount <= 0 || offer.Amount != proof.Amount || offer.Currency != proof.Currency {
 		return Receipt{}, identity.ErrForbidden
 	}
+	writer, err := assets.LockOwnedActiveCharacterTx(ctx, w.tx, account, character)
+	if err != nil {
+		return Receipt{}, err
+	}
 	out := Receipt{Provider: w.provider, Order: w.order, Character: character, Product: proof.Product, Gold: offer.Gold, Item: offer.Item}
 	if _, err := w.tx.ExecContext(ctx, `INSERT INTO platform_purchases
 		(provider_key, order_id, account_id, character_id, product_key, gold, item_key, quantity, amount, currency, external_owner_hash)
@@ -153,7 +156,12 @@ func (w LockedOrder) Fulfill(ctx context.Context, proof PurchaseEvidence, accoun
 		out.Gold, out.Item.Key, out.Item.Quantity, proof.Amount, proof.Currency, identity.ProviderOwnerHash(proof.ExternalAccountID)); err != nil {
 		return Receipt{}, postgres.DuplicateRecord(err)
 	}
-	return out, deliver(out)
+	var credits assets.WalletAmounts
+	if out.Gold != 0 {
+		credits = assets.WalletAmounts{rewardCurrency: out.Gold}
+	}
+	err = writer.CreditReward(ctx, rewardCurrency, "purchase", out.Provider+"/"+out.Order, credits, out.Item)
+	return out, err
 }
 
 type PurchaseReversal struct {

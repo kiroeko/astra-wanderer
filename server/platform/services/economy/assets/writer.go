@@ -9,7 +9,7 @@ import (
 )
 
 // Writer changes the assets of one character in the transaction that locked it.
-// A cross-domain use case owns the transaction and rolls it back on error.
+// The use case authorizes the operation before applying it.
 type Writer struct {
 	tx        *sql.Tx
 	character string
@@ -19,8 +19,8 @@ type LockedCharacters struct{ writers map[string]Writer }
 
 func (locked LockedCharacters) For(character string) Writer { return locked.writers[character] }
 
-// LockCharactersTx locks character rows in ID order. Acquire any enclosing
-// account, room or competition locks before calling it.
+// LockCharactersTx locks character rows in ID order. A use case with its own
+// authority, such as room settlement, must first acquire its enclosing locks.
 func LockCharactersTx(ctx context.Context, tx *sql.Tx, ids []string) (LockedCharacters, error) {
 	ordered := slices.Clone(ids)
 	slices.Sort(ordered)
@@ -35,6 +35,8 @@ func LockCharactersTx(ctx context.Context, tx *sql.Tx, ids []string) (LockedChar
 	return LockedCharacters{writers}, nil
 }
 
+// LockCharacterTx only locks the character row. The caller owns authorization
+// and any account, room or result locks required for its operation.
 func LockCharacterTx(ctx context.Context, tx *sql.Tx, character string) (Writer, error) {
 	if tx == nil || character == "" {
 		return Writer{}, ErrInvalid
@@ -66,7 +68,7 @@ func NewRepository(db *sql.DB, primaryCurrency string) (*Repository, error) {
 
 func (s *Repository) CreditReward(ctx context.Context, character, source, receipt string, credits WalletAmounts, item ItemStack) error {
 	_, err := postgres.InTx(ctx, s.db, func(tx *sql.Tx) (struct{}, error) {
-		writer, err := lockActiveCharacterTx(ctx, tx, character)
+		writer, err := lockActiveCharacterTx(ctx, tx, character, "")
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -77,7 +79,7 @@ func (s *Repository) CreditReward(ctx context.Context, character, source, receip
 
 func (s *Repository) Spend(ctx context.Context, character, source, receipt string, costs WalletAmounts, item ItemStack) (bool, error) {
 	return postgres.InTx(ctx, s.db, func(tx *sql.Tx) (bool, error) {
-		writer, err := lockActiveCharacterTx(ctx, tx, character)
+		writer, err := lockActiveCharacterTx(ctx, tx, character, "")
 		if err != nil {
 			return false, err
 		}
@@ -85,10 +87,22 @@ func (s *Repository) Spend(ctx context.Context, character, source, receipt strin
 	})
 }
 
-func lockActiveCharacterTx(ctx context.Context, tx *sql.Tx, character string) (Writer, error) {
+// LockOwnedActiveCharacterTx checks an already authenticated account's
+// ownership and locks its active account before locking the character.
+func LockOwnedActiveCharacterTx(ctx context.Context, tx *sql.Tx, account, character string) (Writer, error) {
+	if account == "" {
+		return Writer{}, ErrInvalid
+	}
+	return lockActiveCharacterTx(ctx, tx, character, account)
+}
+
+func lockActiveCharacterTx(ctx context.Context, tx *sql.Tx, character, account string) (Writer, error) {
+	if tx == nil || character == "" {
+		return Writer{}, ErrInvalid
+	}
 	var owner string
 	err := tx.QueryRowContext(ctx, `SELECT a.id FROM characters c JOIN accounts a ON a.id = c.account_id
-		WHERE c.id = $1 AND a.deletion_requested_at IS NULL FOR SHARE OF a`, character).Scan(&owner)
+		WHERE c.id = $1 AND ($2 = '' OR a.id = $2) AND a.deletion_requested_at IS NULL FOR SHARE OF a`, character, account).Scan(&owner)
 	if postgres.IsMissing(err) {
 		return Writer{}, postgres.ErrNotFound
 	}

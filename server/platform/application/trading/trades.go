@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/application/economy"
@@ -69,7 +68,6 @@ func (s *Market) OfferTrade(ctx context.Context, account, seller, buyer, request
 	}
 	return postgres.InTx(ctx, s.db, func(tx *sql.Tx) (TradeOffer, error) {
 		ids := []string{seller, buyer}
-		slices.Sort(ids)
 		_, owners, err := economy.LockCharacterOwners(ctx, tx, ids)
 		if err != nil {
 			return TradeOffer{}, err
@@ -88,6 +86,9 @@ func (s *Market) OfferTrade(ctx context.Context, account, seller, buyer, request
 			return prior, nil
 		}
 		if !errors.Is(err, postgres.ErrNotFound) {
+			return TradeOffer{}, err
+		}
+		if err := identity.RequireActiveTx(ctx, tx, []string{account, buyerAccount}); err != nil {
 			return TradeOffer{}, err
 		}
 		quantity, err := assets.ReadItemQuantity(ctx, tx, seller, item.Key)
@@ -152,7 +153,8 @@ func (s *Market) CancelTrade(ctx context.Context, account, offerID string) (Trad
 
 func (s *Market) finishTrade(ctx context.Context, account, offerID string, accept bool) (TradeOffer, error) {
 	return postgres.InTx(ctx, s.db, func(tx *sql.Tx) (TradeOffer, error) {
-		// Use the immutable participants to acquire character locks before the offer row.
+		// Read the immutable participants, then lock accounts and characters
+		// ahead of the offer row, matching the account retirement order.
 		offer, err := scanTrade(tx.QueryRowContext(ctx, `SELECT `+tradeColumns+` FROM trade_offers WHERE id = $1`, offerID))
 		if err != nil {
 			return TradeOffer{}, err
@@ -161,15 +163,19 @@ func (s *Market) finishTrade(ctx context.Context, account, offerID string, accep
 		if accept {
 			actor, next = offer.Buyer, "accepted"
 		}
-		var owner string
-		if err := tx.QueryRowContext(ctx, `SELECT account_id FROM characters WHERE id = $1`, actor).Scan(&owner); err != nil {
+		ids := []string{offer.Seller, offer.Buyer}
+		owners, err := economy.CharacterOwners(ctx, tx, ids)
+		if err != nil {
 			return TradeOffer{}, err
 		}
-		if owner != account {
+		if owners[actor] != account {
 			return TradeOffer{}, identity.ErrForbidden
 		}
-		ids := []string{offer.Seller, offer.Buyer}
-		slices.Sort(ids)
+		if accept {
+			if err := economy.LockAccounts(ctx, tx, owners, nil, nil); err != nil {
+				return TradeOffer{}, err
+			}
+		}
 		writers, err := assets.LockCharactersTx(ctx, tx, ids)
 		if err != nil {
 			return TradeOffer{}, err
@@ -185,6 +191,9 @@ func (s *Market) finishTrade(ctx context.Context, account, offerID string, accep
 			return TradeOffer{}, postgres.ErrConflict
 		}
 		if accept {
+			if err := identity.RequireActiveTx(ctx, tx, []string{owners[offer.Seller], owners[offer.Buyer]}); err != nil {
+				return TradeOffer{}, err
+			}
 			if err := s.exchange(ctx, writers, offer); err != nil {
 				return TradeOffer{}, err
 			}

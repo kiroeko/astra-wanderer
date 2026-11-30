@@ -52,6 +52,8 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresAccountPurgeFencesMatchAllocationAndRequeuesPeers"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresScoreboardsMountWithoutAstraAssembly"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresStandaloneInventoryAndTrading/asset_commands"),
+    (f"{SERVER_MODULE}/platform/backend", "TestPostgresStandaloneInventoryAndTrading/retiring_account_blocks_exchange"),
+    (f"{SERVER_MODULE}/platform/backend", "TestPostgresWorldWriteRejectsRevokedSession"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresSchemaComponentDependencies"),
 } | {(f"{SERVER_MODULE}/platform/backend", test) for test in PLATFORM_ASSEMBLIES.values()}
 EXAMPLE_ASSEMBLIES = {

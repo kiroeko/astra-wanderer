@@ -27,7 +27,7 @@ func (r *Rooms) UpdatePublicMemberWorld(ctx context.Context, room string, caller
 			return ErrForbidden
 		}
 		return r.updateWorld(ctx, member, func(tx *sql.Tx) error {
-			if err := r.lockWorldWriter(ctx, tx, member, caller, character); err != nil {
+			if err := r.lockMemberAccessTx(ctx, tx, member, caller, character); err != nil {
 				return err
 			}
 			_, err := r.lockPublicMemberCharacterTx(ctx, tx, member, caller, character)
@@ -50,7 +50,7 @@ func (r *Rooms) UpdateEditableMemberWorld(ctx context.Context, room string, call
 		if !member.Room.Personal {
 			return ErrForbidden
 		}
-		guard := func(tx *sql.Tx) error { return r.lockWorldWriter(ctx, tx, member, caller, character) }
+		guard := func(tx *sql.Tx) error { return r.lockMemberAccessTx(ctx, tx, member, caller, character) }
 		return r.updateWorld(ctx, member, guard, func(tx *sql.Tx, world worlds.Snapshot) (json.RawMessage, error) {
 			if err := r.requirePersonalMemberTx(ctx, tx, member, caller, character); err != nil {
 				return nil, err
@@ -67,9 +67,9 @@ func (r *Rooms) UpdateEditableMemberWorld(ctx context.Context, room string, call
 	})
 }
 
-// lockWorldWriter is called after fencing the room, and takes the account
+// lockMemberAccessTx is called after fencing the room, and takes the account
 // before the session as in admission and account revocation.
-func (r *Rooms) lockWorldWriter(ctx context.Context, tx *sql.Tx, member MemberRoom, caller Identity, character string) error {
+func (r *Rooms) lockMemberAccessTx(ctx context.Context, tx *sql.Tx, member MemberRoom, caller Identity, character string) error {
 	placed := r.placementOf(character)
 	if caller.SessionID == "" || placed.room != member.room || placed.account != caller.ID {
 		return ErrForbidden

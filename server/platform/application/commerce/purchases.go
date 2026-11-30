@@ -89,18 +89,8 @@ func (s *Purchases) ApplyVerified(ctx context.Context, config PurchaseProvider, 
 		if err := checkPlatformPurchaseOwner(ctx, tx, config.Key, account, purchase); err != nil {
 			return Receipt{}, err
 		}
-		return order.Fulfill(ctx, purchase, account, character, config.Products[purchase.Product], func(receipt Receipt) error {
-			writers, _, err := economy.LockCharacterOwners(ctx, tx, []string{character})
-			if err != nil {
-				return err
-			}
-			var credits assets.WalletAmounts
-			if receipt.Gold != 0 {
-				credits = assets.WalletAmounts{s.currency: receipt.Gold}
-			}
-			return economy.AssetError(writers.For(character).CreditReward(ctx, s.currency,
-				"purchase", receipt.Provider+"/"+receipt.Order, credits, receipt.Item))
-		})
+		receipt, err := order.Fulfill(ctx, purchase, account, character, s.currency, config.Products[purchase.Product])
+		return receipt, economy.AssetError(err)
 	})
 }
 

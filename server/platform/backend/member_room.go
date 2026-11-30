@@ -137,8 +137,8 @@ func (r *Rooms) fenceMemberRoom(ctx context.Context, tx *sql.Tx, member MemberRo
 	return nil
 }
 
-// LockPublicMemberCharacter locks the character and its room seat for a
-// public-room gameplay transaction, in the same order as a room transfer.
+// LockPublicMemberCharacter fences the room, account and live login before
+// locking the character and its seat for a public-room gameplay transaction.
 func (r *Rooms) LockPublicMemberCharacter(ctx context.Context, tx *sql.Tx, member MemberRoom, caller Identity, character string) (Character, error) {
 	if member.Room.Personal || member.seat.Principal != character || character == "" || caller.ID == "" {
 		return Character{}, ErrForbidden
@@ -146,10 +146,13 @@ func (r *Rooms) LockPublicMemberCharacter(ctx context.Context, tx *sql.Tx, membe
 	if err := r.fenceMemberRoom(ctx, tx, member); err != nil {
 		return Character{}, err
 	}
+	if err := r.lockMemberAccessTx(ctx, tx, member, caller, character); err != nil {
+		return Character{}, err
+	}
 	return r.lockPublicMemberCharacterTx(ctx, tx, member, caller, character)
 }
 
-// The caller has fenced the room and established that the seat is public.
+// The caller has fenced the room and locked the active account and login.
 func (r *Rooms) lockPublicMemberCharacterTx(ctx context.Context, tx *sql.Tx, member MemberRoom, caller Identity, character string) (Character, error) {
 	profile, err := LockCharacterInTx(ctx, tx, caller.ID, character)
 	if err != nil {
