@@ -36,6 +36,8 @@ REQUIRED_SERVER_TESTS = {
     for role in ("combined", "matchmaker", "room")
 } | {
     (f"{SERVER_MODULE}/cmd/astra", "TestPostgresFullAssemblyFromEmptyDatabase"),
+    (f"{SERVER_MODULE}/cmd/astra", "TestPostgresClusterPublishesOnlyPreparedHosts/room_after_slow_preparation"),
+    (f"{SERVER_MODULE}/cmd/astra", "TestPostgresClusterPublishesOnlyPreparedHosts/combined_on_preparation_conflict"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresSchemaComponentDependencies"),
 } | {(f"{SERVER_MODULE}/platform/backend", test) for test in PLATFORM_ASSEMBLIES.values()}
 EXAMPLE_ASSEMBLIES = {
