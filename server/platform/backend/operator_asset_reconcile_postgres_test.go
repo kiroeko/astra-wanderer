@@ -110,7 +110,7 @@ func TestPostgresOperatorAssetReconciliation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer writer.Rollback()
-	if _, err := economyapp.LockCharacterOwners(ctx, writer, []string{character}); err != nil {
+	if _, _, err := economyapp.LockCharacterOwners(ctx, writer, []string{character}); err != nil {
 		t.Fatal(err)
 	}
 	var writerPID int

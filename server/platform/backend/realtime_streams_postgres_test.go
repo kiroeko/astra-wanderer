@@ -179,22 +179,22 @@ func TestPostgresRealtimeStreamsLeaseAndRetention(t *testing.T) {
 		*view.messages[0].Text != "retained reliable" || view.messages[1].Text == nil || *view.messages[1].Text != "new latest" {
 		t.Fatalf("wrong reliable gap or latest retention: %+v %v", view, err)
 	}
-	replaced, err := other.joinRealtimeStream(ctx, stream.ID, user.Identity, access, RealtimeStreamStatus{}, streamResume{first.presence, 0})
-	if err != nil || !replaced.resumed || replaced.presence != first.presence {
+	replaced, err := other.joinRealtimeStream(ctx, stream.ID, user.Identity, access, RealtimeStreamStatus{}, streamResume{Presence: first.Presence})
+	if err != nil || !replaced.Resumed || replaced.Presence != first.Presence {
 		t.Fatalf("readable reliable resume lost the seat: %+v %v", replaced, err)
 	}
-	if err := store.renewRealtimeStream(ctx, first.lease); !errors.Is(err, ErrUnauthorized) {
+	if err := store.renewRealtimeStream(ctx, first.Lease); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("superseded lease renewed: %v", err)
 	}
 	view, err = store.realtimeStreamProjection(ctx, replaced)
 	if err != nil || view.minimumAfter != 1 || len(view.messages) != 1 || view.messages[0].Delivery != StreamReliable {
 		t.Fatalf("latest data replayed alongside reliable resume: %+v %v", view, err)
 	}
-	if err := store.renewRealtimeStream(ctx, replaced.lease); err != nil {
+	if err := store.renewRealtimeStream(ctx, replaced.Lease); err != nil {
 		t.Fatalf("current lease could not renew: %v", err)
 	}
 	_, workerHost := chatPresenceFixtureHosts(t, ctx, store, other)
-	feed, _ := openRealtimeTestFeed(t, ctx, workerHost, "/v1/streams/"+stream.ID+"/live?presence="+replaced.presence+"&after=0", user)
+	feed, _ := openRealtimeTestFeed(t, ctx, workerHost, "/v1/streams/"+stream.ID+"/live?presence="+replaced.Presence+"&after=0", user)
 	var gap realtimeStreamGap
 	readPresenceEvent(t, feed.reader, "gap", &gap)
 	if gap.After != 0 || gap.Cursor != 1 {
@@ -217,12 +217,12 @@ func TestPostgresRealtimeStreamsLeaseAndRetention(t *testing.T) {
 		Scan(&found); err != nil || found {
 		t.Fatalf("orphaned membership was not removed: %t %v", found, err)
 	}
-	newSeat, err := store.joinRealtimeStream(ctx, stream.ID, user.Identity, access, RealtimeStreamStatus{}, streamResume{first.presence, 0})
-	if err != nil || newSeat.resumed || newSeat.presence == first.presence || newSeat.after != 2 {
+	newSeat, err := store.joinRealtimeStream(ctx, stream.ID, user.Identity, access, RealtimeStreamStatus{}, streamResume{Presence: first.Presence})
+	if err != nil || newSeat.Resumed || newSeat.Presence == first.Presence || newSeat.After != 2 {
 		t.Fatalf("expired membership restored old cursor: %+v %v", newSeat, err)
 	}
 	roomTestRequest(t, ctx, workerHost, http.MethodDelete, "/v1/sessions/current", user.AccessToken, "", http.StatusNoContent, nil)
-	if err := other.SendRealtimeStreamText(ctx, stream.ID, "after-logout", "forbidden", StreamReliable, []string{newSeat.presence}); !errors.Is(err, ErrForbidden) {
+	if err := other.SendRealtimeStreamText(ctx, stream.ID, "after-logout", "forbidden", StreamReliable, []string{newSeat.Presence}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("a revoked game login remained a valid target: %v", err)
 	}
 	if _, err := store.realtimeStreamProjection(ctx, newSeat); !errors.Is(err, ErrUnauthorized) {

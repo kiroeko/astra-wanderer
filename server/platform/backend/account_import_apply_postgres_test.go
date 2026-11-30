@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/application/accountrestore"
 	economyapp "github.com/kiroeko/astra-wanderer/server/platform/application/economy"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
@@ -131,16 +133,11 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 	apply := func(plan accountImportPlan, id string) (map[string]string, error) {
 		t.Helper()
 		return InTx(ctx, store, func(tx *sql.Tx) (map[string]string, error) {
-			if err := lockAccountImportStorage(ctx, tx, collections); err != nil {
+			writer, err := accountrestore.LockCollectionsTx(ctx, tx, slices.Collect(maps.Keys(collections)))
+			if err != nil {
 				return nil, err
 			}
-			if err := lockAccounts(ctx, tx, target); err != nil {
-				return nil, err
-			}
-			if err := checkAccountImportStorage(ctx, tx, target, collections); err != nil {
-				return nil, err
-			}
-			return applyAccountImport(ctx, tx, target, id, plan)
+			return writer.Restore(ctx, target, id, GoldCurrency, plan.snapshot())
 		})
 	}
 	mapping, err := apply(plan, restoreID)
@@ -204,7 +201,7 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 	itemDeltas := make(map[string]int64)
 	var walletDeltas WalletAmounts
 	for _, change := range ledger {
-		if change.Source == accountImportAssetSource {
+		if change.Source == accountrestore.LedgerSource {
 			if len(change.CurrencyDeltas) != 0 {
 				walletDeltas = change.CurrencyDeltas
 			} else {
@@ -217,12 +214,12 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 		t.Fatalf("unexpected asset import deltas: wallet=%v, items=%v", walletDeltas, itemDeltas)
 	}
 
-	// The ledger collision comes after the character, storage, slots and wallet
-	// writes. The parent transaction must roll all of them back.
+	// A conflicting asset receipt is detected after the character, storage and
+	// slot writes. The parent transaction must roll them back.
 	plan.Wallets[sourceMatch.ID] = WalletAmounts{GoldCurrency: 90, "shard": 6}
 	plan.Storage = nil
 	plan.SaveSlots = nil
-	if _, err := apply(plan, restoreID); SQLState(err) != "23505" {
+	if _, err := apply(plan, restoreID); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected late ledger conflict, got %v", err)
 	}
 	after, err := store.Character(ctx, target, match.ID)

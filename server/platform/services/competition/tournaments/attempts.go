@@ -32,6 +32,7 @@ func AttemptLimit(base, extra uint32) uint64 {
 }
 
 type WinTarget struct {
+	tx          *sql.Tx
 	id          string
 	maxAttempts uint32
 }
@@ -80,7 +81,7 @@ func LockWinTargetsTx(ctx context.Context, tx *sql.Tx, mode string, occurredAt t
 	defer rows.Close()
 	var targets []WinTarget
 	for rows.Next() {
-		var target WinTarget
+		target := WinTarget{tx: tx}
 		if err := rows.Scan(&target.id, &target.maxAttempts); err != nil {
 			return nil, err
 		}
@@ -89,8 +90,11 @@ func LockWinTargetsTx(ctx context.Context, tx *sql.Tx, mode string, occurredAt t
 	return targets, rows.Err()
 }
 
-// ApplyWinTx records a room result against a previously locked tournament.
-func (target WinTarget) ApplyWinTx(ctx context.Context, tx *sql.Tx, character string, occurredAt time.Time) error {
-	_, err := consumeAttempt(ctx, tx, target.id, target.maxAttempts, character, occurredAt, true)
+// RecordWin records a room result on the tournament locked by this writer.
+func (target WinTarget) RecordWin(ctx context.Context, character string, occurredAt time.Time) error {
+	if target.tx == nil {
+		return ErrInvalid
+	}
+	_, err := consumeAttempt(ctx, target.tx, target.id, target.maxAttempts, character, occurredAt, true)
 	return err
 }

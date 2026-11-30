@@ -2,28 +2,16 @@ package backend
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"slices"
-	"strings"
-	"time"
-	"unicode/utf8"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/realtime/streams"
 )
 
-const (
-	streamMemberLimit = streams.MemberLimit
-	streamRenew       = 8 * time.Second
-	streamLease       = 3 * streamRenew
-)
+const streamRenew = streams.RenewEvery
+const streamLease = streams.LeaseDuration
 
 type RealtimeStream = streams.Stream
-
-type RealtimeStreamOptions struct {
-	Accounts []string
-	Lifetime time.Duration
-}
+type RealtimeStreamOptions = streams.OpenOptions
 
 type RealtimeStreamMember struct {
 	ID          string `json:"id"`
@@ -33,10 +21,7 @@ type RealtimeStreamMember struct {
 	Hidden      bool   `json:"hidden"`
 }
 
-type RealtimeStreamStatus struct {
-	Status string `json:"status"`
-	Hidden bool   `json:"hidden"`
-}
+type RealtimeStreamStatus = streams.MemberStatus
 
 type StreamDelivery = streams.Delivery
 
@@ -55,60 +40,17 @@ type RealtimeStreamMessage struct {
 
 type streamHead = streams.Head
 
-type streamLeaseKey struct {
-	stream, session, connection string
-}
-
 const liveStreamMembers = streams.LiveMembersSQL
 
 func streamTopic(id string) string { return streams.Topic(id) }
 
 func validStreamID(id string) bool { return streams.ValidID(id) }
 
-func validStreamStatus(status RealtimeStreamStatus) bool {
-	return len(status.Status) <= 256 && utf8.ValidString(status.Status) && !strings.ContainsRune(status.Status, 0)
-}
+func validStreamStatus(status RealtimeStreamStatus) bool { return streams.ValidStatus(status) }
 
-// OpenRealtimeStream opens a bounded private stream for accounts authorized
-// by the calling game feature. Both its key and audience are server-owned.
 func (s *Store) OpenRealtimeStream(ctx context.Context, kind, key string, options RealtimeStreamOptions) (RealtimeStream, error) {
-	if !ValidKey(kind, 32) || !ValidKey(key, 64) || len(options.Accounts) == 0 || len(options.Accounts) > streamMemberLimit ||
-		options.Lifetime < time.Second || options.Lifetime > 24*time.Hour || options.Lifetime%time.Second != 0 {
-		return RealtimeStream{}, ErrInvalid
-	}
-	accounts := slices.Clone(options.Accounts)
-	slices.Sort(accounts)
-	accounts = slices.Compact(accounts)
-	for _, account := range accounts {
-		if !ValidKey(account, 64) {
-			return RealtimeStream{}, ErrInvalid
-		}
-	}
-	return InTx(ctx, s, func(tx *sql.Tx) (RealtimeStream, error) {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM realtime_streams WHERE kind = $1 AND stream_key = $2 AND expires_at <= statement_timestamp()`, kind, key); err != nil {
-			return RealtimeStream{}, err
-		}
-		stream := RealtimeStream{ID: rand.Text(), Kind: kind, Key: key}
-		err := tx.QueryRowContext(ctx, `INSERT INTO realtime_streams (id, kind, stream_key, expires_at)
-			VALUES ($1, $2, $3, statement_timestamp() + $4 * INTERVAL '1 second') RETURNING expires_at`,
-			stream.ID, kind, key, int(options.Lifetime/time.Second)).Scan(&stream.ExpiresAt)
-		if err != nil {
-			return RealtimeStream{}, DuplicateRecord(err)
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO realtime_stream_accounts (stream_id, account_id)
-			SELECT $1, account FROM unnest($2::text[]) account ORDER BY account COLLATE "C"`, stream.ID, accounts); err != nil {
-			if SQLState(err) == "23503" {
-				return RealtimeStream{}, ErrNotFound
-			}
-			return RealtimeStream{}, err
-		}
-		return stream, nil
-	})
-}
-
-func lockStream(ctx context.Context, tx *sql.Tx, id string) (streamHead, error) {
-	head, err := streams.LockTx(ctx, tx, id)
-	return head, streamError(err)
+	stream, err := streams.Open(ctx, s.db, kind, key, options)
+	return stream, streamError(err)
 }
 
 func readStreamHead(row *sql.Row) (streamHead, error) {
@@ -179,26 +121,9 @@ func (s *Store) RealtimeStreamCount(ctx context.Context, stream string, includeH
 }
 
 func (s *Store) KickRealtimeStreamMember(ctx context.Context, stream, presence string) error {
-	if !validStreamID(stream) || !validStreamID(presence) {
-		return ErrInvalid
-	}
-	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
-		if _, err := lockStream(ctx, tx, stream); err != nil {
-			return struct{}{}, err
-		}
-		result, err := tx.ExecContext(ctx, `DELETE FROM realtime_stream_members WHERE stream_id = $1 AND presence_id = $2`, stream, presence)
-		return struct{}{}, markLiveChange(ctx, tx, streamTopic(stream), result, err)
-	})
-	return err
+	return streamError(streams.Kick(ctx, s.db, stream, presence))
 }
 
 func (s *Store) CloseRealtimeStream(ctx context.Context, stream string) error {
-	if !validStreamID(stream) {
-		return ErrInvalid
-	}
-	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
-		result, err := tx.ExecContext(ctx, `DELETE FROM realtime_streams WHERE id = $1`, stream)
-		return struct{}{}, markLiveChange(ctx, tx, streamTopic(stream), result, err)
-	})
-	return err
+	return streamError(streams.Close(ctx, s.db, stream))
 }

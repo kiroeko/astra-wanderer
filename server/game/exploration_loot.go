@@ -347,7 +347,11 @@ func awardExplorationItem(ctx context.Context, tx *sql.Tx, character backend.Cha
 			return ExplorationProgress{}, err
 		}
 	}
-	return progress, assets.CreditItem(ctx, tx, character.ID, source, loot.ID, loot.Item)
+	writer, err := assets.LockCharacterTx(ctx, tx, character.ID)
+	if err != nil {
+		return ExplorationProgress{}, err
+	}
+	return progress, writer.CreditReward(ctx, backend.GoldCurrency, source, loot.ID, nil, loot.Item)
 }
 
 func awardExplorationExperience(ctx context.Context, tx *sql.Tx, character backend.Character, experience int64,

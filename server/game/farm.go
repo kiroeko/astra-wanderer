@@ -151,7 +151,11 @@ func (s *Service) applyFarmAction(ctx context.Context, tx *sql.Tx, world worlds.
 		delete(state.Plots, plot)
 		reward := backend.ItemStack{Key: "farm-turnip", Quantity: int64(rules.TurnipQuantity)}
 		receipt.Reward = &reward
-		if err := assets.CreditItem(ctx, tx, input.Character, "farm", receipt.ID, reward); err != nil {
+		writer, err := assets.LockCharacterTx(ctx, tx, input.Character)
+		if err != nil {
+			return FarmReceipt{}, nil, err
+		}
+		if err := writer.CreditReward(ctx, backend.GoldCurrency, "farm", receipt.ID, nil, reward); err != nil {
 			return FarmReceipt{}, nil, err
 		}
 	}

@@ -3,6 +3,7 @@ package backend
 import (
 	"encoding/json"
 	"errors"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
 	"net/http"
 	"strings"
 	"testing"
@@ -37,7 +38,7 @@ func TestPostgresSaveSlotsAcrossHosts(t *testing.T) {
 	}
 	wantStatus(one, owner.AccessToken, http.MethodPut, path, `{}`, 400)
 	wantStatus(one, owner.AccessToken, http.MethodPut, path, `{"value":`+strings.Repeat(" ", 32<<10)+`true}`, 400)
-	tooDeep := strings.Repeat("[", maxSaveSlotDepth+1) + "null" + strings.Repeat("]", maxSaveSlotDepth+1)
+	tooDeep := strings.Repeat("[", storage.MaxSaveSlotDepth+1) + "null" + strings.Repeat("]", storage.MaxSaveSlotDepth+1)
 	wantStatus(one, owner.AccessToken, http.MethodPut, path, `{"value":`+tooDeep+`}`, 400)
 	wantStatus(two, other.AccessToken, http.MethodGet, path+"?owner_id="+owner.ID, "", 400)
 	wantStatus(two, other.AccessToken, http.MethodGet, path, "", 404)
@@ -82,7 +83,7 @@ func TestPostgresSaveSlotsAcrossHosts(t *testing.T) {
 	if recreated.Revision == updated.Revision {
 		t.Fatal("recreating the slot reused the old revision")
 	}
-	wide := "\"" + strings.Repeat("<", maxSaveSlotBytes-2) + "\""
+	wide := "\"" + strings.Repeat("<", storage.MaxSaveSlotBytes-2) + "\""
 	if _, err := first.PutSaveSlot(ctx, owner.ID, 2, "", json.RawMessage(wide)); err != nil {
 		t.Fatalf("exact payload limit: %v", err)
 	}

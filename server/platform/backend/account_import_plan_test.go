@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
 	"slices"
 	"strings"
 	"testing"
@@ -96,7 +97,7 @@ func TestPrepareAccountImportRejectsInvalidRestoreData(t *testing.T) {
 			a.SaveSlots[0] = json.RawMessage(`{"slot":5,"value":{},"revision":"portable"}`)
 		},
 		"oversized save slot": func(a *AccountExport) {
-			a.SaveSlots[0] = json.RawMessage(`{"slot":5,"value":"` + strings.Repeat("x", maxSaveSlotBytes) + `"}`)
+			a.SaveSlots[0] = json.RawMessage(`{"slot":5,"value":"` + strings.Repeat("x", storage.MaxSaveSlotBytes) + `"}`)
 		},
 		"storage collection limit": func(a *AccountExport) {
 			for i := range maxObjectsPerOwner {

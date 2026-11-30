@@ -61,7 +61,7 @@ PostgreSQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订�
 
 玩法提交 `RoomReward` 时给出稳定的奖励 ID、房间、epoch、tick、模式、发生时刻和收件角色。玩法选择金币和道具、账本来源、通知类型及是否记胜。通知类型留空可静默发放。演练将同一次击倒归成一笔奖励，使用 `battle` 账本来源、`battle_reward` 通知，并为各获奖者记一次胜场。
 
-`reward_outbox` 持久保存完整 v1 意图，与 `room_reward_results` 中的赛果摘要一同登记。相同 ID 和内容可以重试，同 ID 的资产、收件人或记分策略不一致时返回冲突。交付事务一次提交适用的模式、赛季和赛事成绩，以及余额、背包、账本、各人的 `room_reward_receipts` 和可选的收件箱通知。`committed_at` 标记整笔结果已提交。失败后意图仍可重试，赛事关账前等待相关赛果完成。[意图登记](../../server/platform/backend/reward_outbox.go) · [记分与发奖事务](../../server/platform/backend/economy.go) · [赛事结算](../../server/platform/backend/tournaments.go)
+`reward_outbox` 持久保存完整 v1 意图，与 `room_reward_results` 中的赛果摘要一同登记。相同 ID 和内容可以重试，同 ID 的资产、收件人或记分策略不一致时返回冲突。交付事务一次提交适用的模式、赛季和赛事成绩，以及余额、背包、账本、各人的 `room_reward_receipts` 和可选的收件箱通知。`committed_at` 标记整笔结果已提交。失败后意图仍可重试，赛事关账前等待相关赛果完成。[意图登记](../../server/platform/services/rooms/results/reward_queue.go) · [记分与发奖事务](../../server/platform/application/settlement/rewards.go) · [赛事结算](../../server/platform/application/tournaments/settlement.go)
 
 ### 钱包与资产流水
 

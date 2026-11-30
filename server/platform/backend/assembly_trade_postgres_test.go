@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -36,14 +37,58 @@ func TestPostgresStandaloneInventoryAndTrading(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := InTx(ctx, fixture, func(tx *sql.Tx) (struct{}, error) {
-		if err := assets.CreditReward(ctx, tx, sellerCharacter.ID, GoldCurrency,
-			"fixture", rand.Text(), nil, assets.ItemStack{Key: "medal", Quantity: 1}); err != nil {
-			return struct{}{}, err
+	assetRepo, err := assets.NewRepository(db, GoldCurrency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("asset_commands", func(t *testing.T) {
+		ctx := t.Context()
+		owner, character := roomTestPlayer(t, ctx, fixture)
+		receipt := rand.Text()
+		item := assets.ItemStack{Key: "token", Quantity: 2}
+		results := make(chan error, 2)
+		for range 2 {
+			go func() {
+				results <- assetRepo.CreditReward(ctx, character.ID, "fixture", receipt, goldWalletDelta(4), item)
+			}()
 		}
-		return struct{}{}, assets.CreditReward(ctx, tx, buyerCharacter.ID, GoldCurrency,
-			"fixture", rand.Text(), assets.WalletAmounts{GoldCurrency: 20}, assets.ItemStack{})
-	}); err != nil {
+		for range 2 {
+			if err := <-results; err != nil {
+				t.Error(err)
+			}
+		}
+		if t.Failed() {
+			return
+		}
+		if err := assetRepo.CreditReward(ctx, character.ID, "fixture", receipt, goldWalletDelta(5), item); !errors.Is(err, assets.ErrReceiptConflict) {
+			t.Fatalf("reward key accepted different content: %v", err)
+		}
+		checkout := rand.Text()
+		cost := assets.ItemStack{Key: item.Key, Quantity: 1}
+		if spent, err := assetRepo.Spend(ctx, character.ID, "fixture", checkout, goldWalletDelta(5), cost); spent || err != nil {
+			t.Fatalf("insufficient bundle was spent: %v (%v)", spent, err)
+		}
+		for range 2 {
+			if spent, err := assetRepo.Spend(ctx, character.ID, "fixture", checkout, goldWalletDelta(3), cost); !spent || err != nil {
+				t.Fatalf("spend or exact retry failed: %v (%v)", spent, err)
+			}
+		}
+		if _, err := assetRepo.Spend(ctx, character.ID, "fixture", checkout, nil, cost); !errors.Is(err, assets.ErrReceiptConflict) {
+			t.Fatalf("spend key accepted different content: %v", err)
+		}
+		held, err := queries.Inventory(ctx, owner.ID, character.ID)
+		if err != nil || held.Currencies[GoldCurrency] != 1 || len(held.Items) != 1 || held.Items[0] != cost {
+			t.Fatalf("unexpected inventory after retries: %+v (%v)", held, err)
+		}
+		ledger, err := economyapp.ReadLedger(ctx, db, character.ID, 0)
+		if err != nil || len(ledger) != 2 {
+			t.Fatalf("expected one reward and one spend in the ledger: %v (%v)", ledger, err)
+		}
+	})
+	if err := assetRepo.CreditReward(ctx, sellerCharacter.ID, "fixture", rand.Text(), nil, assets.ItemStack{Key: "medal", Quantity: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := assetRepo.CreditReward(ctx, buyerCharacter.ID, "fixture", rand.Text(), assets.WalletAmounts{GoldCurrency: 20}, assets.ItemStack{}); err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
@@ -95,7 +140,7 @@ func TestPostgresStandaloneInventoryAndTrading(t *testing.T) {
 	}
 	accountDeletion := deletion.New(db, fixture.passwords, deletion.Effects{Purge: func(ctx context.Context, tx *sql.Tx, account string) error {
 		return retireTestCharacters(ctx, tx, account, func(ctx context.Context, tx *sql.Tx, ids []string) error {
-			if err := retireTestAssets(ctx, tx, ids); err != nil {
+			if err := assets.PurgeCharactersTx(ctx, tx, ids); err != nil {
 				return err
 			}
 			return trades.RetireCharactersTx(ctx, tx, ids)

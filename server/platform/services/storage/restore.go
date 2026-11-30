@@ -5,11 +5,69 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"slices"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 )
 
-// ReplaceAccountObjectsTx restores an account's collections and projections.
-// The account importer coordinates collection and owner locks in its transaction.
-func ReplaceAccountObjectsTx(ctx context.Context, tx *sql.Tx, target string, writes []StorageWriteRequest) error {
+type RestoreCollections struct {
+	tx   *sql.Tx
+	keys []string
+}
+
+// LockRestoreCollectionsTx keeps index definitions stable until restore ends.
+// Acquire it before the match gate and account locks.
+func LockRestoreCollectionsTx(ctx context.Context, tx *sql.Tx, collections []string) (RestoreCollections, error) {
+	if tx == nil {
+		return RestoreCollections{}, ErrInvalid
+	}
+	ordered := slices.Clone(collections)
+	slices.Sort(ordered)
+	ordered = slices.Compact(ordered)
+	for _, key := range ordered {
+		if !keys.Valid(key, 64) {
+			return RestoreCollections{}, ErrInvalid
+		}
+		if err := LockScopeTx(ctx, tx, key, false); err != nil {
+			return RestoreCollections{}, err
+		}
+	}
+	return RestoreCollections{tx, ordered}, nil
+}
+
+// RestoreAccount replaces the owned objects and their index projections. It
+// rejects existing data outside the admitted collections before deleting it.
+func (w RestoreCollections) RestoreAccount(ctx context.Context, owner string, writes []StorageWriteRequest) error {
+	if w.tx == nil || !keys.Valid(owner, 64) {
+		return ErrInvalid
+	}
+	for _, input := range writes {
+		if _, found := slices.BinarySearch(w.keys, input.Collection.Key); !found || !input.ObjectRef().Valid() || !ValidWrite(input) {
+			return ErrInvalid
+		}
+	}
+	if err := lockAccounts(ctx, w.tx, owner); err != nil {
+		return err
+	}
+	var unknown bool
+	if err := w.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM storage_objects WHERE owner_id = $1
+		AND NOT COALESCE(collection_key = ANY($2::varchar[]), FALSE))`, owner, w.keys).Scan(&unknown); err != nil {
+		return err
+	}
+	if unknown {
+		return ErrConflict
+	}
+	err := replaceAccountObjects(ctx, w.tx, owner, writes)
+	switch postgres.SQLState(err) {
+	case "22P05", "22003":
+		return ErrInvalid
+	default:
+		return postgres.DuplicateRecord(err)
+	}
+}
+
+func replaceAccountObjects(ctx context.Context, tx *sql.Tx, target string, writes []StorageWriteRequest) error {
 	if _, err := tx.ExecContext(ctx, `WITH locked AS MATERIALIZED (
 		SELECT collection_key, object_key FROM storage_objects WHERE owner_id = $1
 		ORDER BY collection_key, object_key FOR UPDATE

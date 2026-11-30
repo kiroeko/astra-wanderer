@@ -21,13 +21,17 @@ func TestDomainWriteOwnership(t *testing.T) {
 		relationships = "platform/services/community/relationships/"
 		subscriptions = "platform/services/economy/subscriptions/"
 		assets        = "platform/services/economy/assets/"
+		updates       = "platform/services/economy/updates/"
 		characters    = "platform/services/identity/characters/"
 		roomDirectory = "platform/services/rooms/directory/"
+		roomResults   = "platform/services/rooms/results/"
 		matchmaking   = "platform/services/rooms/matchmaking/"
 		worlds        = "platform/services/worlds/"
 		accessChanges = "platform/services/rooms/accesschanges/"
 		streams       = "platform/services/realtime/streams/"
 		scoreboards   = "platform/services/competition/scoreboards/"
+		seasons       = "platform/services/competition/seasons/"
+		tournaments   = "platform/services/competition/tournaments/"
 		storage       = "platform/services/storage/"
 		chat          = "platform/services/community/chat/"
 	)
@@ -41,6 +45,9 @@ func TestDomainWriteOwnership(t *testing.T) {
 		"wallets":                        assets,
 		"asset_ledger":                   assets,
 		"asset_ledger_wallet_deltas":     assets,
+		"asset_ledger_annotations":       assets,
+		"operator_grants":                assets,
+		"multi_update_receipts":          updates,
 		"characters":                     characters,
 		"deleted_characters":             characters,
 		"room_hosts":                     roomDirectory,
@@ -49,21 +56,31 @@ func TestDomainWriteOwnership(t *testing.T) {
 		"room_result_retirements":        roomDirectory,
 		"room_ordered_result_receipts":   roomDirectory,
 		"room_listings":                  roomDirectory,
+		"room_reward_results":            roomResults,
+		"room_reward_receipts":           roomResults,
+		"reward_outbox":                  roomResults,
 		"match_tickets":                  matchmaking,
 		"match_ticket_members":           matchmaking,
 		"match_queue_positions":          matchmaking,
 		"world_states":                   worlds,
 		"room_access_changes":            accessChanges,
 		"realtime_stream_messages":       streams,
+		"realtime_streams":               streams,
+		"realtime_stream_accounts":       streams,
+		"realtime_stream_members":        streams,
 		"scoreboards":                    scoreboards,
 		"scoreboard_entries":             scoreboards,
 		"scoreboard_participants":        scoreboards,
 		"scoreboard_requests":            scoreboards,
 		"scoreboard_reset_listeners":     scoreboards,
+		"leaderboard_scores":             seasons,
+		"tournaments":                    tournaments,
+		"tournament_entries":             tournaments,
 		"storage_objects":                storage,
 		"storage_index_scopes":           storage,
 		"storage_index_definitions":      storage,
 		"storage_index_values":           storage,
+		"account_save_slots":             storage,
 		"chat_messages":                  chat,
 	}
 	server := filepath.Join("..", "..")

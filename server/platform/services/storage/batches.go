@@ -139,7 +139,7 @@ func (s Repository) putStorageObjects(ctx context.Context, inputs []StorageWrite
 	slices.Sort(createOwners)
 	createOwners = slices.Compact(createOwners)
 	return postgres.InTx(ctx, s.db, func(tx *sql.Tx) ([]StorageObject, error) {
-		if err := LockBatchTx(ctx, tx, targets); err != nil {
+		if err := lockBatchScopes(ctx, tx, targets); err != nil {
 			return nil, err
 		}
 		// Serialize creates with other writers enforcing the per-owner quota.
@@ -153,7 +153,7 @@ func (s Repository) putStorageObjects(ctx context.Context, inputs []StorageWrite
 					return nil, err
 				}
 			}
-			object, err := PutObjectTx(ctx, tx, input)
+			object, err := putObject(ctx, tx, input)
 			if err != nil {
 				return nil, err
 			}
@@ -187,7 +187,7 @@ func (s Repository) deleteStorageObjects(ctx context.Context, inputs []StorageDe
 		return err
 	}
 	_, err := postgres.InTx(ctx, s.db, func(tx *sql.Tx) (struct{}, error) {
-		if err := LockBatchTx(ctx, tx, targets); err != nil {
+		if err := lockBatchScopes(ctx, tx, targets); err != nil {
 			return struct{}{}, err
 		}
 		for _, target := range targets {
@@ -196,7 +196,7 @@ func (s Repository) deleteStorageObjects(ctx context.Context, inputs []StorageDe
 					return struct{}{}, err
 				}
 			}
-			if err := DeleteObjectTx(ctx, tx, inputs[target.InputIndex]); err != nil {
+			if err := deleteObject(ctx, tx, inputs[target.InputIndex]); err != nil {
 				return struct{}{}, err
 			}
 		}
@@ -205,7 +205,7 @@ func (s Repository) deleteStorageObjects(ctx context.Context, inputs []StorageDe
 	return err
 }
 
-func DeleteObjectTx(ctx context.Context, tx *sql.Tx, input StorageDeleteRequest) error {
+func deleteObject(ctx context.Context, tx *sql.Tx, input StorageDeleteRequest) error {
 	result, err := tx.ExecContext(ctx, `DELETE FROM storage_objects
 		WHERE collection_key = $1 AND owner_id = $2 AND object_key = $3 AND revision = $4`,
 		input.Collection, input.Owner, input.Key, input.Revision)
@@ -231,7 +231,72 @@ func SortTargets(targets []BatchTarget) error {
 	return nil
 }
 
-func LockBatchTx(ctx context.Context, tx *sql.Tx, targets []BatchTarget) error {
+type BatchWriter struct {
+	tx      *sql.Tx
+	targets map[StorageObjectRef]struct{}
+}
+
+// LockBatchTx reserves the collection scopes for the declared targets. Call
+// it before any account or object locks. A composed batch that creates for
+// multiple owners takes their account locks in ID order before the first Put.
+func LockBatchTx(ctx context.Context, tx *sql.Tx, targets []BatchTarget) (BatchWriter, error) {
+	if tx == nil {
+		return BatchWriter{}, ErrInvalid
+	}
+	ordered := slices.Clone(targets)
+	if err := SortTargets(ordered); err != nil {
+		return BatchWriter{}, err
+	}
+	if err := lockBatchScopes(ctx, tx, ordered); err != nil {
+		return BatchWriter{}, err
+	}
+	writer := BatchWriter{tx: tx, targets: make(map[StorageObjectRef]struct{}, len(ordered))}
+	for _, target := range ordered {
+		writer.targets[target.Ref] = struct{}{}
+	}
+	return writer, nil
+}
+
+// PreparedWrite contains a snapshot validated before taking database locks.
+type PreparedWrite struct{ input StorageWriteRequest }
+
+func PrepareWrite(input StorageWriteRequest) (PreparedWrite, error) {
+	if !input.ObjectRef().Valid() {
+		return PreparedWrite{}, ErrInvalid
+	}
+	input.Value = slices.Clone(input.Value)
+	if input.Policy != nil {
+		policy := *input.Policy
+		input.Policy = &policy
+	}
+	if err := ValidateWrite(input); err != nil {
+		return PreparedWrite{}, err
+	}
+	return PreparedWrite{input}, nil
+}
+
+// Put updates a previously validated object and its index.
+func (w BatchWriter) Put(ctx context.Context, write PreparedWrite) (StorageObject, error) {
+	input := write.input
+	if _, declared := w.targets[input.ObjectRef()]; !declared {
+		return StorageObject{}, ErrInvalid
+	}
+	if input.Revision == "" && input.Owner != SystemStorageOwner {
+		if err := lockAccounts(ctx, w.tx, input.Owner); err != nil {
+			return StorageObject{}, err
+		}
+	}
+	return putObject(ctx, w.tx, input)
+}
+
+func (w BatchWriter) Delete(ctx context.Context, input StorageDeleteRequest) error {
+	if _, declared := w.targets[input.StorageObjectRef]; !declared || !ValidRevision(input.Revision) {
+		return ErrInvalid
+	}
+	return deleteObject(ctx, w.tx, input)
+}
+
+func lockBatchScopes(ctx context.Context, tx *sql.Tx, targets []BatchTarget) error {
 	for first := 0; first < len(targets); {
 		collection := targets[first].Ref.Collection
 		system := targets[first].Ref.Owner == SystemStorageOwner

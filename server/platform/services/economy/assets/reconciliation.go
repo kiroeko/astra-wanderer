@@ -44,11 +44,14 @@ type ReconciliationReport struct {
 	Issues      []string                   `json:"issues"`
 }
 
-// ApplyReconciliation recomputes the report under the caller's character
-// asset lock. The caller commits the repair and its audit or rolls both back.
-func ApplyReconciliation(ctx context.Context, tx *sql.Tx, owner, character, primaryCurrency, revision string,
+// Reconcile recomputes the report under the character lock. The use case
+// commits the repair and its audit or rolls both back.
+func (w Writer) Reconcile(ctx context.Context, owner, primaryCurrency, revision string,
 	evidence ReconciliationEvidence) ([]ReconciliationDifference, error) {
-	report, err := ReadReconciliation(ctx, tx, owner, character, primaryCurrency, evidence)
+	if w.tx == nil {
+		return nil, ErrInvalid
+	}
+	report, err := ReadReconciliation(ctx, w.tx, owner, w.character, primaryCurrency, evidence)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +62,7 @@ func ApplyReconciliation(ctx context.Context, tx *sql.Tx, owner, character, prim
 		return nil, ErrReconciliationUnavailable
 	}
 	for _, difference := range report.Differences {
-		if err := rebuildAssetBalance(ctx, tx, character, difference); err != nil {
+		if err := rebuildAssetBalance(ctx, w.tx, w.character, difference); err != nil {
 			return nil, err
 		}
 	}

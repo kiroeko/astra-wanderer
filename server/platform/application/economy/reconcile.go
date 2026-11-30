@@ -101,6 +101,7 @@ func (s *Administration) Reconcile(ctx context.Context, actor identity.Identity,
 		return ReconciliationReceipt{}, postgres.ErrInvalid
 	}
 	var owner string
+	var writer assets.Writer
 	guard := func(tx *sql.Tx) error {
 		var err error
 		owner, err = activeCharacterOwner(ctx, tx, character)
@@ -116,7 +117,8 @@ func (s *Administration) Reconcile(ctx context.Context, actor identity.Identity,
 		if err := identity.LockAccessSession(ctx, tx, actor, access); err != nil {
 			return err
 		}
-		return LockCharacters(ctx, tx, []string{character})
+		writer, err = assets.LockCharacterTx(ctx, tx, character)
+		return err
 	}
 	details := struct {
 		Revision    string                            `json:"revision"`
@@ -124,7 +126,7 @@ func (s *Administration) Reconcile(ctx context.Context, actor identity.Identity,
 	}{Revision: revision}
 	return staff.RecordChangeWithFingerprint(ctx, s.db, actor, ReconcilePermission, request,
 		"reconcile_character_assets", character, reason, &details, nil, nil, func(tx *sql.Tx) (ReconciliationReceipt, error) {
-			differences, err := assets.ApplyReconciliation(ctx, tx, owner, character, s.currency, revision, evidence)
+			differences, err := writer.Reconcile(ctx, owner, s.currency, revision, evidence)
 			switch err {
 			case assets.ErrReconciliationChanged:
 				return ReconciliationReceipt{}, postgres.ErrConflict

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/kiroeko/astra-wanderer/server/platform/application/accountrestore"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -344,13 +345,11 @@ func TestPostgresStorageIndexFiltersAcrossHosts(t *testing.T) {
 		document("restored-featured", eligible, nil), document("restored-excluded", excluded, nil),
 	}}
 	_, err = InTx(ctx, writer, func(tx *sql.Tx) (map[string]string, error) {
-		if err := lockAccountImportStorage(ctx, tx, map[string]StorageCollection{base.Key: base}); err != nil {
+		writer, err := accountrestore.LockCollectionsTx(ctx, tx, []string{base.Key})
+		if err != nil {
 			return nil, err
 		}
-		if err := lockAccounts(ctx, tx, visitor.ID); err != nil {
-			return nil, err
-		}
-		return applyAccountImport(ctx, tx, visitor.ID, rand.Text(), plan)
+		return writer.Restore(ctx, visitor.ID, rand.Text(), GoldCurrency, plan.snapshot())
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -371,15 +370,20 @@ func TestPostgresStorageIndexFiltersAcrossHosts(t *testing.T) {
 
 func registerStorageFiltersWithWriter(t *testing.T, ctx context.Context, registrar, writer *Store, collection StorageCollection, update StorageWriteRequest) {
 	t.Helper()
+	prepared, err := storage.PrepareWrite(update)
+	if err != nil {
+		t.Fatal(err)
+	}
 	tx, err := writer.db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err := storage.LockScopeTx(ctx, tx, collection.Key, false); err != nil {
+	objects, err := storage.LockBatchTx(ctx, tx, []storage.BatchTarget{{Ref: update.ObjectRef()}})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := storage.PutObjectTx(ctx, tx, update); err != nil {
+	if _, err := objects.Put(ctx, prepared); err != nil {
 		t.Fatal(err)
 	}
 	var writerPID int

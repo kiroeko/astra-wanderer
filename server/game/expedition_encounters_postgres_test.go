@@ -19,6 +19,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
@@ -199,7 +200,7 @@ func TestPostgresRetiredWorldResultSkipsDepartingRecipient(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cleanup.Rollback()
-	if err := backend.LockCharacterAssets(ctx, cleanup, departing.ID); err != nil {
+	if _, err := assets.LockCharacterTx(ctx, cleanup, departing.ID); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()

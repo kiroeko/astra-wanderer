@@ -63,7 +63,7 @@ func Topic(id string) string { return "stream:" + id }
 
 func ValidID(id string) bool { return len(id) == 26 && keys.Valid(id, 26) }
 
-func LockTx(ctx context.Context, tx *sql.Tx, id string) (Head, error) {
+func lockStream(ctx context.Context, tx *sql.Tx, id string) (Head, error) {
 	return ReadHead(tx.QueryRowContext(ctx, `SELECT id, kind, stream_key, expires_at, reliable_sequence, latest_sequence
 		FROM realtime_streams WHERE id = $1 AND expires_at > statement_timestamp() FOR UPDATE`, id))
 }
@@ -112,7 +112,7 @@ func Publish(ctx context.Context, db *sql.DB, stream, kind string, data []byte, 
 }
 
 func publishTx(ctx context.Context, tx *sql.Tx, stream, kind string, data []byte, binary bool, delivery Delivery, wanted []string) error {
-	if _, err := LockTx(ctx, tx, stream); err != nil {
+	if _, err := lockStream(ctx, tx, stream); err != nil {
 		return err
 	}
 	var audience []string

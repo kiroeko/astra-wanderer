@@ -66,17 +66,17 @@ func streamJoinOptions(r *http.Request) (RealtimeStreamStatus, streamResume, err
 	query := r.URL.Query()
 	hidden := query.Get("hidden")
 	status := RealtimeStreamStatus{Hidden: hidden == "true"}
-	cursor := streamResume{presence: query.Get("presence")}
+	cursor := streamResume{Presence: query.Get("presence")}
 	after := query.Get("after")
-	if (hidden != "" && hidden != "true" && hidden != "false") || !validStreamStatus(status) || (cursor.presence == "") != (after == "") {
+	if (hidden != "" && hidden != "true" && hidden != "false") || !validStreamStatus(status) || (cursor.Presence == "") != (after == "") {
 		return status, cursor, ErrInvalid
 	}
 	if after != "" {
 		value, err := strconv.ParseInt(after, 10, 64)
-		if err != nil || value < 0 || !validStreamID(cursor.presence) {
+		if err != nil || value < 0 || !validStreamID(cursor.Presence) {
 			return status, cursor, ErrInvalid
 		}
-		cursor.after = value
+		cursor.After = value
 	}
 	return status, cursor, nil
 }
@@ -118,11 +118,11 @@ func (a *API) streamRealtime(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
 	writer := http.NewResponseController(w)
-	if !streamEvent(w, writer, "snapshot", realtimeStreamSnapshot{view.Stream, view.self, view.members, session.after, session.resumed}) {
+	if !streamEvent(w, writer, "snapshot", realtimeStreamSnapshot{view.Stream, view.self, view.members, session.After, session.Resumed}) {
 		return nil
 	}
-	r, finishRealtime := a.beginRealtimeHTTP(w, writer, r, user, RealtimeSessionEvent{ID: session.lease.connection, Transport: RealtimeStreamSSE,
-		Stream: stream, PresenceID: session.presence, Resumed: session.resumed})
+	r, finishRealtime := a.beginRealtimeHTTP(w, writer, r, user, RealtimeSessionEvent{ID: session.Lease.Connection, Transport: RealtimeStreamSSE,
+		Stream: stream, PresenceID: session.Presence, Resumed: session.Resumed})
 	reason := RealtimeTransportError
 	defer func() { finishRealtime(reason) }()
 	if writeRealtimeMessages(w, writer, &session, view) {
@@ -138,8 +138,8 @@ func streamEvent(w http.ResponseWriter, writer *http.ResponseController, event s
 
 func writeRealtimeMessages(w http.ResponseWriter, writer *http.ResponseController, session *streamSession, view streamProjection) bool {
 	var frame bytes.Buffer
-	if session.after < view.minimumAfter {
-		if !appendRealtimeFrame(&frame, "gap", realtimeStreamGap{session.after, view.minimumAfter}) {
+	if session.After < view.minimumAfter {
+		if !appendRealtimeFrame(&frame, "gap", realtimeStreamGap{session.After, view.minimumAfter}) {
 			return false
 		}
 	}
@@ -156,7 +156,7 @@ func writeRealtimeMessages(w http.ResponseWriter, writer *http.ResponseControlle
 			return false
 		}
 	}
-	session.after, session.latest = view.Reliable, view.Latest
+	session.After, session.Latest = view.Reliable, view.Latest
 	return true
 }
 
@@ -191,7 +191,7 @@ func (a *API) runRealtimeStream(w http.ResponseWriter, writer *http.ResponseCont
 		}
 		check, cancel := context.WithTimeout(ctx, time.Second)
 		if renew {
-			err := a.store.renewRealtimeStream(check, session.lease)
+			err := a.store.renewRealtimeStream(check, session.Lease)
 			if err != nil {
 				cancel()
 				if errors.Is(err, ErrUnauthorized) {

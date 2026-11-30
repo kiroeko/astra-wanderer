@@ -14,6 +14,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/results"
 )
 
 func TestPostgresAccountPurgePreservesSharedState(t *testing.T) {
@@ -135,9 +136,9 @@ func TestPostgresAccountPurgePreservesSharedState(t *testing.T) {
 	if _, err := store.Scoreboards.Submit(ctx, board.ID, target.ID, "score", 5, 0); !errors.Is(err, scoreboards.ErrNotFound) {
 		t.Fatalf("deleted score was kept in the retry receipt: %v", err)
 	}
-	var pending pendingReward
+	var pending results.RewardClaim
 	if err := store.db.QueryRowContext(ctx, `SELECT result_id, payload, payload_hash FROM reward_outbox WHERE result_id = $1`,
-		reward.ID).Scan(&pending.key, &pending.data, &pending.hash); err != nil {
+		reward.ID).Scan(&pending.ID, &pending.Payload, &pending.PayloadHash); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.deliverReward(ctx, pending); err != nil {

@@ -53,10 +53,11 @@ func (s *Administration) Grant(ctx context.Context, actor identity.Identity, acc
 		if err := identity.LockAccessSession(ctx, tx, actor, access); err != nil {
 			return assets.GrantReceipt{}, err
 		}
-		if err := LockCharacters(ctx, tx, characters); err != nil {
+		writer, err := assets.LockCharacterTx(ctx, tx, character)
+		if err != nil {
 			return assets.GrantReceipt{}, err
 		}
-		receipt, created, err := assets.PostGrant(ctx, tx, character, s.currency, actor.ID, request, input)
+		receipt, created, err := writer.PostGrant(ctx, s.currency, actor.ID, request, input)
 		if err != nil || !created {
 			return receipt, AssetError(err)
 		}

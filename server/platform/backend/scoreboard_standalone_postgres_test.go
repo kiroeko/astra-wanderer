@@ -2,7 +2,6 @@ package backend
 
 import (
 	"crypto/rand"
-	"database/sql"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -14,8 +13,6 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
-
-	economyapp "github.com/kiroeko/astra-wanderer/server/platform/application/economy"
 )
 
 func TestPostgresScoreboardsMountWithoutAstraAssembly(t *testing.T) {
@@ -70,22 +67,12 @@ func TestPostgresScoreboardsMountWithoutAstraAssembly(t *testing.T) {
 		t.Fatal(err)
 	}
 	scoreKey := rand.Text()
-	settle := func() error {
-		_, err := InTx(ctx, fixture, func(tx *sql.Tx) (struct{}, error) {
-			if err := scoreboards.LockSubmissionBoardTx(ctx, tx, board.ID); err != nil {
-				return struct{}{}, err
-			}
-			if _, err := economyapp.LockCharacterOwners(ctx, tx, []string{character.ID}); err != nil {
-				return struct{}{}, err
-			}
-			if _, err := scoreboards.SubmitInWindowTx(ctx, tx, board.ID, character.ID, scoreKey, 0, 100, 7); err != nil {
-				return struct{}{}, err
-			}
-			return struct{}{}, creditReward(ctx, tx, character.ID, "fixture", scoreKey, goldWalletDelta(1), ItemStack{Key: "medal", Quantity: 1})
-		})
-		return err
+	result := app.CharacterResult{BoardID: board.ID, CharacterID: character.ID, RequestKey: scoreKey,
+		Score: 100, Secondary: 7, Credits: goldWalletDelta(1), Item: ItemStack{Key: "medal", Quantity: 1}}
+	settle := func(input app.CharacterResult) (scoreboards.Submission, error) {
+		return app.SettleCharacterResult(ctx, db, GoldCurrency, input)
 	}
-	if err := settle(); !errors.Is(err, ErrConflict) {
+	if _, err := settle(result); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected payout to fail after rank write: %v", err)
 	}
 	var receipts int
@@ -101,18 +88,31 @@ func TestPostgresScoreboardsMountWithoutAstraAssembly(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `UPDATE wallets SET balance = balance - 1 WHERE character_id = $1 AND currency_key = 'gold'`, character.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := settle(); err != nil {
+	one, err := settle(result)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if again, err := settle(result); err != nil || again != one {
+		t.Fatalf("settlement retry changed its receipt: %+v / %+v (%v)", one, again, err)
+	}
+	changed := result
+	changed.Item.Quantity = 2
+	if _, err := settle(changed); !errors.Is(err, scoreboards.ErrConflict) {
+		t.Fatalf("settlement accepted different reward terms on replay: %v", err)
+	}
+	if _, err := scoreboards.New(db).Submit(ctx, board.ID, character.ID, scoreKey, 100, 7); !errors.Is(err, scoreboards.ErrConflict) {
+		t.Fatalf("score-only command reused the settlement receipt: %v", err)
 	}
 	lookup := `{"participant_ids":["` + character.ID + `"]}`
 	roomTestRequest(t, ctx, playerHTTP, http.MethodPost, public+"/"+boardKey+"/lookup", player.AccessToken, lookup, http.StatusOK, &page)
 	if len(page.Entries) != 1 || page.Entries[0].Score != 100 {
 		t.Fatalf("standalone lookup lost submitted score: %+v", page.Entries)
 	}
-	var audited, medals int
+	var audited, medals, rewards int
 	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM audit_log WHERE action = 'create_scoreboard' AND target = $1),
-		(SELECT quantity FROM item_stacks WHERE character_id = $2 AND item_key = 'medal')`, boardKey, character.ID).
-		Scan(&audited, &medals); err != nil || audited != 1 || medals != 1 {
-		t.Fatalf("expected one audit and one award: %d, %d, %v", audited, medals, err)
+		(SELECT quantity FROM item_stacks WHERE character_id = $2 AND item_key = 'medal'),
+		(SELECT count(*) FROM asset_ledger WHERE character_id = $2 AND source = 'scoreboard')`, boardKey, character.ID).
+		Scan(&audited, &medals, &rewards); err != nil || audited != 1 || medals != 1 || rewards != 1 {
+		t.Fatalf("expected one audit, one medal and one award ledger entry: %d, %d, %d (%v)", audited, medals, rewards, err)
 	}
 }

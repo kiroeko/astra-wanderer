@@ -105,7 +105,7 @@ func (s Repository) PutStorageObject(ctx context.Context, collection StorageColl
 	return objects[0], nil
 }
 
-func PutObjectTx(ctx context.Context, tx *sql.Tx, input StorageWriteRequest) (StorageObject, error) {
+func putObject(ctx context.Context, tx *sql.Tx, input StorageWriteRequest) (StorageObject, error) {
 	collection, owner, key := input.Collection.Key, input.Owner, input.Key
 	next := rand.Text()
 	if input.Revision == "" {

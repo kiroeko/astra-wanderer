@@ -70,7 +70,7 @@ func (s *Market) OfferTrade(ctx context.Context, account, seller, buyer, request
 	return postgres.InTx(ctx, s.db, func(tx *sql.Tx) (TradeOffer, error) {
 		ids := []string{seller, buyer}
 		slices.Sort(ids)
-		owners, err := economy.LockCharacterOwners(ctx, tx, ids)
+		_, owners, err := economy.LockCharacterOwners(ctx, tx, ids)
 		if err != nil {
 			return TradeOffer{}, err
 		}
@@ -170,7 +170,8 @@ func (s *Market) finishTrade(ctx context.Context, account, offerID string, accep
 		}
 		ids := []string{offer.Seller, offer.Buyer}
 		slices.Sort(ids)
-		if err := economy.LockCharacters(ctx, tx, ids); err != nil {
+		writers, err := assets.LockCharactersTx(ctx, tx, ids)
+		if err != nil {
 			return TradeOffer{}, err
 		}
 		offer, err = scanTrade(tx.QueryRowContext(ctx, `SELECT `+tradeColumns+` FROM trade_offers WHERE id = $1 FOR UPDATE`, offerID))
@@ -184,7 +185,7 @@ func (s *Market) finishTrade(ctx context.Context, account, offerID string, accep
 			return TradeOffer{}, postgres.ErrConflict
 		}
 		if accept {
-			if err := s.exchange(ctx, tx, offer); err != nil {
+			if err := s.exchange(ctx, writers, offer); err != nil {
 				return TradeOffer{}, err
 			}
 		}
@@ -194,8 +195,8 @@ func (s *Market) finishTrade(ctx context.Context, account, offerID string, accep
 	})
 }
 
-func (s *Market) exchange(ctx context.Context, tx *sql.Tx, offer TradeOffer) error {
-	exchanged, err := assets.ExchangeItem(ctx, tx, offer.Seller, offer.Buyer, s.currency, offer.ID, offer.Item, offer.Price)
+func (s *Market) exchange(ctx context.Context, writers assets.LockedCharacters, offer TradeOffer) error {
+	exchanged, err := writers.For(offer.Seller).ExchangeWith(ctx, writers.For(offer.Buyer), s.currency, offer.ID, offer.Item, offer.Price)
 	if err != nil {
 		return economy.AssetError(err)
 	}

@@ -3,7 +3,14 @@ package inbox
 import (
 	"context"
 	"database/sql"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/realtime/topics"
 )
+
+// AccountRetiringTx wakes existing inbox subscribers when access is revoked.
+func AccountRetiringTx(ctx context.Context, tx *sql.Tx, account string) error {
+	return topics.Advance(ctx, tx, Topic(account))
+}
 
 // RetireAccountTx deletes owned notices and personal references in other
 // inboxes. A host with trading supplies the IDs of offers being removed.

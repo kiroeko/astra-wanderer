@@ -5,17 +5,56 @@ import (
 	"database/sql"
 	"maps"
 	"slices"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 )
 
-// ReplaceItemsInTx replaces a locked character's inventory and records each
-// net change with a receipt derived from the caller's identifier.
-func ReplaceItemsInTx(ctx context.Context, tx *sql.Tx, character, source, receipt string, items map[string]int64) error {
+// RestoreHoldings replaces archived holdings and records the net changes.
+// The import use case owns the archive receipt and checks retries first.
+func (w Writer) RestoreHoldings(ctx context.Context, primaryCurrency, source, receipt string, wanted WalletAmounts, items map[string]int64) error {
+	if w.tx == nil || !validReceipt(source, receipt+"/wallet") {
+		return ErrInvalid
+	}
+	for key, quantity := range items {
+		if !keys.Valid(key, 64) || !validReceipt(source, receipt+"/item/"+key) || quantity < 0 || quantity > MaxWalletBalance {
+			return ErrInvalid
+		}
+	}
+	for currency, balance := range wanted {
+		if !ValidCurrency(currency) || balance <= 0 || balance > MaxWalletBalance {
+			return ErrInvalid
+		}
+	}
+	previous, err := ReadWallet(ctx, w.tx, w.character)
+	if err != nil {
+		return err
+	}
+	deltas := make(WalletAmounts, len(previous)+len(wanted))
+	for currency, balance := range previous {
+		if delta := wanted[currency] - balance; delta != 0 {
+			deltas[currency] = delta
+		}
+	}
+	for currency, balance := range wanted {
+		if previous[currency] == 0 {
+			deltas[currency] = balance
+		}
+	}
+	if len(deltas) > 0 {
+		if _, err := w.AdjustWallet(ctx, primaryCurrency, source, receipt+"/wallet", deltas); err != nil {
+			return err
+		}
+	}
+	return w.replaceItems(ctx, source, receipt, items)
+}
+
+func (w Writer) replaceItems(ctx context.Context, source, receipt string, items map[string]int64) error {
 	keys := slices.Sorted(maps.Keys(items))
 	quantities := make([]int64, len(keys))
 	for index, key := range keys {
 		quantities[index] = items[key]
 	}
-	_, err := tx.ExecContext(ctx, `WITH wanted AS (
+	_, err := w.tx.ExecContext(ctx, `WITH wanted AS (
 		SELECT item_key, quantity FROM unnest($4::varchar[], $5::bigint[]) AS archive(item_key, quantity)
 		WHERE quantity > 0
 	), before AS MATERIALIZED (
@@ -34,24 +73,22 @@ func ReplaceItemsInTx(ctx context.Context, tx *sql.Tx, character, source, receip
 		COALESCE(wanted.quantity, 0) - COALESCE(before.quantity, 0)
 	FROM before FULL JOIN wanted USING (item_key)
 	WHERE COALESCE(wanted.quantity, 0) <> COALESCE(before.quantity, 0)
-	ORDER BY item_key`, character, source, receipt, keys, quantities)
+	ORDER BY item_key`, w.character, source, receipt, keys, quantities)
 	return err
 }
 
-// DeleteBalancesInTx deletes wallets and item stacks for characters being purged.
-func DeleteBalancesInTx(ctx context.Context, tx *sql.Tx, characters []string) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM wallets WHERE character_id = ANY($1::varchar[])`, characters); err != nil {
-		return err
+// PurgeCharactersTx removes both holdings and asset history in the account
+// retirement transaction. Ledger lines and annotations follow their entries.
+func PurgeCharactersTx(ctx context.Context, tx *sql.Tx, characters []string) error {
+	for _, query := range []string{
+		`DELETE FROM wallets WHERE character_id = ANY($1::varchar[])`,
+		`DELETE FROM item_stacks WHERE character_id = ANY($1::varchar[])`,
+		`DELETE FROM operator_grants WHERE character_id = ANY($1::varchar[])`,
+		`DELETE FROM asset_ledger WHERE character_id = ANY($1::varchar[])`,
+	} {
+		if _, err := tx.ExecContext(ctx, query, characters); err != nil {
+			return err
+		}
 	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM item_stacks WHERE character_id = ANY($1::varchar[])`, characters)
-	return err
-}
-
-// DeleteHistoryInTx removes asset grants and ledger entries during a purge.
-func DeleteHistoryInTx(ctx context.Context, tx *sql.Tx, characters []string) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM operator_grants WHERE character_id = ANY($1::varchar[])`, characters); err != nil {
-		return err
-	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM asset_ledger WHERE character_id = ANY($1::varchar[])`, characters)
-	return err
+	return nil
 }

@@ -1,13 +1,6 @@
 package backend
 
-import (
-	"context"
-	"database/sql"
-
-	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
-
-	economyapp "github.com/kiroeko/astra-wanderer/server/platform/application/economy"
-)
+import "github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 
 const (
 	GoldCurrency        = "gold"
@@ -20,22 +13,3 @@ type WalletChange = assets.WalletChange
 type ItemStack = assets.ItemStack
 
 func validCurrencyKey(key string) bool { return assets.ValidCurrency(key) }
-
-func goldWalletDelta(amount int64) WalletAmounts {
-	if amount == 0 {
-		return nil
-	}
-	return WalletAmounts{GoldCurrency: amount}
-}
-
-func applyWalletAndRecord(ctx context.Context, tx *sql.Tx, character, source, receipt string,
-	deltas WalletAmounts) ([]WalletChange, error) {
-	changes, err := assets.ApplyWallet(ctx, tx, character, GoldCurrency, source, receipt, deltas)
-	return changes, assetError(err)
-}
-
-func creditReward(ctx context.Context, tx *sql.Tx, character, source, receipt string, credits WalletAmounts, item ItemStack) error {
-	return assetError(assets.CreditReward(ctx, tx, character, GoldCurrency, source, receipt, credits, item))
-}
-
-func assetError(err error) error { return economyapp.AssetError(err) }

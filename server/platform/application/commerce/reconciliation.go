@@ -220,7 +220,7 @@ func (s *Purchases) finishPlatformOrderReconciliation(ctx context.Context, tx *s
 func (s *Purchases) recoverPlatformPurchase(ctx context.Context, tx *sql.Tx, receipt string, purchase fulfilledPlatformPurchase) (string, error) {
 	var character string
 	err := tx.QueryRowContext(ctx, `SELECT c.id FROM characters c JOIN accounts a ON a.id = c.account_id
-		WHERE c.id = $1 AND c.account_id = $2 AND a.deletion_requested_at IS NULL FOR UPDATE OF c`,
+		WHERE c.id = $1 AND c.account_id = $2 AND a.deletion_requested_at IS NULL`,
 		purchase.character, purchase.account).Scan(&character)
 	if postgres.IsMissing(err) {
 		return ReversalOwnerUnavailable, nil
@@ -228,7 +228,15 @@ func (s *Purchases) recoverPlatformPurchase(ctx context.Context, tx *sql.Tx, rec
 	if err != nil {
 		return "", err
 	}
-	recovered, err := assets.ReverseDelivery(ctx, tx, character, s.currency, "purchase_refund", receipt, purchase.gold, purchase.item)
+	writer, err := assets.LockCharacterTx(ctx, tx, character)
+	if err != nil {
+		return "", err
+	}
+	var costs assets.WalletAmounts
+	if purchase.gold != 0 {
+		costs = assets.WalletAmounts{s.currency: purchase.gold}
+	}
+	recovered, err := writer.ReverseReward(ctx, s.currency, "purchase_refund", receipt, costs, purchase.item)
 	if err != nil {
 		return "", err
 	}

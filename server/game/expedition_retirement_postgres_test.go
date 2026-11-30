@@ -14,6 +14,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
@@ -125,7 +126,7 @@ func TestPostgresRetiredSettlementRetriesWhenDeletionStartsDuringRecipientQuery(
 	defer gate.Rollback()
 	cleanup, cleanupPID := begin()
 	defer cleanup.Rollback()
-	if err := backend.LockCharacterAssets(ctx, gate, first.ID); err != nil {
+	if _, err := assets.LockCharacterTx(ctx, gate, first.ID); err != nil {
 		t.Fatal(err)
 	}
 	waitForBlock := func(blocker, delivery int) int {
@@ -159,7 +160,7 @@ func TestPostgresRetiredSettlementRetriesWhenDeletionStartsDuringRecipientQuery(
 	if err := identity.LockAccountPendingDeletionForUpdate(ctx, cleanup, departing.AccountID); err != nil {
 		t.Fatal(err)
 	}
-	if err := backend.LockCharacterAssets(ctx, cleanup, departing.ID); err != nil {
+	if _, err := assets.LockCharacterTx(ctx, cleanup, departing.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := gate.Rollback(); err != nil {

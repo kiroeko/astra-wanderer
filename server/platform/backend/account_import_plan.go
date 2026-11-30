@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/application/accountrestore"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
@@ -27,9 +28,13 @@ type accountImportPlan struct {
 	Skipped       []string
 }
 
-type accountImportSaveSlot struct {
-	Slot  int
-	Value json.RawMessage
+type accountImportSaveSlot = storage.SaveSlotSnapshot
+
+func (plan accountImportPlan) snapshot() accountrestore.Snapshot {
+	return accountrestore.Snapshot{
+		DisplayName: plan.DisplayName, Characters: plan.Characters, Objects: plan.Storage,
+		SaveSlots: plan.SaveSlots, Wallets: plan.Wallets, Items: plan.Items,
+	}
 }
 
 func (a *API) prepareAccountImport(archive json.RawMessage) (accountImportPlan, error) {
@@ -93,8 +98,10 @@ func planImportedSaveSlots(plan *accountImportPlan, rows []json.RawMessage) erro
 			Slot  *int            `json:"slot"`
 			Value json.RawMessage `json:"value"`
 		}
-		if !decodeAccountArchive(row, &entry) || entry.Slot == nil || !validSaveSlotNumber(*entry.Slot) ||
-			seen[*entry.Slot] || !validSaveSlotValue(entry.Value) {
+		if !decodeAccountArchive(row, &entry) || entry.Slot == nil || !storage.ValidSaveSlotNumber(*entry.Slot) || seen[*entry.Slot] {
+			return invalidAccountImportRow("save_slots", index)
+		}
+		if _, err := storage.CompactSaveSlot(entry.Value); err != nil {
 			return invalidAccountImportRow("save_slots", index)
 		}
 		seen[*entry.Slot] = true

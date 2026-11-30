@@ -63,50 +63,46 @@ func ReadWallet(ctx context.Context, query assetReader, character string) (Walle
 	return balances, rows.Err()
 }
 
-// ApplyWallet updates a locked character's currency balances and ledger.
-func ApplyWallet(ctx context.Context, tx *sql.Tx, character, primaryCurrency, source, receipt string,
+// AdjustWallet applies a signed wallet change. A composed operation owns the
+// receipt that stores the returned before and after balances for exact replay.
+func (w Writer) AdjustWallet(ctx context.Context, primaryCurrency, source, receipt string,
 	deltas WalletAmounts) ([]WalletChange, error) {
-	return applyLedgerChange(ctx, tx, character, primaryCurrency, source, receipt, deltas, ItemStack{})
-}
-
-// CreditReward adds the wallet and inventory components of one award and
-// writes a single ledger entry. The caller locks the character and owns the
-// transaction, including the reward receipt and rollback on any error.
-func CreditReward(ctx context.Context, tx *sql.Tx, character, primaryCurrency, source, receipt string,
-	credits WalletAmounts, item ItemStack) error {
-	if len(credits) == 0 {
-		return CreditItem(ctx, tx, character, source, receipt, item)
-	}
-	if item.Quantity < 0 || item.Quantity == 0 && item.Key != "" || item.Quantity > 0 && !keys.Valid(item.Key, 64) {
-		return ErrInvalid
-	}
-	for _, delta := range credits {
-		if delta <= 0 {
-			return ErrInvalid
-		}
-	}
-	if item.Quantity > 0 {
-		if err := addItem(ctx, tx, character, item); err != nil {
-			return err
-		}
-	}
-	_, err := applyLedgerChange(ctx, tx, character, primaryCurrency, source, receipt, credits, item)
-	return err
-}
-
-// applyLedgerChange assumes the enclosing asset operation has applied the
-// corresponding inventory change. One wallet slot is reserved for primaryCurrency.
-func applyLedgerChange(ctx context.Context, tx *sql.Tx, character, primaryCurrency, source, receipt string,
-	deltas WalletAmounts, item ItemStack) ([]WalletChange, error) {
-	if len(deltas) == 0 {
-		return nil, recordItemChange(ctx, tx, character, source, receipt, item)
-	}
-	if len(deltas) > maxWalletDeltas {
+	if w.tx == nil || len(deltas) == 0 || !validReceipt(source, receipt) {
 		return nil, ErrInvalid
 	}
-	balances, err := ReadWallet(ctx, tx, character)
+	if previous, err := w.replayed(ctx, source, receipt, deltas, ItemStack{}); err != nil || previous {
+		if err == nil {
+			err = ErrReceiptConflict
+		}
+		return nil, err
+	}
+	plan, err := w.planWallet(ctx, primaryCurrency, deltas)
 	if err != nil {
 		return nil, err
+	}
+	if err := w.commitChange(ctx, plan, source, receipt, deltas, ItemStack{}); err != nil {
+		return nil, err
+	}
+	return plan.changes, nil
+}
+
+type walletPlan struct {
+	updated WalletAmounts
+	changes []WalletChange
+}
+
+// Evaluate all wallet limits before writing holdings or receipts. One slot
+// is reserved for primaryCurrency.
+func (w Writer) planWallet(ctx context.Context, primaryCurrency string, deltas WalletAmounts) (walletPlan, error) {
+	if len(deltas) == 0 {
+		return walletPlan{}, nil
+	}
+	if !ValidCurrency(primaryCurrency) || len(deltas) > maxWalletDeltas {
+		return walletPlan{}, ErrInvalid
+	}
+	balances, err := ReadWallet(ctx, w.tx, w.character)
+	if err != nil {
+		return walletPlan{}, err
 	}
 	funded := len(balances)
 	if balances[primaryCurrency] > 0 {
@@ -117,12 +113,12 @@ func applyLedgerChange(ctx context.Context, tx *sql.Tx, character, primaryCurren
 	for _, currency := range slices.Sorted(maps.Keys(deltas)) {
 		delta := deltas[currency]
 		if !ValidCurrency(currency) || delta == 0 || delta < -MaxWalletBalance || delta > MaxWalletBalance {
-			return nil, ErrInvalid
+			return walletPlan{}, ErrInvalid
 		}
 		before := balances[currency]
 		after := before + delta
 		if after < 0 || after > MaxWalletBalance {
-			return nil, ErrBalanceLimit
+			return walletPlan{}, ErrBalanceLimit
 		}
 		if currency != primaryCurrency {
 			switch {
@@ -133,18 +129,22 @@ func applyLedgerChange(ctx context.Context, tx *sql.Tx, character, primaryCurren
 			}
 		}
 		updated[currency] = after
-		changes = append(changes, WalletChange{CharacterID: character, Currency: currency, Previous: before, Current: after})
+		changes = append(changes, WalletChange{CharacterID: w.character, Currency: currency, Previous: before, Current: after})
 	}
 	if funded >= MaxWalletCurrencies {
-		return nil, ErrBalanceLimit
+		return walletPlan{}, ErrBalanceLimit
 	}
-	if err := writeWalletBalances(ctx, tx, character, updated); err != nil {
-		return nil, err
+	return walletPlan{updated: updated, changes: changes}, nil
+}
+
+func (w Writer) commitChange(ctx context.Context, plan walletPlan, source, receipt string, deltas WalletAmounts, item ItemStack) error {
+	if len(deltas) == 0 {
+		return recordItemChange(ctx, w.tx, w.character, source, receipt, item)
 	}
-	if err := recordChange(ctx, tx, character, source, receipt, deltas, item); err != nil {
-		return nil, err
+	if err := writeWalletBalances(ctx, w.tx, w.character, plan.updated); err != nil {
+		return err
 	}
-	return changes, nil
+	return recordChange(ctx, w.tx, w.character, source, receipt, deltas, item)
 }
 
 // Write absolute values after validating the final wallet. Zero removes a row.

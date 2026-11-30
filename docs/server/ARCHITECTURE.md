@@ -75,10 +75,10 @@ server/
     services/
       rooms/ identity/ community/
       competition/ economy/ liveops/ realtime/ worlds/
-    application/  # 可独立调用的领域用例
+    application/  # 可独立调用的应用用例与跨域事务
     httpapi/      # 可独立挂载的 HTTP 入口
     schema/       # 安装与校验程序所选的 v1 建表定义
-    backend/      # 完整 API 装配、跨域协调与其余平台入口
+    backend/      # 完整 API 装配与宿主运行时适配
   game/
     catalog/ combat/ exploration/ farm/ native/
   cmd/astra/
@@ -88,16 +88,28 @@ server/
 | 责任 | 数据与边界 |
 | --- | --- |
 | `platform/core` | 权威循环、连接与传输、宿主控制、可靠投递机制。处理 Actor、tick、载荷和交付承诺。 |
-| `platform/services` | 可复用领域能力。身份负责登录与凭据，房间服务负责目录与席位，世界存储负责持久文档及修订，竞赛负责周期和成绩，经济负责钱包与账本，社区和运营各自负责其数据与权限。 |
-| `platform/application`、`platform/httpapi` | 应用用例与请求适配。通用分数榜的玩家查询和运营管理均可通过标准 HTTP 路由单独装配。 |
+| `platform/services` | 平台领域模块层，负责领域规则、SQL 和 v1 建表定义。账号、房间目录、世界存档、成绩、钱包和账本各自有明确的写入入口。 |
+| `platform/application`、`platform/httpapi` | 应用层协调权限、领域锁、事务与组合回执。HTTP 适配层接收请求并映射结果。 |
 | `platform/schema` | 按调用方声明的顺序安装 v1 组件，在一个事务写入建表结果和安装记录。组件各自维护建表定义。 |
-| `platform/backend` | 完整平台 API 的装配。为已拆出的入口接入统一的鉴权、限时、审计与操作钩子，协调跨域事务。 |
+| `platform/backend` | 完整平台 API 与宿主运行时的装配，接入统一的鉴权、限时、操作钩子、房间活动检查和后台任务。 |
 | `server/game` | Astra 的创角模板、状态格式、技能与掉落规则、房间内容和游戏表。自行选择使用哪些平台能力。 |
 | `cmd/astra` | 从启动 JSON 装配共享依赖、平台服务与游戏目录，选择节点角色，管理运行与关闭。 |
 
 农场和远征各自定义规则，并通过核心的世界契约使用同一个房间引擎。纯 Go 对战示例通过自定义世界工厂和验票回调接入同一个引擎。竞速示例独立启动账号会话、运营审计和分数榜，从空库验收登录、账号计分和榜单修正。Astra 主服使用同一份组件建表定义，再安装完整平台所需的其余表。模式胜场榜使用完整服务的模式目录。[世界契约](../../server/platform/core/netcode/world.go) · [模块装配与验收](MODULES.md)
 
-跨域事务由协调者开启，并调用各领域接受现有 `*sql.Tx` 的入口。房间战果先持久登记意图，再由交付进程在一次事务提交成绩、余额、背包、账本和回执。通用分数榜也提供可参与同一事务的受信记分入口。[跨域奖励事务](../../server/platform/backend/economy.go) · [记分事务](../../server/platform/services/competition/scoreboards/mutations.go)
+## 领域写入口与事务
+
+普通命令由领域模块持有事务。发放和消耗负责锁定活跃账号与角色，并一起提交余额、库存及账本。记分负责窗口、次数、排名和请求回执。存档槽负责按修订条件写入，聊天和实时流负责有序写入与订阅版本。授权入口由调用方装配。[资产命令](../../server/platform/services/economy/assets/writer.go) · [榜单命令](../../server/platform/services/competition/scoreboards/mutations.go) · [存档槽](../../server/platform/services/storage/save_slots.go) · [聊天发布](../../server/platform/services/community/chat/publish.go) · [实时流发布](../../server/platform/services/realtime/streams/publish.go)
+
+跨域用例拥有整个 PostgreSQL 事务，并按固定次序取得领域写入口。角色资产写入口只操作它锁定的角色，榜单写入口绑定具体榜单实例，对象写入口只能写已取得集合锁的目标。对象内容在进入写事务前按集合规则验证。游戏通过命令提交完整变更，底层余额更新、库存增减、账本记录与索引维护由各领域内部完成。[资产写入口](../../server/platform/services/economy/assets/writer.go) · [对象写入口](../../server/platform/services/storage/batches.go) · [SQL 写入归属检查](../../server/platform/core/ownership_test.go)
+
+| 用例 | 事务与重试约定 |
+| --- | --- |
+| 农场收获与探索拾取 | 玩法先取得房间授权和角色锁。在同一事务写入地块或领取状态、玩法回执及奖励。失败后用同一请求键重试，提交过的奖励只发一次。[农场回归](../../server/game/action_receipts_postgres_test.go) · [拾取回归](../../server/game/exploration_pickup_intent_postgres_test.go) |
+| 角色榜单结算 | 先锁榜单，再锁账号和角色，记分时锁参赛者。将奖励内容写入记分回执的指纹，成绩、资产和两个回执一起提交。[结算用例](../../server/platform/application/scoreboards/settlement.go) · [失败回滚与重试](../../server/platform/backend/scoreboard_standalone_postgres_test.go) |
+| 房间胜场与赛事派彩 | 房间战果先登记持久意图，交付锁定结果和适用赛事后提交成绩、资产与回执。赛事关账和派彩义务共同提交，后续派奖与完成标记在同一个交付事务。[交付用例](../../server/platform/application/settlement/) · [持久队列](../../server/platform/services/rooms/results/reward_queue.go) |
+| 删号 | 先清退运行时资源，按匹配、赛事、账号、角色的次序加锁。资产模块一次清理余额、库存和历史，房间结果模块清理领取记录。独立装配只接已安装的模块清理。[删号用例](../../server/platform/application/accountretirement/retirement.go) |
+| 账户恢复与多对象更新 | 先锁集合范围，再取使用到的活动门、账号、角色或对象锁。恢复的存档、资产和审计与回执共同提交。批量更新用标准化请求指纹核对重试，删除账号后仍保留其他玩家的回执内容。[账户恢复](../../server/platform/application/accountrestore/) · [多对象更新](../../server/platform/application/multiupdate/update.go) |
 
 玩法按操作取得房间能力。机关使用带访客和编辑权限校验的世界写入口，农场使用公共房间成员存档入口。过图通过路由与交接接口提交目的地。拾取和采集通过公共或私人房间的角色加锁入口取得已授权的角色。持久战果由结算入口校验权威并锁世界，玩法回调负责写结果，房间目录在原事务推进恢复边界和有序回执。[玩法依赖](../../server/game/service.go) · [结算入口](../../server/platform/services/rooms/directory/result_authority.go) · [服务端装配](../../server/cmd/astra/main.go)
 
@@ -159,14 +171,14 @@ flowchart LR
 | --- | ---: | --- | --- |
 | `services/liveops/announcements` | 191 行（cloc） | Go 标准库 | 负责公告文本规则、分页读取、幂等发布、定向公告清理和每批 128 人的持久投递。平台 HTTP 层装配运营授权与脱敏审计。面向玩家的收件箱仍使用现有通知表。 |
 | `services/liveops/configs` | 818 行（cloc） | Go 标准库、`core/keys`、`core/jsondoc`、JSON Schema v6 | 持有配置契约、发布与重置收据、分群规则、运行设置持久化和定时生效记录。HTTP 授权、审计和跨宿主唤醒由后端装配。[配置发布](CONFIGURATION.md#玩法配置发布) |
-| `services/competition/seasons` | 117 行（cloc） | Go 标准库 | 持有赛季表的创建、同模式重叠校验、翻页、按 ID 校验模式和按结算时间归属分数。运营授权与签名游标由平台 HTTP 层装配。 |
+| `services/competition/seasons` | 152 行（cloc） | Go 标准库、`schema` | 持有赛季定义、同模式重叠校验、赛季查询及模式胜场和赛季胜场的写入规则。 |
 | `services/competition/scoring` | 78 行（cloc） | Go 标准库 | 通用分数榜和赛事共用主分、次分的排序规则、更新和整数边界。 |
 | `services/competition/schedule` | 48 行（cloc） | Go 标准库、gronx | 通用分数榜和周期赛事共用 UTC 时间桶、Cron 校验与时间边界计算。 |
-| `services/competition/scoreboards` | 1,280 行（cloc） | Go 标准库、`core/keys`、`schema`、竞赛计分和日历包 | 持有独立比分榜的参赛者、定义、成绩、收据、排名读取、窗口重置和公开成绩修正。HTTP 授权、运营审计和玩法编排由调用方装配。 |
-| `services/competition/tournaments` | 1,741 行（cloc） | Go 标准库、`core/keys`、计分、日历和资产服务 | 持有赛事定义、周期、取消和结算状态、参赛次数、成绩和写入回执、公开与运营榜单及历史更正。后端协调房间结果、赛季记分、奖金发放、权限和审计。[赛事](TOURNAMENTS.md) |
-| `services/economy/assets` | 712 行（cloc） | Go 标准库、`core/keys`、`core/jsondoc`、`pgx/v5/pgconn` | 持有钱包、库存、账本、余额替换与清理、补发回执和对账。调用方取得角色锁并传入事务，组装授权、审计和跨领域证据。 |
-| `services/identity` | 685 行（cloc） | Go 标准库、`core/keys`、`services/identity/credentials` | 持有账号和登录模型、会话签发与轮换、密码凭据流程及邮箱验证。HTTP 限流、SMTP、运营授权、审计与宿主实时连接处置由上层装配。 |
-| `services/identity/characters` | 280 行（cloc） | `core/keys`、`core/netcode`、`services/identity` | 持有角色档案及存档格式。锁定角色、普通修订写入、按宿主权威修订写入、导入与删除从这里进入。 |
+| `services/competition/scoreboards` | 1,324 行（cloc） | Go 标准库、`core/keys`、`schema`、竞赛计分和日历包 | 持有独立比分榜的参赛者、定义、成绩、收据、排名读取、窗口重置和公开成绩修正。HTTP 授权、运营审计和玩法编排由调用方装配。 |
+| `services/competition/tournaments` | 1,816 行（cloc） | Go 标准库、`core/keys`、`schema`、计分、日历和资产服务 | 持有赛事定义、周期、取消和结算状态、参赛次数、成绩和回执、公开与运营榜单、历史更正及派彩完成标记。[赛事](TOURNAMENTS.md) |
+| `services/economy/assets` | 972 行（cloc） | Go 标准库、`core/keys`、`core/jsondoc`、`persistence/postgres`、`schema` | 持有钱包、库存、账本、资产恢复与清理、运营发放和对账。普通资产命令管理事务，组合写入口绑定已锁定的角色与事务。 |
+| `services/identity` | 976 行（cloc） | Go 标准库、`core/keys`、`persistence/postgres`、`schema`、`services/identity/credentials` | 持有账号资料、登录、会话签发与轮换、密码凭据流程及邮箱验证。HTTP 限流、SMTP、运营授权、审计与宿主实时连接处置由上层装配。 |
+| `services/identity/characters` | 325 行（cloc） | `core/keys`、`core/netcode`、`persistence/postgres`、`schema`、`services/identity` | 持有角色档案及存档格式。锁定角色、普通修订写入、按宿主权威修订写入、导入与删除从这里进入。 |
 | `services/identity/credentials` | 73 行（cloc） | `x/crypto/argon2` | 密码记录、并发派生预算、访问令牌与一次性口令。 |
 | `services/identity/staff` | 649 行（cloc） | Go 标准库、`core/keys`、`services/identity`、`services/identity/credentials` | 持有运营角色上限、权限目录与有效授权、模板修订及分派、运营成员撤权、邀请签发与兑换。后端在共享事务中组合审计、存储集合授权和游戏会话影响。[运营权限](OPERATOR_ACCESS.md) |
 | `services/rooms/admission` | 539 行（cloc） | Go 标准库、`services/rooms/directory` | 持有单模式急停、模式事务锁、整组占位、席位释放和转移、登录代次校验与重连定位。后端协调原生运行时席位和检查点恢复。[单模式准入急停](CONFIGURATION.md#单模式准入急停) |
@@ -175,11 +187,11 @@ flowchart LR
 | `services/community/relationships` | 464 行（cloc） | `core/jsondoc`、`core/keys`、`services/identity` | 持有好友、申请、拉黑、备注的读写和导出。上层按固定顺序锁定账号，在同一事务提交收件箱变更或聊天、在线状态唤醒。 |
 | `services/economy/subscriptions` | 644 行（cloc） | `core/keys`、`services/identity` | 持有订阅协议、付款事件、权益、对账及刷新调度。渠道调用和运营授权由上层装配。 |
 | `services/community/guilds` | 1,626 行（cloc） | Go 标准库、`core/keys`、`services/identity`、`services/community/relationships` | 持有公会、成员角色、目录与名册、邀请、申请和禁入。运营和账号删除可在自己的事务内调用公会变更。HTTP 装配授权、审计、收件箱和聊天唤醒。 |
-| `services/community/inbox` | 573 行（cloc） | Go 标准库、`core/keys`、`services/identity` | 持有持久收件箱、批次去重回执、已读及软删除、批量修正和账号清理。写入与主题修订同事务提交。运营授权、审计与实时连接生命周期由后端装配。[持久通知](BACKEND.md#批量业务通知与在线投递) |
+| `services/community/inbox` | 613 行（cloc） | Go 标准库、`core/keys`、`schema`、`services/identity`、`services/realtime/topics` | 持有持久收件箱、批次去重回执、已读及软删除、批量修正和账号清理。写入与主题修订同事务提交。运营授权、审计与实时连接生命周期由后端装配。[持久通知](BACKEND.md#批量业务通知与在线投递) |
 
 发布在授权事务中调用公告包，只有第一次写入才同时登记审计。投递在同一事务追加玩家通知、提交实时唤醒修订并保存游标。后台任务在调用方保持自己的超时与轮询节奏。双宿主 PostgreSQL 与 Redis 验证了定向和全服投递、续页、幂等、软删除与实时唤醒。[公告与通知](BACKEND.md#运营公告与玩家通知) · [公告包](../../server/platform/services/liveops/announcements) · [双宿主检查](../../server/scripts/postgres_announcement_checks.py)
 
-创建赛季时在同一事务锁住对应模式，再检查时间区间。房间成绩在计分事务内按实际结束时间查询赛季。独立比分榜共享榜行锁、窗口和收据规则。赛事与独立比分榜分别持有自己的计分和结算规则。房间结果、模式胜场、赛事入分和奖励在需要共享提交时由后端编排。[榜单与赛季](LEADERBOARDS.md) · [赛事](TOURNAMENTS.md) · [赛季双宿主检查](../../server/platform/backend/competition_seasons_postgres_test.go)
+创建赛季时在同一事务锁住对应模式，再检查时间区间。房间成绩在计分事务内按实际结束时间查询赛季。独立比分榜共享榜行锁、窗口和收据规则。房间结果、模式胜场、赛事入分和奖励由应用结算用例协调提交。[榜单与赛季](LEADERBOARDS.md) · [赛事](TOURNAMENTS.md) · [赛季双宿主检查](../../server/platform/backend/competition_seasons_postgres_test.go)
 
 `platform/backend` 仍承载应用装配及逐步迁出的领域实现。按数据所有权与事务边界移动能独立验证的领域，同类规则的查询和写入随同一领域维护。[交付与剩余范围](IMPROVEMENTS.md)
 

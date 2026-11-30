@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-
-	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 )
 
 var ErrInventoryLimit = errors.New("inventory stack limit reached")
@@ -50,18 +48,6 @@ func addItem(ctx context.Context, tx *sql.Tx, id string, item ItemStack) error {
 	return err
 }
 
-// CreditItem grants an item and records its ledger entry in the caller's
-// transaction. The caller holds the character asset lock.
-func CreditItem(ctx context.Context, tx *sql.Tx, character, source, receipt string, item ItemStack) error {
-	if item.Quantity <= 0 || !keys.Valid(item.Key, 64) {
-		return ErrInvalid
-	}
-	if err := addItem(ctx, tx, character, item); err != nil {
-		return err
-	}
-	return recordItemChange(ctx, tx, character, source, receipt, item)
-}
-
 func debitItem(ctx context.Context, tx *sql.Tx, character string, item ItemStack) (bool, error) {
 	if item.Quantity <= 0 {
 		return false, ErrInvalid
@@ -73,15 +59,4 @@ func debitItem(ctx context.Context, tx *sql.Tx, character string, item ItemStack
 	}
 	count, err := result.RowsAffected()
 	return count == 1, err
-}
-
-// SpendItem debits the item and writes its ledger entry in the caller's transaction.
-func SpendItem(ctx context.Context, tx *sql.Tx, character, source, receipt string, item ItemStack) (bool, error) {
-	debited, err := debitItem(ctx, tx, character, item)
-	if err != nil || !debited {
-		return debited, err
-	}
-	item.Quantity = -item.Quantity
-	err = recordItemChange(ctx, tx, character, source, receipt, item)
-	return err == nil, err
 }

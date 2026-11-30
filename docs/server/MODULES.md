@@ -29,7 +29,7 @@
 | 聊天与好友 | 世界聊天及私聊、幂等发布、在线投递、到期清理和删号。会话鉴权及屏蔽规则有效。 |
 | 公会 | 创建、邀请、加入，删号后转移会长。 |
 | 房间与匹配 | 生产 `Rooms` 用测试传输和可替换世界创建房间，验证租约、持久席位定位和删号清退。匹配票在另一空库验证提交、读取、撤销和删号。 |
-| 资产与交易 | 库存、交易结算、授权拒绝、幂等运营发放和删号。 |
+| 资产与交易 | 并发重试同一发放、混合消耗、交易结算、授权拒绝、幂等运营发放和删号。 |
 | 赛事 | 发布、报名、运营取消和删号后的名额回收。 |
 | 渠道支付 | 验单、去重、退款任务和资产撤回。加装订阅与结算报表后验证权益更新，以及删号保留支付去重证据。 |
 
@@ -39,7 +39,7 @@
 
 对外开放删号的程序使用 `schema.CheckSelection` 检查数据库组件名单，挂载 `sessions.RegisterDeletion` 并启动共用的删号和回执清理任务。账号模块在接受请求时清空登录凭据、撤销会话并写入持久回执。清理任务回收依赖数据与会话，在同一事务删除账号并完成回执。通用存储通过外键清除账号拥有的对象和索引值。
 
-Astra 装配额外的渠道解绑、实时房间清退与领域清理。跨宿主清退先于清理事务，匹配和赛事锁先于账号与角色锁。同一库的节点使用相同的删号装配。部署增加数据库组件时，先停止使用旧装配的清理任务，再启用覆盖新组件的任务。[删号服务](../../server/platform/services/identity/deletion/) · [Astra 清理接线](../../server/platform/backend/account_delete_store.go)
+Astra 装配额外的渠道解绑、实时房间清退与领域清理。跨宿主清退先于清理事务，匹配和赛事锁先于账号与角色锁。同一库的节点使用相同的删号装配。部署增加数据库组件时，先停止使用旧装配的清理任务，再启用覆盖新组件的任务。[删号服务](../../server/platform/services/identity/deletion/) · [完整平台清理用例](../../server/platform/application/accountretirement/retirement.go)
 
 ## 运行竞速示例
 
@@ -95,5 +95,5 @@ python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --nativ
 
 - **空库和真实 HTTP。** 也可将 `ASTRA_EXAMPLE_TEST_POSTGRES_DSN` 指向一个单独的空测试库，再运行 `go -C server/examples test ./cmd/timetrial -count=1`。用例检查实际安装的表、重复初始化、注册登录、受信记分、查询、运营修正和回执重试，并验证删账号后的级联及请求键保留。测试会在该库留存数据。[空库用例](../../server/examples/cmd/timetrial/postgres_test.go)
 - **通用存储与删号。** 空库用例检查缺依赖时整批回滚、重复安装、真实 HTTP 写入、索引回填、撤销会话、后台删号和回执到期。它验证其他玩家的对象与索引仍可正常查询。[存储空库用例](../../server/examples/assembly/storage_postgres_test.go)
-- **跨域事务。** 完整平台的 PostgreSQL 用例验证成绩和发奖可以共享事务，写入失败会一起回滚。[事务用例](../../server/platform/backend/scoreboard_standalone_postgres_test.go)
+- **跨域事务。** 正式验收要求农场收获和榜单发奖的回滚、同键重试及不同请求内容的冲突用例实际通过。角色榜单发奖在包含角色、资产与榜单的完整 schema 上运行，独立竞速服在账号榜的最小 schema 上运行。[农场用例](../../server/game/action_receipts_postgres_test.go) · [榜单发奖用例](../../server/platform/backend/scoreboard_standalone_postgres_test.go)
 - **纯 Go 房间。** 运行 `go -C server/examples test ./duel -count=1`。示例使用完整版共用的席位 HTTP 入口，接入自己的世界工厂、验票策略和内存传输。验收请求身份、冒名拒绝、双人领票入房、攻击、重复输入去重、倒地状态和未挂载的路由。[对战用例](../../server/examples/duel/duel_test.go)

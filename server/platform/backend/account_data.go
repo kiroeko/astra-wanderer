@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/kiroeko/astra-wanderer/server/platform/application/accountretirement"
 	"net/http"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
@@ -12,7 +13,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/deletion"
 )
 
-type AccountPurgeGameData func(context.Context, *sql.Tx, string) error
+type AccountPurgeGameData = accountretirement.PurgeData
 type AccountDeletionStatus = deletion.Status
 
 var errAccountExportTooLarge = &HTTPError{Status: http.StatusRequestEntityTooLarge, Code: "account_export_too_large", Message: "account export exceeds the document budget"}

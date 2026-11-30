@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
@@ -62,28 +63,14 @@ func LockAccounts(ctx context.Context, tx *sql.Tx, owners map[string]string, sha
 	return nil
 }
 
-func LockCharacterOwners(ctx context.Context, tx *sql.Tx, ids []string, relatedAccounts ...string) (map[string]string, error) {
+func LockCharacterOwners(ctx context.Context, tx *sql.Tx, ids []string, relatedAccounts ...string) (assets.LockedCharacters, map[string]string, error) {
 	owners, err := CharacterOwners(ctx, tx, ids)
 	if err != nil {
-		return nil, err
+		return assets.LockedCharacters{}, nil, err
 	}
 	if err := LockAccounts(ctx, tx, owners, relatedAccounts, nil); err != nil {
-		return nil, err
+		return assets.LockedCharacters{}, nil, err
 	}
-	return owners, LockCharacters(ctx, tx, ids)
-}
-
-// Every economy transaction locks participating characters in ID order before
-// changing any wallet or item. This also covers creating the first balance row.
-func LockCharacters(ctx context.Context, tx *sql.Tx, ids []string) error {
-	for _, id := range ids {
-		var locked string
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM characters WHERE id = $1 FOR UPDATE`, id).Scan(&locked); err != nil {
-			if postgres.IsMissing(err) {
-				return postgres.ErrNotFound
-			}
-			return err
-		}
-	}
-	return nil
+	writers, err := assets.LockCharactersTx(ctx, tx, ids)
+	return writers, owners, err
 }

@@ -140,7 +140,8 @@ func (s *Purchases) ApplyVerified(ctx context.Context, config PurchaseProvider, 
 			return Receipt{}, identity.ErrForbidden
 		}
 		out.Character, out.Product, out.Gold, out.Item = character, purchase.Product, product.Gold, product.Item
-		if _, err := economy.LockCharacterOwners(ctx, tx, []string{character}); err != nil {
+		writers, _, err := economy.LockCharacterOwners(ctx, tx, []string{character})
+		if err != nil {
 			return Receipt{}, err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO platform_purchases
@@ -153,7 +154,7 @@ func (s *Purchases) ApplyVerified(ctx context.Context, config PurchaseProvider, 
 		if out.Gold != 0 {
 			credits = assets.WalletAmounts{s.currency: out.Gold}
 		}
-		err = economy.AssetError(assets.CreditReward(ctx, tx, character, s.currency,
+		err = economy.AssetError(writers.For(character).CreditReward(ctx, s.currency,
 			"purchase", out.Provider+"/"+out.Order, credits, out.Item))
 		return out, err
 	})

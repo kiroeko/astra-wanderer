@@ -2,23 +2,24 @@ package backend
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/application/accountrestore"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
-const accountImportPermission = "accounts.import"
+const accountImportPermission = accountrestore.Permission
 const maxAccountImportArchive = 40 << 20
 const maxAccountImportRequest = maxAccountImportArchive + (16 << 10)
 
@@ -59,12 +60,7 @@ type accountImportPreview struct {
 	Skipped        []string `json:"skipped"`
 }
 
-type operatorAccountImportReceipt struct {
-	AccountID      string            `json:"account_id"`
-	Characters     map[string]string `json:"characters"`
-	StorageObjects int               `json:"storage_objects"`
-	SaveSlots      int               `json:"save_slots"`
-}
+type operatorAccountImportReceipt = accountrestore.Receipt
 
 func (a *API) registerOperatorAccountImport(path string) {
 	a.accountImportRoute("POST "+path+"/import/preview", a.previewOperatorAccountImport)
@@ -190,7 +186,7 @@ func (a *API) importOperatorAccount(w http.ResponseWriter, r *http.Request, acto
 	} else if input.ConfirmAccountID != target || input.Email != "" || input.Password != "" {
 		return ErrInvalid
 	}
-	plan, game, preview, err := a.describeAccountImport(input.Archive)
+	plan, game, _, err := a.describeAccountImport(input.Archive)
 	if err != nil {
 		return err
 	}
@@ -201,7 +197,7 @@ func (a *API) importOperatorAccount(w http.ResponseWriter, r *http.Request, acto
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	receipt, err := a.restoreOperatorAccount(ctx, actor, access, target, key, input, plan, game, preview)
+	receipt, err := a.restoreOperatorAccount(ctx, actor, access, target, key, input, plan, game)
 	if errors.Is(err, ErrInvalid) {
 		return errAccountImportInvalid
 	}
@@ -209,114 +205,35 @@ func (a *API) importOperatorAccount(w http.ResponseWriter, r *http.Request, acto
 }
 
 func (a *API) restoreOperatorAccount(ctx context.Context, actor Identity, access [32]byte, target, key string,
-	input operatorAccountImportInput, plan accountImportPlan, game AccountImportGamePlan,
-	preview accountImportPreview) (operatorAccountImportReceipt, error) {
-	var empty operatorAccountImportReceipt
-	var private []byte
-	action, auditKey := "restore_player_account", target
-	if target == "" {
-		action, auditKey = "create_player_from_archive", "new-account"
-		// Reuse with different credentials conflicts. The password is never
-		// input to the audit or an unsalted stored request fingerprint.
-		salt := sha256.Sum256([]byte("account-import:" + actor.ID + ":" + key))
-		digest, err := a.store.passwords.Fingerprint(ctx, input.Password, salt)
-		if err != nil {
-			return empty, err
-		}
-		private = append(digest, []byte(input.Email)...)
-	}
-	hash := sha256.Sum256(input.Archive)
-	audit := struct {
-		SHA256     string `json:"archive_sha256"`
-		Characters int    `json:"characters"`
-		Objects    int    `json:"storage_objects"`
-		SaveSlots  int    `json:"save_slots"`
-	}{
-		SHA256: hex.EncodeToString(hash[:]), Characters: preview.Characters,
-		Objects: preview.StorageObjects, SaveSlots: preview.SaveSlots,
-	}
+	input operatorAccountImportInput, plan accountImportPlan, game AccountImportGamePlan) (operatorAccountImportReceipt, error) {
+	return accountrestore.Apply(ctx, a.store.db, a.store.passwords, actor, access, GoldCurrency,
+		slices.Collect(maps.Keys(a.collections)), accountrestore.Request{
+			Target: target, Key: key, Reason: input.Reason, Email: input.Email, Password: input.Password, ArchiveHash: sha256.Sum256(input.Archive),
+		}, plan.snapshot(), accountrestore.Effects{
+			LockActivity: a.lockAccountImportActivity, CheckActivity: a.checkAccountImportTarget, RestoreGame: game.Apply,
+		})
+}
 
-	var lockedLocalRooms bool
-	defer func() {
-		if lockedLocalRooms {
-			a.rooms.mu.Unlock()
-			a.rooms.admitMu.Unlock()
+func (a *API) lockAccountImportActivity(ctx context.Context, tx *sql.Tx) (func(), error) {
+	if err := matchmaking.LockAccountActivityTx(ctx, tx); err != nil {
+		if errors.Is(err, matchmaking.ErrBusy) {
+			return nil, errRateLimited
 		}
-	}()
-	guard := func(tx *sql.Tx) error {
-		if err := lockAccountImportStorage(ctx, tx, a.collections); err != nil {
-			return err
-		}
-		if target != "" {
-			if err := matchmaking.LockAccountActivityTx(ctx, tx); err != nil {
-				if errors.Is(err, matchmaking.ErrBusy) {
-					return errRateLimited
-				}
-				return err
-			}
-			if a.rooms.directory == nil {
-				// Standalone rooms have no directory seats. Use their existing
-				// admission and creation gates until the transaction finishes.
-				a.rooms.admitMu.Lock()
-				a.rooms.mu.Lock()
-				lockedLocalRooms = true
-			}
-			pair := orderedPair(actor.ID, target)
-			if err := lockAccounts(ctx, tx, pair.first, pair.second); err != nil {
-				return err
-			}
-		} else if err := lockAccounts(ctx, tx, actor.ID); err != nil {
-			return err
-		}
-		if err := requireOperatorPermissions(ctx, tx, actor, accountImportPermission); err != nil {
-			return err
-		}
-		return lockAccessSession(ctx, tx, actor, access)
+		return nil, err
 	}
-	result, err := recordOperatorChangeWithFingerprint(ctx, a.store, actor, accountImportPermission, key, action, auditKey,
-		input.Reason, audit, private, func(result operatorAccountImportReceipt) string { return result.AccountID },
-		func(tx *sql.Tx) (operatorAccountImportReceipt, error) {
-			account := target
-			if account == "" {
-				record, err := a.store.passwords.Record(ctx, input.Password)
-				if err != nil {
-					return empty, err
-				}
-				account = rand.Text()
-				if err := identity.InsertAccount(ctx, tx, Account{ID: account, DisplayName: plan.DisplayName, Email: input.Email, Role: Player},
-					record, "", false); err != nil {
-					return empty, DuplicateRecord(err)
-				}
-			} else if err := a.checkAccountImportTarget(ctx, tx, account); err != nil {
-				return empty, err
-			}
-			characters, err := applyAccountImport(ctx, tx, account, rand.Text(), plan)
-			if err != nil {
-				return empty, err
-			}
-			if game.Apply != nil {
-				if err := game.Apply(ctx, tx, account, characters); err != nil {
-					return empty, err
-				}
-			}
-			return operatorAccountImportReceipt{
-				AccountID: account, Characters: characters, StorageObjects: len(plan.Storage), SaveSlots: len(plan.SaveSlots),
-			}, nil
-		}, guard)
-	if err == nil && result.AccountID == "" {
-		return empty, ErrNotFound
+	if a.rooms.directory != nil {
+		return nil, nil
 	}
-	return result, err
+	// A standalone host has no directory seats, so fence local admission and creation.
+	a.rooms.admitMu.Lock()
+	a.rooms.mu.Lock()
+	return func() {
+		a.rooms.mu.Unlock()
+		a.rooms.admitMu.Unlock()
+	}, nil
 }
 
 func (a *API) checkAccountImportTarget(ctx context.Context, tx *sql.Tx, account string) error {
-	var role Role
-	if err := tx.QueryRowContext(ctx, `SELECT role FROM accounts WHERE id = $1`, account).Scan(&role); err != nil {
-		return err
-	}
-	if role != Player {
-		return ErrForbidden
-	}
 	if a.rooms.directory == nil {
 		if a.rooms.creatingOwner == account {
 			return errAccountImportActive
@@ -346,5 +263,5 @@ func (a *API) checkAccountImportTarget(ctx context.Context, tx *sql.Tx, account 
 	if busy {
 		return errAccountImportActive
 	}
-	return checkAccountImportStorage(ctx, tx, account, a.collections)
+	return nil
 }

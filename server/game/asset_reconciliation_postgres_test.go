@@ -12,6 +12,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
@@ -51,7 +52,7 @@ func TestPostgresFarmSerializesAssetsWithReconciliation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer blocker.Rollback()
-	if err := backend.LockCharacterAssets(ctx, blocker, character.ID); err != nil {
+	if _, err := assets.LockCharacterTx(ctx, blocker, character.ID); err != nil {
 		t.Fatal(err)
 	}
 	work, err := store.DB().BeginTx(ctx, nil)
@@ -65,7 +66,7 @@ func TestPostgresFarmSerializesAssetsWithReconciliation(t *testing.T) {
 	}
 	result := make(chan error, 1)
 	go func() {
-		if err := backend.LockCharacterAssets(ctx, work, character.ID); err != nil {
+		if _, err := assets.LockCharacterTx(ctx, work, character.ID); err != nil {
 			result <- err
 			return
 		}

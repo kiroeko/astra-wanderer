@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -8,17 +9,44 @@ import (
 	"testing"
 
 	economyapp "github.com/kiroeko/astra-wanderer/server/platform/application/economy"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
+
+func goldWalletDelta(amount int64) WalletAmounts {
+	if amount == 0 {
+		return nil
+	}
+	return WalletAmounts{GoldCurrency: amount}
+}
+
+func applyWalletAndRecord(ctx context.Context, tx *sql.Tx, character, source, receipt string, deltas WalletAmounts) ([]WalletChange, error) {
+	writer, err := assets.LockCharacterTx(ctx, tx, character)
+	if err != nil {
+		return nil, err
+	}
+	changes, err := writer.AdjustWallet(ctx, GoldCurrency, source, receipt, deltas)
+	return changes, economyapp.AssetError(err)
+}
+
+func creditReward(ctx context.Context, tx *sql.Tx, character, source, receipt string, credits WalletAmounts, item ItemStack) error {
+	writer, err := assets.LockCharacterTx(ctx, tx, character)
+	if err != nil {
+		return err
+	}
+	return economyapp.AssetError(writer.CreditReward(ctx, GoldCurrency, source, receipt, credits, item))
+}
 
 func TestPostgresWalletCapacityAndLedgerAtomicity(t *testing.T) {
 	first, second, ctx := testPostgresStore(t), testPostgresStore(t), t.Context()
 	character := accountPurgeTestCharacter(t, first, "Wallet capacity")
 	apply := func(store *Store, receipt string, deltas WalletAmounts) error {
 		_, err := InTx(ctx, store, func(tx *sql.Tx) ([]WalletChange, error) {
-			if _, err := economyapp.LockCharacterOwners(ctx, tx, []string{character.ID}); err != nil {
+			writers, _, err := economyapp.LockCharacterOwners(ctx, tx, []string{character.ID})
+			if err != nil {
 				return nil, err
 			}
-			return applyWalletAndRecord(ctx, tx, character.ID, "wallet-fixture", receipt, deltas)
+			changes, err := writers.For(character.ID).AdjustWallet(ctx, GoldCurrency, "wallet-fixture", receipt, deltas)
+			return changes, economyapp.AssetError(err)
 		})
 		return err
 	}
@@ -53,9 +81,8 @@ func TestPostgresWalletCapacityAndLedgerAtomicity(t *testing.T) {
 	if got := read(second); !maps.Equal(got, expected) {
 		t.Fatalf("wallet replacement failed: %v", got)
 	}
-	// The duplicate receipt fails at the ledger write, after applying deltas.
-	// Its transaction must leave the previous balances and event intact.
-	if err := apply(second, "swap", WalletAmounts{"replacement": 1}); SQLState(err) != "23505" {
+	// A reused receipt with different terms is rejected before changing balances.
+	if err := apply(second, "swap", WalletAmounts{"replacement": 1}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("duplicate ledger event was not rejected: %v", err)
 	}
 	if got := read(first); !maps.Equal(got, expected) {

@@ -304,7 +304,11 @@ func (s *Service) acquireGrowth(ctx context.Context, tx *sql.Tx, source backend.
 }
 
 func spendGrowthMaterial(ctx context.Context, tx *sql.Tx, character, receipt string, cost backend.ItemStack) error {
-	spent, err := assets.SpendItem(ctx, tx, character, "growth", receipt, cost)
+	writer, err := assets.LockCharacterTx(ctx, tx, character)
+	if err != nil {
+		return err
+	}
+	spent, err := writer.Spend(ctx, backend.GoldCurrency, "growth", receipt, nil, cost)
 	if err != nil {
 		return err
 	}

@@ -45,7 +45,7 @@ func TestPostgresTournamentWaitsForDurableResultsAndSettlesOnce(t *testing.T) {
 	}
 	result := RoomReward{ID: rand.Text(), Source: "contest", CountWin: true, Room: rand.Text(), Epoch: 9, Tick: 100, Mode: event.Mode, Characters: []string{late.ID, winner.ID},
 		Gold: 5, Item: ItemStack{Key: "battle-stamp", Quantity: 1}, OccurredAt: now.Add(time.Millisecond)}
-	result, err = result.normalized()
+	result, err = result.Normalize()
 	if err != nil {
 		t.Fatal(err)
 	}

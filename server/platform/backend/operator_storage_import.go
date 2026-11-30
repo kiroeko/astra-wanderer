@@ -49,6 +49,7 @@ type storageImportObject struct {
 type storageImportPlan struct {
 	rows        []storageImportObject
 	writes      []StorageWriteRequest
+	prepared    []storage.PreparedWrite
 	targets     []storageBatchTarget
 	accounts    []string
 	collections []string
@@ -211,7 +212,7 @@ func (a *API) prepareStorageImport(input storageImportInput, actor string, right
 		return storageImportPlan{}, ErrInvalid
 	}
 	plan := storageImportPlan{rows: rows, writes: make([]StorageWriteRequest, len(rows)), targets: make([]storageBatchTarget, len(rows)),
-		accounts: []string{actor}}
+		prepared: make([]storage.PreparedWrite, len(rows)), accounts: []string{actor}}
 	for i, row := range rows {
 		ref := row.StorageObjectRef
 		if !ref.Valid() {
@@ -237,10 +238,12 @@ func (a *API) prepareStorageImport(input storageImportInput, actor string, right
 				return storageImportPlan{}, ErrForbidden
 			}
 		}
-		if !utf8.Valid(write.Value) || storage.ValidateWrite(write) != nil {
+		prepared, err := storage.PrepareWrite(write)
+		if !utf8.Valid(write.Value) || err != nil {
 			return storageImportPlan{}, storageImportRowError(i, "invalid value, revision or policy")
 		}
 		plan.writes[i], plan.targets[i] = write, storageBatchTarget{Ref: ref, InputIndex: i}
+		plan.prepared[i] = prepared
 		if ref.Owner != SystemStorageOwner {
 			plan.accounts = append(plan.accounts, ref.Owner)
 		}
@@ -363,8 +366,11 @@ func (s *Store) applyStorageImport(ctx context.Context, actor Identity, access [
 	if err != nil || digest != input.Digest {
 		return storageImportReceipt{}, ErrConflict
 	}
+	var objects storage.BatchWriter
 	guard := func(tx *sql.Tx) error {
-		if err := storage.LockBatchTx(ctx, tx, plan.targets); err != nil {
+		var err error
+		objects, err = storage.LockBatchTx(ctx, tx, plan.targets)
+		if err != nil {
 			return err
 		}
 		if err := lockAccounts(ctx, tx, plan.accounts...); err != nil {
@@ -381,10 +387,10 @@ func (s *Store) applyStorageImport(ctx context.Context, actor Identity, access [
 		}
 		return nil
 	}
-	change := func(tx *sql.Tx) (storageImportReceipt, error) {
+	change := func(_ *sql.Tx) (storageImportReceipt, error) {
 		receipt := storageImportReceipt{Revisions: make([]string, len(plan.writes))}
 		for _, target := range plan.targets {
-			object, err := storage.PutObjectTx(ctx, tx, plan.writes[target.InputIndex])
+			object, err := objects.Put(ctx, plan.prepared[target.InputIndex])
 			if err != nil {
 				return storageImportReceipt{}, err
 			}

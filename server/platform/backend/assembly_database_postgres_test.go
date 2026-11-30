@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/schema"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
@@ -77,11 +76,4 @@ func retireTestCharacters(ctx context.Context, tx *sql.Tx, account string, depen
 		return err
 	}
 	return characters.DeleteOwned(ctx, tx, account)
-}
-
-func retireTestAssets(ctx context.Context, tx *sql.Tx, ids []string) error {
-	if err := assets.DeleteBalancesInTx(ctx, tx, ids); err != nil {
-		return err
-	}
-	return assets.DeleteHistoryInTx(ctx, tx, ids)
 }

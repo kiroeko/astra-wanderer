@@ -49,7 +49,7 @@ type storedStreamMessage struct {
 }
 
 func (s *Store) realtimeStreamProjection(ctx context.Context, session streamSession) (streamProjection, error) {
-	key := session.lease
+	key := session.Lease
 	var view streamProjection
 	var members, messages []byte
 	err := s.db.QueryRowContext(ctx, `WITH active AS MATERIALIZED (
@@ -66,7 +66,7 @@ func (s *Store) realtimeStreamProjection(ctx context.Context, session streamSess
 			FROM realtime_stream_messages m WHERE m.stream_id = s.id AND m.expires_at > statement_timestamp()
 			AND own.presence_id = ANY(m.recipients) AND (m.reliable AND m.sequence > $4 OR NOT m.reliable AND m.sequence > $5)), '[]'::jsonb)
 	FROM realtime_streams s JOIN active own ON own.session_id = $2 AND own.connection_id = $3
-	WHERE s.id = $1 AND s.expires_at > statement_timestamp()`, key.stream, key.session, key.connection, session.after, session.latest).
+	WHERE s.id = $1 AND s.expires_at > statement_timestamp()`, key.Stream, key.Session, key.Connection, session.After, session.Latest).
 		Scan(&view.ID, &view.Kind, &view.Key, &view.ExpiresAt, &view.Reliable, &view.Latest,
 			&view.self.ID, &view.self.AccountID, &view.self.DisplayName, &view.self.Status, &view.self.Hidden,
 			&members, &view.minimumAfter, &messages)

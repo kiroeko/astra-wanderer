@@ -6,6 +6,9 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/results"
 )
 
 const (
@@ -136,23 +139,19 @@ func (a *API) retryOperatorRewardDelivery(w http.ResponseWriter, r *http.Request
 	}
 	retry, err := recordOperatorChange(ctx, a.store, actor, rewardDeliveryRetryPermission, r.Header.Get("Idempotency-Key"),
 		rewardDeliveryRetryAction, id, input.Reason, nil, func(tx *sql.Tx) (rewardDelivery, error) {
-			var target string
-			err := tx.QueryRowContext(ctx, `UPDATE reward_outbox o SET retry_at = statement_timestamp(), blocked_at = NULL
-				WHERE result_id = $1 AND attempt_count > 0 AND NOT EXISTS (
-					SELECT 1 FROM room_reward_results WHERE id = $1 AND committed_at IS NOT NULL
-				) AND NOT EXISTS (
-					SELECT 1 FROM tournaments WHERE id = o.tournament_id AND payout_completed_at IS NOT NULL
-				) RETURNING result_id`, id).Scan(&target)
-			if IsMissing(err) {
+			requeued, err := results.RetryRewardJobTx(ctx, tx, id, func(tournament string) (bool, error) {
+				return tournaments.PayoutCompletedTx(ctx, tx, tournament)
+			})
+			if err != nil {
+				return rewardDelivery{}, err
+			}
+			if !requeued {
 				if _, readErr := readRewardDelivery(ctx, tx, id); readErr != nil {
 					return rewardDelivery{}, readErr
 				}
 				return rewardDelivery{}, ErrConflict
 			}
-			if err != nil {
-				return rewardDelivery{}, err
-			}
-			return readRewardDelivery(ctx, tx, target)
+			return readRewardDelivery(ctx, tx, id)
 		}, guard)
 	if err == nil && a.rewards != nil {
 		a.rewards.signal()

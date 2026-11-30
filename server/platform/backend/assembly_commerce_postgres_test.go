@@ -125,7 +125,7 @@ func TestPostgresStandalonePurchasesAndRefunds(t *testing.T) {
 	accountDeletion := deletion.New(db, fixture.passwords, deletion.Effects{
 		Revoke: identity.RetireProviderIdentitiesTx,
 		Purge: func(ctx context.Context, tx *sql.Tx, account string) error {
-			return retireTestCharacters(ctx, tx, account, retireTestAssets)
+			return retireTestCharacters(ctx, tx, account, assets.PurgeCharactersTx)
 		},
 	})
 	retireTestAccount(t, ctx, fixture, accountDeletion, player.ID)

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 )
 
@@ -65,6 +66,37 @@ func LockAccounts(ctx context.Context, tx *sql.Tx, orderedIDs ...string) error {
 		}
 	}
 	return nil
+}
+
+// SetDisplayNameTx updates an active account name and its revision together.
+// A byte-for-byte unchanged name returns an empty revision.
+func SetDisplayNameTx(ctx context.Context, tx *sql.Tx, account, name string) (string, error) {
+	if !keys.Valid(account, 64) || !keys.ValidDisplayName(name) {
+		return "", postgres.ErrInvalid
+	}
+	var revision string
+	err := tx.QueryRowContext(ctx, `UPDATE accounts SET display_name = $2, profile_revision = profile_revision + 1
+		WHERE id = $1 AND deletion_requested_at IS NULL AND display_name COLLATE "C" IS DISTINCT FROM $2
+		RETURNING profile_revision::text`, account, name).Scan(&revision)
+	if postgres.IsMissing(err) {
+		return "", nil
+	}
+	return revision, err
+}
+
+// RequireActiveTx checks accounts whose lifetime the caller has fenced in
+// this transaction. Durable payouts can use a different retirement policy.
+func RequireActiveTx(ctx context.Context, tx *sql.Tx, accounts []string) error {
+	if len(accounts) == 0 {
+		return nil
+	}
+	var pending bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM accounts
+		WHERE id = ANY($1::varchar[]) AND deletion_requested_at IS NOT NULL)`, accounts).Scan(&pending)
+	if err == nil && pending {
+		return postgres.ErrNotFound
+	}
+	return err
 }
 
 // InsertAccount writes an account with its previously derived password record.

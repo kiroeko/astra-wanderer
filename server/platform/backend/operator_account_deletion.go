@@ -3,13 +3,14 @@ package backend
 import (
 	"crypto/rand"
 	"database/sql"
+	"github.com/kiroeko/astra-wanderer/server/platform/application/accountretirement"
 	"net/http"
 	"strings"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/deletion"
 )
 
-const deletePlayerAccountAction = "delete_player_account"
+const deletePlayerAccountAction = accountretirement.OperatorAction
 
 func (a *API) deleteOperatorAccount(w http.ResponseWriter, r *http.Request, actor Identity) error {
 	account := r.PathValue("account")

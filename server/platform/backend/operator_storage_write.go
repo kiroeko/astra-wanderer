@@ -148,12 +148,17 @@ func (s *Store) changeOperatorStorageObject(ctx context.Context, actor Identity,
 	if policy := change.Policy; policy != nil {
 		write.Policy = &StoragePolicy{Read: policy.Read, ServerWriteOnly: policy.ServerWriteOnly}
 	}
+	var prepared storage.PreparedWrite
 	if deleting {
 		if !validObjectRevision(change.Revision) {
 			return operatorStorageReceipt{}, ErrInvalid
 		}
-	} else if err := storage.ValidateWrite(write); err != nil {
-		return operatorStorageReceipt{}, err
+	} else {
+		var err error
+		prepared, err = storage.PrepareWrite(write)
+		if err != nil {
+			return operatorStorageReceipt{}, err
+		}
 	}
 	encoded, err := json.Marshal(change)
 	if err != nil {
@@ -161,7 +166,8 @@ func (s *Store) changeOperatorStorageObject(ctx context.Context, actor Identity,
 	}
 	digest := sha256.Sum256(encoded)
 	return InTx(ctx, s, func(tx *sql.Tx) (operatorStorageReceipt, error) {
-		if err := storage.LockBatchTx(ctx, tx, []storageBatchTarget{{Ref: change.StorageObjectRef}}); err != nil {
+		objects, err := storage.LockBatchTx(ctx, tx, []storageBatchTarget{{Ref: change.StorageObjectRef}})
+		if err != nil {
 			return operatorStorageReceipt{}, err
 		}
 		// Taking the actor and owner locks in account order coordinates the
@@ -195,11 +201,11 @@ func (s *Store) changeOperatorStorageObject(ctx context.Context, actor Identity,
 			return operatorStorageReceipt{}, err
 		}
 		if deleting {
-			if err := storage.DeleteObjectTx(ctx, tx, StorageDeleteRequest{StorageObjectRef: change.StorageObjectRef, Revision: change.Revision}); err != nil {
+			if err := objects.Delete(ctx, StorageDeleteRequest{StorageObjectRef: change.StorageObjectRef, Revision: change.Revision}); err != nil {
 				return operatorStorageReceipt{}, err
 			}
 		} else {
-			object, err := storage.PutObjectTx(ctx, tx, write)
+			object, err := objects.Put(ctx, prepared)
 			if err != nil {
 				return operatorStorageReceipt{}, err
 			}

@@ -38,6 +38,9 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/cmd/astra", "TestPostgresFullAssemblyFromEmptyDatabase"),
     (f"{SERVER_MODULE}/cmd/astra", "TestPostgresClusterPublishesOnlyPreparedHosts/room_after_slow_preparation"),
     (f"{SERVER_MODULE}/cmd/astra", "TestPostgresClusterPublishesOnlyPreparedHosts/combined_on_preparation_conflict"),
+    (f"{SERVER_MODULE}/game", "TestPostgresGameplayReceiptsRollBackAndReplay/farm"),
+    (f"{SERVER_MODULE}/platform/backend", "TestPostgresScoreboardsMountWithoutAstraAssembly"),
+    (f"{SERVER_MODULE}/platform/backend", "TestPostgresStandaloneInventoryAndTrading/asset_commands"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresSchemaComponentDependencies"),
 } | {(f"{SERVER_MODULE}/platform/backend", test) for test in PLATFORM_ASSEMBLIES.values()}
 EXAMPLE_ASSEMBLIES = {

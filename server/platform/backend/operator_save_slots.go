@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
 )
 
 const (
@@ -60,7 +62,7 @@ func (a *API) putOperatorSaveSlot(w http.ResponseWriter, r *http.Request, actor 
 	if input.Revision == nil || (*input.Revision != "" && !validObjectRevision(*input.Revision)) {
 		return ErrInvalid
 	}
-	value, err := compactSaveSlot(input.Value)
+	value, err := storage.CompactSaveSlot(input.Value)
 	if err != nil {
 		return err
 	}
@@ -128,10 +130,14 @@ func (a *API) changeOperatorSaveSlot(r *http.Request, actor Identity, account st
 	// Bind the private value to the request without including it in the audit or receipt.
 	return recordOperatorChangeWithFingerprint(ctx, a.store, actor, permission, r.Header.Get("Idempotency-Key"),
 		action, account, reason, &details, value, nil, func(tx *sql.Tx) (SaveSlotMetadata, error) {
-			if value == nil {
-				return SaveSlotMetadata{}, deleteSaveSlot(ctx, tx, account, slot, revision)
+			writer, err := storage.LockSaveSlotsTx(ctx, tx, account)
+			if err != nil {
+				return SaveSlotMetadata{}, err
 			}
-			written, err := putSaveSlot(ctx, tx, account, slot, revision, value)
+			if value == nil {
+				return SaveSlotMetadata{}, writer.Delete(ctx, slot, revision)
+			}
+			written, err := writer.Put(ctx, slot, revision, value)
 			details.Revision = written.Revision
 			return written.SaveSlotMetadata, err
 		}, guard)

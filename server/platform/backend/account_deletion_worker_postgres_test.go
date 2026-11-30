@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/kiroeko/astra-wanderer/server/platform/application/accountretirement"
 	"net/http"
 	"testing"
 	"time"
@@ -142,7 +143,7 @@ func TestPostgresAccountDeletionWaitsForLeasedRoom(t *testing.T) {
 	}
 	checkRooms := func() error {
 		_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
-			return struct{}{}, checkAccountRoomsReleased(ctx, tx, owner.AccountID)
+			return struct{}{}, accountretirement.RequireReleasedRoomsTx(ctx, tx, owner.AccountID)
 		})
 		return err
 	}

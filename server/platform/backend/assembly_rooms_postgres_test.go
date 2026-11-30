@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"github.com/kiroeko/astra-wanderer/server/platform/application/accountretirement"
 	"testing"
 	"time"
 
@@ -64,7 +65,7 @@ func TestPostgresStandaloneRoomAuthority(t *testing.T) {
 	service := deletion.New(fixture.DB(), fixture.passwords, deletion.Effects{
 		Quiesce: host.retireLocalAccount,
 		Purge: func(ctx context.Context, tx *sql.Tx, account string) error {
-			if err := checkAccountRoomsReleased(ctx, tx, account); err != nil {
+			if err := accountretirement.RequireReleasedRoomsTx(ctx, tx, account); err != nil {
 				return err
 			}
 			if err := worlds.DeleteOwnedTx(ctx, tx, account); err != nil {

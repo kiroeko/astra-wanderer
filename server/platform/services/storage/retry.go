@@ -126,7 +126,7 @@ func (s Repository) storageRetryAttempt(ctx context.Context, refs []StorageObjec
 			if !ok {
 				continue
 			}
-			object, err := PutObjectTx(ctx, tx, write.request)
+			object, err := putObject(ctx, tx, write.request)
 			if err != nil {
 				return nil, err
 			}
@@ -137,7 +137,7 @@ func (s Repository) storageRetryAttempt(ctx context.Context, refs []StorageObjec
 }
 
 func verifyStorageReadSet(ctx context.Context, tx *sql.Tx, targets []BatchTarget, revisions map[StorageObjectRef]string) error {
-	if err := LockBatchTx(ctx, tx, targets); err != nil {
+	if err := lockBatchScopes(ctx, tx, targets); err != nil {
 		return err
 	}
 	var absentOwners []string

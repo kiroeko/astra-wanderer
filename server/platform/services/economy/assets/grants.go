@@ -65,14 +65,20 @@ func scanGrant(row interface{ Scan(...any) error }) (GrantReceipt, error) {
 	return result, err
 }
 
-// PostGrant records a normalized grant, credits its assets and records their
-// ledger movements. The caller holds the character asset lock, and can append
-// effects to the supplied transaction when created is true.
-func PostGrant(ctx context.Context, tx *sql.Tx, character, primaryCurrency, operator, request string,
+// PostGrant applies and records an operator grant. The use case can append
+// audit and notification effects to the transaction when created is true.
+func (w Writer) PostGrant(ctx context.Context, primaryCurrency, operator, request string,
 	input Grant,
 ) (GrantReceipt, bool, error) {
-	previous, err := scanGrant(tx.QueryRowContext(ctx, `SELECT `+grantColumns+` FROM operator_grants
-		WHERE character_id = $1 AND request_key = $2`, character, request))
+	if w.tx == nil || !keys.Valid(operator, 64) || !keys.Valid(request, 64) {
+		return GrantReceipt{}, false, ErrInvalid
+	}
+	input, err := input.Normalize()
+	if err != nil {
+		return GrantReceipt{}, false, err
+	}
+	previous, err := scanGrant(w.tx.QueryRowContext(ctx, `SELECT `+grantColumns+` FROM operator_grants
+		WHERE character_id = $1 AND request_key = $2`, w.character, request))
 	if err == nil {
 		if previous.Item != input.Item || previous.Reason != input.Reason || !maps.Equal(previous.Currencies, input.Currencies) {
 			return GrantReceipt{}, false, ErrReceiptConflict
@@ -87,15 +93,12 @@ func PostGrant(ctx context.Context, tx *sql.Tx, character, primaryCurrency, oper
 	if err != nil {
 		return GrantReceipt{}, false, err
 	}
-	receipt, err := scanGrant(tx.QueryRowContext(ctx, `INSERT INTO operator_grants
+	if err := w.CreditReward(ctx, primaryCurrency, "grant", id, input.Currencies, input.Item); err != nil {
+		return GrantReceipt{}, false, err
+	}
+	receipt, err := scanGrant(w.tx.QueryRowContext(ctx, `INSERT INTO operator_grants
 		(id, character_id, operator_id, request_key, currency_deltas, item_key, quantity, reason)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+grantColumns,
-		id, character, operator, request, currencies, input.Item.Key, input.Item.Quantity, input.Reason))
-	if err != nil {
-		return GrantReceipt{}, false, err
-	}
-	if err := CreditReward(ctx, tx, character, primaryCurrency, "grant", id, input.Currencies, input.Item); err != nil {
-		return GrantReceipt{}, false, err
-	}
-	return receipt, true, nil
+		id, w.character, operator, request, currencies, input.Item.Key, input.Item.Quantity, input.Reason))
+	return receipt, err == nil, err
 }

@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 const accountProfileWritePermission = "accounts.profile.write"
@@ -30,19 +32,6 @@ type accountDisplayNameResult struct {
 	ProfileRevision string `json:"profile_revision"`
 }
 
-// All editable display names go through this write. The caller has already
-// locked the account, and an unchanged byte-for-byte name needs no revision.
-func writeAccountDisplayName(ctx context.Context, tx *sql.Tx, account, name string) (string, error) {
-	var revision string
-	err := tx.QueryRowContext(ctx, `UPDATE accounts SET display_name = $2, profile_revision = profile_revision + 1
-		WHERE id = $1 AND display_name COLLATE "C" IS DISTINCT FROM $2 RETURNING profile_revision::text`, account, name).
-		Scan(&revision)
-	if IsMissing(err) {
-		return "", nil
-	}
-	return revision, err
-}
-
 func compareAndSetDisplayName(ctx context.Context, tx *sql.Tx, current accountDisplayNameResult, input accountDisplayNameInput) (accountDisplayNameResult, error) {
 	if current.ProfileRevision != input.Revision {
 		return accountDisplayNameResult{}, ErrConflict
@@ -51,7 +40,7 @@ func compareAndSetDisplayName(ctx context.Context, tx *sql.Tx, current accountDi
 		return current, nil
 	}
 	current.DisplayName = input.DisplayName
-	revision, err := writeAccountDisplayName(ctx, tx, current.AccountID, input.DisplayName)
+	revision, err := identity.SetDisplayNameTx(ctx, tx, current.AccountID, input.DisplayName)
 	current.ProfileRevision = revision
 	return current, err
 }
