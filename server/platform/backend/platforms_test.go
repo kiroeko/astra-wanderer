@@ -12,6 +12,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	commerceapp "github.com/kiroeko/astra-wanderer/server/platform/application/commerce"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 )
 
 func TestSteamVerifierRejectsIncompleteOrRefundedOrders(t *testing.T) {
@@ -141,6 +144,22 @@ func TestPostgresPlatformIdentityAndExactlyOnceRedemption(t *testing.T) {
 	if first.err != nil || second.err != nil || first.receipt != second.receipt {
 		t.Fatalf("share of purchase receipts was inconsistent: %v %v", first, second)
 	}
+	changedAmount := receipt
+	changedAmount.Amount++
+	changedOwner := receipt
+	changedOwner.AccountID, changedOwner.ExternalAccountID = a.AccountID, ""
+	for _, changed := range []VerifiedPurchase{changedAmount, changedOwner} {
+		if _, err := peer.purchases.ApplyVerified(ctx, purchaseProvider(config), changed, a.AccountID, a.ID); !errors.Is(err, ErrConflict) {
+			t.Fatalf("same order accepted changed amount or merchant attribution: %v", err)
+		}
+	}
+	var orders, entries int
+	if err := store.db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM platform_purchases WHERE provider_key = $1 AND order_id = $2),
+		(SELECT count(*) FROM asset_ledger WHERE source='purchase' AND receipt_id = $1 || '/' || $2)`,
+		platform, orderID).Scan(&orders, &entries); err != nil || orders != 1 || entries != 1 {
+		t.Fatalf("concurrent purchase recorded %d orders and %d ledger entries: %v", orders, entries, err)
+	}
 	inventory, err := store.Inventory(ctx, a.AccountID, a.ID)
 	if err != nil || inventory.Currencies[GoldCurrency] != 10 || len(inventory.Items) != 1 || inventory.Items[0] != config.Products["17"].Item {
 		t.Fatalf("purchase delivered an unexpected balance: %v %v", inventory, err)
@@ -151,4 +170,69 @@ func TestPostgresPlatformIdentityAndExactlyOnceRedemption(t *testing.T) {
 	if _, err := store.Authenticate(ctx, session.AccessToken); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("unlink left the platform session active: %v", err)
 	}
+}
+
+func TestPostgresPurchaseLedgerErrorRollsBackDelivery(t *testing.T) {
+	store := testPostgresStore(t)
+	ctx := t.Context()
+	player, character := roomTestPlayer(t, ctx, store)
+	currency := "purchase-test-" + strings.ToLower(rand.Text()[:12])
+	purchases, err := commerceapp.NewPurchases(store.db, currency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offer := PlatformProduct{Amount: 250, Currency: "USD", Gold: 30, Item: ItemStack{Key: "test-purchase", Quantity: 2}}
+	config := purchaseProvider(PlatformConfig{
+		Key: rand.Text()[:24], Products: map[string]PlatformProduct{"bundle": offer},
+	})
+	proof := VerifiedPurchase{Order: rand.Text(), AccountID: player.ID, Product: "bundle", Currency: "USD", Amount: 250}
+	// Reject the wallet delta after the order, balance, item and base ledger writes.
+	constraint := "purchase_ledger_" + strings.ToLower(rand.Text()[:12])
+	if _, err := store.db.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE asset_ledger_wallet_deltas
+		ADD CONSTRAINT %s CHECK (currency_key <> '%s')`, constraint, currency)); err != nil {
+		t.Fatal(err)
+	}
+	drop := "ALTER TABLE asset_ledger_wallet_deltas DROP CONSTRAINT IF EXISTS " + constraint
+	t.Cleanup(func() {
+		if _, err := store.db.ExecContext(context.Background(), drop); err != nil {
+			t.Error(err)
+		}
+	})
+	deliver := func() error {
+		_, err := purchases.ApplyVerified(ctx, config, proof, player.ID, character.ID)
+		return err
+	}
+	if err := deliver(); postgres.SQLState(err) != "23514" {
+		t.Fatalf("asset ledger did not reject the delivery: %v", err)
+	}
+	assertDelivery := func(wantCount int, wantGold, wantItems int64) {
+		t.Helper()
+		var orders, entries, deltas int
+		if err := store.db.QueryRowContext(ctx, `SELECT
+			(SELECT count(*) FROM platform_purchases WHERE provider_key = $1 AND order_id = $2),
+			(SELECT count(*) FROM asset_ledger WHERE character_id = $3 AND source = 'purchase' AND receipt_id = $1 || '/' || $2),
+			(SELECT count(*) FROM asset_ledger_wallet_deltas WHERE currency_key = $4)`,
+			config.Key, proof.Order, character.ID, currency).Scan(&orders, &entries, &deltas); err != nil ||
+			orders != wantCount || entries != wantCount || deltas != wantCount {
+			t.Fatalf("purchase has %d/%d/%d order, ledger and wallet delta rows: %v", orders, entries, deltas, err)
+		}
+		bag, err := store.Inventory(ctx, player.ID, character.ID)
+		var itemCount int64
+		for _, item := range bag.Items {
+			itemCount += item.Quantity
+		}
+		if err != nil || bag.Currencies[currency] != wantGold || itemCount != wantItems {
+			t.Fatalf("unexpected balance or inventory after delivery: %+v, %v", bag, err)
+		}
+	}
+	assertDelivery(0, 0, 0)
+	if _, err := store.db.ExecContext(ctx, drop); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := deliver(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertDelivery(1, offer.Gold, offer.Item.Quantity)
 }

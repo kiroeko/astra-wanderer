@@ -77,7 +77,11 @@ func Serve(ctx context.Context, config Config, logger *slog.Logger, ready func(E
 	if err != nil {
 		return errors.Join(err, transport.Close())
 	}
-	defer network.Close()
+	defer func() {
+		if network != nil {
+			_ = network.Close()
+		}
+	}()
 	udp := netip.MustParseAddrPort(config.UDP)
 	endpoint := Endpoints{HTTP: "http://" + listener.Addr().String(),
 		UDP: netip.AddrPortFrom(udp.Addr(), transport.Port()).String(), Node: "duel"}
@@ -114,56 +118,36 @@ func Serve(ctx context.Context, config Config, logger *slog.Logger, ready func(E
 	}
 	httpServer := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second}
-	return run(ctx, endpoint, listener, network, httpServer, rooms, matches, logger, ready)
+	// StartHost now owns the transport, including failed startup.
+	network = nil
+	return run(ctx, endpoint, listener, httpServer, rooms, matches, logger, ready)
 }
 
-func run(ctx context.Context, endpoint Endpoints, listener net.Listener, network *netcode.Server, httpServer *http.Server,
+func run(ctx context.Context, endpoint Endpoints, listener net.Listener, httpServer *http.Server,
 	rooms *backend.Rooms, matches *backend.Matchmaker, logger *slog.Logger, ready func(Endpoints),
-) (result error) {
-	networkCtx, stopNetwork := context.WithCancel(context.WithoutCancel(ctx))
-	workerCtx, stopWorkers := context.WithCancel(ctx)
-	var serving, workers sync.WaitGroup
-	failures := make(chan error, 3)
-	serving.Go(func() {
-		if err := network.Run(networkCtx); err != nil {
-			failures <- err
-		}
-	})
-	serving.Go(func() {
-		if err := httpServer.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
-			failures <- err
-		}
-	})
-	defer func() {
-		stopWorkers()
-		workers.Wait()
-		shutdown, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		defer cancel()
-		if err := httpServer.Shutdown(shutdown); err != nil {
-			result = errors.Join(result, err, httpServer.Close())
-		}
-		result = errors.Join(result, rooms.Drain(shutdown))
-		stopNetwork()
-		serving.Wait()
-		result = errors.Join(result, rooms.ReleaseHost(shutdown))
-	}()
-	if err := rooms.PublishHost(ctx); err != nil {
+) error {
+	host, err := rooms.StartHost(ctx, listener, httpServer, httpServer.Serve, logger)
+	if err != nil {
 		return err
 	}
+	workerCtx, stopWorkers := context.WithCancel(ctx)
+	defer stopWorkers()
+	var workers sync.WaitGroup
 	workers.Go(func() { matches.Run(workerCtx) })
 	workers.Go(func() { rooms.RunMaintenance(workerCtx, logger) })
-	workers.Go(func() {
-		if err := rooms.RunHostLease(workerCtx, logger); err != nil {
-			failures <- err
-		}
-	})
 	if ready != nil {
 		ready(endpoint)
 	}
 	select {
 	case <-ctx.Done():
-		return nil
-	case err := <-failures:
-		return err
+	case <-host.Done():
 	}
+	stopWorkers()
+	drain := host.BeginShutdown(4 * time.Second)
+	return errors.Join(drain, host.FinishShutdown(nil, func() error {
+		workers.Wait()
+		settle, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		return rooms.Reap(settle)
+	}))
 }

@@ -3,12 +3,12 @@ package backend
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/commerce"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
 )
 
@@ -36,7 +36,7 @@ func (a *API) PreparePersistence(ctx context.Context) error {
 				scope = key
 			}
 			work, cancel := context.WithTimeout(ctx, 4*time.Second)
-			err := bindPlatformCommerceScopeTx(work, tx, key, scope)
+			err := commerce.BindScopeTx(work, tx, key, scope)
 			cancel()
 			if err != nil {
 				return struct{}{}, fmt.Errorf("prepare merchant scope for provider %q: %w", key, err)
@@ -44,16 +44,5 @@ func (a *API) PreparePersistence(ctx context.Context) error {
 		}
 		return struct{}{}, nil
 	})
-	return err
-}
-
-func bindPlatformCommerceScopeTx(ctx context.Context, tx *sql.Tx, provider, scope string) error {
-	var owner string
-	err := tx.QueryRowContext(ctx, `INSERT INTO platform_commerce_scopes(provider_key,commerce_scope)
-		VALUES($1,$2) ON CONFLICT (provider_key) DO UPDATE SET commerce_scope = EXCLUDED.commerce_scope
-		WHERE platform_commerce_scopes.commerce_scope = EXCLUDED.commerce_scope RETURNING commerce_scope`, provider, scope).Scan(&owner)
-	if IsMissing(err) {
-		return errors.New("platform merchant scope does not match this database")
-	}
 	return err
 }

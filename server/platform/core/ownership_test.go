@@ -20,6 +20,7 @@ func TestDomainWriteOwnership(t *testing.T) {
 	const (
 		relationships = "platform/services/community/relationships/"
 		subscriptions = "platform/services/economy/subscriptions/"
+		commerce      = "platform/services/economy/commerce/"
 		assets        = "platform/services/economy/assets/"
 		updates       = "platform/services/economy/updates/"
 		characters    = "platform/services/identity/characters/"
@@ -41,6 +42,11 @@ func TestDomainWriteOwnership(t *testing.T) {
 		"account_blocks":                 relationships,
 		"platform_subscriptions":         subscriptions,
 		"platform_subscription_payments": subscriptions,
+		"platform_purchases":             commerce,
+		"platform_purchase_reversals":    commerce,
+		"platform_unfulfilled_reversals": commerce,
+		"platform_refund_requests":       commerce,
+		"platform_commerce_scopes":       commerce,
 		"item_stacks":                    assets,
 		"wallets":                        assets,
 		"asset_ledger":                   assets,

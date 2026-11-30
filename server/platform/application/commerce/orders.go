@@ -1,6 +1,10 @@
 package commerce
 
-import "context"
+import (
+	"context"
+
+	orders "github.com/kiroeko/astra-wanderer/server/platform/services/economy/commerce"
+)
 
 // OrderVerifier reads merchant settlement status for a fulfilled order.
 type OrderVerifier interface {
@@ -11,18 +15,15 @@ type RefundRequester interface {
 	RequestRefund(context.Context, string) error
 }
 
-type OrderState string
+type OrderState = orders.OrderState
 
 const (
-	OrderPaid        OrderState = "paid"
-	OrderRefunded    OrderState = "refund"
-	OrderChargedBack OrderState = "chargeback"
+	OrderPaid        = orders.OrderPaid
+	OrderRefunded    = orders.OrderRefunded
+	OrderChargedBack = orders.OrderChargedBack
 )
 
-type VerifiedOrder struct {
-	Purchase VerifiedPurchase
-	State    OrderState
-}
+type VerifiedOrder = orders.OrderEvidence
 
 type SettlementProvider struct {
 	Key             string

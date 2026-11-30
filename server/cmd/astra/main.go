@@ -24,7 +24,6 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/hostlifecycle"
-	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory/rediscache"
@@ -227,16 +226,11 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	}
 	resources = append(resources, store.Close)
 	var room roomRuntime
-	var releaseLease func() error
 	closeResources := func() error {
 		var result error
 		if room.network != nil {
 			result = errors.Join(result, room.network.Close())
 			room.network = nil
-		}
-		if releaseLease != nil {
-			result = errors.Join(result, releaseLease())
-			releaseLease = nil
 		}
 		result = errors.Join(result, room.closeServices())
 		for index := len(resources) - 1; index >= 0; index-- {
@@ -315,11 +309,6 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		}); err != nil {
 			return fmt.Errorf("configure room cluster: %w", err)
 		}
-		releaseLease = func() error {
-			cleanup, finish := context.WithTimeout(context.Background(), 3*time.Second)
-			defer finish()
-			return rooms.ReleaseHost(cleanup)
-		}
 	}
 	server := &http.Server{
 		ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 8 * time.Second,
@@ -378,58 +367,25 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	server.Handler = api
 	server.ConnState = api.ObserveHTTPConnection
 	finishStartup()
-	return supervise(stop, logger, server, listener, host, liveBus != nil, room.network, rooms, api, room.refreshUDP, hooks, func() error {
-		// Run has already stopped the transport and returned its close result.
-		room.network = nil
-		return closeResources()
-	})
+	// From here StartHost owns the transport, including failed startup.
+	room.network = nil
+	return supervise(stop, logger, server, listener, host, liveBus != nil, rooms, api, room.refreshUDP, hooks, closeResources)
 }
 
 func supervise(stop context.Context, logger *slog.Logger, server *http.Server, listener net.Listener,
-	host *hostSettings, redisConfigured bool, network *netcode.Server, rooms *backend.Rooms, api *backend.API, refreshUDP func() error,
+	host *hostSettings, redisConfigured bool, rooms *backend.Rooms, api *backend.API, refreshUDP func() error,
 	hooks hostlifecycle.Hooks, closeResources func() error) error {
-	runCtx, cancel := context.WithCancel(context.Background())
+	serveHTTP := server.Serve
+	if host.TLSCert != "" {
+		serveHTTP = func(l net.Listener) error { return server.ServeTLS(l, host.TLSCert, host.TLSKey) }
+	}
+	runningHost, err := rooms.StartHost(stop, listener, server, serveHTTP, logger)
+	if err != nil {
+		return err
+	}
+	runCtx, cancel := context.WithCancel(context.WithoutCancel(stop))
+	defer cancel()
 	var workers sync.WaitGroup
-	defer func() {
-		cancel()
-		_ = server.Close()
-		workers.Wait()
-	}()
-	httpDone := make(chan error, 1)
-	var networkDone chan error
-	if network != nil {
-		finished := make(chan error, 1)
-		networkDone = finished
-		go func() { finished <- network.Run(runCtx) }()
-	}
-	accepting := make(chan struct{})
-	go func() {
-		starting := &startupListener{Listener: listener, accepting: accepting}
-		if host.TLSCert != "" {
-			httpDone <- server.ServeTLS(starting, host.TLSCert, host.TLSKey)
-			return
-		}
-		httpDone <- server.Serve(starting)
-	}()
-	select {
-	case <-accepting:
-	case err := <-httpDone:
-		return err
-	case err := <-networkDone:
-		return err
-	case <-stop.Done():
-		return nil
-	}
-	if host.Cluster {
-		// Persistence preparation may outlast a lease. Publish only after the
-		// HTTP server has entered its accept loop, with a fresh startup budget.
-		publish, finish := context.WithTimeout(stop, 10*time.Second)
-		err := rooms.PublishHost(publish)
-		finish()
-		if err != nil {
-			return fmt.Errorf("publish room host: %w", err)
-		}
-	}
 	liveCtx, stopLive := context.WithCancel(runCtx)
 	defer stopLive()
 	matchCtx, stopMatching := context.WithCancel(runCtx)
@@ -446,9 +402,6 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 	} {
 		workers.Go(func() { run(runCtx) })
 	}
-	leaseExited := make(chan error, 1)
-	var leaseDone <-chan error = leaseExited
-	workers.Go(func() { leaseExited <- rooms.RunHostLease(runCtx, logger) })
 	logger.Info("Astra ready", "node", host.Node, "role", host.Role, "http", host.PublicAPI, "udp", host.PublicUDP, "redis_configured", redisConfigured)
 	var renew <-chan time.Time
 	if refreshUDP != nil {
@@ -456,22 +409,11 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 		defer ticker.Stop()
 		renew = ticker.C
 	}
-	var result error
 	for running := true; running; {
 		select {
 		case <-stop.Done():
 			running = false
-		case err := <-httpDone:
-			result = err
-			httpDone = nil
-			running = false
-		case err := <-networkDone:
-			result = err
-			networkDone = nil
-			running = false
-		case err := <-leaseDone:
-			result = err
-			leaseDone = nil
+		case <-runningHost.Done():
 			running = false
 		case <-renew:
 			if err := refreshUDP(); err != nil {
@@ -481,74 +423,25 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 	}
 	stopMatching()
 	grace := time.Duration(host.Drain)
+	logger.Info("Draining game rooms", "grace", grace)
+	result := runningHost.BeginShutdown(grace)
 	return hooks.Shutdown(context.WithoutCancel(stop), time.Second, func() error {
-		ctx, finish := context.WithTimeout(context.Background(), grace+5*time.Second)
-		defer finish()
+		ctx, finish := context.WithTimeout(context.Background(), 5*time.Second)
 		result = errors.Join(result, api.CloseCPUProfiler(ctx))
-		if networkDone != nil {
-			logger.Info("Draining game rooms", "grace", grace)
-			var deadline time.Time
-			if grace > 0 && rooms.LeaseActive() {
-				deadline = time.Now().Add(grace)
-			}
-			result = errors.Join(result, rooms.BeginShutdown(ctx, deadline))
-			timer := time.NewTimer(time.Until(deadline))
-			for draining := true; draining; {
-				select {
-				case <-timer.C:
-					draining = false
-				case <-ctx.Done():
-					draining = false
-				case err := <-networkDone:
-					result = errors.Join(result, err)
-					networkDone = nil
-					draining = false
-				case err := <-leaseDone:
-					result = errors.Join(result, err)
-					leaseDone = nil
-					draining = false
-				}
-			}
-			timer.Stop()
-		} else if network == nil {
-			result = errors.Join(result, rooms.Drain(ctx))
-		}
-		stopLive()
-		if err := server.Shutdown(ctx); err != nil {
-			result = errors.Join(result, err, server.Close())
-		}
-		cancel()
-		if networkDone != nil {
-			result = errors.Join(result, <-networkDone)
-		}
-		workers.Wait()
-		settle, finishSettlement := context.WithTimeout(context.Background(), 5*time.Second)
-		defer finishSettlement()
-		var reaped, flushed error
-		workers.Go(func() { reaped = rooms.Reap(settle) })
-		workers.Go(func() { flushed = api.FlushRewards(settle) })
-		workers.Wait()
-		result = errors.Join(result, reaped, flushed)
-		if httpDone != nil {
-			if err := <-httpDone; !errors.Is(err, http.ErrServerClosed) {
-				result = errors.Join(result, err)
-			}
-		}
-		return errors.Join(result, closeResources())
+		finish()
+		shutdown := runningHost.FinishShutdown(stopLive, func() error {
+			cancel()
+			workers.Wait()
+			settle, finishSettlement := context.WithTimeout(context.Background(), 5*time.Second)
+			defer finishSettlement()
+			var reaped, flushed error
+			workers.Go(func() { reaped = rooms.Reap(settle) })
+			workers.Go(func() { flushed = api.FlushRewards(settle) })
+			workers.Wait()
+			return errors.Join(reaped, flushed)
+		})
+		return errors.Join(result, shutdown, closeResources())
 	})
-}
-
-type startupListener struct {
-	net.Listener
-	accepting chan struct{}
-}
-
-func (l *startupListener) Accept() (net.Conn, error) {
-	if l.accepting != nil {
-		close(l.accepting)
-		l.accepting = nil
-	}
-	return l.Listener.Accept()
 }
 
 func defaultNativeLibraryPath() string {

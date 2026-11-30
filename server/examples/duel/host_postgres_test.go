@@ -52,18 +52,47 @@ func TestPostgresHostedDuelFromEmptyDatabase(t *testing.T) {
 		AND tablename IN ('farm_actions','wallets','audit_log','tournaments','guilds','parties'))`).Scan(&extra); err != nil || extra {
 		t.Fatalf("duel installed an unused component: %v (%v)", extra, err)
 	}
+	config := Config{DatabaseDSN: dsn, NativeLibrary: library}
+	if !t.Run("failed_publication_leaves_no_host", func(t *testing.T) {
+		const reject = `ALTER TABLE room_hosts ADD CONSTRAINT reject_duel_registration CHECK (id <> 'duel')`
+		if _, err := db.ExecContext(ctx, reject); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if _, err := db.ExecContext(ctx, `ALTER TABLE room_hosts DROP CONSTRAINT reject_duel_registration`); err != nil {
+				t.Error(err)
+			}
+		}()
+		start, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		ready := false
+		err := Serve(start, config, nil, func(Endpoints) {
+			ready = true
+			cancel()
+		})
+		if ready || postgres.SQLState(err) != "23514" {
+			t.Fatalf("expected rejected host publication, ready=%t: %v", ready, err)
+		}
+		var present bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM room_hosts)`).Scan(&present); err != nil || present {
+			t.Fatalf("failed publication left a host record: %t (%v)", present, err)
+		}
+	}) {
+		return
+	}
 	sockets, err := gns.Load(library)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ready, exited := make(chan Endpoints, 1), make(chan struct{})
+	hostCtx, stopHost := context.WithCancel(ctx)
 	var hostErr error
 	go func() {
 		defer close(exited)
-		hostErr = Serve(ctx, Config{DatabaseDSN: dsn, NativeLibrary: library}, nil, func(endpoint Endpoints) { ready <- endpoint })
+		hostErr = Serve(hostCtx, config, nil, func(endpoint Endpoints) { ready <- endpoint })
 	}()
 	t.Cleanup(func() {
-		stop()
+		stopHost()
 		select {
 		case <-exited:
 			if hostErr != nil && !t.Failed() {
@@ -161,9 +190,13 @@ func TestPostgresHostedDuelFromEmptyDatabase(t *testing.T) {
 	if result.GetCode() != wire.ResultCode_RESULT_CODE_APPLIED || !bytes.Equal(result.GetPayload(), []byte{1}) {
 		t.Fatalf("matched duel did not apply a Go-world strike: %v", result)
 	}
-	call("DELETE", "/v1/rooms/"+first.Grant.Room.ID, left.AccessToken, nil, nil, 204)
-	assertClosed(t, ctx, db, first.Grant.Room.ID)
-	stop()
+	t.Run("draining_excludes_placements_while_renewing", func(t *testing.T) {
+		stopHost()
+		assertDrainLease(t, ctx, db, endpoint.Node, func() {
+			requestDuel(t, ctx, endpoint.HTTP, "POST", "/v1/rooms", left.AccessToken,
+				directory.CreateRoom{Name: "Late placement", Mode: "duel"}, nil, http.StatusConflict)
+		})
+	})
 	select {
 	case <-exited:
 		if hostErr != nil {
@@ -172,9 +205,43 @@ func TestPostgresHostedDuelFromEmptyDatabase(t *testing.T) {
 	case <-time.After(6 * time.Second):
 		t.Fatal("duel host did not release its lease")
 	}
+	assertClosed(t, ctx, db, first.Grant.Room.ID)
 	var hosted bool
-	if err := db.QueryRow(`SELECT EXISTS (SELECT FROM room_hosts WHERE id = $1)`, endpoint.Node).Scan(&hosted); err != nil || hosted {
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM room_hosts WHERE id = $1)`, endpoint.Node).Scan(&hosted); err != nil || hosted {
 		t.Fatalf("shutdown left its production lease: %v (%v)", hosted, err)
+	}
+}
+
+func assertDrainLease(t *testing.T, ctx context.Context, db *sql.DB, node string, checkPlacement func()) {
+	t.Helper()
+	poll := time.NewTicker(20 * time.Millisecond)
+	defer poll.Stop()
+	var initial time.Time
+	for {
+		var accepts, active bool
+		var until time.Time
+		err := db.QueryRowContext(ctx, `SELECT accepts_rooms, lease_until > clock_timestamp(), lease_until
+			FROM room_hosts WHERE id = $1`, node).Scan(&accepts, &active, &until)
+		if err != nil || !active {
+			t.Fatalf("lease did not survive drain: active=%t %v", active, err)
+		}
+		if !accepts && initial.IsZero() {
+			initial = until
+			checkPlacement()
+		}
+		if !initial.IsZero() {
+			if accepts {
+				t.Fatal("lease renewal reopened room placement during drain")
+			}
+			if until.After(initial) {
+				return
+			}
+		}
+		select {
+		case <-poll.C:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
 	}
 }
 

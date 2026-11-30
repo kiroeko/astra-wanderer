@@ -45,7 +45,7 @@
 
 `backend.NewAPI` 校验声明和依赖并装配路由。Astra 在挂载玩法路由后、开始提供 HTTP 服务前调用 `PreparePersistence`。存储索引定义、回填和渠道商户归属在同一个 PostgreSQL 事务内登记。发现已有声明冲突时，整批回滚并退出启动流程。同一份声明可在多个宿主上重复登记。[启动接线](../../server/cmd/astra/main.go) · [事务回归](../../server/platform/backend/startup_persistence_postgres_test.go)
 
-集群节点先在本地配置房间目录和内部路由。持久化准备成功，HTTP 开始接收连接后，节点才向 PostgreSQL 登记宿主并开始续租。房间节点在发布前已启动 UDP 服务。分房节点只选有有效租约且接受房间的宿主。回归用 PostgreSQL 锁阻塞准备超过一个租约周期，验证此时宿主不可分房，解锁成功后可接到房间，登记冲突退出后始终不可分房。[启动与分房回归](../../server/cmd/astra/cluster_startup_postgres_test.go)
+Astra 和 `duelhost` 完成各自的持久化准备和路由接线后调用 `Rooms.StartHost`。它等 HTTP 进入接收循环，并等负责实时房间的节点完成首次 UDP 轮询，再向 PostgreSQL 登记宿主、启动独立续租。分房节点只选有有效租约且接受房间的宿主。启动回归用 PostgreSQL 锁阻塞准备超过一个租约周期，另用冲突和登记拒绝验证失败路径。[共用宿主顺序](../../server/platform/backend/room_host.go) · [Astra 启动回归](../../server/cmd/astra/cluster_startup_postgres_test.go) · [独立对战回归](../../server/examples/duel/host_postgres_test.go)
 
 ## 节点角色
 
@@ -55,4 +55,4 @@
 | `matchmaker` | 由远端房间宿主提供 | 开启 | HTTP、集群租约、远程选址与入房转发 |
 | `room` | 开启 | 由匹配节点提供 | HTTP、集群租约、宿主内部入口与权威房间排空 |
 
-角色选择由宿主启动配置决定，完整版的公共 HTTP 路由仍以现有客户端和运营契约为准。宿主显式启动房间维护、聊天及存档投影、队伍清理、赛事结算、奖励交付和已配置供应方维护。租约续期独立运行。宿主先停匹配，再排空房间并关闭实时订阅和 HTTP。关闭数据库前等待后台任务退出，完成最终回收、奖励冲刷和租约释放后运行停机钩子。[宿主接线](../../server/cmd/astra/main.go) · [三种节点的启动回归](../../server/cmd/astra/assembly_roles_postgres_test.go) · [匹配回归](../../server/platform/backend/match_scheduler_postgres_test.go) · [停机回归](../../server/cmd/astra/shutdown_test.go)
+角色由启动配置决定。Astra 入口装配 TLS、房间维护、聊天及存档投影、队伍清理、赛事结算、奖励交付和已配置供应方维护。停机时，共用入口先关闭新房分配，清退期间保持租约续期，关闭接入并完成最终回收和结算后释放租约。Astra 的停机前钩子能使用仍在服务的 HTTP，此时就绪检查已进入排空状态。停机后钩子在宿主资源关闭后运行。[宿主接线](../../server/cmd/astra/main.go) · [三种节点的启动回归](../../server/cmd/astra/assembly_roles_postgres_test.go) · [停机回归](../../server/cmd/astra/shutdown_test.go)

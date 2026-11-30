@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/commerce"
 )
 
 type fixtureSettlementReport struct {
@@ -45,7 +47,7 @@ func TestPostgresPlatformReportRetainsCorrectionsAndRecoversAcrossHosts(t *testi
 		Report: PlatformReportConfig{Provider: report, StartAt: now.Add(-time.Hour)}}
 	first, second := operatorTestHost(t, store, nil, config), operatorTestHost(t, peer, nil, config)
 	if _, err := InTx(ctx, peer, func(tx *sql.Tx) (struct{}, error) {
-		return struct{}{}, bindPlatformCommerceScopeTx(ctx, tx, provider, "other_app")
+		return struct{}{}, commerce.BindScopeTx(ctx, tx, provider, "other_app")
 	}); err == nil {
 		t.Fatal("another app reused the commerce namespace")
 	}

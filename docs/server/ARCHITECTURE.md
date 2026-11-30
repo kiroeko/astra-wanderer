@@ -127,6 +127,7 @@ server/
 | 订阅协议、付款与权益 | `services/economy/subscriptions`，包含回执、状态推进、刷新和渠道对账 | 调用渠道验单与查询，装配玩家授权、运营审计和后台任务。 |
 | 角色实例、存档与版本 | `services/identity/characters`，包含创建、实例查询、修订写入、导入和删除 | 在事务中读取角色，计算成长和拾取的存档变更，再提交角色存档与游戏回执。 |
 | 库存、钱包和账本 | `services/economy/assets` | 用 `CreditReward` 发放货币和道具，由资产模块共同提交持有量和账本。组合操作先取得事务绑定的资产写入口，交易双方通过 `ExchangeWith` 同时转移货物和价款。 |
+| 渠道订单、冲正与退款请求 | `services/economy/commerce` | 用 `LockOrderTx` 按渠道和订单号序列化履约与冲正。领域模块核对原回执、记录先到的退款，并推进冲正与退款请求；应用层验单、校验归属及权限，并在同一事务调用资产和审计。 |
 | 通用榜单及记分回执 | `services/competition/scoreboards` | 受信玩法提交成绩。运营用例通过权限和审计事务管理榜单。 |
 | 游戏访问撤销 | `services/identity/gameaccess`、`services/rooms/admission` | 各自撤销会话、供应商授权或私人访客，并在同一事务登记宿主可消费的变更游标。 |
 | 实时发布 | `services/community/chat`、`services/realtime/streams` | 聊天在分配消息 ID 前锁频道。实时流锁定流并分配序号、写入消息后推进订阅版本。各自的发布入口负责同一事务内的顺序。 |
@@ -149,6 +150,8 @@ server/
 | 账号清理 | 清理 worker 认领持久删除请求，先释放房间权威和席位，再开启清理事务。 | 锁定删除请求和匹配活动，按既有顺序锁定相关赛事、待删账号、所属角色。访客农地按世界 ID 加锁后修订，所属世界按账号清理。 | 平台和玩法清理、删除完成回执一起提交。失败后请求仍待处理，可在认领期限后由其他节点继续。 |
 
 新增同时变更世界和资产的操作时，由操作的协调方开启事务并校验授权，再调用各数据所有方。同键同参取原回执，同键异参返回冲突。农场和机关的作用域是世界与角色，分别核对动作与地块、地图与机关。成长的作用域是账号，核对操作、发起角色和参数。验收在已写回执或资产后令最后一项写入失败，核对修订、余额和回执回滚，并用原键重试一次。角色、资产与世界的变更走各自的所有者入口。[在线授权与提交](../../server/platform/backend/world_mutation.go) · [战果投递](../../server/game/expedition_settlement.go) · [农场与机关回归](../../server/game/action_receipts_postgres_test.go) · [成长回归](../../server/game/growth_postgres_test.go)
+
+渠道订单的锁顺序为订单、账号、角色资产。发货重试对照原回执的角色、金额、币种、产品和商户归属，先到的退款或拒付会阻止迟到的付款凭据触发发货。人工冲正的资产扣回、状态与审计一起提交。SQL 写入归属检查覆盖履约、冲正、先到退款、退款请求和商户绑定；运营详情仍可联表查询。[订单写入口](../../server/platform/services/economy/commerce/orders.go) · [渠道结算应用](../../server/platform/application/commerce/reconciliation.go) · [写入归属检查](../../server/platform/core/ownership_test.go)
 
 数据库提交后，在线写入将完整修订交给房间，模拟在后续 tick 生效。维护 worker 每 2 秒为有连接的持久房间补读 PostgreSQL，每轮有 1 秒的执行预算。房间只应用较新的修订，数据库读取在房间 tick 之外。房间发布前也会复核存档，以读到建房期间刚提交的结算。[投影与补读](../../server/platform/backend/world_store.go) · [延迟和读量测量](LOAD_PROFILE.md#世界存档投影)
 

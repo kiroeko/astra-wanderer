@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/commerce"
 )
 
 func prepareTestPersistence(t *testing.T, api *API) {
@@ -69,7 +71,7 @@ func TestPostgresAssemblyDefersAndRollsBackPersistence(t *testing.T) {
 
 	const originalScope = "existing-shop"
 	if _, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
-		return struct{}{}, bindPlatformCommerceScopeTx(ctx, tx, provider, originalScope)
+		return struct{}{}, commerce.BindScopeTx(ctx, tx, provider, originalScope)
 	}); err != nil {
 		t.Fatal(err)
 	}

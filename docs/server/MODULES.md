@@ -109,7 +109,7 @@ go -C server/examples run ./cmd/duelhost serve -config ../configs/duel.local.jso
 
 ## 验收
 
-在仓库根目录运行以下命令可以一起验证 Astra、平台与独立示例。脚本为完整 `astra migrate` 和各组独立装配分别创建空库。完整验收要求已构建的原生库，并检查三种节点、组件依赖、完整空库安装和各组选装用例都报告 `PASS`。日常直接运行 `go test` 时，缺少集成环境的用例仍可跳过。[联合验收脚本](../../server/scripts/test_postgresql.py) · [完整空库回归](../../server/cmd/astra/schema_postgres_test.go)
+在同一个候选提交的仓库根目录运行以下命令。脚本为完整 `astra migrate` 和各组独立装配分别创建空库。正式验收要求各指定用例实际报告 `PASS`，包括依赖边界、三种节点启停、各组选装、事务失败回滚，以及真实 GNS 对战。日常 Go 测试允许缺少集成环境的用例跳过。[联合验收脚本](../../server/scripts/test_postgresql.py) · [完整空库回归](../../server/cmd/astra/schema_postgres_test.go)
 
 ```powershell
 python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --native server/out/bridge/Release/astra_native.dll
@@ -118,4 +118,5 @@ python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --nativ
 - **空库和真实 HTTP。** 也可将 `ASTRA_EXAMPLE_TEST_POSTGRES_DSN` 指向一个单独的空测试库，再运行 `go -C server/examples test ./cmd/timetrial -count=1`。用例检查实际安装的表、重复初始化、注册登录、受信记分、查询、运营修正和回执重试，并验证删账号后的级联及请求键保留。测试会在该库留存数据。[空库用例](../../server/examples/cmd/timetrial/postgres_test.go)
 - **通用存储与删号。** 空库用例检查缺依赖时整批回滚、重复安装、真实 HTTP 写入、索引回填、撤销会话、后台删号和回执到期。它验证其他玩家的对象与索引仍可正常查询。[存储空库用例](../../server/examples/assembly/storage_postgres_test.go)
 - **跨域事务。** 正式验收要求农场收获和榜单发奖的回滚、同键重试及不同请求内容的冲突用例实际通过。角色榜单发奖在包含角色、资产与榜单的完整 schema 上运行，独立竞速服在账号榜的最小 schema 上运行。[农场用例](../../server/game/action_receipts_postgres_test.go) · [榜单发奖用例](../../server/platform/backend/scoreboard_standalone_postgres_test.go)
-- **纯 Go 房间。** 完整脚本要求独立对战服的空库与真实 GNS 回归报告 `PASS`。普通 `go test` 也运行同一玩法的内存传输用例，核对重复动作去重和倒地状态。[生产对战回归](../../server/examples/duel/host_postgres_test.go) · [内存传输回归](../../server/examples/duel/duel_test.go)
+- **支付、删号与延迟结算。** 正式用例核对同订单并发只发货一次、同键证据变化被拒绝、先到退款阻止发货，以及账本与审计失败时的回滚。另验收删号与匹配分配互斥，及退役房间结算遇到删号时能安全重试。[支付并发与回滚](../../server/platform/backend/platforms_test.go) · [先到退款](../../server/platform/backend/platform_refund_requests_postgres_test.go) · [冲正与审计](../../server/platform/backend/platform_refunds_postgres_test.go) · [延迟结算](../../server/game/expedition_retirement_postgres_test.go)
+- **纯 Go 房间。** 完整脚本要求独立对战服的空库、真实 GNS、启动登记失败和停机排空子用例实际通过。排空期间验证分房已关闭、租约继续续期，关房后核对目录和席位已释放。普通 `go test` 也运行同一玩法的内存传输用例，核对重复动作去重和倒地状态。[生产对战回归](../../server/examples/duel/host_postgres_test.go) · [内存传输回归](../../server/examples/duel/duel_test.go)

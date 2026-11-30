@@ -1112,6 +1112,11 @@ func (r *Rooms) BeginShutdown(ctx context.Context, deadline time.Time) error {
 	if !r.LeaseActive() {
 		return nil
 	}
+	if r.directory != nil {
+		if err := r.directory.stopAllocation(ctx); err != nil {
+			return err
+		}
+	}
 	var failures []error
 	for _, item := range rooms {
 		if deadline.IsZero() || !time.Now().Before(deadline) {
@@ -1124,9 +1129,6 @@ func (r *Rooms) BeginShutdown(ctx context.Context, deadline time.Time) error {
 		if err != nil && !errors.Is(err, netcode.ErrRoomClosed) {
 			failures = append(failures, err)
 		}
-	}
-	if r.directory != nil {
-		failures = append(failures, r.directory.stopAllocation(ctx))
 	}
 	return errors.Join(failures...)
 }

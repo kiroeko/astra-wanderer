@@ -71,11 +71,15 @@ type Server struct {
 	runCtx   context.Context
 	cancel   context.CancelFunc
 	workers  sync.WaitGroup
+	ready    chan struct{}
 	done     chan struct{}
 	closeErr error
 }
 
 func (s *Server) MaxRooms() int { return s.config.MaxRooms }
+
+// Ready closes after the transport completes its first poll.
+func (s *Server) Ready() <-chan struct{} { return s.ready }
 
 // PeerCount is the last completed transport poll's number of accepted peers,
 // including peers that have not yet joined a room.
@@ -137,7 +141,7 @@ func NewServer(transport Transport, config ServerConfig) (*Server, error) {
 	}
 	return &Server{
 		transport: transport, lanes: lanes, config: config, rooms: make(map[string]*Room),
-		peers: make(map[Connection]*peer), done: make(chan struct{}),
+		peers: make(map[Connection]*peer), ready: make(chan struct{}), done: make(chan struct{}),
 	}, nil
 }
 
@@ -286,9 +290,14 @@ func (s *Server) Run(ctx context.Context) (runErr error) {
 	}()
 	ticker := time.NewTicker(s.config.PollInterval)
 	defer ticker.Stop()
+	ready := s.ready
 	for ctx.Err() == nil {
 		if err := s.poll(time.Now()); err != nil {
 			return err
+		}
+		if ready != nil {
+			close(ready)
+			ready = nil
 		}
 		select {
 		case <-ctx.Done():

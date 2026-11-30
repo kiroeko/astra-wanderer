@@ -75,8 +75,13 @@ func TestHostShutdownPhases(t *testing.T) {
 				return fmt.Errorf("before hook cannot use the serving host: %v", err)
 			}
 			response.Body.Close()
-			if response.StatusCode != http.StatusOK {
+			if response.StatusCode != http.StatusServiceUnavailable {
 				return fmt.Errorf("before hook found host readiness HTTP %d", response.StatusCode)
+			}
+			var accepts, leaseActive bool
+			if err := observer.DB().QueryRowContext(ctx, `SELECT accepts_rooms, lease_until > clock_timestamp()
+				FROM room_hosts WHERE id = $1`, node).Scan(&accepts, &leaseActive); err != nil || accepts || !leaseActive {
+				return fmt.Errorf("before hook found allocation=%t, active lease=%t: %v", accepts, leaseActive, err)
 			}
 			beforeCalled <- struct{}{}
 			return beforeError

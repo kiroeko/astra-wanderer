@@ -38,9 +38,18 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/cmd/astra", "TestPostgresFullAssemblyFromEmptyDatabase"),
     (f"{SERVER_MODULE}/cmd/astra", "TestPostgresClusterPublishesOnlyPreparedHosts/room_after_slow_preparation"),
     (f"{SERVER_MODULE}/cmd/astra", "TestPostgresClusterPublishesOnlyPreparedHosts/combined_on_preparation_conflict"),
+    (f"{SERVER_MODULE}/cmd/astra", "TestHostShutdownPhases"),
     (f"{SERVER_MODULE}/game", "TestPostgresGameplayReceiptsRollBackAndReplay/farm"),
+    (f"{SERVER_MODULE}/game", "TestPostgresRetiredSettlementRetriesWhenDeletionStartsDuringRecipientQuery"),
     (f"{SERVER_MODULE}/game", "TestGameplayBuildDoesNotImportBackend"),
     (f"{SERVER_MODULE}/game/native", "TestBackendHTTPAndManagedUDP"),
+    (f"{SERVER_MODULE}/platform/core", "TestDomainWriteOwnership"),
+    (f"{SERVER_MODULE}/platform/backend", "TestPostgresPlatformIdentityAndExactlyOnceRedemption"),
+    (f"{SERVER_MODULE}/platform/backend", "TestPostgresUnfulfilledReversalFencesDelayedPaidProof"),
+    (f"{SERVER_MODULE}/platform/backend", "TestPostgresPurchaseLedgerErrorRollsBackDelivery"),
+    (f"{SERVER_MODULE}/platform/backend", "TestPostgresSteamOrderReconciliationAcrossHosts"),
+    (f"{SERVER_MODULE}/platform/backend", "TestPostgresRoomRewardCommitsScoresAssetsAndReceiptsTogether"),
+    (f"{SERVER_MODULE}/platform/backend", "TestPostgresAccountPurgeFencesMatchAllocationAndRequeuesPeers"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresScoreboardsMountWithoutAstraAssembly"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresStandaloneInventoryAndTrading/asset_commands"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresSchemaComponentDependencies"),
@@ -55,6 +64,10 @@ EXAMPLE_ASSEMBLIES = {
 REQUIRED_EXAMPLE_TESTS = {
     (f"{SERVER_MODULE}/examples/cmd/timetrial", "TestPostgresTimeTrialStartsFromEmptyDatabase"),
 } | {(f"{SERVER_MODULE}/examples/assembly", test) for test in EXAMPLE_ASSEMBLIES.values()}
+REQUIRED_DUEL_TESTS = {
+    (f"{SERVER_MODULE}/examples/duel", f"TestPostgresHostedDuelFromEmptyDatabase{case}")
+    for case in ("", "/failed_publication_leaves_no_host", "/draining_excludes_placements_while_renewing")
+}
 
 
 @dataclass(frozen=True)
@@ -316,7 +329,7 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, native: Path, 
     if native.is_file():
         example_env["ASTRA_NATIVE_DLL"] = str(native)
         example_env["ASTRA_DUEL_TEST_POSTGRES_DSN"] = database.create_empty_database("astra_duel_test")
-        example_required.add((f"{SERVER_MODULE}/examples/duel", "TestPostgresHostedDuelFromEmptyDatabase"))
+        example_required.update(REQUIRED_DUEL_TESTS)
     print("Running standalone assemblies against separate empty PostgreSQL databases.", flush=True)
     result = run_go_acceptance(SERVER / "examples", example_env, ["./..."], example_required)
     if result != 0:
