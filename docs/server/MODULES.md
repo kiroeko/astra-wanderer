@@ -120,3 +120,23 @@ python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --nativ
 - **跨域事务。** 正式验收要求农场收获和榜单发奖的回滚、同键重试及不同请求内容的冲突用例实际通过。角色榜单发奖在包含角色、资产与榜单的完整 schema 上运行，独立竞速服在账号榜的最小 schema 上运行。[农场用例](../../server/game/action_receipts_postgres_test.go) · [榜单发奖用例](../../server/platform/backend/scoreboard_standalone_postgres_test.go)
 - **支付、删号与延迟结算。** 正式用例核对同订单并发只发货一次、同键证据变化被拒绝、先到退款阻止发货，以及账本与审计失败时的回滚。另验收删号与匹配分配互斥，及退役房间结算遇到删号时能安全重试。[支付并发与回滚](../../server/platform/backend/platforms_test.go) · [先到退款](../../server/platform/backend/platform_refund_requests_postgres_test.go) · [冲正与审计](../../server/platform/backend/platform_refunds_postgres_test.go) · [延迟结算](../../server/game/expedition_retirement_postgres_test.go)
 - **纯 Go 房间。** 完整脚本要求独立对战服的空库、真实 GNS、启动登记失败和停机排空子用例实际通过。排空期间验证分房已关闭、租约继续续期，关房后核对目录和席位已释放。普通 `go test` 也运行同一玩法的内存传输用例，核对重复动作去重和倒地状态。[生产对战回归](../../server/examples/duel/host_postgres_test.go) · [内存传输回归](../../server/examples/duel/duel_test.go)
+
+### 候选验收记录
+
+2026 年 11 月 30 日验收代码提交 `b2794a0b50fb1b47a69f8f49fb3700e176473602`。环境为 Windows x64、Go 1.27.4 和 WSL Ubuntu 24.04 中的 PostgreSQL 17 临时容器。以下命令都从同一候选提交的仓库根目录运行，退出码均为 0。
+
+```powershell
+$env:GOWORK = 'off'
+go -C server test -count=1 ./...
+go -C server/platform test -count=1 ./...
+go -C server/examples test -count=1 ./...
+```
+
+```powershell
+python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --native server/out/bridge/Release/astra_native.dll
+python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --native server/out/bridge/transport/Release/astra_gns.dll -- ./game -run '^TestGameplayBuildDoesNotImportBackend$'
+```
+
+- 三个 Go 模块的常规测试通过。联合验收的 35 项指定检查全部报告 `PASS`，包括 Astra 的 `combined`、`matchmaker`、`room` 启停，真实 PostgreSQL 空库安装、支付事务、农场和榜单发奖、删号与延迟结算并发，以及真实 GNS 对战。
+- 独立对战服换用仅含 GNS 的原生库再次通过空库、开房、双人匹配入房、战斗、原席重连和关房。登记失败时目录无宿主记录。排空时新的开房请求被拒绝，数据库观察到续租，结束后房间、席位和宿主记录都已释放。
+- 独立对战服支持范围限于本机单宿主回环直连。Astra 验收覆盖三种节点的各自启停。支付验收使用测试商户适配器和真实 PostgreSQL。
