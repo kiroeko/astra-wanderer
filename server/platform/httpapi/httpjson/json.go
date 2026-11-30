@@ -13,6 +13,11 @@ const MaxBodyBytes = 32 << 10
 var ErrInvalid = errors.New("invalid request")
 
 func Read(w http.ResponseWriter, r *http.Request, value any) error {
+	return ReadLimited(w, r, value, MaxBodyBytes)
+}
+
+// ReadLimited decodes one JSON value under a route-specific body budget.
+func ReadLimited(w http.ResponseWriter, r *http.Request, value any, limit int64) error {
 	// Give MaxBytesReader the underlying writer so net/http can close an
 	// excessive request. The body may still be instrumented by the host.
 	for {
@@ -22,7 +27,7 @@ func Read(w http.ResponseWriter, r *http.Request, value any) error {
 		}
 		w = wrapped.Unwrap()
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, MaxBodyBytes))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(value); err != nil {
 		return ErrInvalid

@@ -71,7 +71,7 @@ SSE 先发送 `disconnected`，载荷为 `{"reason":"session_disconnected"}` 或
 
 ## PostgreSQL 持久分析
 
-可信 Go 代码可以调用 `Store.RegisterAnalyticsKinds` 登记业务名称，再用 `TrackAnalytics` 写入每次发生的事件。`kind` 和 `key` 一起标识某次发生，重试应沿用原键。相同内容返回原序号，修改内容返回冲突。属性为最多 4 KiB、深度不超过 16 的 JSON 对象。`ReadAnalytics` 可按种类、玩法和房间筛选并续页，结果含十进制序号和 PostgreSQL 记录时间。事件保留三十天，由宿主维护任务分批清理。这套接口面向受信服务器代码，玩家 `POST /v1/events` 仍投递到进程内分派器。[持久实现](../../server/platform/backend/analytics.go)
+可信 Go 代码可以调用 `Store.RegisterAnalyticsKinds` 登记业务名称，再用 `TrackAnalytics` 写入发生的事件。记录来源为 `server`。`kind` 和 `key` 一起标识某次发生，重试应沿用原键。相同内容返回原序号，修改内容返回冲突。属性为最多 4 KiB、深度不超过 16 的 JSON 对象。事件按 PostgreSQL 记录时间保留三十天，由宿主维护任务分批清理。 [持久实现](../../server/platform/backend/analytics.go)
 
 集群对 `room.created` 和 `room.removed` 的记录与权威房间目录处于同一事务，宿主租约过期移除也会记录。单机宿主在房间控制路径尝试记录，数据库错误计入 `astra_local_room_analytics_failures_total`，房间照常创建与关闭。[双宿主与单机回归](../../server/platform/backend/analytics_postgres_test.go)
 
@@ -79,19 +79,48 @@ SSE 先发送 `disconnected`，载荷为 `{"reason":"session_disconnected"}` 或
 
 模拟循环以非阻塞方式写入有界内存队列。宿主在后台把事件追加到独立日志，再幂等写入 PostgreSQL。已落盘事件可在宿主重启后补投。队列饱和、日志拒绝及交付失败会计数和记录。进程突然退出时，尚未落盘的尾部事件可能丢失，集群仍会在租约清理时记录房间移除。[真实 GNS 回归](../../server/platform/backend/analytics_gns_windows_test.go) · [日志回归](../../server/platform/backend/analytics_seats_postgres_test.go)
 
-运营台「分析事件」调用 `GET /v1/admin/analytics`，使用 `analytics.read`。可按 `kind`、`mode`、`room` 筛选，通过 `limit` 和 `after` 续页。受信业务自行关联的账号字段需要额外的 `accounts.read`。事件返回按 PostgreSQL 入库序号倒序，重放补投可使较早观察的事件晚于后续事件到达。[接口权限回归](../../server/platform/backend/analytics_seats_postgres_test.go)
+运营台「分析事件」调用 `GET /v1/admin/analytics`，使用 `analytics.read`。接口接受 `kind`、`mode`、`room`、`source=client|server` 和 `account_id` 筛选。`account_id` 的查询和字段读取需要额外的 `accounts.read`。默认按入库序号倒序。带 `order=occurred` 时，按发生时间倒序，没有发生时间的服务端事件使用入库时间。返回十进制序号、来源、`recorded_at` 和客户端声明的 `occurred_at`。使用 `limit` 和 `after` 续页，游标绑定筛选条件和排序。 [接口权限回归](../../server/platform/backend/analytics_seats_postgres_test.go) · [客户端补发回归](../../server/platform/backend/client_analytics_postgres_test.go)
+
+## 客户端延后上报
+
+用当前游戏会话的 Bearer access token 调用 `POST /v1/analytics/events`。客户端可按账号缓存事件，等网络和游玩状态允许时提交。每次发生时生成一次 `id`，之后补发保持原 ID 和内容。入库归属取自经过验证的会话，来源固定为 `client`。可附上事件发生时的 `mode` 和 `room`，房间关闭后仍可上报，字段表示客户端当时观察到的上下文。
+
+```json
+{
+  "events": [
+    {
+      "id": "e872edbc-63ee-40a1-935e-f137a52a16a4",
+      "kind": "movement.sample",
+      "occurred_at": "2026-11-30T12:04:01.230Z",
+      "mode": "skyway",
+      "properties": {"x": 15000, "y": 4200, "z": -3000}
+    }
+  ]
+}
+```
+
+每批 1 至 32 条，请求体最多 160 KiB。`id` 最多 96 个 ASCII 键字符。`kind`、`mode`、`room` 最多 64 个。属性使用最多 4 KiB、深度不超过 16 的 JSON 对象。RFC 3339 发生时间以 UTC 微秒精度保存，`recorded_at` 由服务端在入库时记录。保留时间从入库起算，去重覆盖记录保留期。房间和席位的内置事件名由服务端使用。
+
+| 响应 | 客户端处理 |
+| --- | --- |
+| `204` | 整批已提交，可以删除该批缓存。同账号、同 ID、相同时间与数据的重投也返回 `204`，保留原记录。 |
+| `400 invalid` | 请求格式、字段或批量限制有误。 |
+| `409 conflict` | 同账号下同 ID 的内容发生变化，本批整体回滚。 |
+| `429 analytics_busy` | 宿主的上报并发已满。保留缓存，按 `Retry-After` 退避。 |
+| `503 timeout` 或连接中断 | 保留缓存并用同一批 ID 重试，结果可能已经提交。 |
+
+宿主在独立的 HTTP 请求中处理上报，每个 API 实例有两个并发名额和两秒处理时限。入库时用一个事务写整批。普通移动可间隔采样，复查时用坐标、样本时间和传送等断点查看速度变化。客户端报告与房间的裁决分别保留各自来源。 [HTTP 接收](../../server/platform/backend/client_analytics.go) · [批量写入](../../server/platform/services/liveops/analytics/client_events.go)
 
 ## 玩家行为埋点的接入缺口
 
-当前宿主自动持久化房间与席位生命周期。已有受信业务写入入口、Godot SDK 的玩家事件上报入口，以及运营台查询页面。待接入的是常规玩法的生产事件、玩家报告的持久化接线，以及供异常移动复查的轨迹采样。 [宿主接线](../../server/cmd/astra/room_runtime.go) · [可用查询](../../server/platform/backend/operator_analytics.go)
+当前宿主自动持久化房间与席位生命周期，并接受客户端延后提交的事件。待接入的是常规玩法的生产事件和各玩法的移动采样。 [宿主接线](../../server/cmd/astra/room_runtime.go) · [可用查询](../../server/platform/backend/operator_analytics.go)
 
 - **玩法结果**由服务端在裁决或提交后产生。首批覆盖区域准入及拒绝、机关完成、拾取和奖励结算。结算埋点沿用业务回执标识，重试归到同一事件。
-- **移动证据**由宿主按需采集认可的位置。围绕逻辑体拒绝或异常线索保留短片段，记录地图修订、房间、epoch、Actor、服务端 tick、前后坐标和拒绝原因。传送、跨空间和恢复基线标明轨迹断点。普通地形的穿越复查需要把连续位置和同修订的碰撞资料对照，按当时的表面或机关状态解释结果。 [三维开放世界的移动归属](ARCHITECTURE.md#三维开放世界的移动归属)
+- **移动证据**由宿主按需采集认可的位置。围绕逻辑体拒绝或异常线索保留短片段，记录地图修订、房间、epoch、Actor、服务端 tick、前后坐标和拒绝原因。传送、跨空间和恢复基线标明轨迹断点。复查时用相邻样本的距离和时间差核对速度。 [三维开放世界的移动归属](ARCHITECTURE.md#三维开放世界的移动归属)
 - **客户端观察**用来补充场景接缝、加载停顿、碰撞异常等诊断。上报来源由宿主标记，客户端观察和服务端裁决各保留自己的来源和时间。启用了房间录制的对局可额外用原始 tick 输入核对。 [房间录制](REPLAY.md)
 
 接入时沿用 PostgreSQL 分析表和运营台，生产事件在玩法确定结果后投递。房间热路径采用有界队列，采样和异常片段合批交给后台，队列饱和计数。首轮验收应在实际房间触发一次受保护区域拒绝，核对运营台能查到同一局的事件和地图修订，再用数据库阻塞场景检查房间仍能推进。[现有席位非阻塞回归](../../server/platform/backend/analytics_seats_postgres_test.go)
 
 ## 对照和验证
-
 
 固定版本 Nakama 的 Event API 运行玩家前置和后置钩子，固定外部来源，并把订阅者投递到进程内有界队列。其队列满时记录丢弃并让 API 正常返回。Astra 向发布者返回可见的过载结果。真实 PostgreSQL 会话和 HTTP 的测试覆盖两个玩家、运营作用域、伪造来源、拒绝与改写、慢消费者和满队列。Go 测试另验关闭、超时、panic 隔离和数据副本。[Nakama 玩家入口](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/api_event.go#L28-L70) · [Nakama 排队与关闭](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/runtime_event.go#L32-L69) · [Astra 验收用例](../../server/platform/backend/platform_events_test.go)

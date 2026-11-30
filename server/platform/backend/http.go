@@ -216,6 +216,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		return nil, err
 	}
 	api.Protect("POST /v1/events", api.submitPlatformEvent)
+	api.registerClientAnalytics()
 	api.registerPasswordResetRoutes()
 	api.registerUDPCredentialRoutes()
 	if err := api.registerRoomRoutes(); err != nil {

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/analytics"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -65,7 +66,7 @@ func TestPostgresAnalyticsAcrossHosts(t *testing.T) {
 	}
 	for _, malformed := range []json.RawMessage{[]byte(`[]`), []byte(`null`), []byte(`{"invalid":"\u0000"}`),
 		[]byte(`{"expanded":1e10000}`), []byte(`{"too_deep":` + strings.Repeat("[", 16) + "0" + strings.Repeat("]", 16) + "}"),
-		[]byte(`{"too_long":"` + strings.Repeat("x", analyticsPropertyBytes) + `"}`)} {
+		[]byte(`{"too_long":"` + strings.Repeat("x", analytics.MaxPropertyBytes) + `"}`)} {
 		bad := event
 		bad.Key, bad.Properties = rand.Text(), malformed
 		if _, err := first.TrackAnalytics(ctx, bad); !errors.Is(err, ErrInvalid) {

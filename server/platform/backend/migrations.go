@@ -137,8 +137,8 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		{"room authority checkpoints", `SELECT r.checkpoint_enabled, r.checkpoint_min_tick, r.match_room, r.recovery_ready, r.recovery_claim, r.recovery_claim_until, s.access_generation,
 			s.access_session_id, cp.holder_incarnation, cp.mode_fingerprint, cp.room_epoch, cp.tick, cp.world_revision, cp.principals, cp.digest, cp.checkpoint, cp.recover_until FROM hosted_rooms r
 			LEFT JOIN hosted_seats s ON s.room_id = r.id LEFT JOIN hosted_room_checkpoints cp ON cp.room_id = r.id LIMIT 0`},
-		{"analytics", `SELECT e.sequence, e.event_key, e.mode_key, e.room_id, e.account_id, e.properties, e.recorded_at
-			FROM analytics_events e JOIN analytics_event_kinds k ON k.kind = e.kind LIMIT 0`},
+		{"analytics", `SELECT e.sequence, e.event_key, e.mode_key, e.room_id, e.account_id, e.properties, e.source, e.recorded_at, e.occurred_at
+			FROM analytics_events e JOIN analytics_event_kinds k ON k.kind = e.server_kind LIMIT 0`},
 		{"room directory publication", `SELECT room_id FROM room_listings LIMIT 0`},
 		{"system storage ownership", `SELECT account_owner_id, read_access, server_write_only FROM storage_objects LIMIT 0`},
 		{"operator storage receipts", `SELECT actor_id, request_key, payload_hash, result_revision FROM operator_storage_receipts LIMIT 0`},

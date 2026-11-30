@@ -1,20 +1,19 @@
 package backend
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
-	"unicode/utf8"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/core/jsondoc"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/analytics"
 )
 
 const (
-	analyticsPropertyBytes = 4096
 	analyticsRetentionSQL  = `statement_timestamp() - INTERVAL '30 days'`
+	analyticsOccurrenceSQL = `COALESCE(e.occurred_at, e.recorded_at)`
 	roomCreatedAnalytics   = "room.created"
 	roomRemovedAnalytics   = "room.removed"
 	seatJoinedAnalytics    = "seat.joined"
@@ -36,14 +35,17 @@ type AnalyticsEvent struct {
 
 type AnalyticsRecord struct {
 	AnalyticsEvent
-	Sequence   string    `json:"sequence"`
-	RecordedAt time.Time `json:"recorded_at"`
+	Source     string     `json:"source"`
+	Sequence   string     `json:"sequence"`
+	RecordedAt time.Time  `json:"recorded_at"`
+	OccurredAt *time.Time `json:"occurred_at,omitempty"`
 }
 
 type AnalyticsQuery struct {
-	Kind, Mode, Room string
-	After            string
-	Limit            int // Default 32, maximum 100.
+	Kind, Mode, Room, Source, Account string
+	Order                             string // Empty uses insertion order. "occurred" uses event time.
+	After                             string
+	Limit                             int // Default 32, maximum 100.
 }
 
 type AnalyticsPage struct {
@@ -90,13 +92,13 @@ func (s *Store) TrackAnalytics(ctx context.Context, event AnalyticsEvent) (Analy
 }
 
 const analyticsColumns = `kind, event_key, COALESCE(mode_key, ''), COALESCE(room_id, ''),
-	COALESCE(account_id, ''), properties, sequence::text, recorded_at`
+	COALESCE(account_id, ''), properties, source, sequence::text, recorded_at, occurred_at`
 
 func scanAnalytics(row rowScanner) (AnalyticsRecord, error) {
 	var record AnalyticsRecord
 	var properties []byte
 	err := row.Scan(&record.Kind, &record.Key, &record.Mode, &record.Room, &record.Account,
-		&properties, &record.Sequence, &record.RecordedAt)
+		&properties, &record.Source, &record.Sequence, &record.RecordedAt, &record.OccurredAt)
 	record.Properties = properties
 	return record, err
 }
@@ -107,19 +109,15 @@ func (s *Store) trackAnalytics(ctx context.Context, event AnalyticsEvent) (Analy
 		(event.Account != "" && !validOperatorID(event.Account)) {
 		return AnalyticsRecord{}, ErrInvalid
 	}
-	properties := bytes.TrimSpace(event.Properties)
-	if len(event.Properties) == 0 {
-		properties = []byte(`{}`)
-	}
-	if len(event.Properties) > analyticsPropertyBytes || len(properties) == 0 || properties[0] != '{' ||
-		!utf8.Valid(properties) || !json.Valid(properties) || !jsondoc.ValidDepth(properties, 16) {
-		return AnalyticsRecord{}, ErrInvalid
+	properties, err := analytics.NormalizeProperties(event.Properties)
+	if err != nil {
+		return AnalyticsRecord{}, err
 	}
 	// The conflict clause serializes duplicate retries across hosts. JSONB
 	// equality makes differences in formatting and field order immaterial.
 	const query = `INSERT INTO analytics_events (kind, event_key, mode_key, room_id, account_id, properties)
 		VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, ''), NULLIF($5, ''), $6::jsonb)
-		ON CONFLICT (kind, event_key) DO UPDATE SET event_key = EXCLUDED.event_key
+		ON CONFLICT (kind, event_key) WHERE source = 'server' DO UPDATE SET event_key = EXCLUDED.event_key
 		WHERE (analytics_events.mode_key, analytics_events.room_id, analytics_events.account_id, analytics_events.properties)
 			IS NOT DISTINCT FROM (EXCLUDED.mode_key, EXCLUDED.room_id, EXCLUDED.account_id, EXCLUDED.properties)
 		RETURNING ` + analyticsColumns
@@ -136,39 +134,49 @@ func (s *Store) trackAnalytics(ctx context.Context, event AnalyticsEvent) (Analy
 	return result, err
 }
 
-// ReadAnalytics returns only retained records, newest stored sequence first.
-// Cursors are scoped to the selected kind, mode and room.
+// ReadAnalytics returns retained events. Cursors are bound to the filters
+// and the selected chronology.
 func (s *Store) ReadAnalytics(ctx context.Context, request AnalyticsQuery) (AnalyticsPage, error) {
 	if request.Limit == 0 {
 		request.Limit = 32
 	}
 	if request.Limit < 1 || request.Limit > 100 || (request.Kind != "" && !ValidKey(request.Kind, 64)) ||
-		(request.Mode != "" && !ValidKey(request.Mode, 64)) || (request.Room != "" && !ValidKey(request.Room, 64)) {
+		(request.Mode != "" && !ValidKey(request.Mode, 64)) || (request.Room != "" && !ValidKey(request.Room, 64)) ||
+		(request.Account != "" && !validOperatorID(request.Account)) ||
+		(request.Source != "" && request.Source != analytics.SourceClient && request.Source != analytics.SourceServer) ||
+		(request.Order != "" && request.Order != "occurred") {
 		return AnalyticsPage{}, ErrInvalid
 	}
-	scope := "analytics:" + request.Kind + ":" + request.Mode + ":" + request.Room
+	scope := strings.Join([]string{"analytics", request.Kind, request.Mode, request.Room, request.Source, request.Account, request.Order}, ":")
 	after, err := parseKeysetCursor(scope, request.After)
 	if err != nil {
 		return AnalyticsPage{}, err
 	}
 	query := `SELECT ` + analyticsColumns + ` FROM analytics_events AS e WHERE e.recorded_at > ` + analyticsRetentionSQL
-	args := make([]any, 0, 5)
+	args := make([]any, 0, 8)
 	if after != "" {
-		before, err := strconv.ParseInt(after, 10, 64)
-		if err != nil || before <= 0 || strconv.FormatInt(before, 10) != after {
-			return AnalyticsPage{}, ErrInvalid
+		clause, anchor, err := analyticsPageAnchor(after, request.Order)
+		if err != nil {
+			return AnalyticsPage{}, err
 		}
-		args = append(args, before)
-		query += ` AND e.sequence < $1`
+		query += clause
+		args = append(args, anchor...)
 	}
-	for _, filter := range []struct{ key, value string }{{"kind", request.Kind}, {"mode_key", request.Mode}, {"room_id", request.Room}} {
+	for _, filter := range []struct{ key, value string }{
+		{"kind", request.Kind}, {"mode_key", request.Mode}, {"room_id", request.Room},
+		{"source", request.Source}, {"account_id", request.Account},
+	} {
 		if filter.value != "" {
 			args = append(args, filter.value)
 			query += fmt.Sprintf(" AND e.%s = $%d", filter.key, len(args))
 		}
 	}
+	query += " ORDER BY "
+	if request.Order == "occurred" {
+		query += analyticsOccurrenceSQL + " DESC, "
+	}
 	args = append(args, request.Limit+1)
-	query += fmt.Sprintf(" ORDER BY e.sequence DESC LIMIT $%d", len(args))
+	query += fmt.Sprintf("e.sequence DESC LIMIT $%d", len(args))
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return AnalyticsPage{}, err
@@ -181,12 +189,45 @@ func (s *Store) ReadAnalytics(ctx context.Context, request AnalyticsQuery) (Anal
 			return AnalyticsPage{}, err
 		}
 		if len(page.Events) == request.Limit {
-			page.NextCursor = keysetCursor(scope, page.Events[len(page.Events)-1].Sequence)
+			last := page.Events[len(page.Events)-1]
+			anchor := last.Sequence
+			if request.Order == "occurred" {
+				at := last.RecordedAt
+				if last.OccurredAt != nil {
+					at = *last.OccurredAt
+				}
+				anchor = strconv.FormatInt(at.UnixMicro(), 10) + "." + anchor
+			}
+			page.NextCursor = keysetCursor(scope, anchor)
 			break
 		}
 		page.Events = append(page.Events, record)
 	}
 	return page, rows.Err()
+}
+
+func analyticsPageAnchor(after, order string) (string, []any, error) {
+	var occurred time.Time
+	if order == "occurred" {
+		rawTime, sequence, found := strings.Cut(after, ".")
+		micros, err := strconv.ParseInt(rawTime, 10, 64)
+		if !found || err != nil || strconv.FormatInt(micros, 10) != rawTime {
+			return "", nil, ErrInvalid
+		}
+		occurred = time.UnixMicro(micros).UTC()
+		if occurred.Year() < 1 || occurred.Year() > 9999 {
+			return "", nil, ErrInvalid
+		}
+		after = sequence
+	}
+	before, err := strconv.ParseInt(after, 10, 64)
+	if err != nil || before <= 0 || strconv.FormatInt(before, 10) != after {
+		return "", nil, ErrInvalid
+	}
+	if order == "occurred" {
+		return " AND (" + analyticsOccurrenceSQL + ", e.sequence) < ($1, $2)", []any{occurred, before}, nil
+	}
+	return " AND e.sequence < $1", []any{before}, nil
 }
 
 func (s *Store) pruneAnalytics(ctx context.Context) error {

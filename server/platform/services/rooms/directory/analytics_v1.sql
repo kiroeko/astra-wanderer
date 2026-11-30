@@ -18,7 +18,7 @@ BEGIN
     INSERT INTO public.analytics_events (kind, event_key, mode_key, room_id, properties)
     VALUES (lifecycle_kind, room_row.id, room_row.mode_key, room_row.id, jsonb_build_object(
         'host', room_row.host_id, 'source', 'directory', 'top_level', room_row.parent_room_id IS NULL))
-    ON CONFLICT (kind, event_key) DO NOTHING;
+    ON CONFLICT (kind, event_key) WHERE source = 'server' DO NOTHING;
     RETURN NULL;
 END;
 $$;
