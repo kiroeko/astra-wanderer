@@ -9,8 +9,11 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
-	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
@@ -21,11 +24,11 @@ type farmOperation struct {
 }
 
 type FarmReceipt struct {
-	ID        string             `json:"id"`
-	Operation string             `json:"operation"`
-	Plot      string             `json:"plot"`
-	Revision  uint64             `json:"revision"`
-	Reward    *backend.ItemStack `json:"reward,omitempty"`
+	ID        string            `json:"id"`
+	Operation string            `json:"operation"`
+	Plot      string            `json:"plot"`
+	Revision  uint64            `json:"revision"`
+	Reward    *assets.ItemStack `json:"reward,omitempty"`
 }
 
 const farmHarvestConfig = "farm-harvest"
@@ -54,21 +57,21 @@ func RegisterFarmConfig(ctx context.Context, repository *configs.Repository) err
 }
 
 func (s *Service) RegisterFarmRoutes(a RoomRoutes) {
-	a.ProtectRoom("POST /v1/rooms/{room}/farm/{plot}", func(w http.ResponseWriter, r *http.Request, user backend.Identity) error {
+	a.ProtectRoom("POST /v1/rooms/{room}/farm/{plot}", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
 		room, plot := r.PathValue("room"), r.PathValue("plot")
 		var input farmOperation
-		if err := backend.ReadJSON(w, r, &input); err != nil {
+		if err := httpjson.Read(w, r, &input); err != nil {
 			return err
 		}
 		receipt, err := s.farmAction(r.Context(), room, user, plot, r.Header.Get("Idempotency-Key"), input)
-		return backend.Respond(w, receipt, err)
+		return httpjson.OK(w, receipt, err)
 	})
 }
 
-func (s *Service) farmAction(ctx context.Context, room string, caller backend.Identity, plot, request string, input farmOperation) (FarmReceipt, error) {
-	if !backend.ValidKey(request, 96) || !backend.ValidKey(input.Character, 64) || !farm.ValidPlot(plot) ||
+func (s *Service) farmAction(ctx context.Context, room string, caller identity.Identity, plot, request string, input farmOperation) (FarmReceipt, error) {
+	if !keys.Valid(request, 96) || !keys.Valid(input.Character, 64) || !farm.ValidPlot(plot) ||
 		input.Operation != "plant" && input.Operation != "harvest" {
-		return FarmReceipt{}, backend.ErrInvalid
+		return FarmReceipt{}, postgres.ErrInvalid
 	}
 	var receipt FarmReceipt
 	err := s.FarmWorld.UpdatePublicMemberWorld(ctx, room, caller, input.Character, farm.Mode, func(tx *sql.Tx, world worlds.Snapshot) (json.RawMessage, error) {
@@ -78,7 +81,7 @@ func (s *Service) farmAction(ctx context.Context, room string, caller backend.Id
 		}
 		if previous.ID != "" {
 			if previous.Operation != input.Operation || previous.Plot != plot {
-				return nil, backend.ErrConflict
+				return nil, postgres.ErrConflict
 			}
 			receipt = previous
 			return nil, nil
@@ -95,12 +98,12 @@ func (s *Service) farmAction(ctx context.Context, room string, caller backend.Id
 
 func previousFarmAction(ctx context.Context, tx *sql.Tx, world, character, request string) (FarmReceipt, error) {
 	var receipt FarmReceipt
-	var reward backend.ItemStack
+	var reward assets.ItemStack
 	err := tx.QueryRowContext(ctx, `SELECT f.id, f.operation, f.plot, f.revision, COALESCE(l.item_key, ''), COALESCE(l.item_delta, 0)
 		FROM farm_actions f LEFT JOIN asset_ledger l ON l.character_id = f.character_id AND l.source = 'farm' AND l.receipt_id = f.id
 		WHERE f.world_id = $1 AND f.character_id = $2 AND f.request_id = $3`, world, character, request).
 		Scan(&receipt.ID, &receipt.Operation, &receipt.Plot, &receipt.Revision, &reward.Key, &reward.Quantity)
-	if backend.IsMissing(err) {
+	if postgres.IsMissing(err) {
 		return FarmReceipt{}, nil
 	}
 	if err == nil && reward.Key != "" {
@@ -117,7 +120,7 @@ func (s *Service) applyFarmAction(ctx context.Context, tx *sql.Tx, world worlds.
 	}
 	revision, err := world.NextRevision()
 	if err != nil {
-		return FarmReceipt{}, nil, backend.WorldStateError(err)
+		return FarmReceipt{}, nil, worlds.StateError(err)
 	}
 	var now time.Time
 	if err := tx.QueryRowContext(ctx, `SELECT statement_timestamp()`).Scan(&now); err != nil {
@@ -127,35 +130,35 @@ func (s *Service) applyFarmAction(ctx context.Context, tx *sql.Tx, world worlds.
 	receipt := FarmReceipt{ID: rand.Text(), Operation: input.Operation, Plot: plot, Revision: revision}
 	if input.Operation == "plant" {
 		if occupied {
-			return FarmReceipt{}, nil, backend.ErrConflict
+			return FarmReceipt{}, nil, postgres.ErrConflict
 		}
 		state.Plots[plot] = farm.Crop{Planter: input.Character, ReadyAt: now.Add(farm.GrowTime)}
 	} else {
 		if !occupied {
-			return FarmReceipt{}, nil, backend.ErrConflict
+			return FarmReceipt{}, nil, postgres.ErrConflict
 		}
 		if crop.Planter != input.Character {
-			return FarmReceipt{}, nil, backend.ErrForbidden
+			return FarmReceipt{}, nil, identity.ErrForbidden
 		}
 		if now.Before(crop.ReadyAt) {
-			return FarmReceipt{}, nil, backend.ErrConflict
+			return FarmReceipt{}, nil, postgres.ErrConflict
 		}
 		release, err := s.Configs.ReadTx(ctx, tx, account, farmHarvestConfig)
 		if err != nil {
 			return FarmReceipt{}, nil, err
 		}
-		var rules farmHarvestRules
+		var rules FarmHarvestRules
 		if err := json.Unmarshal(release.Value, &rules); err != nil {
 			return FarmReceipt{}, nil, err
 		}
 		delete(state.Plots, plot)
-		reward := backend.ItemStack{Key: "farm-turnip", Quantity: int64(rules.TurnipQuantity)}
+		reward := assets.ItemStack{Key: "farm-turnip", Quantity: int64(rules.TurnipQuantity)}
 		receipt.Reward = &reward
 		writer, err := assets.LockCharacterTx(ctx, tx, input.Character)
 		if err != nil {
 			return FarmReceipt{}, nil, err
 		}
-		if err := writer.CreditReward(ctx, backend.GoldCurrency, "farm", receipt.ID, nil, reward); err != nil {
+		if err := writer.CreditReward(ctx, assets.GoldCurrency, "farm", receipt.ID, nil, reward); err != nil {
 			return FarmReceipt{}, nil, err
 		}
 	}

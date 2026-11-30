@@ -6,15 +6,18 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
-
-	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 )
 
 //go:embed migrations/*.sql
 var migrations embed.FS
 
+type SchemaStore interface {
+	GameplayPersistence
+	ApplyMigrations(context.Context, fs.FS, string) error
+}
+
 // Migrate installs the game-owned tables after the platform schema.
-func Migrate(ctx context.Context, store *backend.Store) error {
+func Migrate(ctx context.Context, store SchemaStore) error {
 	files, err := fs.Sub(migrations, "migrations")
 	if err != nil {
 		return err
@@ -26,7 +29,7 @@ func Migrate(ctx context.Context, store *backend.Store) error {
 }
 
 // CheckSchema can run under a read-only provisioning policy at startup.
-func CheckSchema(ctx context.Context, store *backend.Store) error {
+func CheckSchema(ctx context.Context, store GameplayPersistence) error {
 	var version sql.NullInt64
 	if err := store.DB().QueryRowContext(ctx, "SELECT MAX(version_id) FROM game_schema_version WHERE is_applied = TRUE").Scan(&version); err != nil {
 		return fmt.Errorf("check game schema, run the migrate command first: %w", err)

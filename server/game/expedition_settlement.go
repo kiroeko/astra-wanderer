@@ -11,9 +11,10 @@ import (
 	"strings"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
-	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
@@ -45,7 +46,7 @@ func stagePersonalResult(ctx context.Context, submit func(context.Context, outbo
 	layout *exploration.Layout, kind uint32, batch, ordinaryBatch netcode.RoomEvents, critical []encounterResult) error {
 	rewards, err := exploration.ResolveGuardRewards(ordinaryBatch, kind, *layout.Drop, layout.Key)
 	if errors.Is(err, exploration.ErrDropConflict) {
-		return backend.ErrConflict
+		return postgres.ErrConflict
 	}
 	if err != nil || len(rewards.Drops) == 0 && len(critical) == 0 {
 		return err
@@ -80,13 +81,13 @@ func (s *Service) PersistPersonalExpeditionResult(ctx context.Context, message o
 		return errors.New("invalid personal expedition result")
 	}
 	for _, encounter := range result.Critical {
-		if encounter.Guard == 0 || !backend.ValidKey(encounter.Key, 64) || encounter.Rewards.Room != ordinary.Room ||
+		if encounter.Guard == 0 || !keys.Valid(encounter.Key, 64) || encounter.Rewards.Room != ordinary.Room ||
 			encounter.Rewards.WorldID != ordinary.WorldID || encounter.Rewards.MapKey != ordinary.MapKey ||
 			encounter.Rewards.Epoch != ordinary.Epoch || encounter.Rewards.Tick != ordinary.Tick || !encounter.Rewards.ExpiresAt.IsZero() {
 			return errors.New("invalid critical expedition result")
 		}
 	}
-	denied, err := backend.InTx(ctx, s.Store, func(tx *sql.Tx) ([]netcode.ActorID, error) {
+	denied, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) ([]netcode.ActorID, error) {
 		return result.persist(ctx, tx)
 	})
 	if err != nil || len(denied) == 0 {

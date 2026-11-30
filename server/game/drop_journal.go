@@ -7,9 +7,11 @@ import (
 	"fmt"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
-	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
 const GuardDropKind = "exploration.guard-drops"
@@ -29,7 +31,7 @@ func (s *Service) PersistGuardDropBatch(ctx context.Context, messages []outbox.M
 			return err
 		}
 		if rewards.Room != m.Scope || len(rewards.Drops) == 0 || rewards.ExpiresAt.IsZero() ||
-			(rewards.WorldID != "" && !backend.ValidKey(rewards.WorldID, 64)) {
+			(rewards.WorldID != "" && !keys.Valid(rewards.WorldID, 64)) {
 			return errors.New("invalid guard-drop delivery")
 		}
 		pending = append(pending, pendingGuardDrops(rewards)...)
@@ -41,7 +43,7 @@ func pendingGuardDrops(rewards exploration.GuardRewards) []pendingDrop {
 	drops := make([]pendingDrop, 0, len(rewards.Drops))
 	for _, d := range rewards.Drops {
 		drops = append(drops, pendingDrop{Loot: Loot{ID: d.ID, Position: d.Position,
-			Item: backend.ItemStack{Key: d.Reward.Item, Quantity: d.Reward.Quantity}, Experience: d.Reward.Experience,
+			Item: assets.ItemStack{Key: d.Reward.Item, Quantity: d.Reward.Quantity}, Experience: d.Reward.Experience,
 			SourceRoom: rewards.Room, RoomEpoch: rewards.Epoch, DefeatTick: rewards.Tick, GuardActor: d.Guard},
 			room: rewards.Room, character: d.Character, mapKey: rewards.MapKey, worldID: rewards.WorldID, expiresAt: rewards.ExpiresAt})
 	}
@@ -57,7 +59,7 @@ func guardDropCommitter(submit func(context.Context, outbox.Message) error, kind
 	return func(ctx context.Context, batch netcode.RoomEvents) error {
 		rewards, err := exploration.ResolveGuardRewards(batch, kind, drop, mapKey)
 		if errors.Is(err, exploration.ErrDropConflict) {
-			return backend.ErrConflict
+			return postgres.ErrConflict
 		}
 		if err != nil || len(rewards.Drops) == 0 {
 			return err
@@ -70,7 +72,7 @@ func guardDropCommitter(submit func(context.Context, outbox.Message) error, kind
 		key := fmt.Sprintf("%s/%d/%d", batch.Room, batch.Epoch, batch.Tick)
 		err = submit(ctx, outbox.Message{Kind: GuardDropKind, Version: 1, Key: key, Scope: batch.Room, Payload: payload})
 		if errors.Is(err, outbox.ErrConflict) {
-			return backend.ErrConflict
+			return postgres.ErrConflict
 		}
 		return err
 	}

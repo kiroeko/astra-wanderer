@@ -13,15 +13,19 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
-	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
-var errCollectionUnavailable = &backend.HTTPError{
+var errCollectionUnavailable = &httpapi.HTTPError{
 	Status: http.StatusConflict, Code: "collection_unavailable",
 	Message: "collection generation is unavailable",
 }
 
-var errCollectionLocked = &backend.HTTPError{
+var errCollectionLocked = &httpapi.HTTPError{
 	Status: http.StatusConflict, Code: "collection_locked",
 	Message: "a shared mechanism must unlock this collection",
 }
@@ -42,7 +46,7 @@ type CollectionReceipt struct {
 	ID          string              `json:"id"`
 	Node        string              `json:"node"`
 	Generation  int64               `json:"generation"`
-	Item        backend.ItemStack   `json:"item"`
+	Item        assets.ItemStack    `json:"item"`
 	Experience  int64               `json:"experience"`
 	Progress    ExplorationProgress `json:"progress"`
 	AvailableAt *time.Time          `json:"available_at,omitempty"`
@@ -108,30 +112,30 @@ func collectionTime(value sql.NullTime) *time.Time {
 	return &instant
 }
 
-func (s *Service) claimCollection(ctx context.Context, room string, caller backend.Identity, character, key string, generation int64) (CollectionReceipt, error) {
+func (s *Service) claimCollection(ctx context.Context, room string, caller identity.Identity, character, key string, generation int64) (CollectionReceipt, error) {
 	var receipt CollectionReceipt
-	err := s.Exploration.WithMember(room, caller.ID, character, func(member backend.MemberRoom) error {
+	err := s.Exploration.WithMember(room, caller, character, func(member ExplorationSeat) error {
 		place, grid, err := s.lootInteraction(member)
 		if err != nil {
 			return err
 		}
 		if place.worldID == "" {
-			return backend.ErrNotFound
+			return postgres.ErrNotFound
 		}
 		layout := s.layouts[place.mapKey]
 		node, found := layout.CollectionNode(key)
 		if !found {
-			return backend.ErrNotFound
+			return postgres.ErrNotFound
 		}
 		catalog, err := layout.CollisionCatalog()
 		if err != nil {
 			return err
 		}
-		actor := member.Actor
+		actor := place.member.Actor
 		inRange := combat.ReadView(actor).GetHealth() > 0 && grid.InView(actor, 0, node.Position.X, node.Position.Z) &&
 			exploration.WithinRadius(node.Position, actor, node.Radius)
-		receipt, err = backend.InTx(ctx, s.Store, func(tx *sql.Tx) (CollectionReceipt, error) {
-			profile, err := s.Exploration.LockPersonalMemberCharacter(ctx, tx, member, caller, character)
+		receipt, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (CollectionReceipt, error) {
+			profile, err := member.LockCharacter(ctx, tx)
 			if err != nil {
 				return CollectionReceipt{}, err
 			}
@@ -150,7 +154,7 @@ func (s *Service) claimCollection(ctx context.Context, room string, caller backe
 	return receipt, err
 }
 
-func claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootLocation, profile backend.Character, node exploration.CollectionNode,
+func claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootLocation, profile characters.Profile, node exploration.CollectionNode,
 	generation int64, reachable bool, opened map[string]bool) (CollectionReceipt, error) {
 	character := profile.ID
 	const nodeReceipt = ` WHERE world_id = $1 AND map_key = $2 AND character_id = $3 AND node_key = $4`
@@ -160,7 +164,7 @@ func claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootLocation, prof
 	err := tx.QueryRowContext(ctx, `SELECT id, item_key, quantity, experience, level_after, experience_after, available_at
 		FROM exploration_collection_receipts`+nodeReceipt+` AND generation = $5`, append(args, generation)...).
 		Scan(&receipt.ID, &receipt.Item.Key, &receipt.Item.Quantity, &receipt.Experience, &receipt.Progress.Level, &receipt.Progress.Experience, &available)
-	if !backend.IsMissing(err) {
+	if !postgres.IsMissing(err) {
 		receipt.AvailableAt = collectionTime(available)
 		return receipt, err
 	}
@@ -174,7 +178,7 @@ func claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootLocation, prof
 	ready := true
 	err = tx.QueryRowContext(ctx, `SELECT generation, COALESCE(available_at <= statement_timestamp(), FALSE)
 		FROM exploration_collection_receipts`+nodeReceipt+` ORDER BY generation DESC LIMIT 1`, args...).Scan(&prior, &ready)
-	if err != nil && !backend.IsMissing(err) {
+	if err != nil && !postgres.IsMissing(err) {
 		return CollectionReceipt{}, err
 	}
 	if !ready || prior == math.MaxInt64 || generation != prior+1 || node.Kind == exploration.CollectionChest && prior != 0 {
@@ -187,7 +191,7 @@ func claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootLocation, prof
 	key := fmt.Sprintf("collection/%s/%s/%s/%s/%d", place.worldID, place.mapKey, character, node.Key, generation)
 	digest := sha256.Sum256([]byte(key))
 	receipt.ID = hex.EncodeToString(digest[:])
-	receipt.Item = backend.ItemStack{Key: node.Reward.Item, Quantity: node.Reward.Quantity}
+	receipt.Item = assets.ItemStack{Key: node.Reward.Item, Quantity: node.Reward.Quantity}
 	receipt.Experience = node.Reward.Experience
 	receipt.Progress, err = awardExplorationItem(ctx, tx, profile, "collection", Loot{
 		ID: receipt.ID, Item: receipt.Item, Experience: receipt.Experience,

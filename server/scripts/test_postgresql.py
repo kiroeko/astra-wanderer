@@ -39,6 +39,8 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/cmd/astra", "TestPostgresClusterPublishesOnlyPreparedHosts/room_after_slow_preparation"),
     (f"{SERVER_MODULE}/cmd/astra", "TestPostgresClusterPublishesOnlyPreparedHosts/combined_on_preparation_conflict"),
     (f"{SERVER_MODULE}/game", "TestPostgresGameplayReceiptsRollBackAndReplay/farm"),
+    (f"{SERVER_MODULE}/game", "TestGameplayBuildDoesNotImportBackend"),
+    (f"{SERVER_MODULE}/game/native", "TestBackendHTTPAndManagedUDP"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresScoreboardsMountWithoutAstraAssembly"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresStandaloneInventoryAndTrading/asset_commands"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresSchemaComponentDependencies"),
@@ -307,10 +309,16 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, native: Path, 
     example_dsn = database.create_empty_database("astra_examples_test")
     example_env = dict(os.environ, GOWORK="off", ASTRA_EXAMPLE_TEST_POSTGRES_DSN=example_dsn)
     example_env.pop("ASTRA_TEST_POSTGRES_DSN", None)
+    example_env.pop("ASTRA_DUEL_TEST_POSTGRES_DSN", None)
     for name in EXAMPLE_ASSEMBLIES:
         example_env[f"ASTRA_{name.upper()}_TEST_POSTGRES_DSN"] = database.create_empty_database(f"astra_{name}_test")
+    example_required = set(REQUIRED_EXAMPLE_TESTS)
+    if native.is_file():
+        example_env["ASTRA_NATIVE_DLL"] = str(native)
+        example_env["ASTRA_DUEL_TEST_POSTGRES_DSN"] = database.create_empty_database("astra_duel_test")
+        example_required.add((f"{SERVER_MODULE}/examples/duel", "TestPostgresHostedDuelFromEmptyDatabase"))
     print("Running standalone assemblies against separate empty PostgreSQL databases.", flush=True)
-    result = run_go_acceptance(SERVER / "examples", example_env, ["./..."], REQUIRED_EXAMPLE_TESTS)
+    result = run_go_acceptance(SERVER / "examples", example_env, ["./..."], example_required)
     if result != 0:
         return result
 

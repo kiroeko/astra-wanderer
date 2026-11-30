@@ -7,18 +7,18 @@ import (
 	"sync/atomic"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
-	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
-// GameplayPersistence provides the shared transaction pool for game tables and
-// read access to the platform-owned character profile.
+// GameplayPersistence provides the shared pool for game-owned transactions.
 type GameplayPersistence interface {
 	DB() *sql.DB
-	Character(ctx context.Context, account, id string) (backend.Character, error)
 }
 
 type GameplayConfigs interface {
@@ -26,31 +26,46 @@ type GameplayConfigs interface {
 	ReadTx(ctx context.Context, tx *sql.Tx, account, key string) (configs.Release, error)
 }
 
-// ExplorationAccess resolves and fences an exploration seat for item actions.
+// RoomObservation carries the fields used by gameplay. Authorized writes
+// must go through the seat or world mutation capability that supplied it.
+type RoomObservation struct {
+	ID, Mode, WorldID string
+	Personal          bool
+	Actor             netcode.ActorState
+	HasActor          bool
+}
+
+// ExplorationSeat binds checks to the original caller and member. A write
+// revalidates that seat under the authority's locks in the supplied transaction.
+type ExplorationSeat interface {
+	Observation() RoomObservation
+	CheckPersonal(ctx context.Context) error
+	LockCharacter(ctx context.Context, tx *sql.Tx) (characters.Profile, error)
+	AuthorityEpoch() uint64
+	CompletedActors(other netcode.ActorID) (netcode.Tick, netcode.ActorState, netcode.ActorState, bool)
+}
+
 type ExplorationAccess interface {
-	WithMember(room, account, character string, run func(backend.MemberRoom) error) error
+	WithMember(room string, caller identity.Identity, character string, run func(ExplorationSeat) error) error
 	LocalRoomActive(room string) bool
 	ModeTickRate(mode string) uint32
-	CheckPersonalMember(ctx context.Context, member backend.MemberRoom, caller backend.Identity, character string) error
-	LockPersonalMemberCharacter(ctx context.Context, tx *sql.Tx, member backend.MemberRoom, caller backend.Identity, character string) (backend.Character, error)
-	LockPublicMemberCharacter(ctx context.Context, tx *sql.Tx, member backend.MemberRoom, caller backend.Identity, character string) (backend.Character, error)
 }
 
 // FarmWorld calls the mutation with the character and saved world locked in
 // the payout and receipt transaction.
 type FarmWorld interface {
-	UpdatePublicMemberWorld(ctx context.Context, room string, caller backend.Identity, character, mode string,
+	UpdatePublicMemberWorld(ctx context.Context, room string, caller identity.Identity, character, mode string,
 		mutate func(*sql.Tx, worlds.Snapshot) (json.RawMessage, error)) error
 }
 
 type EditableWorld interface {
-	UpdateEditableMemberWorld(ctx context.Context, room string, caller backend.Identity, character string,
-		mutate func(*sql.Tx, worlds.Snapshot, backend.MemberRoom) (json.RawMessage, error)) error
+	UpdateEditableMemberWorld(ctx context.Context, room string, caller identity.Identity, character string,
+		mutate func(*sql.Tx, worlds.Snapshot, RoomObservation) (json.RawMessage, error)) error
 }
 
 type Passages interface {
-	PassageRoute(ctx context.Context, from string, caller backend.Identity, character, portal, request string) (string, error)
-	Transfer(ctx context.Context, from string, caller backend.Identity, character, key, request string, plan func(backend.MemberRoom) (backend.LinkedTransfer, error)) (admission.Grant, error)
+	PassageRoute(ctx context.Context, from string, caller identity.Identity, character, portal, request string) (string, error)
+	Transfer(ctx context.Context, from string, caller identity.Identity, character, key, request string, plan func(RoomObservation) (admission.LinkedTransfer, error)) (admission.Grant, error)
 }
 
 type settlementSignal func(context.Context, directory.PersonalResultSource, uint64, string, []byte) error
@@ -66,7 +81,6 @@ type Service struct {
 	layouts          map[string]*exploration.Layout
 	growth           GrowthRules
 	templates        TemplateCatalog
-	metrics          operationMetrics
 	settlementSignal atomic.Pointer[settlementSignal]
 }
 

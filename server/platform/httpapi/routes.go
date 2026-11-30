@@ -13,6 +13,14 @@ import (
 type Endpoint = func(http.ResponseWriter, *http.Request) error
 type AccountEndpoint = func(http.ResponseWriter, *http.Request, identity.Identity) error
 
+// HTTPError carries a feature error through the host's HTTP policy.
+type HTTPError struct {
+	Status        int
+	Code, Message string
+}
+
+func (e *HTTPError) Error() string { return e.Message }
+
 // The host owns timeouts, error responses, authentication and authorization.
 // A feature registers its routes with just the policies it uses.
 type Public = func(pattern string, handle Endpoint)

@@ -8,7 +8,10 @@ import (
 	"net/http"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
-	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
@@ -22,32 +25,32 @@ type WorldObjectReceipt struct {
 }
 
 func (s *Service) RegisterWorldObjectRoutes(a RoomRoutes) {
-	a.ProtectRoom("POST /v1/rooms/{room}/world-objects/{object}", func(w http.ResponseWriter, r *http.Request, user backend.Identity) error {
+	a.ProtectRoom("POST /v1/rooms/{room}/world-objects/{object}", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
 		room := r.PathValue("room")
 		var input struct {
 			Character string `json:"character_id"`
 		}
-		if err := backend.ReadJSON(w, r, &input); err != nil {
+		if err := httpjson.Read(w, r, &input); err != nil {
 			return err
 		}
 		receipt, err := s.activateWorldObject(r.Context(), room, user, input.Character, r.PathValue("object"), r.Header.Get("Idempotency-Key"))
-		return backend.Respond(w, receipt, err)
+		return httpjson.OK(w, receipt, err)
 	})
 }
 
-func (s *Service) activateWorldObject(ctx context.Context, room string, caller backend.Identity, character, objectKey, request string) (WorldObjectReceipt, error) {
-	if !backend.ValidKey(character, 64) || !backend.ValidKey(objectKey, 64) || !backend.ValidKey(request, 96) {
-		return WorldObjectReceipt{}, backend.ErrInvalid
+func (s *Service) activateWorldObject(ctx context.Context, room string, caller identity.Identity, character, objectKey, request string) (WorldObjectReceipt, error) {
+	if !keys.Valid(character, 64) || !keys.Valid(objectKey, 64) || !keys.Valid(request, 96) {
+		return WorldObjectReceipt{}, postgres.ErrInvalid
 	}
 	var receipt WorldObjectReceipt
-	err := s.EditableWorld.UpdateEditableMemberWorld(ctx, room, caller, character, func(tx *sql.Tx, world worlds.Snapshot, member backend.MemberRoom) (json.RawMessage, error) {
-		layout := s.layouts[member.Room.Mode]
+	err := s.EditableWorld.UpdateEditableMemberWorld(ctx, room, caller, character, func(tx *sql.Tx, world worlds.Snapshot, member RoomObservation) (json.RawMessage, error) {
+		layout := s.layouts[member.Mode]
 		if layout == nil {
-			return nil, backend.ErrNotFound
+			return nil, postgres.ErrNotFound
 		}
 		object, found := layout.WorldObject(objectKey)
 		if !found {
-			return nil, backend.ErrNotFound
+			return nil, postgres.ErrNotFound
 		}
 		catalog, err := layout.CollisionCatalog()
 		if err != nil {
@@ -59,7 +62,7 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller b
 		}
 		if prior.ID != "" {
 			if prior.MapKey != layout.Key || prior.ObjectKey != object.Key {
-				return nil, backend.ErrConflict
+				return nil, postgres.ErrConflict
 			}
 			receipt = prior
 			return nil, nil
@@ -81,11 +84,11 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller b
 			return nil, err
 		}
 		if !changed {
-			return nil, backend.ErrConflict
+			return nil, postgres.ErrConflict
 		}
 		revision, err := world.NextRevision()
 		if err != nil {
-			return nil, backend.WorldStateError(err)
+			return nil, worlds.StateError(err)
 		}
 		receipt = WorldObjectReceipt{ID: rand.Text(), WorldID: world.ID, MapKey: layout.Key, ObjectKey: object.Key,
 			Active: true, Revision: revision}
@@ -106,7 +109,7 @@ func previousWorldObjectAction(ctx context.Context, tx *sql.Tx, world, character
 	err := tx.QueryRowContext(ctx, `SELECT id, map_key, object_key, revision FROM expedition_object_actions
 		WHERE world_id = $1 AND character_id = $2 AND request_id = $3`, world, character, request).
 		Scan(&receipt.ID, &receipt.MapKey, &receipt.ObjectKey, &receipt.Revision)
-	if backend.IsMissing(err) {
+	if postgres.IsMissing(err) {
 		return WorldObjectReceipt{}, nil
 	}
 	return receipt, err

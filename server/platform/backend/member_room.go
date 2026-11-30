@@ -181,10 +181,7 @@ func (r *Rooms) LocalRoomActive(id string) bool {
 // PrepareAdmission adjusts the destination admission using the final source
 // actor and opaque world transfer state. It runs on the source room loop,
 // so it can use live validation and must avoid I/O.
-type LinkedTransfer struct {
-	Mode             string
-	PrepareAdmission func(actor netcode.ActorState, transfer, destination []byte) ([]byte, error)
-}
+type LinkedTransfer = admission.LinkedTransfer
 
 func (r *Rooms) Transfer(ctx context.Context, from string, caller Identity, character, key, request string,
 	plan func(MemberRoom) (LinkedTransfer, error)) (admission.Grant, error) {

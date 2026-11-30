@@ -280,7 +280,8 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	}
 	gameService := settings.catalog.NewService(store, store.Configs)
 	var applicationMetrics backend.ApplicationMetrics
-	if err := gameService.RegisterMetrics(&applicationMetrics); err != nil {
+	operations, err := gameplayOperations(gameService, farmEnabled, &applicationMetrics)
+	if err != nil {
 		return err
 	}
 	var modes []backend.Mode
@@ -342,7 +343,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		ExportGameData: game.ExportAccountData, ImportGameData: game.PrepareAccountImportData, PurgeGameData: game.PurgeAccountData,
 		AssetEvidence:      game.CheckAssetReconciliation,
 		OperatorMFA:        services.operatorMFA,
-		Operations:         gameService.Operations(farmEnabled),
+		Operations:         operations,
 		LiveBus:            liveBus,
 		MetricsScrapeToken: settings.Metrics.ScrapeToken,
 		ApplicationMetrics: &applicationMetrics,
@@ -361,10 +362,11 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	if err != nil {
 		return err
 	}
-	gameService.Exploration = rooms
+	gameplayHost := gameplayRooms{rooms}
+	gameService.Exploration = gameplayHost
 	gameService.FarmWorld = rooms
-	gameService.EditableWorld = rooms
-	gameService.Passages = rooms
+	gameService.EditableWorld = gameplayHost
+	gameService.Passages = gameplayHost
 	gameService.BindSettlementSignal(rooms.SignalPersonalResult)
 	gameService.RegisterRoutes(api)
 	prepare, finishPrepare := context.WithTimeout(stop, time.Minute)

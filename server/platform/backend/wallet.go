@@ -3,7 +3,7 @@ package backend
 import "github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 
 const (
-	GoldCurrency        = "gold"
+	GoldCurrency        = assets.GoldCurrency
 	maxWalletBalance    = assets.MaxWalletBalance
 	maxWalletCurrencies = assets.MaxWalletCurrencies
 )

@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
-	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
@@ -46,7 +46,7 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 	}
 	return func(ctx context.Context, batch netcode.RoomEvents) error {
 		if batch.Room != source.Room {
-			return backend.ErrConflict
+			return postgres.ErrConflict
 		}
 		if !slices.ContainsFunc(batch.Events, func(event netcode.WorldEvent) bool { return event.Kind == kind }) {
 			return nil
@@ -67,7 +67,7 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 				return err
 			}
 			if slices.ContainsFunc(completed, func(prior encounterResult) bool { return prior.Key == key }) {
-				return backend.ErrConflict
+				return postgres.ErrConflict
 			}
 			completed = append(completed, result)
 		}
@@ -82,7 +82,7 @@ func resolveCriticalEncounter(worldID, mapKey, encounterKey string, kind uint32,
 	batch netcode.RoomEvents) (encounterResult, error) {
 	defeat := batch.Events[0]
 	if len(defeat.Payload) == 0 || len(defeat.ServerData) == 0 {
-		return encounterResult{}, backend.ErrInvalid
+		return encounterResult{}, postgres.ErrInvalid
 	}
 	rewards, err := exploration.ResolveGuardRewards(batch, kind, rule, mapKey)
 	if err != nil {
@@ -126,7 +126,7 @@ func readEncounterProjection(saved worlds.Snapshot) (encounterProjection, error)
 
 func encounterProjectionConflict(world, mapKey, encounter string) error {
 	return fmt.Errorf("world %s encounter %s/%s: completion receipt and world projection disagree: %w",
-		world, mapKey, encounter, backend.ErrConflict)
+		world, mapKey, encounter, postgres.ErrConflict)
 }
 
 func commitCriticalEncounters(ctx context.Context, tx *sql.Tx, saved worlds.Snapshot, mapKey string,
@@ -172,7 +172,7 @@ func commitCriticalEncounters(ctx context.Context, tx *sql.Tx, saved worlds.Snap
 		return err
 	}
 	_, err = worlds.SaveTx(ctx, tx, saved, data)
-	return backend.WorldStateError(err)
+	return worlds.StateError(err)
 }
 
 func insertPersonalEncounterDrops(ctx context.Context, tx *sql.Tx, drops []pendingDrop) error {

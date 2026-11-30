@@ -319,6 +319,7 @@ def check_gameplay_rules(exe: Path, native: Path, directory: Path, env: dict[str
                 "max_health": 427, "attack_damage": 500, "attack_range": 100000, "fishing_luck": 2.5,
             },
         }}],
+        "growth": {"per_level": {"max_health": 7}},
         "arena_victory": {"gold": 41, "item": {"key": "pilot-medal", "quantity": 3}},
     })
     with game_host(exe, native, directory, env, "check-rules", cluster=False, config=config) as origin:

@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 )
 
 const formatVersion = 1
@@ -24,6 +25,22 @@ var (
 	ErrConflict = errors.New("world revision cannot be advanced")
 	ErrCorrupt  = errors.New("invalid stored world document")
 )
+
+// StateError maps world lookup and revision errors to the request contract.
+func StateError(err error) error {
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return postgres.ErrNotFound
+	case errors.Is(err, ErrInvalid):
+		return postgres.ErrInvalid
+	case errors.Is(err, ErrConflict):
+		return postgres.ErrConflict
+	default:
+		return err
+	}
+}
+
+type PersonalPosition struct{ X, Z int32 }
 
 type Snapshot struct {
 	ID       string

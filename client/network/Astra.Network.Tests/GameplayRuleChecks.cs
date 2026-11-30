@@ -17,6 +17,7 @@ internal static class GameplayRuleChecks
         var character = await api.CreateCharacterAsync("Pilot", "pilot", stop);
         var saved = (await api.CharactersAsync(stop)).Single().Save!.Data;
         if (saved.GetProperty("level").GetInt32() != 3 ||
+            saved.GetProperty("attributes").GetProperty("max_health").GetInt32() != 427 ||
             saved.GetProperty("attributes").GetProperty("fishing_luck").GetDouble() != 2.5 ||
             saved.GetProperty("quests")[0].GetString() != "dock")
             throw new InvalidOperationException("PostgreSQL lost authored fields from the configured template.");
@@ -32,9 +33,12 @@ internal static class GameplayRuleChecks
                 throw new InvalidOperationException(client.Error);
             await Task.Delay(5, stop);
         }
-        if (!client.TryRenderLocal(out var fighter) || fighter.State.MaxHealth != 427 ||
-            !client.TryQueueAction(1, [], out _))
-            throw new InvalidOperationException("The configured template did not initialize the live fighter.");
+        if (!client.TryRenderLocal(out var fighter))
+            throw new InvalidOperationException("The live fighter was missing from the initial state.");
+        if (fighter.State.MaxHealth != 427 + 2 * 7)
+            throw new InvalidOperationException($"The live fighter has {fighter.State.MaxHealth} HP after applying the template and growth rules.");
+        if (!client.TryQueueAction(1, [], out _))
+            throw new InvalidOperationException("The live fighter could not queue a melee attack.");
         BackendInventory inventory;
         do
         {

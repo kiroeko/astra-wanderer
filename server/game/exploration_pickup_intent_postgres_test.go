@@ -58,7 +58,7 @@ func TestPostgresPickupIntentBindsCanonicalDefeatAndSettlesOnce(t *testing.T) {
 			if err != nil {
 				return pickupIntentResolution{}, err
 			}
-			return redeemPickupIntent(ctx, tx, place, profile, request, session, roomEpoch, netcode.RecordGrid{CellSize: 4000, Radius: 1},
+			return redeemPickupIntent(ctx, tx, place, profile.Profile, request, session, roomEpoch, netcode.RecordGrid{CellSize: 4000, Radius: 1},
 				func(from, to exploration.Point) bool { return catalog.InteractionSegmentClear(from, to, opened) })
 		})
 	}

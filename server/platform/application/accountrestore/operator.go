@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
@@ -16,6 +17,15 @@ import (
 )
 
 const Permission = "accounts.import"
+
+// GamePlan restores the validated game-owned archive within the account transaction.
+type GamePlan struct {
+	Sections []string
+	Skipped  []string
+	Apply    func(context.Context, *sql.Tx, string, map[string]string) error
+}
+
+type PrepareGameRestore func(json.RawMessage, []string) (GamePlan, error)
 
 type Request struct {
 	Target, Key, Reason string

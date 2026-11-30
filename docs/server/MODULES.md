@@ -33,7 +33,7 @@
 | 赛事 | 发布、报名、运营取消和删号后的名额回收。 |
 | 渠道支付 | 验单、去重、退款任务和资产撤回。加装订阅与结算报表后验证权益更新，以及删号保留支付去重证据。 |
 
-`duel` 用独立的纯 Go 对战规则复用席位 HTTP 和同步引擎。真实 GNS、跨宿主分房与恢复在完整 Astra 上验收。正式安装组合以空库行为回归为准，其余可装的 SQL 组件逐个验证声明的依赖能建表。[独立示例回归](../../server/examples/assembly/) · [各能力的接线与任务](ASSEMBLY.md)
+`duelhost` 在独立空库显式安装账号、角色、实时修订、房间目录、席位和匹配及其建表依赖。它使用生产 `Rooms` 和 `Matchmaker`，并单独挂载账号、开关房、入离房、重连定位和匹配 HTTP。世界工厂接纯 Go 对战规则，传输使用 GNS。同一组规则也用于内存传输的快速测试。[独立对战入口](../../server/examples/cmd/duelhost/main.go) · [生产房间接线](../../server/examples/duel/host.go) · [各能力的接线与任务](ASSEMBLY.md)
 
 ## 按装配清理账号
 
@@ -85,6 +85,28 @@ Invoke-RestMethod "$api/v1/scoreboards/sprint" -Headers @{ Authorization = "Bear
 
 运营人员通过 `POST /v1/admin/sessions` 取得运营会话。示例支持密码登录，已启用或要求第二因子的账号由该入口拒绝。修正成绩沿用分数榜的所需权限、修订号和幂等键，在修改成绩的事务内提交审计。[榜单运营入口](LEADERBOARDS.md#运营管理)
 
+## 运行独立对战服
+
+将以下内容保存到 `server/configs/duel.local.json`。填入空 PostgreSQL 库的连接串，以及本机 GNS 库的绝对路径或相对于 `server/examples` 的路径。[原生库构建](README.md)
+
+```json
+{
+  "database_dsn": "postgres://app:replace-password@127.0.0.1:5432/duel?sslmode=disable",
+  "native_library": "../out/bridge/transport/Release/astra_gns.dll",
+  "http": "127.0.0.1:7082",
+  "udp": "127.0.0.1:7002"
+}
+```
+
+在仓库根目录初始化并启动。示例会打印实际 HTTP 和 UDP 地址。测试使用随机回环端口以及一个 `combined` 宿主。[选装清单](../../server/examples/duel/schema.go)
+
+```powershell
+go -C server/examples run ./cmd/duelhost migrate -config ../configs/duel.local.json
+go -C server/examples run ./cmd/duelhost serve -config ../configs/duel.local.json
+```
+
+玩家注册登录后创建 `duelist` 角色，可直接开房或提交双人匹配。服务端返回正式入房票和 UDP 地址。回归用真实 GNS 客户端验证两名玩家进入同一权威房、成功攻击、通过原席续接、关房后清理席位、停机后释放宿主租约。单宿主流程使用独立示例验收，跨宿主路由和故障恢复由 Astra 集群场景验收。[独立实测](../../server/examples/duel/host_postgres_test.go) · [集群场景](../../server/scripts/postgres_scenarios.py)
+
 ## 验收
 
 在仓库根目录运行以下命令可以一起验证 Astra、平台与独立示例。脚本为完整 `astra migrate` 和各组独立装配分别创建空库。完整验收要求已构建的原生库，并检查三种节点、组件依赖、完整空库安装和各组选装用例都报告 `PASS`。日常直接运行 `go test` 时，缺少集成环境的用例仍可跳过。[联合验收脚本](../../server/scripts/test_postgresql.py) · [完整空库回归](../../server/cmd/astra/schema_postgres_test.go)
@@ -96,4 +118,4 @@ python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --nativ
 - **空库和真实 HTTP。** 也可将 `ASTRA_EXAMPLE_TEST_POSTGRES_DSN` 指向一个单独的空测试库，再运行 `go -C server/examples test ./cmd/timetrial -count=1`。用例检查实际安装的表、重复初始化、注册登录、受信记分、查询、运营修正和回执重试，并验证删账号后的级联及请求键保留。测试会在该库留存数据。[空库用例](../../server/examples/cmd/timetrial/postgres_test.go)
 - **通用存储与删号。** 空库用例检查缺依赖时整批回滚、重复安装、真实 HTTP 写入、索引回填、撤销会话、后台删号和回执到期。它验证其他玩家的对象与索引仍可正常查询。[存储空库用例](../../server/examples/assembly/storage_postgres_test.go)
 - **跨域事务。** 正式验收要求农场收获和榜单发奖的回滚、同键重试及不同请求内容的冲突用例实际通过。角色榜单发奖在包含角色、资产与榜单的完整 schema 上运行，独立竞速服在账号榜的最小 schema 上运行。[农场用例](../../server/game/action_receipts_postgres_test.go) · [榜单发奖用例](../../server/platform/backend/scoreboard_standalone_postgres_test.go)
-- **纯 Go 房间。** 运行 `go -C server/examples test ./duel -count=1`。示例使用完整版共用的席位 HTTP 入口，接入自己的世界工厂、验票策略和内存传输。验收请求身份、冒名拒绝、双人领票入房、攻击、重复输入去重、倒地状态和未挂载的路由。[对战用例](../../server/examples/duel/duel_test.go)
+- **纯 Go 房间。** 完整脚本要求独立对战服的空库与真实 GNS 回归报告 `PASS`。普通 `go test` 也运行同一玩法的内存传输用例，核对重复动作去重和倒地状态。[生产对战回归](../../server/examples/duel/host_postgres_test.go) · [内存传输回归](../../server/examples/duel/duel_test.go)

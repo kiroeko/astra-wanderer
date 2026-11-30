@@ -35,7 +35,7 @@ internal static class AccountProfileChecks
             original.Guest || Revision(original) < 1 || await second.AccountAsync(stop) != original)
             throw new InvalidOperationException("The hosts did not agree on the account's initial profile revision.");
 
-        var template = (await first.TemplatesAsync(stop)).First();
+        var template = (await first.TemplatesAsync(stop)).First(template => !template.RequiresAcquisition);
         var character = await first.CreateCharacterAsync("Profile character", template.Key, stop);
         var save = await first.WriteStorageAsync("preferences", "profile-rename",
             JsonSerializer.SerializeToElement(new { page = 13 }), stop: stop);

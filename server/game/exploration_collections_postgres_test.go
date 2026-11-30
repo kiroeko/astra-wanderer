@@ -57,7 +57,7 @@ func TestPostgresPrivateCollectionClaimsFollowTheCharacterAndWorld(t *testing.T)
 			if err != nil {
 				return CollectionReceipt{}, err
 			}
-			return claimCollectionTx(ctx, tx, place, profile, node, gen, closeEnough, nil)
+			return claimCollectionTx(ctx, tx, place, profile.Profile, node, gen, closeEnough, nil)
 		})
 	}
 	if _, err := claim(firstWorld, owner, chest, 1, false); !errors.Is(err, errInteractionOutOfRange) {
@@ -167,7 +167,7 @@ func TestPostgresPrivateCollectionClaimsFollowTheCharacterAndWorld(t *testing.T)
 			if err != nil {
 				return CollectionReceipt{}, err
 			}
-			return claimCollectionTx(ctx, tx, place, profile, cache, 1, reachable, active)
+			return claimCollectionTx(ctx, tx, place, profile.Profile, cache, 1, reachable, active)
 		})
 	}
 	if view := cacheView(firstWorld, owner); !view.Locked || view.Ready {

@@ -10,16 +10,7 @@ import (
 )
 
 func WorldStateError(err error) error {
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return ErrNotFound
-	case errors.Is(err, worlds.ErrInvalid):
-		return ErrInvalid
-	case errors.Is(err, worlds.ErrConflict):
-		return ErrConflict
-	default:
-		return err
-	}
+	return worlds.StateError(err)
 }
 
 func (s *Store) openWorld(ctx context.Context, owner, mode string, initial []byte) (worlds.Snapshot, error) {

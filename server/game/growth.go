@@ -10,13 +10,17 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
-	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
-var errGrowthMaterial = &backend.HTTPError{Status: http.StatusConflict, Code: "growth_material_missing", Message: "not enough confirmed materials"}
-var errMaxRefinement = &backend.HTTPError{Status: http.StatusConflict, Code: "growth_refinement_max", Message: "character refinement is already at its maximum"}
+var errGrowthMaterial = &httpapi.HTTPError{Status: http.StatusConflict, Code: "growth_material_missing", Message: "not enough confirmed materials"}
+var errMaxRefinement = &httpapi.HTTPError{Status: http.StatusConflict, Code: "growth_refinement_max", Message: "character refinement is already at its maximum"}
 
 type growthStats struct {
 	MaxHealth         int32 `json:"max_health"`
@@ -82,43 +86,43 @@ type acquisitionReceipt struct {
 
 func (s *Service) RegisterGrowthRoutes(a PlayerRoutes) {
 	const path = "/v1/characters/{character}/growth"
-	a.Protect("GET "+path, func(w http.ResponseWriter, r *http.Request, caller backend.Identity) error {
+	a.Protect("GET "+path, func(w http.ResponseWriter, r *http.Request, caller identity.Identity) error {
 		view, err := s.characterGrowth(r.Context(), caller.ID, r.PathValue("character"))
-		return backend.Respond(w, view, err)
+		return httpjson.OK(w, view, err)
 	})
-	a.Protect("POST "+path+"/equipment", func(w http.ResponseWriter, r *http.Request, caller backend.Identity) error {
+	a.Protect("POST "+path+"/equipment", func(w http.ResponseWriter, r *http.Request, caller identity.Identity) error {
 		var input struct{ Slot, Item string }
-		if err := backend.ReadJSON(w, r, &input); err != nil || !backend.ValidKey(input.Slot, 32) ||
-			input.Item != "" && !backend.ValidKey(input.Item, 64) {
-			return backend.ErrInvalid
+		if err := httpjson.Read(w, r, &input); err != nil || !keys.Valid(input.Slot, 32) ||
+			input.Item != "" && !keys.Valid(input.Item, 64) {
+			return postgres.ErrInvalid
 		}
 		result, err := s.mutateGrowth(r.Context(), caller.ID, r.Header.Get("Idempotency-Key"), growthRequest{
 			Character: r.PathValue("character"), Operation: "equipment", Slot: input.Slot, Item: input.Item,
 		})
-		return backend.Respond(w, result, err)
+		return httpjson.OK(w, result, err)
 	})
-	a.Protect("POST "+path+"/acquire", func(w http.ResponseWriter, r *http.Request, caller backend.Identity) error {
+	a.Protect("POST "+path+"/acquire", func(w http.ResponseWriter, r *http.Request, caller identity.Identity) error {
 		var input struct{ Template string }
-		if err := backend.ReadJSON(w, r, &input); err != nil || !backend.ValidKey(input.Template, 64) {
-			return backend.ErrInvalid
+		if err := httpjson.Read(w, r, &input); err != nil || !keys.Valid(input.Template, 64) {
+			return postgres.ErrInvalid
 		}
 		result, err := s.mutateGrowth(r.Context(), caller.ID, r.Header.Get("Idempotency-Key"), growthRequest{
 			Character: r.PathValue("character"), Operation: "acquire", Template: input.Template,
 		})
-		return backend.Respond(w, result, err)
+		return httpjson.OK(w, result, err)
 	})
 }
 
 func (s *Service) characterGrowth(ctx context.Context, account, id string) (growthView, error) {
-	if !backend.ValidKey(id, 64) {
-		return growthView{}, backend.ErrInvalid
+	if !keys.Valid(id, 64) {
+		return growthView{}, postgres.ErrInvalid
 	}
 	tx, err := s.Store.DB().BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return growthView{}, err
 	}
 	defer tx.Rollback()
-	character, err := backend.ReadCharacterInTx(ctx, tx, account, id)
+	character, err := characters.ReadOwned(ctx, tx, account, id)
 	if err != nil {
 		return growthView{}, err
 	}
@@ -129,7 +133,7 @@ func (s *Service) characterGrowth(ctx context.Context, account, id string) (grow
 	return view, tx.Commit()
 }
 
-func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character backend.Character) (growthView, error) {
+func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characters.Profile) (growthView, error) {
 	saved, err := readGrowthSave(character)
 	if err != nil {
 		return growthView{}, err
@@ -163,8 +167,8 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character backend.
 		if spec.UnlockCost == nil {
 			continue
 		}
-		owned, err := backend.FirstCharacterOfTemplateInTx(ctx, tx, character.AccountID, spec.Key)
-		if err != nil && err != backend.ErrNotFound {
+		owned, err := characters.FirstOfTemplate(ctx, tx, character.AccountID, spec.Key)
+		if err != nil && err != postgres.ErrNotFound {
 			return growthView{}, err
 		}
 		var refinement int
@@ -183,17 +187,17 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character backend.
 }
 
 func (s *Service) mutateGrowth(ctx context.Context, account, key string, request growthRequest) (json.RawMessage, error) {
-	if !backend.ValidKey(key, 96) || !backend.ValidKey(request.Character, 64) {
-		return nil, backend.ErrInvalid
+	if !keys.Valid(key, 96) || !keys.Valid(request.Character, 64) {
+		return nil, postgres.ErrInvalid
 	}
 	encoded, err := json.Marshal(request)
 	if err != nil {
 		return nil, err
 	}
-	return backend.InTx(ctx, s.Store, func(tx *sql.Tx) (json.RawMessage, error) {
+	return postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (json.RawMessage, error) {
 		if err := identity.LockAccountForUpdate(ctx, tx, account); err != nil {
-			if backend.IsMissing(err) {
-				return nil, backend.ErrNotFound
+			if postgres.IsMissing(err) {
+				return nil, postgres.ErrNotFound
 			}
 			return nil, err
 		}
@@ -201,13 +205,13 @@ func (s *Service) mutateGrowth(ctx context.Context, account, key string, request
 		var same bool
 		err := tx.QueryRowContext(ctx, `SELECT request_data = $3::jsonb, response_data FROM character_growth_actions WHERE account_id = $1 AND request_id = $2`,
 			account, key, string(encoded)).Scan(&same, &replay)
-		if !backend.IsMissing(err) {
+		if !postgres.IsMissing(err) {
 			if err == nil && !same {
-				return nil, backend.ErrConflict
+				return nil, postgres.ErrConflict
 			}
 			return replay, err
 		}
-		character, err := backend.LockCharacterInTx(ctx, tx, account, request.Character)
+		character, err := characters.LockOwned(ctx, tx, account, request.Character)
 		if err != nil {
 			return nil, err
 		}
@@ -218,7 +222,7 @@ func (s *Service) mutateGrowth(ctx context.Context, account, key string, request
 		case "acquire":
 			result, err = s.acquireGrowth(ctx, tx, character, key, request.Template)
 		default:
-			return nil, backend.ErrInvalid
+			return nil, postgres.ErrInvalid
 		}
 		if err != nil {
 			return nil, err
@@ -233,7 +237,7 @@ func (s *Service) mutateGrowth(ctx context.Context, account, key string, request
 	})
 }
 
-func (s *Service) equipGrowth(ctx context.Context, tx *sql.Tx, character backend.Character, request, slot, item string) (growthView, error) {
+func (s *Service) equipGrowth(ctx context.Context, tx *sql.Tx, character characters.Profile, request, slot, item string) (growthView, error) {
 	saved, err := readGrowthSave(character)
 	if err != nil {
 		return growthView{}, err
@@ -241,13 +245,13 @@ func (s *Service) equipGrowth(ctx context.Context, tx *sql.Tx, character backend
 	growth := saved.Growth
 	if item == "" {
 		if !slices.ContainsFunc(s.growth.Equipment, func(spec EquipmentSpec) bool { return spec.Slot == slot }) && growth.Equipped[slot] == "" {
-			return growthView{}, backend.ErrInvalid
+			return growthView{}, postgres.ErrInvalid
 		}
 		delete(growth.Equipped, slot)
 	} else {
 		spec, found := s.growth.equipment(item)
 		if !found || spec.Slot != slot {
-			return growthView{}, backend.ErrInvalid
+			return growthView{}, postgres.ErrInvalid
 		}
 		if growth.Owned[item].ID == "" {
 			if err := spendGrowthMaterial(ctx, tx, character.ID, request, spec.Cost); err != nil {
@@ -270,13 +274,13 @@ func (s *Service) equipGrowth(ctx context.Context, tx *sql.Tx, character backend
 	return s.growthView(ctx, tx, updated)
 }
 
-func (s *Service) acquireGrowth(ctx context.Context, tx *sql.Tx, source backend.Character, request, template string) (acquisitionReceipt, error) {
+func (s *Service) acquireGrowth(ctx context.Context, tx *sql.Tx, source characters.Profile, request, template string) (acquisitionReceipt, error) {
 	spec, found := s.templates.lookup(template)
 	if !found || spec.UnlockCost == nil {
-		return acquisitionReceipt{}, backend.ErrInvalid
+		return acquisitionReceipt{}, postgres.ErrInvalid
 	}
-	target, err := backend.LockFirstCharacterOfTemplateInTx(ctx, tx, source.AccountID, template)
-	if err != nil && err != backend.ErrNotFound {
+	target, err := characters.LockFirstOfTemplate(ctx, tx, source.AccountID, template)
+	if err != nil && err != postgres.ErrNotFound {
 		return acquisitionReceipt{}, err
 	}
 	created := target.ID == ""
@@ -288,7 +292,7 @@ func (s *Service) acquireGrowth(ctx context.Context, tx *sql.Tx, source backend.
 		if len(name) > 24 {
 			name = name[:24]
 		}
-		target, err = backend.CreateCharacterInTx(ctx, tx, source.AccountID, string(name)+"-"+rand.Text()[:6], template, spec.Initial)
+		target, err = characters.Create(ctx, tx, source.AccountID, string(name)+"-"+rand.Text()[:6], template, spec.Initial)
 		return acquisitionReceipt{CharacterID: target.ID, Template: template, Created: true}, err
 	}
 	saved, err := readGrowthSave(target)
@@ -303,12 +307,12 @@ func (s *Service) acquireGrowth(ctx context.Context, tx *sql.Tx, source backend.
 	return acquisitionReceipt{CharacterID: target.ID, Template: template, Refinement: saved.Growth.Refinement}, err
 }
 
-func spendGrowthMaterial(ctx context.Context, tx *sql.Tx, character, receipt string, cost backend.ItemStack) error {
+func spendGrowthMaterial(ctx context.Context, tx *sql.Tx, character, receipt string, cost assets.ItemStack) error {
 	writer, err := assets.LockCharacterTx(ctx, tx, character)
 	if err != nil {
 		return err
 	}
-	spent, err := writer.Spend(ctx, backend.GoldCurrency, "growth", receipt, nil, cost)
+	spent, err := writer.Spend(ctx, assets.GoldCurrency, "growth", receipt, nil, cost)
 	if err != nil {
 		return err
 	}
@@ -318,23 +322,23 @@ func spendGrowthMaterial(ctx context.Context, tx *sql.Tx, character, receipt str
 	return nil
 }
 
-func writeGrowthSave(ctx context.Context, tx *sql.Tx, character backend.Character, growth characterGrowth) (backend.Character, error) {
+func writeGrowthSave(ctx context.Context, tx *sql.Tx, character characters.Profile, growth characterGrowth) (characters.Profile, error) {
 	var document map[string]json.RawMessage
 	if err := json.Unmarshal(character.Save.Data, &document); err != nil {
-		return backend.Character{}, err
+		return characters.Profile{}, err
 	}
 	encoded, err := json.Marshal(growth)
 	if err != nil {
-		return backend.Character{}, err
+		return characters.Profile{}, err
 	}
 	document["growth"] = encoded
 	data, err := json.Marshal(document)
 	if err != nil {
-		return backend.Character{}, err
+		return characters.Profile{}, err
 	}
-	updated, err := backend.SaveLockedCharacterInTx(ctx, tx, character, data)
-	if err == backend.ErrInvalid {
-		return backend.Character{}, fmt.Errorf("encode growth save: %w", err)
+	updated, err := characters.SaveLocked(ctx, tx, character.ID, data)
+	if err == postgres.ErrInvalid {
+		return characters.Profile{}, fmt.Errorf("encode growth save: %w", err)
 	}
 	return updated, err
 }

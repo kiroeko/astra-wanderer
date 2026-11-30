@@ -8,8 +8,12 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
-	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
 // One pending intent per character, plus a small number of completed retry
@@ -22,7 +26,7 @@ const (
 	maxIntentTick       = (1 << 52) - 1
 )
 
-var errPickupIntentExpired = &backend.HTTPError{
+var errPickupIntentExpired = &httpapi.HTTPError{
 	Status: http.StatusConflict, Code: "pickup_intent_expired", Message: "pickup intent expired",
 }
 
@@ -35,7 +39,7 @@ type pickupIntentInput struct {
 }
 
 func (input pickupIntentInput) valid() bool {
-	return backend.ValidKey(input.Character, 64) && input.Epoch != 0 && input.Guard >= combat.FirstGuardActor &&
+	return keys.Valid(input.Character, 64) && input.Epoch != 0 && input.Guard >= combat.FirstGuardActor &&
 		input.After > 0 && input.After <= maxIntentTick && (input.Observed == 0 || input.Observed >= input.After && input.Observed <= maxIntentTick)
 }
 
@@ -63,28 +67,28 @@ func readPickupIntent(ctx context.Context, tx *sql.Tx, character, request string
 	return intent, err
 }
 
-func (s *Service) preparePickupIntent(ctx context.Context, room string, caller backend.Identity, request string, input pickupIntentInput) error {
-	return s.Exploration.WithMember(room, caller.ID, input.Character, func(member backend.MemberRoom) error {
+func (s *Service) preparePickupIntent(ctx context.Context, room string, caller identity.Identity, request string, input pickupIntentInput) error {
+	return s.Exploration.WithMember(room, caller, input.Character, func(member ExplorationSeat) error {
 		place, grid, err := s.lootInteraction(member)
 		if err != nil || input.Epoch != member.AuthorityEpoch() {
 			if err != nil {
 				return err
 			}
-			return backend.ErrConflict
+			return postgres.ErrConflict
 		}
 		layout := s.layouts[place.mapKey]
 		if layout.Drop == nil || uint64(input.Guard-combat.FirstGuardActor) >= uint64(len(layout.Guards)) {
-			return backend.ErrNotFound
+			return postgres.ErrNotFound
 		}
 		// Read the player and guard together before PostgreSQL waits on locks.
 		tick, actor, guard, sampled := member.CompletedActors(input.Guard)
-		reachable, err := s.interactionReachability(ctx, layout, member)
+		reachable, err := s.interactionReachability(ctx, layout, place.member)
 		if err != nil {
 			return err
 		}
 		window := netcode.Tick(s.Exploration.ModeTickRate(place.mapKey) * pickupDefeatWindow)
-		_, err = backend.InTx(ctx, s.Store, func(tx *sql.Tx) (struct{}, error) {
-			if _, err := s.lockLootMember(ctx, tx, place, caller, input.Character); err != nil {
+		_, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
+			if _, err := member.LockCharacter(ctx, tx); err != nil {
 				return struct{}{}, err
 			}
 			epoch := strconv.FormatUint(input.Epoch, 10)
@@ -92,14 +96,14 @@ func (s *Service) preparePickupIntent(ctx context.Context, room string, caller b
 			if err == nil {
 				if prior.Room != room || prior.Session != caller.SessionID || prior.Epoch != epoch || prior.Guard != input.Guard ||
 					prior.After != input.After || prior.Observed != input.Observed {
-					return struct{}{}, backend.ErrConflict
+					return struct{}{}, postgres.ErrConflict
 				}
 				if prior.Expired {
 					return struct{}{}, errPickupIntentExpired
 				}
 				return struct{}{}, nil
 			}
-			if !backend.IsMissing(err) {
+			if !postgres.IsMissing(err) {
 				return struct{}{}, err
 			}
 			first, last, err := pickupDefeatTicks(input, tick, window, combat.ReadView(guard).GetHealth() > 0)
@@ -118,7 +122,7 @@ func (s *Service) preparePickupIntent(ctx context.Context, room string, caller b
 				return struct{}{}, err
 			}
 			if recent >= pickupRecentLimit || pending != 0 {
-				return struct{}{}, backend.ErrConflict
+				return struct{}{}, postgres.ErrConflict
 			}
 			_, err = tx.ExecContext(ctx, `INSERT INTO exploration_pickup_intents (character_id, request_id, session_id, room_id,
 				room_epoch, guard_actor, after_tick, observed_tick, first_tick, last_tick, position_x, position_z, expires_at)
@@ -144,9 +148,9 @@ func pickupDefeatTicks(input pickupIntentInput, tick, window netcode.Tick, guard
 	return input.After, tick, nil
 }
 
-func (s *Service) resolvePickupIntent(ctx context.Context, room string, caller backend.Identity, character, request string) (pickupIntentResolution, error) {
+func (s *Service) resolvePickupIntent(ctx context.Context, room string, caller identity.Identity, character, request string) (pickupIntentResolution, error) {
 	var resolution pickupIntentResolution
-	err := s.Exploration.WithMember(room, caller.ID, character, func(member backend.MemberRoom) error {
+	err := s.Exploration.WithMember(room, caller, character, func(member ExplorationSeat) error {
 		place, grid, err := s.lootInteraction(member)
 		if err != nil {
 			return err
@@ -156,8 +160,8 @@ func (s *Service) resolvePickupIntent(ctx context.Context, room string, caller b
 		if err != nil {
 			return err
 		}
-		resolution, err = backend.InTx(ctx, s.Store, func(tx *sql.Tx) (pickupIntentResolution, error) {
-			profile, err := s.lockLootMember(ctx, tx, place, caller, character)
+		resolution, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (pickupIntentResolution, error) {
+			profile, err := member.LockCharacter(ctx, tx)
 			if err != nil {
 				return pickupIntentResolution{}, err
 			}
@@ -176,12 +180,12 @@ func (s *Service) resolvePickupIntent(ctx context.Context, room string, caller b
 	return resolution, err
 }
 
-func redeemPickupIntent(ctx context.Context, tx *sql.Tx, place lootLocation, profile backend.Character,
+func redeemPickupIntent(ctx context.Context, tx *sql.Tx, place lootLocation, profile characters.Profile,
 	request, session string, epoch uint64, grid netcode.RecordGrid, reachable func(exploration.Point, exploration.Point) bool) (pickupIntentResolution, error) {
 	intent, err := readPickupIntent(ctx, tx, profile.ID, request)
-	if backend.IsMissing(err) || err == nil && (intent.Room != place.room || intent.Session != session ||
+	if postgres.IsMissing(err) || err == nil && (intent.Room != place.room || intent.Session != session ||
 		intent.Epoch != strconv.FormatUint(epoch, 10)) {
-		return pickupIntentResolution{}, backend.ErrNotFound
+		return pickupIntentResolution{}, postgres.ErrNotFound
 	}
 	if err != nil {
 		return pickupIntentResolution{}, err
@@ -201,7 +205,7 @@ func redeemPickupIntent(ctx context.Context, tx *sql.Tx, place lootLocation, pro
 			AND guard_actor <> 0 AND guard_actor = $6 AND defeat_tick BETWEEN $7::numeric AND $8::numeric ORDER BY defeat_tick `+order+` LIMIT 1`,
 			profile.ID, place.room, place.worldID, place.mapKey, intent.Epoch, intent.Guard,
 			strconv.FormatUint(uint64(intent.First), 10), strconv.FormatUint(uint64(intent.Last), 10)).Scan(&dropID)
-		if backend.IsMissing(err) {
+		if postgres.IsMissing(err) {
 			return pickupIntentResolution{}, nil
 		}
 		if err != nil {

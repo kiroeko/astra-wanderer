@@ -3,18 +3,18 @@ package game
 import (
 	"net/http"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 )
 
 // PlayerRoutes registers endpoints that require a game session.
 type PlayerRoutes interface {
-	Protect(pattern string, handler backend.PlayerHandler)
+	Protect(pattern string, handler httpapi.AccountEndpoint)
 }
 
 // RoomRoutes registers endpoints that require a game session and must run on
 // the host holding the room named in the path.
 type RoomRoutes interface {
-	ProtectRoom(pattern string, handler backend.PlayerHandler)
+	ProtectRoom(pattern string, handler httpapi.AccountEndpoint)
 }
 
 // GameplayRoutes also supports public resources and portals whose retry can

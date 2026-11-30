@@ -16,7 +16,6 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
@@ -25,7 +24,7 @@ import (
 type receiptWorld struct {
 	store    *backend.Store
 	id       string
-	member   backend.MemberRoom
+	member   RoomObservation
 	failSave bool
 }
 
@@ -63,7 +62,7 @@ func (f *receiptWorld) UpdatePublicMemberWorld(ctx context.Context, _ string, ca
 }
 
 func (f *receiptWorld) UpdateEditableMemberWorld(ctx context.Context, _ string, _ backend.Identity, _ string,
-	mutate func(*sql.Tx, worlds.Snapshot, backend.MemberRoom) (json.RawMessage, error)) error {
+	mutate func(*sql.Tx, worlds.Snapshot, RoomObservation) (json.RawMessage, error)) error {
 	return f.update(ctx, nil, func(tx *sql.Tx, world worlds.Snapshot) (json.RawMessage, error) {
 		return mutate(tx, world, f.member)
 	})
@@ -157,8 +156,8 @@ func TestPostgresGameplayReceiptsRollBackAndReplay(t *testing.T) {
 			WorldObjects: []exploration.WorldObject{{Key: "lever-a", Name: "Lever A", Radius: 100}, {Key: "lever-b", Name: "Lever B", Radius: 100}},
 		}
 		world := newWorld(t, layout.Key, true, []byte(`{}`))
-		room := &receiptWorld{store: store, id: world.ID, failSave: true, member: backend.MemberRoom{
-			Room:     directory.RoomView{CreateRoom: directory.CreateRoom{Mode: layout.Key, Personal: true}, WorldID: world.ID},
+		room := &receiptWorld{store: store, id: world.ID, failSave: true, member: RoomObservation{
+			Mode: layout.Key, Personal: true, WorldID: world.ID,
 			HasActor: true, Actor: combat.WithView(netcode.ActorState{ID: 1}, &combat.View{Health: 100}),
 		}}
 		service := Service{Store: store, EditableWorld: room, layouts: map[string]*exploration.Layout{layout.Key: layout}}

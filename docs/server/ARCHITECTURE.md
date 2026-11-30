@@ -95,7 +95,13 @@ server/
 | `server/game` | Astra 的创角模板、状态格式、技能与掉落规则、房间内容和游戏表。自行选择使用哪些平台能力。 |
 | `cmd/astra` | 从启动 JSON 装配共享依赖、平台服务与游戏目录，选择节点角色，管理运行与关闭。 |
 
-农场和远征各自定义规则，并通过核心的世界契约使用同一个房间引擎。纯 Go 对战示例通过自定义世界工厂和验票回调接入同一个引擎。竞速示例独立启动账号会话、运营审计和分数榜，从空库验收登录、账号计分和榜单修正。Astra 主服使用同一份组件建表定义，再安装完整平台所需的其余表。模式胜场榜使用完整服务的模式目录。[世界契约](../../server/platform/core/netcode/world.go) · [模块装配与验收](MODULES.md)
+农场、远征和独立对战示例通过同一个世界契约接入房间引擎。竞速服独立装配账号会话、运营审计和分数榜。对战服选择生产房间目录、持久席位和匹配，从空库验证真实 GNS 开房、入房、对战、重连和关房。它和 Astra 共用各组件的 v1 建表定义。[世界契约](../../server/platform/core/netcode/world.go) · [模块装配与验收](MODULES.md)
+
+## 玩法与房间适配
+
+`server/game` 主包直接使用 `identity.Identity`、`characters.Profile` 和 `characters.Template`。生产 `go list -deps ./game` 由回归检查，构建依赖中不能出现 `platform/backend`。`game/catalog` 生成宿主的模式声明，`cmd/astra` 装配权限、RPC 和指标。[玩法接口](../../server/game/service.go) · [编译依赖检查](../../server/game/dependency_test.go)
+
+探索读取房间标识、模式、世界和权威角色样本。Astra 适配器为同一个调用者和席位保留校验能力，拾取、采集和拾取意图在各自事务里调用它锁定角色、复核房间和席位。农场和机关通过授权的世界修改入口提交变动。传送交给同一房间权威执行，并在最终角色帧运行玩法校验。[Astra 适配器](../../server/cmd/astra/gameplay_rooms.go) · [房间写入授权](../../server/platform/backend/world_mutation.go)
 
 ## 领域写入口与事务
 
@@ -111,7 +117,7 @@ server/
 | 删号 | 先清退运行时资源，按匹配、赛事、账号、角色的次序加锁。资产模块一次清理余额、库存和历史，房间结果模块清理领取记录。独立装配只接已安装的模块清理。[删号用例](../../server/platform/application/accountretirement/retirement.go) |
 | 账户恢复与多对象更新 | 先锁集合范围，再取使用到的活动门、账号、角色或对象锁。恢复的存档、资产和审计与回执共同提交。批量更新用标准化请求指纹核对重试，删除账号后仍保留其他玩家的回执内容。[账户恢复](../../server/platform/application/accountrestore/) · [多对象更新](../../server/platform/application/multiupdate/update.go) |
 
-玩法按操作取得房间能力。机关使用带访客和编辑权限校验的世界写入口，农场使用公共房间成员存档入口。过图通过路由与交接接口提交目的地。拾取和采集通过公共或私人房间的角色加锁入口取得已授权的角色。持久战果由结算入口校验权威并锁世界，玩法回调负责写结果，房间目录在原事务推进恢复边界和有序回执。[玩法依赖](../../server/game/service.go) · [结算入口](../../server/platform/services/rooms/directory/result_authority.go) · [服务端装配](../../server/cmd/astra/main.go)
+持久战果由结算入口校验权威并锁世界，玩法回调负责写结果，房间目录在原事务推进恢复边界和有序回执。[结算入口](../../server/platform/services/rooms/directory/result_authority.go)
 
 ### 持久数据的写入归属
 
@@ -120,7 +126,7 @@ server/
 | 好友、申请与拉黑 | `services/community/relationships`，包含列表、分页、私有备注和账号清理 | 按账号顺序加锁，在同一事务提交收件箱、聊天和在线状态的影响。 |
 | 订阅协议、付款与权益 | `services/economy/subscriptions`，包含回执、状态推进、刷新和渠道对账 | 调用渠道验单与查询，装配玩家授权、运营审计和后台任务。 |
 | 角色实例、存档与版本 | `services/identity/characters`，包含创建、实例查询、修订写入、导入和删除 | 在事务中读取角色，计算成长和拾取的存档变更，再提交角色存档与游戏回执。 |
-| 库存、钱包和账本 | `services/economy/assets` | 角色加锁后调用 `CreditItem` 或 `CreditReward`，在同一事务执行库存、余额和流水变更。交易调用 `ExchangeItem`。 |
+| 库存、钱包和账本 | `services/economy/assets` | 用 `CreditReward` 发放货币和道具，由资产模块共同提交持有量和账本。组合操作先取得事务绑定的资产写入口，交易双方通过 `ExchangeWith` 同时转移货物和价款。 |
 | 通用榜单及记分回执 | `services/competition/scoreboards` | 受信玩法提交成绩。运营用例通过权限和审计事务管理榜单。 |
 | 游戏访问撤销 | `services/identity/gameaccess`、`services/rooms/admission` | 各自撤销会话、供应商授权或私人访客，并在同一事务登记宿主可消费的变更游标。 |
 | 实时发布 | `services/community/chat`、`services/realtime/streams` | 聊天在分配消息 ID 前锁频道。实时流锁定流并分配序号、写入消息后推进订阅版本。各自的发布入口负责同一事务内的顺序。 |
@@ -176,12 +182,12 @@ flowchart LR
 | `services/competition/schedule` | 48 行（cloc） | Go 标准库、gronx | 通用分数榜和周期赛事共用 UTC 时间桶、Cron 校验与时间边界计算。 |
 | `services/competition/scoreboards` | 1,324 行（cloc） | Go 标准库、`core/keys`、`schema`、竞赛计分和日历包 | 持有独立比分榜的参赛者、定义、成绩、收据、排名读取、窗口重置和公开成绩修正。HTTP 授权、运营审计和玩法编排由调用方装配。 |
 | `services/competition/tournaments` | 1,816 行（cloc） | Go 标准库、`core/keys`、`schema`、计分、日历和资产服务 | 持有赛事定义、周期、取消和结算状态、参赛次数、成绩和回执、公开与运营榜单、历史更正及派彩完成标记。[赛事](TOURNAMENTS.md) |
-| `services/economy/assets` | 972 行（cloc） | Go 标准库、`core/keys`、`core/jsondoc`、`persistence/postgres`、`schema` | 持有钱包、库存、账本、资产恢复与清理、运营发放和对账。普通资产命令管理事务，组合写入口绑定已锁定的角色与事务。 |
+| `services/economy/assets` | 973 行（cloc） | Go 标准库、`core/keys`、`core/jsondoc`、`persistence/postgres`、`schema` | 持有钱包、库存、账本、资产恢复与清理、运营发放和对账。普通资产命令管理事务，组合写入口绑定已锁定的角色与事务。 |
 | `services/identity` | 976 行（cloc） | Go 标准库、`core/keys`、`persistence/postgres`、`schema`、`services/identity/credentials` | 持有账号资料、登录、会话签发与轮换、密码凭据流程及邮箱验证。HTTP 限流、SMTP、运营授权、审计与宿主实时连接处置由上层装配。 |
-| `services/identity/characters` | 325 行（cloc） | `core/keys`、`core/netcode`、`persistence/postgres`、`schema`、`services/identity` | 持有角色档案及存档格式。锁定角色、普通修订写入、按宿主权威修订写入、导入与删除从这里进入。 |
+| `services/identity/characters` | 344 行（cloc） | `core/keys`、`core/netcode`、`persistence/postgres`、`schema`、`services/identity` | 持有角色档案、模板描述及存档格式。锁定角色、普通修订写入、按宿主权威修订写入、导入与删除从这里进入。 |
 | `services/identity/credentials` | 73 行（cloc） | `x/crypto/argon2` | 密码记录、并发派生预算、访问令牌与一次性口令。 |
 | `services/identity/staff` | 649 行（cloc） | Go 标准库、`core/keys`、`services/identity`、`services/identity/credentials` | 持有运营角色上限、权限目录与有效授权、模板修订及分派、运营成员撤权、邀请签发与兑换。后端在共享事务中组合审计、存储集合授权和游戏会话影响。[运营权限](OPERATOR_ACCESS.md) |
-| `services/rooms/admission` | 539 行（cloc） | Go 标准库、`services/rooms/directory` | 持有单模式急停、模式事务锁、整组占位、席位释放和转移、登录代次校验与重连定位。后端协调原生运行时席位和检查点恢复。[单模式准入急停](CONFIGURATION.md#单模式准入急停) |
+| `services/rooms/admission` | 615 行（cloc） | Go 标准库、`core/netcode`、`schema`、`services/rooms/directory` | 持有单模式急停、模式事务锁、整组占位、席位释放和转移、登录代次校验与重连定位。后端协调原生运行时席位和检查点恢复。[单模式准入急停](CONFIGURATION.md#单模式准入急停) |
 | `services/rooms/directory` | 2,068 行（cloc） | `core/keys`、`core/netcode`、`core/redisclient`、`golang.org/x/text` | 持有目录与租约、持久房间发布、检查点恢复、转移时的权威锁和结果保留。上层协调实时房间实例和跨域授权。 |
 | `services/rooms/matchmaking` | 856 行（cloc） | Go 标准库、`services/rooms/admission` | 持有持久票据、队列游标、投票确认、分房重试、席位回执和实时修订。调度、玩法策略、队伍与账号的复合写入，以及实际房间和席位分配由后端装配。[匹配](MATCHMAKING.md) |
 | `services/community/relationships` | 464 行（cloc） | `core/jsondoc`、`core/keys`、`services/identity` | 持有好友、申请、拉黑、备注的读写和导出。上层按固定顺序锁定账号，在同一事务提交收件箱变更或聊天、在线状态唤醒。 |

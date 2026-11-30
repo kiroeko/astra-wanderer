@@ -6,35 +6,39 @@ import (
 	"net/http"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
-	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
 
-var errInteractionOutOfRange = &backend.HTTPError{
+var errInteractionOutOfRange = &httpapi.HTTPError{
 	Status: http.StatusConflict, Code: "interaction_out_of_range",
 	Message: "exploration interaction is unavailable at the current position",
 }
 
-func (s *Service) lootInteraction(member backend.MemberRoom) (lootLocation, netcode.RecordGrid, error) {
+func (s *Service) lootInteraction(seat ExplorationSeat) (lootLocation, netcode.RecordGrid, error) {
+	member := seat.Observation()
 	if !member.HasActor {
-		return lootLocation{}, netcode.RecordGrid{}, backend.ErrForbidden
+		return lootLocation{}, netcode.RecordGrid{}, identity.ErrForbidden
 	}
-	layout := s.layouts[member.Room.Mode]
+	layout := s.layouts[member.Mode]
 	if layout == nil {
-		return lootLocation{}, netcode.RecordGrid{}, backend.ErrNotFound
+		return lootLocation{}, netcode.RecordGrid{}, postgres.ErrNotFound
 	}
-	place := lootLocation{room: member.Room.ID, mapKey: layout.Key, member: member, localLive: s.Exploration.LocalRoomActive}
-	if member.Room.Personal {
-		place.worldID = member.Room.WorldID
+	place := lootLocation{room: member.ID, mapKey: layout.Key, member: member, seat: seat, localLive: s.Exploration.LocalRoomActive}
+	if member.Personal {
+		place.worldID = member.WorldID
 	}
 	return place, layout.InterestGrid(), nil
 }
 
-func (s *Service) explorationStatus(ctx context.Context, room string, caller backend.Identity, character string) (ExplorationStatus, error) {
+func (s *Service) explorationStatus(ctx context.Context, room string, caller identity.Identity, character string) (ExplorationStatus, error) {
 	var place lootLocation
 	var grid netcode.RecordGrid
-	err := s.Exploration.WithMember(room, caller.ID, character, func(member backend.MemberRoom) error {
+	err := s.Exploration.WithMember(room, caller, character, func(member ExplorationSeat) error {
 		var err error
 		place, grid, err = s.lootInteraction(member)
 		return err
@@ -43,11 +47,11 @@ func (s *Service) explorationStatus(ctx context.Context, room string, caller bac
 		return ExplorationStatus{}, err
 	}
 	if place.worldID != "" {
-		if err := s.Exploration.CheckPersonalMember(ctx, place.member, caller, character); err != nil {
+		if err := place.seat.CheckPersonal(ctx); err != nil {
 			return ExplorationStatus{}, err
 		}
 	}
-	profile, err := s.Store.Character(ctx, caller.ID, character)
+	profile, err := characters.ReadOwned(ctx, s.Store.DB(), caller.ID, character)
 	if err != nil {
 		return ExplorationStatus{}, err
 	}
@@ -58,10 +62,10 @@ func (s *Service) explorationStatus(ctx context.Context, room string, caller bac
 	return status, err
 }
 
-func (s *Service) collect(ctx context.Context, room string, caller backend.Identity, character, drop string) (PickupReceipt, error) {
+func (s *Service) collect(ctx context.Context, room string, caller identity.Identity, character, drop string) (PickupReceipt, error) {
 	var place lootLocation
 	var grid netcode.RecordGrid
-	err := s.Exploration.WithMember(room, caller.ID, character, func(member backend.MemberRoom) error {
+	err := s.Exploration.WithMember(room, caller, character, func(member ExplorationSeat) error {
 		var err error
 		place, grid, err = s.lootInteraction(member)
 		return err
@@ -69,33 +73,33 @@ func (s *Service) collect(ctx context.Context, room string, caller backend.Ident
 	if err != nil {
 		return PickupReceipt{}, err
 	}
-	return s.pickUp(ctx, place, caller, character, drop, place.member.Actor, grid)
+	return s.pickUp(ctx, place, drop, place.member.Actor, grid)
 }
 
-func (s *Service) traverse(ctx context.Context, from string, caller backend.Identity, character, key, request string) (admission.Grant, error) {
-	return s.Passages.Transfer(ctx, from, caller, character, key, request, func(member backend.MemberRoom) (backend.LinkedTransfer, error) {
+func (s *Service) traverse(ctx context.Context, from string, caller identity.Identity, character, key, request string) (admission.Grant, error) {
+	return s.Passages.Transfer(ctx, from, caller, character, key, request, func(member RoomObservation) (admission.LinkedTransfer, error) {
 		if !member.HasActor {
-			return backend.LinkedTransfer{}, backend.ErrForbidden
+			return admission.LinkedTransfer{}, identity.ErrForbidden
 		}
-		layout := s.layouts[member.Room.Mode]
+		layout := s.layouts[member.Mode]
 		if layout == nil {
-			return backend.LinkedTransfer{}, backend.ErrNotFound
+			return admission.LinkedTransfer{}, postgres.ErrNotFound
 		}
 		portal, found := layout.Portal(key)
 		if !found {
-			return backend.LinkedTransfer{}, backend.ErrNotFound
+			return admission.LinkedTransfer{}, postgres.ErrNotFound
 		}
 		if !layout.CanEnter(portal, member.Actor) {
-			return backend.LinkedTransfer{}, errInteractionOutOfRange
+			return admission.LinkedTransfer{}, errInteractionOutOfRange
 		}
 		reachable, err := s.interactionReachability(ctx, layout, member)
 		if err != nil {
-			return backend.LinkedTransfer{}, err
+			return admission.LinkedTransfer{}, err
 		}
 		if !reachable(member.Actor, portal.Position) {
-			return backend.LinkedTransfer{}, errInteractionOutOfRange
+			return admission.LinkedTransfer{}, errInteractionOutOfRange
 		}
-		return backend.LinkedTransfer{Mode: portal.Destination, PrepareAdmission: func(actor netcode.ActorState, transfer, data []byte) ([]byte, error) {
+		return admission.LinkedTransfer{Mode: portal.Destination, PrepareAdmission: func(actor netcode.ActorState, transfer, data []byte) ([]byte, error) {
 			if !layout.CanEnter(portal, actor) || !reachable(actor, portal.Position) {
 				return nil, errInteractionOutOfRange
 			}
@@ -104,7 +108,7 @@ func (s *Service) traverse(ctx context.Context, from string, caller backend.Iden
 				return nil, err
 			}
 			if err := vitals.Validate(); err != nil || vitals.Health != combat.ReadView(actor).GetHealth() {
-				return nil, backend.ErrConflict
+				return nil, postgres.ErrConflict
 			}
 			var profile combat.PlayerProfile
 			if err := json.Unmarshal(data, &profile); err != nil {

@@ -13,9 +13,11 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
-	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
 const (
@@ -28,7 +30,7 @@ const (
 type Loot struct {
 	ID         string            `json:"id"`
 	Position   exploration.Point `json:"position"`
-	Item       backend.ItemStack `json:"item"`
+	Item       assets.ItemStack  `json:"item"`
 	Experience int64             `json:"experience"`
 	SourceRoom string            `json:"source_room,omitempty"`
 	RoomEpoch  uint64            `json:"room_epoch,omitempty"`
@@ -100,11 +102,11 @@ func (s *Service) stageDrops(ctx context.Context, drops []pendingDrop) error {
 		// PostgreSQL commits this entire statement before returning. A duplicate
 		// rejects the entire insert, so the replay path starts with zero new rows.
 		_, err := s.Store.DB().ExecContext(ctx, query, args...)
-		if state := backend.SQLState(err); state != "23505" && state != "23503" {
+		if state := postgres.SQLState(err); state != "23505" && state != "23503" {
 			return err
 		}
 	}
-	_, err := backend.InTx(ctx, s.Store, func(tx *sql.Tx) (struct{}, error) {
+	_, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
 		// Journal entries may outlive deleted accounts. Skip those recipients
 		// without dropping surviving players' rewards from the same batch.
 		recipients := make([]string, len(drops))
@@ -197,17 +199,17 @@ func insertDropBatchTx(ctx context.Context, tx *sql.Tx, drops []pendingDrop) err
 				return err
 			}
 			if !same {
-				return backend.ErrConflict
+				return postgres.ErrConflict
 			}
 		}
 	}
 	return nil
 }
 
-func readProgress(character backend.Character) (ExplorationProgress, error) {
+func readProgress(character characters.Profile) (ExplorationProgress, error) {
 	saved, err := readGrowthSave(character)
 	if err != nil {
-		return ExplorationProgress{}, backend.ErrInvalid
+		return ExplorationProgress{}, postgres.ErrInvalid
 	}
 	return ExplorationProgress{Level: saved.level(), Experience: saved.Experience}, nil
 }
@@ -218,7 +220,8 @@ func readProgress(character backend.Character) (ExplorationProgress, error) {
 // The directory covers clustered rooms, and localLive also covers standalone rooms.
 type lootLocation struct {
 	room, mapKey, worldID string
-	member                backend.MemberRoom
+	member                RoomObservation
+	seat                  ExplorationSeat
 	localLive             func(string) bool
 }
 
@@ -230,7 +233,7 @@ func (l lootLocation) permits(source string) bool {
 	return source == l.room || (l.localLive != nil && !l.localLive(source))
 }
 
-func (s *Service) nearbyLoot(ctx context.Context, place lootLocation, character backend.Character, actor netcode.ActorState, grid netcode.RecordGrid) (ExplorationStatus, error) {
+func (s *Service) nearbyLoot(ctx context.Context, place lootLocation, character characters.Profile, actor netcode.ActorState, grid netcode.RecordGrid) (ExplorationStatus, error) {
 	progress, err := readProgress(character)
 	if err != nil {
 		return ExplorationStatus{}, err
@@ -263,7 +266,10 @@ func (s *Service) nearbyLoot(ctx context.Context, place lootLocation, character 
 	return result, rows.Err()
 }
 
-func (s *Service) pickUp(ctx context.Context, place lootLocation, caller backend.Identity, character, dropID string, actor netcode.ActorState, grid netcode.RecordGrid) (PickupReceipt, error) {
+func (s *Service) pickUp(ctx context.Context, place lootLocation, dropID string, actor netcode.ActorState, grid netcode.RecordGrid) (PickupReceipt, error) {
+	if place.seat == nil {
+		return PickupReceipt{}, identity.ErrForbidden
+	}
 	var reachable func(netcode.ActorState, exploration.Point) bool
 	if layout := s.layouts[place.mapKey]; layout != nil {
 		var err error
@@ -272,8 +278,8 @@ func (s *Service) pickUp(ctx context.Context, place lootLocation, caller backend
 			return PickupReceipt{}, err
 		}
 	}
-	return backend.InTx(ctx, s.Store, func(tx *sql.Tx) (PickupReceipt, error) {
-		profile, err := s.lockLootMember(ctx, tx, place, caller, character)
+	return postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (PickupReceipt, error) {
+		profile, err := place.seat.LockCharacter(ctx, tx)
 		if err != nil {
 			return PickupReceipt{}, err
 		}
@@ -281,19 +287,7 @@ func (s *Service) pickUp(ctx context.Context, place lootLocation, caller backend
 	})
 }
 
-func (s *Service) lockLootMember(ctx context.Context, tx *sql.Tx, place lootLocation, caller backend.Identity, character string) (backend.Character, error) {
-	if place.worldID != "" {
-		if s.Exploration == nil || place.member.Room.WorldID != place.worldID {
-			return backend.Character{}, backend.ErrForbidden
-		}
-		return s.Exploration.LockPersonalMemberCharacter(ctx, tx, place.member, caller, character)
-	} else if s.Exploration != nil {
-		return s.Exploration.LockPublicMemberCharacter(ctx, tx, place.member, caller, character)
-	}
-	return backend.LockCharacterInTx(ctx, tx, caller.ID, character)
-}
-
-func claimNearbyLoot(ctx context.Context, tx *sql.Tx, place lootLocation, profile backend.Character, dropID string, actor netcode.ActorState,
+func claimNearbyLoot(ctx context.Context, tx *sql.Tx, place lootLocation, profile characters.Profile, dropID string, actor netcode.ActorState,
 	grid netcode.RecordGrid, reachable func(netcode.ActorState, exploration.Point) bool) (PickupReceipt, error) {
 	return claimLoot(ctx, tx, place, profile, dropID, func(drop Loot) bool {
 		return combat.ReadView(actor).GetHealth() > 0 && inPickupRange(actor, drop.Position, grid) &&
@@ -305,7 +299,7 @@ func inPickupRange(actor netcode.ActorState, target exploration.Point, grid netc
 	return grid.InView(actor, 0, target.X, target.Z) && exploration.WithinRadius(target, actor, pickupRange)
 }
 
-func claimLoot(ctx context.Context, tx *sql.Tx, place lootLocation, profile backend.Character, dropID string, verify func(Loot) bool) (PickupReceipt, error) {
+func claimLoot(ctx context.Context, tx *sql.Tx, place lootLocation, profile characters.Profile, dropID string, verify func(Loot) bool) (PickupReceipt, error) {
 	progress, err := readProgress(profile)
 	if err != nil {
 		return PickupReceipt{}, err
@@ -317,8 +311,8 @@ func claimLoot(ctx context.Context, tx *sql.Tx, place lootLocation, profile back
 			COALESCE(expires_at <= statement_timestamp(),false) FROM exploration_drops d WHERE d.id = $5 AND d.character_id = $4 AND `+lootSourceFilter+` FOR UPDATE`,
 		place.room, place.mapKey, place.worldID, profile.ID, dropID).Scan(&receipt.SourceRoom, &receipt.Position.X, &receipt.Position.Z,
 		&receipt.Item.Key, &receipt.Item.Quantity, &receipt.Experience, &receipt.RoomEpoch, &receipt.DefeatTick, &receipt.GuardActor, &claimed, &expired)
-	if backend.IsMissing(err) || (err == nil && !place.permits(receipt.SourceRoom)) {
-		return PickupReceipt{}, backend.ErrNotFound
+	if postgres.IsMissing(err) || (err == nil && !place.permits(receipt.SourceRoom)) {
+		return PickupReceipt{}, postgres.ErrNotFound
 	}
 	if err != nil || claimed {
 		return receipt, err
@@ -329,7 +323,7 @@ func claimLoot(ctx context.Context, tx *sql.Tx, place lootLocation, profile back
 	return settlePickup(ctx, tx, profile, receipt)
 }
 
-func settlePickup(ctx context.Context, tx *sql.Tx, character backend.Character, receipt PickupReceipt) (PickupReceipt, error) {
+func settlePickup(ctx context.Context, tx *sql.Tx, character characters.Profile, receipt PickupReceipt) (PickupReceipt, error) {
 	progress, err := awardExplorationItem(ctx, tx, character, "loot", receipt.Loot, receipt.Progress)
 	if err != nil {
 		return PickupReceipt{}, err
@@ -339,7 +333,7 @@ func settlePickup(ctx context.Context, tx *sql.Tx, character backend.Character, 
 	return receipt, err
 }
 
-func awardExplorationItem(ctx context.Context, tx *sql.Tx, character backend.Character, source string, loot Loot,
+func awardExplorationItem(ctx context.Context, tx *sql.Tx, character characters.Profile, source string, loot Loot,
 	progress ExplorationProgress) (ExplorationProgress, error) {
 	if loot.Experience != 0 {
 		var err error
@@ -351,10 +345,10 @@ func awardExplorationItem(ctx context.Context, tx *sql.Tx, character backend.Cha
 	if err != nil {
 		return ExplorationProgress{}, err
 	}
-	return progress, writer.CreditReward(ctx, backend.GoldCurrency, source, loot.ID, nil, loot.Item)
+	return progress, writer.CreditReward(ctx, assets.GoldCurrency, source, loot.ID, nil, loot.Item)
 }
 
-func awardExplorationExperience(ctx context.Context, tx *sql.Tx, character backend.Character, experience int64,
+func awardExplorationExperience(ctx context.Context, tx *sql.Tx, character characters.Profile, experience int64,
 	progress ExplorationProgress) (ExplorationProgress, error) {
 	total := min(xpLimit, progress.Experience+experience)
 	progress.Level = min(10_000, progress.Level+int(total/xpPerLevel-progress.Experience/xpPerLevel))
@@ -369,8 +363,8 @@ func awardExplorationExperience(ctx context.Context, tx *sql.Tx, character backe
 	if err != nil {
 		return ExplorationProgress{}, err
 	}
-	_, err = backend.SaveLockedCharacterInTx(ctx, tx, character, data)
-	if err == backend.ErrInvalid {
+	_, err = characters.SaveLocked(ctx, tx, character.ID, data)
+	if err == postgres.ErrInvalid {
 		return ExplorationProgress{}, err
 	}
 	return progress, err

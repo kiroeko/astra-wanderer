@@ -108,7 +108,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	for i := range c.modes {
 		mode := &c.modes[i]
 		mode.PreferFilledRooms = preferFilled[mode.Key]
-		mode.MatchLevel = game.CharacterLevel
+		mode.MatchLevel = func(character backend.Character) int { return game.CharacterLevel(character.Profile) }
 		mode.StringProperties = stringProperties[mode.Key]
 		mode.Matchmaking.ConfirmationTimeout = time.Duration(confirmationSeconds[mode.Key]) * time.Second
 		mode.Matchmaking.WaitStages = waitStages[mode.Key]

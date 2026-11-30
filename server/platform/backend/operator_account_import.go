@@ -32,13 +32,8 @@ var errAccountImportActive = &HTTPError{Status: http.StatusConflict, Code: "acco
 
 // AccountImportGamePlan is a validated project-owned part of the archive. The
 // apply callback uses the same transaction and the mapped character IDs.
-type AccountImportGamePlan struct {
-	Sections []string
-	Skipped  []string
-	Apply    func(context.Context, *sql.Tx, string, map[string]string) error
-}
-
-type AccountImportGameData func(json.RawMessage, []string) (AccountImportGamePlan, error)
+type AccountImportGamePlan = accountrestore.GamePlan
+type AccountImportGameData = accountrestore.PrepareGameRestore
 
 type operatorAccountImportInput struct {
 	Archive          json.RawMessage `json:"archive"`

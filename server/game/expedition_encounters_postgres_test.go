@@ -108,7 +108,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 	}
 	checkCount("exploration_encounter_completions", 1)
 	actor := combat.WithView(netcode.ActorState{ID: 1, X: 300, Z: 500}, &combat.View{Health: 100})
-	status, err := service.nearbyLoot(ctx, lootLocation{room: source.Room, worldID: source.World, mapKey: mapKey}, character, actor,
+	status, err := service.nearbyLoot(ctx, lootLocation{room: source.Room, worldID: source.World, mapKey: mapKey}, character.Profile, actor,
 		netcode.RecordGrid{CellSize: 4000, Radius: 1})
 	if err != nil || len(status.Drops) != 1 || status.Drops[0].SourceRoom != batch.Room ||
 		status.Drops[0].RoomEpoch != batch.Epoch || status.Drops[0].DefeatTick != batch.Tick || status.Drops[0].GuardActor != guard {
@@ -375,10 +375,10 @@ func TestPostgresCriticalEncounterCompletionAndWorldScopedRewards(t *testing.T) 
 			if err != nil {
 				return PickupReceipt{}, err
 			}
-			return claimNearbyLoot(ctx, tx, place, profile, id, actor, grid, nil)
+			return claimNearbyLoot(ctx, tx, place, profile.Profile, id, actor, grid, nil)
 		})
 	}
-	status, err := service.nearbyLoot(ctx, place, player, actor, grid)
+	status, err := service.nearbyLoot(ctx, place, player.Profile, actor, grid)
 	if err != nil || len(status.Drops) != 0 {
 		t.Fatalf("loot leaked between two personal worlds: %+v, %v", status, err)
 	}
@@ -386,12 +386,11 @@ func TestPostgresCriticalEncounterCompletionAndWorldScopedRewards(t *testing.T) 
 		t.Fatalf("a different world can settle the same drop: %v", err)
 	}
 	place.worldID = world
-	status, err = service.nearbyLoot(ctx, place, player, actor, grid)
+	status, err = service.nearbyLoot(ctx, place, player.Profile, actor, grid)
 	if err != nil || len(status.Drops) != 1 || status.Drops[0].ID != id {
 		t.Fatalf("unclaimed award did not carry to replacement after 24 hours: %+v, %v", status, err)
 	}
-	caller := backend.Identity{Account: account}
-	if _, err := service.pickUp(ctx, place, caller, player.ID, id, actor, grid); !errors.Is(err, backend.ErrForbidden) {
+	if _, err := service.pickUp(ctx, place, id, actor, grid); !errors.Is(err, backend.ErrForbidden) {
 		t.Fatalf("pickup without a live personal visit was accepted: %v", err)
 	}
 	for range 2 {

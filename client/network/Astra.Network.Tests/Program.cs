@@ -720,7 +720,7 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
         var password = Guid.NewGuid().ToString("N");
         await backend.RegisterAsync(email, name, password, stop);
         await backend.LoginAsync(email, password, stop);
-        var template = (await backend.TemplatesAsync(stop)).Single();
+        var template = (await backend.TemplatesAsync(stop)).First(template => !template.RequiresAcquisition);
         var character = await backend.CreateCharacterAsync(name, template.Key, stop);
         Check((await backend.CharactersAsync(stop)).Any(item => item.Id == character.Id && item.Revision == 1),
             "The created character was absent from the account.");

@@ -7,15 +7,16 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
-	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
 type TemplateSpec struct {
-	Key               string             `json:"key"`
-	Name              string             `json:"name"`
-	Initial           json.RawMessage    `json:"initial"`
-	ProjectileActions []uint32           `json:"projectile_actions,omitempty"`
-	UnlockCost        *backend.ItemStack `json:"unlock_cost,omitempty"`
+	Key               string            `json:"key"`
+	Name              string            `json:"name"`
+	Initial           json.RawMessage   `json:"initial"`
+	ProjectileActions []uint32          `json:"projectile_actions,omitempty"`
+	UnlockCost        *assets.ItemStack `json:"unlock_cost,omitempty"`
 }
 
 // TemplateCatalog owns the validated startup definitions and never exposes its
@@ -69,12 +70,12 @@ func (s TemplateSpec) clone() TemplateSpec {
 	return s
 }
 
-func (s TemplateSpec) public() backend.CharacterTemplate {
-	return backend.CharacterTemplate{Key: s.Key, Name: s.Name, Initial: s.Initial, RequiresAcquisition: s.UnlockCost != nil}
+func (s TemplateSpec) public() characters.Template {
+	return characters.Template{Key: s.Key, Name: s.Name, Initial: s.Initial, RequiresAcquisition: s.UnlockCost != nil}
 }
 
-func (c TemplateCatalog) Public() []backend.CharacterTemplate {
-	result := make([]backend.CharacterTemplate, 0, len(c.entries))
+func (c TemplateCatalog) Public() []characters.Template {
+	result := make([]characters.Template, 0, len(c.entries))
 	for _, spec := range c.entries {
 		spec.Initial = slices.Clone(spec.Initial)
 		result = append(result, spec.public())

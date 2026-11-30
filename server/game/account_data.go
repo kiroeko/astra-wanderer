@@ -9,7 +9,8 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
-	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
@@ -80,7 +81,7 @@ func exportGameRows(ctx context.Context, tx *sql.Tx, account string, remainingRo
 		return nil, err
 	}
 	if payload == nil {
-		return nil, backend.ErrAccountExportTooLarge
+		return nil, identity.ErrAccountExportTooLarge
 	}
 	*remainingRows -= count
 	*remainingBytes -= len(payload)
@@ -89,7 +90,7 @@ func exportGameRows(ctx context.Context, tx *sql.Tx, account string, remainingRo
 
 func exportOwnedFarm(ctx context.Context, tx *sql.Tx, account string) (*accountFarmExport, error) {
 	saved, err := worlds.ReadOwned(ctx, tx, account, farm.Mode, false)
-	if backend.IsMissing(err) {
+	if postgres.IsMissing(err) {
 		return nil, nil
 	}
 	if err != nil {
@@ -176,5 +177,5 @@ func PurgeAccountData(ctx context.Context, tx *sql.Tx, account string) error {
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	return backend.WorldStateError(worlds.SaveBatchTx(ctx, tx, changes))
+	return worlds.StateError(worlds.SaveBatchTx(ctx, tx, changes))
 }

@@ -2,7 +2,6 @@ package backend
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"maps"
@@ -10,7 +9,6 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -27,6 +25,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/deletion"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
@@ -35,19 +34,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
 )
 
-type CharacterTemplate struct {
-	Key                 string          `json:"key"`
-	Name                string          `json:"name"`
-	Initial             json.RawMessage `json:"-"`
-	RequiresAcquisition bool            `json:"requires_acquisition,omitempty"`
-}
-
-func (t CharacterTemplate) Validate() error {
-	if !ValidKey(t.Key, 64) || strings.TrimSpace(t.Name) == "" || !validName(t.Name) || !validSave(t.Initial) {
-		return ErrInvalid
-	}
-	return nil
-}
+type CharacterTemplate = characters.Template
 
 type APIOptions struct {
 	AdminOrigin         string
@@ -588,9 +575,4 @@ func (a *API) rateAuth(handler httpEndpoint) httpEndpoint {
 }
 
 // HTTPError carries an application-defined error through the authenticated HTTP endpoint.
-type HTTPError struct {
-	Status        int
-	Code, Message string
-}
-
-func (e *HTTPError) Error() string { return e.Message }
+type HTTPError = httpapi.HTTPError

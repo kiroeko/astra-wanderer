@@ -2,8 +2,11 @@ package backend
 
 import (
 	"context"
+	"database/sql"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	roomhttp "github.com/kiroeko/astra-wanderer/server/platform/httpapi/rooms"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
@@ -39,30 +42,45 @@ func (a *API) registerRoomRoutes() error {
 	if err := roomhttp.RegisterModes(a.Protect, a.rooms.Modes); err != nil {
 		return err
 	}
-	if err := roomhttp.RegisterCreation(a.Protect, a.rooms.Create); err != nil {
-		return err
-	}
-	entry := roomEntry{rooms: a.rooms, load: a.store.Character}
-	if err := roomhttp.RegisterSeats(a.Protect, entry, a.RouteRoom); err != nil {
-		return err
-	}
-	if err := roomhttp.RegisterJoin(a.Protect, entry); err != nil {
-		return err
-	}
-	if err := roomhttp.RegisterClose(a.Protect, func(ctx context.Context, room, owner string) error {
-		return a.rooms.Close(ctx, room, owner, false)
-	}, a.RouteRoom); err != nil {
-		return err
-	}
-	seats := admission.NewSeats(a.store.db)
-	if err := roomhttp.RegisterReconnect(a.Protect, func(ctx context.Context, user Identity, room, participant string) (admission.SeatLocation, error) {
-		location, err := seats.Locate(ctx, room, participant, user.ID, user.SessionID, checkpointLeaseLagSeconds)
-		return location, seatError(err)
-	}); err != nil {
+	if err := a.rooms.registerPlayerAdmission(a.Protect, a.store.db, a.RouteRoom); err != nil {
 		return err
 	}
 	a.registerPersonalWorldRoutes()
 	return nil
+}
+
+// RegisterPlayerAdmission mounts the production public-room lifecycle using
+// the host's authenticated player policy. A combined host can omit forwarding.
+func (r *Rooms) RegisterPlayerAdmission(player httpapi.Player, forward roomhttp.Forward) error {
+	if r == nil || r.store == nil {
+		return ErrInvalid
+	}
+	return r.registerPlayerAdmission(player, r.store.db, forward)
+}
+
+func (r *Rooms) registerPlayerAdmission(player httpapi.Player, db *sql.DB, forward roomhttp.Forward) error {
+	if err := roomhttp.RegisterCreation(player, r.Create); err != nil {
+		return err
+	}
+	entry := roomEntry{rooms: r, load: func(ctx context.Context, account, id string) (Character, error) {
+		return characterResult(characters.ReadOwned(ctx, db, account, id))
+	}}
+	if err := roomhttp.RegisterSeats(player, entry, forward); err != nil {
+		return err
+	}
+	if err := roomhttp.RegisterJoin(player, entry); err != nil {
+		return err
+	}
+	if err := roomhttp.RegisterClose(player, func(ctx context.Context, room, owner string) error {
+		return r.Close(ctx, room, owner, false)
+	}, forward); err != nil {
+		return err
+	}
+	seats := admission.NewSeats(db)
+	return roomhttp.RegisterReconnect(player, func(ctx context.Context, user Identity, room, participant string) (admission.SeatLocation, error) {
+		location, err := seats.Locate(ctx, room, participant, user.ID, user.SessionID, checkpointLeaseLagSeconds)
+		return location, seatError(err)
+	})
 }
 
 type roomEntry struct {

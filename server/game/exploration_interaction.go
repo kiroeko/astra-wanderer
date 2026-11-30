@@ -5,7 +5,6 @@ import (
 	"database/sql"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
-	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
@@ -17,7 +16,7 @@ type worldStateReader interface {
 func readOpenMechanisms(ctx context.Context, db worldStateReader, world, mapKey string) (map[string]bool, error) {
 	saved, err := worlds.ReadPersonal(ctx, db, world)
 	if err != nil {
-		return nil, backend.WorldStateError(err)
+		return nil, worlds.StateError(err)
 	}
 	return exploration.OpenMechanisms(saved.Data, mapKey)
 }
@@ -26,14 +25,14 @@ func readOpenMechanisms(ctx context.Context, db worldStateReader, world, mapKey 
 // recheck can reject a path if it missed a later unlock, but cannot open a
 // closed door. Range, health and the final actor pose are checked separately.
 func (s *Service) interactionReachability(ctx context.Context, layout *exploration.Layout,
-	member backend.MemberRoom) (func(netcode.ActorState, exploration.Point) bool, error) {
+	member RoomObservation) (func(netcode.ActorState, exploration.Point) bool, error) {
 	catalog, err := layout.CollisionCatalog()
 	if err != nil {
 		return nil, err
 	}
 	var opened map[string]bool
-	if member.Room.Personal && catalog.HasPuzzleDoors() {
-		if opened, err = readOpenMechanisms(ctx, s.Store.DB(), member.Room.WorldID, layout.Key); err != nil {
+	if member.Personal && catalog.HasPuzzleDoors() {
+		if opened, err = readOpenMechanisms(ctx, s.Store.DB(), member.WorldID, layout.Key); err != nil {
 			return nil, err
 		}
 	}

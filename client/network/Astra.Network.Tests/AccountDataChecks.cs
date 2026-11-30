@@ -24,7 +24,7 @@ internal static class AccountDataChecks
 
         await CheckSaveSlotsAsync(account, secondLogin, peer, stop);
 
-        var template = (await account.TemplatesAsync(stop)).First();
+        var template = (await account.TemplatesAsync(stop)).First(template => !template.RequiresAcquisition);
         var character = await account.CreateCharacterAsync("Export owner", template.Key, stop);
         var peerCharacter = await peer.CreateCharacterAsync("Export peer", template.Key, stop);
         var owned = await account.WriteStorageAsync("preferences", "account-export", JsonSerializer.SerializeToElement(new { stage = 8 }), stop: stop);

@@ -7,7 +7,9 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
-	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
 const maxRefinement = 6
@@ -18,11 +20,11 @@ type GrowthBonus struct {
 }
 
 type EquipmentSpec struct {
-	Key   string            `json:"key"`
-	Name  string            `json:"name"`
-	Slot  string            `json:"slot"`
-	Cost  backend.ItemStack `json:"cost"`
-	Bonus GrowthBonus       `json:"bonus"`
+	Key   string           `json:"key"`
+	Name  string           `json:"name"`
+	Slot  string           `json:"slot"`
+	Cost  assets.ItemStack `json:"cost"`
+	Bonus GrowthBonus      `json:"bonus"`
 }
 
 type GrowthRules struct {
@@ -34,8 +36,8 @@ type GrowthRules struct {
 func DefaultGrowthRules() GrowthRules {
 	return GrowthRules{PerLevel: GrowthBonus{Health: 5, Damage: 1}, PerRefinement: GrowthBonus{Health: 10, Damage: 2},
 		Equipment: []EquipmentSpec{
-			{Key: "trail-blade", Name: "巡林剑", Slot: "weapon", Cost: backend.ItemStack{Key: "forest-supply", Quantity: 1}, Bonus: GrowthBonus{Damage: 5}},
-			{Key: "ruin-charm", Name: "遗迹护符", Slot: "accessory", Cost: backend.ItemStack{Key: "ruins-token", Quantity: 1}, Bonus: GrowthBonus{Health: 25}},
+			{Key: "trail-blade", Name: "巡林剑", Slot: "weapon", Cost: assets.ItemStack{Key: "forest-supply", Quantity: 1}, Bonus: GrowthBonus{Damage: 5}},
+			{Key: "ruin-charm", Name: "遗迹护符", Slot: "accessory", Cost: assets.ItemStack{Key: "ruins-token", Quantity: 1}, Bonus: GrowthBonus{Health: 25}},
 		}}
 }
 
@@ -45,7 +47,7 @@ func (g GrowthRules) Validate() error {
 	}
 	seen := make(map[string]bool, len(g.Equipment))
 	for _, item := range g.Equipment {
-		if !backend.ValidKey(item.Key, 64) || !backend.ValidKey(item.Slot, 32) || item.Name == "" || len([]rune(item.Name)) > 64 ||
+		if !keys.Valid(item.Key, 64) || !keys.Valid(item.Slot, 32) || item.Name == "" || len([]rune(item.Name)) > 64 ||
 			seen[item.Key] || !validGrowthCost(item.Cost) || !item.Bonus.valid() {
 			return fmt.Errorf("invalid or duplicate growth equipment %q", item.Key)
 		}
@@ -54,8 +56,8 @@ func (g GrowthRules) Validate() error {
 	return nil
 }
 
-func validGrowthCost(cost backend.ItemStack) bool {
-	return backend.ValidKey(cost.Key, 64) && cost.Quantity >= 1 && cost.Quantity <= 1_000_000
+func validGrowthCost(cost assets.ItemStack) bool {
+	return keys.Valid(cost.Key, 64) && cost.Quantity >= 1 && cost.Quantity <= 1_000_000
 }
 
 func (b GrowthBonus) valid() bool {
@@ -122,7 +124,7 @@ func (g GrowthRules) equipment(key string) (EquipmentSpec, bool) {
 	return g.Equipment[index], true
 }
 
-func readGrowthSave(character backend.Character) (growthSave, error) {
+func readGrowthSave(character characters.Profile) (growthSave, error) {
 	return parseCharacterSave(character.Save.Data)
 }
 

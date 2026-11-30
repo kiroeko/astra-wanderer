@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/game/farm"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -42,6 +43,12 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 	}
 	defer store.Close()
 	if err := store.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := game.Migrate(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+	if err := game.RegisterFarmConfig(ctx, store.Configs); err != nil {
 		t.Fatal(err)
 	}
 	lib, err := Load(dll)
@@ -70,7 +77,10 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 	rooms, err := backend.NewRooms(network, roomdirectory.Node{ID: "test", UDP: address, API: "http://127.0.0.1", DirectIP: true},
 		[]backend.Mode{{Key: "arena", Options: netcode.RoomOptions{
 			Config: arena, NewWorld: lib.NewArena,
-			CommitEvents: game.OnDefeat(rewards, "arena", ArenaDefeatedEvent, ArenaNPC, 25, backend.ItemStack{Key: "arena-medal", Quantity: 1}),
+			CommitEvents: game.OnDefeat(rewards.SubmitRoomResult, "arena", ArenaDefeatedEvent, ArenaNPC, 25, backend.ItemStack{Key: "arena-medal", Quantity: 1}),
+		}}, {Key: farm.Mode, Persistent: true, Options: netcode.RoomOptions{
+			Config: netcode.DefaultRoomConfig(), NewWorld: farm.NewWorld, Initial: []byte(`{"plots":{}}`),
+			StateGraphs: []*netcode.StateGraph{farm.FarmGraphSchema()},
 		}}})
 	if err != nil {
 		t.Fatal(err)
@@ -81,10 +91,12 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	gameplay := &game.Service{Configs: store.Configs, FarmWorld: rooms}
+	gameplay.RegisterFarmRoutes(api)
 	host := httptest.NewServer(api)
 	defer host.Close()
 
-	call := func(method, path, token string, body, output any, status int) {
+	call := func(method, path, token string, body, output any, status int, key ...string) {
 		t.Helper()
 		encoded, err := json.Marshal(body)
 		if err != nil {
@@ -97,7 +109,9 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 		if token != "" {
 			request.Header.Set("Authorization", "Bearer "+token)
 		}
-		if method == http.MethodPatch && strings.HasPrefix(path, "/v1/admin/rooms/") {
+		if len(key) != 0 {
+			request.Header.Set("Idempotency-Key", key[0])
+		} else if method == http.MethodPatch && strings.HasPrefix(path, "/v1/admin/rooms/") {
 			request.Header.Set("Idempotency-Key", rand.Text())
 		}
 		response, err := host.Client().Do(request)
@@ -274,6 +288,51 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 	call("GET", "/v1/admin/audit?actor_id="+operator.ID, operator.AccessToken, nil, &events, 200)
 	if len(events) != 4 || events[0].Action != "remove_ban" || events[1].Action != "ban" || events[1].Outcome != "success" {
 		t.Fatalf("operator changes were not audited: %v", events)
+	}
+	{
+		farmer, plantingCharacter := newPlayer("农场旅人")
+		var farmRoom roomdirectory.RoomView
+		call("POST", "/v1/rooms", farmer.AccessToken, roomdirectory.CreateRoom{Name: "农田", Mode: farm.Mode}, &farmRoom, 201)
+		path := "/v1/rooms/" + farmRoom.ID
+		body := map[string]string{"character_id": plantingCharacter.ID, "operation": "plant"}
+		key := rand.Text()
+		call("POST", path+"/farm/1", farmer.AccessToken, body, nil, 403, key)
+		var grant admission.Grant
+		call("POST", path+"/reservations", farmer.AccessToken, map[string]string{"character_id": plantingCharacter.ID}, &grant, 201)
+		_, _, entered := connect(grant, nil)
+		if entered.GetWelcome() == nil {
+			t.Fatalf("farmer could not join the authority: %v", entered)
+		}
+		var planted game.FarmReceipt
+		call("POST", path+"/farm/1", farmer.AccessToken, body, &planted, 200, key)
+		for {
+			var ripe bool
+			err := store.DB().QueryRowContext(ctx, `SELECT (state_data#>>'{plots,1,ready_at}')::timestamptz <= statement_timestamp()
+				FROM world_states WHERE id = $1`, farmRoom.WorldID).Scan(&ripe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ripe {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+		body["operation"] = "harvest"
+		var harvested, replay game.FarmReceipt
+		key = rand.Text()
+		call("POST", path+"/farm/1", farmer.AccessToken, body, &harvested, 200, key)
+		call("POST", path+"/farm/1", farmer.AccessToken, body, &replay, 200, key)
+		if harvested.Reward == nil || replay.Reward == nil || *harvested.Reward != *replay.Reward ||
+			harvested.ID != replay.ID || harvested.Revision != planted.Revision+1 {
+			t.Fatalf("farm did not commit one harvest: %+v / %+v", harvested, replay)
+		}
+		call("DELETE", path+"/members/"+plantingCharacter.ID, farmer.AccessToken, nil, nil, 204)
+		call("POST", path+"/farm/2", farmer.AccessToken, body, nil, 403, rand.Text())
+		call("DELETE", path, farmer.AccessToken, nil, nil, 204)
 	}
 	if client := os.Getenv("ASTRA_CLIENT_TEST_DLL"); client != "" {
 		settlement, stop := context.WithCancel(ctx)

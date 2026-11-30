@@ -46,7 +46,7 @@ func TestCharacterAdmissionsShareEffectiveAttributesAndGrantAuthority(t *testing
 		t.Fatal(err)
 	}
 	const data = `{"level":2,"attributes":{"attack_damage":0},"positions":{"field":{"x":3,"z":5}},"projectile_actions":[375]}`
-	character := backend.Character{Profile: characters.Profile{Template: "hero", Save: characters.Save{Data: []byte(data)}}}
+	character := characters.Profile{Template: "hero", Save: characters.Save{Data: []byte(data)}}
 	rules := DefaultGrowthRules()
 	public, _ := PositionProgress("field", templates, rules)
 	personal := PersonalPositionAdmission(templates, rules)

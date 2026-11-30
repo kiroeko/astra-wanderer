@@ -5,56 +5,35 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
-
-	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 )
 
-type farmHarvestRules struct {
+type FarmHarvestRules struct {
 	// The configuration schema also accepts integral numbers written as 2.0.
 	TurnipQuantity float64 `json:"turnip_quantity"`
 }
 
-type expeditionMapSummary struct {
+type ExpeditionMapSummary struct {
 	Key  string `json:"key"`
 	Name string `json:"name"`
 }
 
-func (s *Service) Operations(farmEnabled bool) []backend.Operation {
-	operations := make([]backend.Operation, 0, 2)
-	if farmEnabled {
-		operations = append(operations, backend.NewOperation(backend.OperationDefinition{
-			ID: "farm.harvest-reward", Summary: "读取账号当前的农场采收奖励规则",
-			InputSchema: json.RawMessage(backend.EmptyOperationSchema), OperatorPermission: "configs.read", TargetAccount: true,
-		}, func(ctx context.Context, caller backend.OperationCaller, _ backend.EmptyOperationInput) (farmHarvestRules, error) {
-			release, err := s.Configs.Read(ctx, caller.SubjectAccountID, farmHarvestConfig)
-			if err != nil {
-				return farmHarvestRules{}, err
-			}
-			var rules farmHarvestRules
-			err = json.Unmarshal(release.Value, &rules)
-			if err == nil && s.metrics.harvestRules != nil {
-				s.metrics.harvestRules.Add(1)
-			}
-			return rules, err
-		}))
+func (s *Service) ReadFarmHarvestRules(ctx context.Context, account string) (FarmHarvestRules, error) {
+	release, err := s.Configs.Read(ctx, account, farmHarvestConfig)
+	if err != nil {
+		return FarmHarvestRules{}, err
 	}
-	if len(s.layouts) != 0 {
-		operations = append(operations, backend.NewOperation(backend.OperationDefinition{
-			ID: "expedition.maps", Summary: "列出当前探索玩法的开放地图",
-			InputSchema: json.RawMessage(backend.EmptyOperationSchema),
-		}, func(_ context.Context, _ backend.OperationCaller, _ backend.EmptyOperationInput) ([]expeditionMapSummary, error) {
-			mapsAvailable := make([]expeditionMapSummary, 0, len(s.layouts))
-			for _, key := range slices.Sorted(maps.Keys(s.layouts)) {
-				layout := s.layouts[key]
-				if layout.Parent == "" {
-					mapsAvailable = append(mapsAvailable, expeditionMapSummary{Key: key, Name: layout.Name})
-				}
-			}
-			if s.metrics.expeditionMaps != nil {
-				s.metrics.expeditionMaps.Add(1)
-			}
-			return mapsAvailable, nil
-		}))
+	var rules FarmHarvestRules
+	err = json.Unmarshal(release.Value, &rules)
+	return rules, err
+}
+
+func (s *Service) ExpeditionMaps() []ExpeditionMapSummary {
+	open := make([]ExpeditionMapSummary, 0, len(s.layouts))
+	for _, key := range slices.Sorted(maps.Keys(s.layouts)) {
+		layout := s.layouts[key]
+		if layout.Parent == "" {
+			open = append(open, ExpeditionMapSummary{Key: key, Name: layout.Name})
+		}
 	}
-	return operations
+	return open
 }

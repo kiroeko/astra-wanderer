@@ -1,4 +1,6 @@
-package game
+//go:build amd64 && (windows || (linux && cgo))
+
+package main
 
 import (
 	"context"
@@ -7,19 +9,32 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 )
 
 func TestPostgresGameOperationsReadEffectiveRules(t *testing.T) {
-	store := testStore(t)
+	dsn := os.Getenv("ASTRA_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("use server/scripts/test_postgresql.py for an isolated PostgreSQL instance")
+	}
 	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
 	defer stop()
-	if err := RegisterFarmConfig(ctx, store.Configs); err != nil {
+	store, err := backend.OpenStore(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := game.RegisterFarmConfig(ctx, store.Configs); err != nil {
 		t.Fatal(err)
 	}
 	email, password := strings.ToLower(rand.Text())+"@example.test", rand.Text()
@@ -30,19 +45,20 @@ func TestPostgresGameOperationsReadEffectiveRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := &Service{Store: store, Configs: store.Configs, layouts: map[string]*exploration.Layout{
+	service := game.NewService(store, store.Configs, map[string]*exploration.Layout{
 		"overland": {Key: "overland", Name: "Overland"},
 		"vault":    {Key: "vault", Name: "Vault", Parent: "overland"},
-	}}
-	var metrics backend.ApplicationMetrics
-	if err := service.RegisterMetrics(&metrics); err != nil {
-		t.Fatal(err)
-	}
+	}, game.GrowthRules{}, game.TemplateCatalog{})
 	scrapeToken := rand.Text() + rand.Text()
 	newHost := func(farmEnabled bool) *httptest.Server {
+		var metrics backend.ApplicationMetrics
+		operations, err := gameplayOperations(service, farmEnabled, &metrics)
+		if err != nil {
+			t.Fatal(err)
+		}
 		api, err := backend.NewAPI(store, &backend.Rooms{}, backend.APIOptions{
 			Templates:  []backend.CharacterTemplate{{Key: "fixture", Name: "Fixture", Initial: []byte(`{}`)}},
-			Operations: service.Operations(farmEnabled), MetricsScrapeToken: scrapeToken, ApplicationMetrics: &metrics,
+			Operations: operations, MetricsScrapeToken: scrapeToken, ApplicationMetrics: &metrics,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -75,12 +91,12 @@ func TestPostgresGameOperationsReadEffectiveRules(t *testing.T) {
 			}
 		}
 	}
-	var rules farmHarvestRules
+	var rules game.FarmHarvestRules
 	request(host, "farm.harvest-reward", 200, &rules)
 	if rules.TurnipQuantity != 1 {
 		t.Fatalf("default harvest rules: %+v", rules)
 	}
-	var maps []expeditionMapSummary
+	var maps []game.ExpeditionMapSummary
 	request(host, "expedition.maps", 200, &maps)
 	if len(maps) != 1 || maps[0].Key != "overland" {
 		t.Fatalf("open map list: %+v", maps)

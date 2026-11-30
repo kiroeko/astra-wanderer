@@ -225,7 +225,7 @@ func runDefeatCrashHost(t *testing.T, name string, ids []string, guard bool) {
 	}
 	defer host.Close()
 	rewards := backend.NewRewardQueue(store, backend.DefaultRewardCommitTimeout)
-	commit := OnDefeat(rewards, "arena", 1, 100, 25, backend.ItemStack{Key: "arena-medal", Quantity: 1})
+	commit := OnDefeat(rewards.SubmitRoomResult, "arena", 1, 100, 25, backend.ItemStack{Key: "arena-medal", Quantity: 1})
 	if guard {
 		commit = (&Service{Store: store}).synchronousGuardDefeat(1, exploration.Drop{Item: "ore", Quantity: 2, Experience: 4})
 	}

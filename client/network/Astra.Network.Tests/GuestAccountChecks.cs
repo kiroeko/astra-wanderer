@@ -24,7 +24,7 @@ internal static class GuestAccountChecks
         if (secondSession.Session is not { Guest: true } restored || restored.Id != original.Id || restored.AccessToken == original.AccessToken)
             throw new InvalidOperationException("A second host could not reopen the original guest account into a distinct session.");
 
-        var template = (await guest.TemplatesAsync(stop)).First();
+        var template = (await guest.TemplatesAsync(stop)).First(template => !template.RequiresAcquisition);
         var character = await guest.CreateCharacterAsync("Guest explorer", template.Key, stop);
         var inventory = await guest.InventoryAsync(character.Id, stop);
         var saved = await guest.WriteStorageAsync("preferences", "guest-upgrade",

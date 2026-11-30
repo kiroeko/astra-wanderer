@@ -139,7 +139,7 @@ func describeArena(c *Catalog, settings Settings, declaration modeDeclaration, _
 	if err != nil {
 		return backend.Mode{}, fmt.Errorf("gameplay.combat_attribute_view: %w", err)
 	}
-	admit, checkpoint := game.PositionProgress(declaration.key, game.TemplateCatalog{}, c.growth)
+	admit, checkpoint := roomProgress(declaration.key, game.TemplateCatalog{}, c.growth)
 	return backend.Mode{Ranked: true,
 		AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{Actions: native.ArenaActions(),
 			Initial: initial, StateGraphs: []*netcode.StateGraph{native.CombatAttributesSchema()},
@@ -156,7 +156,18 @@ func arenaPayout(settings Settings) (backend.Payout, error) {
 
 func bindArenaEffects(mode *backend.Mode, declaration modeDeclaration, rewards *backend.RewardQueue, _ *outbox.Journal) {
 	payout := declaration.payout
-	mode.Options.CommitEvents = game.OnDefeat(rewards, mode.Key, native.ArenaDefeatedEvent, native.ArenaNPC, payout.Gold, payout.Item)
+	mode.Options.CommitEvents = game.OnDefeat(rewards.SubmitRoomResult, mode.Key, native.ArenaDefeatedEvent, native.ArenaNPC, payout.Gold, payout.Item)
+}
+
+func roomProgress(mapKey string, templates game.TemplateCatalog, growth game.GrowthRules) (
+	func(backend.Character) ([]byte, error), func(backend.Character, netcode.ActorState) (json.RawMessage, error),
+) {
+	admit, checkpoint := game.PositionProgress(mapKey, templates, growth)
+	return func(character backend.Character) ([]byte, error) {
+			return admit(character.Profile)
+		}, func(character backend.Character, actor netcode.ActorState) (json.RawMessage, error) {
+			return checkpoint(character.Profile, actor)
+		}
 }
 
 func describeExpedition(c *Catalog, _ Settings, declaration modeDeclaration, config netcode.RoomConfig) (backend.Mode, error) {
@@ -174,10 +185,13 @@ func describeExpedition(c *Catalog, _ Settings, declaration modeDeclaration, con
 	if err != nil {
 		return backend.Mode{}, err
 	}
-	admit, checkpoint := game.PositionProgress(layout.Key, c.templates, c.growth)
+	admit, checkpoint := roomProgress(layout.Key, c.templates, c.growth)
+	personalAdmission := game.PersonalPositionAdmission(c.templates, c.growth)
 	return backend.Mode{Name: layout.Name, Parent: layout.Parent, PublicMap: public,
 		AdmissionData: admit, Checkpoint: checkpoint,
-		PersonalWorld: true, PersonalAdmission: game.PersonalPositionAdmission(c.templates, c.growth),
+		PersonalWorld: true, PersonalAdmission: func(character backend.Character, point *backend.PersonalPosition) ([]byte, error) {
+			return personalAdmission(character.Profile, point)
+		},
 		Options: netcode.RoomOptions{Initial: initial, Actions: native.ExpeditionActions(layout.ProjectileSkills()),
 			StateGraphs: []*netcode.StateGraph{exploration.WorldObjectsGraphSchema()}}}, nil
 }

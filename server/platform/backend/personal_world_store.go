@@ -20,9 +20,7 @@ type PersonalWorld struct {
 	CanEdit bool   `json:"can_edit"`
 }
 
-type PersonalPosition struct {
-	X, Z int32
-}
+type PersonalPosition = worlds.PersonalPosition
 
 // PersonalRoom is the authority available to a trusted gameplay commit hook.
 // It never derives the durable destination from a player-supplied world ID.

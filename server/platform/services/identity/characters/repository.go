@@ -14,6 +14,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/jsondoc"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
@@ -21,9 +22,9 @@ const MaxPerAccount = 128
 const SaveFormat = 1
 
 var (
-	ErrInvalid  = errors.New("invalid character data")
-	ErrNotFound = errors.New("character not found")
-	ErrConflict = errors.New("character write conflict")
+	ErrInvalid  = postgres.ErrInvalid
+	ErrNotFound = postgres.ErrNotFound
+	ErrConflict = postgres.ErrConflict
 )
 
 type Save struct {

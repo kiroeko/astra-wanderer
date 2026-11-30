@@ -48,15 +48,7 @@ func (w Writer) Restore(ctx context.Context, target, restoreID, currency string,
 		return nil, err
 	}
 	mapping, err := characters.RestoreSnapshots(ctx, w.tx, target, snapshot.Characters)
-	switch err {
-	case characters.ErrInvalid:
-		return nil, postgres.ErrInvalid
-	case characters.ErrNotFound:
-		return nil, postgres.ErrNotFound
-	case characters.ErrConflict:
-		return nil, postgres.ErrConflict
-	case nil:
-	default:
+	if err != nil {
 		return nil, err
 	}
 	if err := w.collections.RestoreAccount(ctx, target, snapshot.Objects); err != nil {

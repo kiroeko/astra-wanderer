@@ -106,7 +106,7 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 			if err != nil {
 				return CollectionReceipt{}, err
 			}
-			return claimCollectionTx(ctx, tx, lootLocation{worldID: world, mapKey: "expedition"}, profile, node, 1, true, nil)
+			return claimCollectionTx(ctx, tx, lootLocation{worldID: world, mapKey: "expedition"}, profile.Profile, node, 1, true, nil)
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -160,7 +160,7 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 			t.Fatal(err)
 		}
 		admit := PersonalPositionAdmission(service.templates, rules)
-		data, err := admit(current, nil)
+		data, err := admit(current.Profile, nil)
 		var profile combat.PlayerProfile
 		if err != nil || json.Unmarshal(data, &profile) != nil || profile.Validate() != nil || profile.Attributes.Damage == nil ||
 			*profile.Attributes.Damage != expectedDamage || profile.RangedDamageBonus != expectedRanged ||
