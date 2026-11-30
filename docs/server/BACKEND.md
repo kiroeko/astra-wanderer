@@ -68,6 +68,8 @@ python ./server/scripts/postgresql_backup.py --service astra-restore restore ast
 
 ## 运行持久化后端
 
+单机容器部署可由 Compose 统一启动 PostgreSQL、迁移任务和 Astra 宿主。[Docker Compose 部署](DOCKER.md)
+
 创建专用 PostgreSQL 数据库，在 `server/configs/config.local.json` 的 `database` 中填写连接地址、端口、数据库名、账号和密码，也可填单独的 `database.dsn`。先用有迁移权限的账号初始化，再用可读写游戏表及所需序列的账号启动服务。以下命令在 `server` 目录执行。[启动配置](CONFIGURATION.md)
 
 ```powershell

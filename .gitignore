@@ -14,6 +14,7 @@
 /admin/.env.local
 /admin/.env.*.local
 /server/configs/*.local.json
+/server/configs/compose.local/
 /server/configs/state/
 /server/state/
 /state/

@@ -1,0 +1,75 @@
+services:
+  postgres:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_DB: astra
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "astra", "-d", "astra"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    secrets:
+      - postgres_password
+      - astra_database_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./server/scripts/init_compose_postgres.sql:/docker-entrypoint-initdb.d/10-astra.sql:ro
+    restart: unless-stopped
+
+  migrate:
+    image: astra-server:local
+    pull_policy: never
+    command: ["migrate", "-config", "/run/secrets/astra_config"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    secrets:
+      - astra_config
+
+  astra:
+    image: astra-server:local
+    pull_policy: never
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    extends:
+      file: ./server/configs/compose.local/ports.yaml
+      service: astra-ports
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    secrets:
+      - astra_config
+      - astra_tls_cert
+      - astra_tls_key
+    volumes:
+      - astra_state:/var/lib/astra
+    healthcheck:
+      test: ["CMD", "curl", "--insecure", "--fail", "--silent", "--show-error", "--max-time", "2", "https://127.0.0.1:7443/readyz"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    stop_grace_period: 45s
+    restart: unless-stopped
+
+  redis:
+    image: redis:8-bookworm
+    profiles: ["redis"]
+    restart: unless-stopped
+
+secrets:
+  postgres_password:
+    file: ./server/configs/compose.local/postgres.password
+  astra_database_password:
+    file: ./server/configs/compose.local/astra.password
+  astra_config:
+    file: ./server/configs/compose.local/config.json
+  astra_tls_cert:
+    file: ./server/configs/compose.local/tls.crt
+  astra_tls_key:
+    file: ./server/configs/compose.local/tls.key
+
+volumes:
+  postgres_data:
+  astra_state:
