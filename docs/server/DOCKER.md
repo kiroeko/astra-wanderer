@@ -31,6 +31,129 @@ wsl.exe -d Ubuntu-24.04 --exec docker compose up -d --build --wait
 - `docker compose logs migrate astra` 用于检查迁移和开服。用 `docker compose stop` 停服时，Astra 会先排空房间。调整 `host.drain` 时也要确认 Compose 的 `stop_grace_period` 有足够时间完成停机。正常停止或 `docker compose down` 保留命名卷，`down -v` 会删除项目的数据卷。
 - 本地配置使用自签名 HTTPS 和 GNS 直连方式，适用于可信网络。公网部署使用可信 HTTPS 证书和 GNS 双向认证，通过 `ports.yaml` 发布实际端口，同时将客户端可达的 HTTPS 和 UDP 端点写入 JSON。[公网认证与多宿主配置](CONFIGURATION.md)
 
+## 公网单机部署与运营台
+
+以下步骤以 Ubuntu 24.04 x64、同机 Caddy 和一台 `combined` 宿主为例。将 `game.example.com` 和 `ops.example.com` 的 A 记录指向服务器的公网 IPv4，下文用 `203.0.113.10` 表示该地址。如果服务器已有接管 80/443 的反向代理，可在该代理上配置两个站点。安装 Docker Engine、Buildx、Compose 插件、Python 3 和 OpenSSL。在云安全组和宿主防火墙放行 `80/tcp`、`443/tcp` 和 `17000/udp`。[Docker 在 Ubuntu 上的安装](https://docs.docker.com/engine/install/ubuntu/) · [Caddy 安装](https://caddyserver.com/docs/install#debian-ubuntu-raspbian)
+
+| 入口 | 流向 |
+| --- | --- |
+| `https://game.example.com` | Caddy → 宿主机 `127.0.0.1:17443` → Astra `7443/tcp` |
+| `https://ops.example.com` | Caddy 提供 `admin/dist`，同源 `/v1` → Astra |
+| `203.0.113.10:17000/udp` | Docker 直接映射到 Astra 的 `7000/udp` |
+
+### 构建服务端和启用公网 UDP
+
+把包含 Dockerfile 和 Compose 的同一提交放到服务器的固定部署目录。从仓库根目录执行以下命令，生成本机配置、构建镜像并签发该宿主使用的 GNS 密钥。密钥文件权限允许容器中的应用组读取，本机配置目录仍由部署账号保护。
+
+```sh
+python3 server/scripts/prepare_compose.py
+docker compose build astra
+docker compose run --rm --no-deps --user "$(id -u):$(id -g)" \
+  -v "$PWD/server/configs/compose.local:/keys" \
+  astra udp-keygen -out /keys/udp-ca.pem
+sudo chgrp 10001 server/configs/compose.local/udp-ca.pem
+chmod 0640 server/configs/compose.local/udp-ca.pem
+```
+
+在 `server/configs/compose.local/ports.yaml` 中设置宿主机端口。对外 HTTPS 由 Caddy 接收，因此 Astra 的 HTTPS 端口发布在宿主回环地址。
+
+```yaml
+services:
+  astra-ports:
+    ports:
+      - "127.0.0.1:17443:7443/tcp"
+      - "0.0.0.0:17000:7000/udp"
+```
+
+在同目录的 `config.json` 中更新 `host` 里的以下四项，并保留由脚本生成的其余字段。公告地址用于发放票据，UDP 使用玩家实际可达的公网 IP 和映射端口。HTTPS 和 GNS 分别使用各自的证书或密钥。
+
+```json
+{
+  "public_api": "https://game.example.com",
+  "public_udp": "203.0.113.10:17000",
+  "direct_ip": false,
+  "udp_ca": "/run/secrets/astra_udp_ca"
+}
+```
+
+在 `server/configs/compose.local/compose.public.yaml` 保存以下覆盖配置，使 Astra 可以读取 GNS 签发密钥。
+
+```yaml
+services:
+  astra:
+    secrets:
+      - astra_udp_ca
+
+secrets:
+  astra_udp_ca:
+    file: ./server/configs/compose.local/udp-ca.pem
+```
+
+在 `config.json` 顶层填写 `administrators`，每项填写 `username`、`display_name` 和至少 12 字节的随机密码，邮箱选填。启动后执行管理员初始化。[初始管理员配置](CONFIGURATION.md#初始管理员)
+
+```sh
+docker compose -f compose.yaml -f server/configs/compose.local/compose.public.yaml \
+  up -d --wait
+docker compose -f compose.yaml -f server/configs/compose.local/compose.public.yaml \
+  run --rm --no-deps astra provision-admin -config /run/secrets/astra_config
+```
+
+初始化成功后，可清空 JSON 里的 `administrators`。管理员账号和密码哈希已保存在 PostgreSQL。
+
+### 发布运营台和 HTTPS 入口
+
+部署包可以直接提供 `admin/dist`。从源码构建时，使用 Node.js 22.12 以上版本执行 `npm --prefix admin ci` 和 `npm --prefix admin run build`。同源部署使用默认的相对 API 地址，浏览器通过运营域名访问 `/v1`。Caddy 要代理整个 `/v1`，运营令牌刷新使用 `/v1/sessions/refresh`。
+
+```sh
+sudo install -d -m 0755 /var/www/astra-admin
+sudo cp -a admin/dist/. /var/www/astra-admin/
+sudo install -m 0644 server/configs/compose.local/tls.crt /etc/caddy/astra-upstream.crt
+```
+
+将以下站点配置加入 `/etc/caddy/Caddyfile` 并换成实际域名。Caddy 为两个域名签发和续期公网 HTTPS 证书。它通过回环地址访问 Astra，并校验由初始化脚本生成的上游证书。[自动 HTTPS](https://caddyserver.com/docs/automatic-https) · [上游 TLS 配置](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#the-http-transport)
+
+```caddyfile
+(astra_upstream) {
+    reverse_proxy https://127.0.0.1:17443 {
+        transport http {
+            tls_trust_pool file /etc/caddy/astra-upstream.crt
+        }
+    }
+}
+
+game.example.com {
+    @operator path /v1/admin /v1/admin/*
+    handle @operator {
+        respond 404
+    }
+    handle {
+        import astra_upstream
+    }
+}
+
+ops.example.com {
+    @api path /v1 /v1/*
+    handle @api {
+        import astra_upstream
+    }
+    handle {
+        root * /var/www/astra-admin
+        try_files {path} /index.html
+        file_server
+    }
+}
+```
+
+```sh
+sudo caddy validate --config /etc/caddy/Caddyfile
+sudo systemctl reload caddy
+curl -fsS https://game.example.com/readyz
+```
+
+在浏览器打开运营域名并用已初始化的用户名和密码登录。Godot 客户端填游戏域名，通过账号大厅进房。使用服务器外的客户端实际加入一次房间，以检查公网 UDP 映射和 GNS 签发。
+
+启用按真实客户端 IP 的认证限流时，将 Astra 实际看到的代理来源写入 `host.trusted_proxy_cidrs`。同机 Docker 网桥部署中，这通常是 Astra 所在网桥的网关 IPv4，用单地址 `/32`。更新配置后，用同一组 Compose 文件重建 `astra` 服务。[代理来源配置](CONFIGURATION.md#http-入口代理)
+
 ## 镜像和 CPU 架构
 
 [Dockerfile](../../server/Dockerfile) 的构建和运行阶段使用 Ubuntu 24.04。镜像随附运行库，宿主可以是其他支持 Docker 的 x64 Linux 发行版。当前通过验收的平台是 `linux/amd64`。Go 开服程序以及 C++、GNS、模拟的 `libastra_native.so` 在同一目标架构下构建并随镜像一起发布。
