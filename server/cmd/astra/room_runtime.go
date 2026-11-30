@@ -19,12 +19,14 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
 )
 
+const protectionDeniedAnalytics = "movement.protected_region_denied"
+
 type roomRuntime struct {
 	network     *netcode.Server
 	actionTrace *netcode.ActionTrace
 	rewards     *backend.RewardQueue
 	effects     *outbox.Journal
-	analytics   *backend.SeatAnalytics
+	analytics   *backend.RoomAnalytics
 	authority   *backend.UDPAuthority
 	udpBind     netip.AddrPort
 	identity    string
@@ -99,12 +101,22 @@ func (r *roomRuntime) open(settings *serveSettings, address netip.AddrPort, stor
 		return nil, fmt.Errorf("open durable effect journal: %w", err)
 	}
 	modes := settings.catalog.Modes(library, r.rewards, r.effects)
-	r.analytics, err = backend.OpenSeatAnalytics(store, host.effectJournalPath()+".analytics", host.Node, nil)
+	r.analytics, err = backend.OpenRoomAnalytics(store, host.effectJournalPath()+".analytics", host.Node, nil)
 	if err != nil {
-		slog.Warn("Seat analytics journal unavailable", "error", err)
+		slog.Warn("Room analytics journal unavailable", "error", err)
 	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		registerErr := store.RegisterAnalyticsKinds(ctx, []string{protectionDeniedAnalytics})
+		cancel()
+		if registerErr != nil {
+			slog.Warn("Movement analytics registration failed", "error", registerErr)
+		}
 		for i := range modes {
-			modes[i].Options.ObserveSeats = r.analytics.Observer(modes[i].Key)
+			mode := &modes[i]
+			mode.Options.ObserveSeats = r.analytics.SeatObserver(mode.Key)
+			if registerErr == nil && mode.Options.Ruleset == native.SpatialExpeditionRuleset {
+				mode.Options.ObserveEvents = r.analytics.EventObserver(mode.Key, native.SpatialProtectionDeniedEvent, protectionDeniedAnalytics)
+			}
 		}
 	}
 	if host.RecordDirectory != "" {
@@ -125,7 +137,7 @@ func (r *roomRuntime) closeServices() error {
 	if r.analytics != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		if err := r.analytics.Close(ctx); err != nil {
-			slog.Warn("Seat analytics close incomplete", "error", err)
+			slog.Warn("Room analytics close incomplete", "error", err)
 		}
 		cancel()
 		r.analytics = nil

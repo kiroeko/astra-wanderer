@@ -97,6 +97,7 @@ public partial class BackendLobby : Control
         UpdatePanels();
         _message.Text = message;
         Show();
+        UploadPoseReports();
     }
 
     internal Task ReleaseAsync(BackendGrant grant) => grant is { Room: { Personal: true, WorldId: { Length: > 0 } world }, Map: not null }
@@ -188,6 +189,8 @@ public partial class BackendLobby : Control
     private async Task SignInAsync(bool register, CancellationToken stop)
     {
         var next = new BackendClient(_origin.Text.Trim(), await ClientPackage.Digest(stop));
+        CancelPoseReportUpload();
+        _poseReports = null;
         _backend?.Dispose();
         _backend = next;
         ResetCommunity();
@@ -201,6 +204,7 @@ public partial class BackendLobby : Control
             if (register)
                 await next.RegisterAsync(email, displayName, password, stop);
             await next.LoginAsync(email, password, stop);
+            BindPoseReports(next);
         }
         finally
         {
@@ -209,6 +213,7 @@ public partial class BackendLobby : Control
         }
         await next.HeartbeatAsync(stop);
         await RefreshAsync(stop);
+        UploadPoseReports();
     }
 
     private async Task RefreshAsync(CancellationToken stop, string? selectedCharacter = null, string? selectedRoom = null)
@@ -300,7 +305,9 @@ public partial class BackendLobby : Control
 
     private async Task LogoutAsync(CancellationToken stop)
     {
+        CancelPoseReportUpload();
         await _backend!.LogoutAsync(stop);
+        _poseReports = null;
         _characterList = [];
         _templateList = [];
         _roomList = [];

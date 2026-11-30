@@ -195,6 +195,7 @@ public partial class ArenaClient : Node2D
         try
         {
             var ticket = grant.GetTicketBytes();
+            _lobby.PausePoseReportUploads();
             var restoringWorld = _personalWorldRecovery is not null;
             if (!restoringWorld)
                 ShowManagedGrant(grant, character);
@@ -308,6 +309,7 @@ public partial class ArenaClient : Node2D
 
     private bool StartConnection(JoinDetails join, bool resume, string ticket, byte[]? ticketBytes = null)
     {
+        _lobby.PausePoseReportUploads();
         try
         {
             GameClient.LoadNativeLibrary(FindNativeLibrary());
@@ -412,9 +414,11 @@ public partial class ArenaClient : Node2D
             ResetSpatialView(null);
             _hud.SetManagedConnection(false);
             _hud.ShowConnection(notice, false, false);
+            _lobby.ResumePoseReportUploads();
             _lobby.Open(message: notice);
             return;
         }
+        _lobby.ResumePoseReportUploads();
         _hud.ShowConnection(reconnecting ? "已取消自动重连。" : "已离开房间。", false, CanResume());
     }
 

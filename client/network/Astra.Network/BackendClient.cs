@@ -68,6 +68,8 @@ public sealed partial class BackendClient : IDisposable
     private readonly HttpClient _http;
     private readonly SemaphoreSlim _sessionLock = new(1);
 
+    public Uri Origin => _http.BaseAddress!;
+
     public BackendClient(string origin, string? releaseManifestSha256 = null)
         : this(origin, releaseManifestSha256, new()) { }
 

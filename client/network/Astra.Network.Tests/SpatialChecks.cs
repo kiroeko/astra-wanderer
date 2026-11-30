@@ -30,10 +30,10 @@ internal static class SpatialChecks
         await Move(before);
         var crossing = new Position(19_500, 0);
         var oldAck = client.LastMoveAcknowledged;
-        Position rejected = default;
+        PoseCorrection rejected = default;
         await Wait(() => client.LastMoveAcknowledged > oldAck && client.TryTakePoseCorrection(out rejected),
             "authority correction for a path across the locked vault", crossing);
-        if (rejected != before || Self().Position != before)
+        if (rejected.Accepted != before || rejected.Proposed != crossing || rejected.SnapshotTick == 0 || Self().Position != before)
             throw new InvalidOperationException("The room installed an unauthorized position.");
 
         var airborne = new Position(15_000, 0) { Y = 12_000 };

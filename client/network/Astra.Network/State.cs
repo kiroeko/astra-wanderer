@@ -12,6 +12,9 @@ public readonly record struct Position(int X, int Z)
     public int Y { get; init; }
 }
 
+/// <summary>A submitted pose and the accepted pose in the snapshot that acknowledged it.</summary>
+public readonly record struct PoseCorrection(Position Proposed, Position Accepted, ulong MoveSequence, ulong SnapshotTick);
+
 /// <summary>A mode-defined public status. A zero expiry lasts until the authority removes it.</summary>
 public readonly record struct ActorStatus(uint Id, ulong ExpiresAtTick)
 {

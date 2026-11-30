@@ -1,9 +1,12 @@
 package backend
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -134,6 +137,56 @@ func TestPostgresClientAnalyticsBatches(t *testing.T) {
 	}
 }
 
+func TestPostgresClientAnalyticsSlowBodiesDoNotOccupyWriters(t *testing.T) {
+	store := testPostgresStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	entry := operatorTestHost(t, store, nil)
+	player := roomTestSession(t, ctx, store, Player, "game")
+	const path = "/v1/analytics/events"
+
+	replies := make([]*bufio.Reader, 0, clientAnalyticsWriters)
+	for range clientAnalyticsWriters {
+		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", entry.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if err := conn.SetDeadline(time.Now().Add(2 * clientAnalyticsReadTimeout)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nContent-Length: 256\r\nExpect: 100-continue\r\n\r\n",
+			path, entry.Listener.Addr(), player.AccessToken); err != nil {
+			t.Fatal(err)
+		}
+		reader := bufio.NewReader(conn)
+		response, err := http.ReadResponse(reader, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != http.StatusContinue {
+			t.Fatalf("body reader did not start: %s", response.Status)
+		}
+		if _, err := fmt.Fprint(conn, `{"events":[`); err != nil {
+			t.Fatal(err)
+		}
+		replies = append(replies, reader)
+	}
+	event := analytics.ClientEvent{ID: rand.Text(), Kind: "scene.stall", OccurredAt: time.Now().UTC()}
+	roomTestRequest(t, ctx, entry, http.MethodPost, path, player.AccessToken, analyticsBatchJSON(t, event), http.StatusNoContent, nil)
+	for _, reader := range replies {
+		response, err := http.ReadResponse(reader, nil)
+		if err != nil {
+			t.Fatalf("body deadline did not produce a response: %v", err)
+		}
+		response.Body.Close()
+		if response.StatusCode != http.StatusRequestTimeout {
+			t.Fatalf("slow body returned %s", response.Status)
+		}
+	}
+}
+
 func TestPostgresClientAnalyticsBackpressure(t *testing.T) {
 	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -153,7 +206,7 @@ func TestPostgresClientAnalyticsBackpressure(t *testing.T) {
 	post := "/v1/analytics/events"
 	body := analyticsBatchJSON(t, event)
 	var inflight sync.WaitGroup
-	for range clientAnalyticsUploads {
+	for range clientAnalyticsWriters {
 		inflight.Go(func() {
 			roomTestRequest(t, ctx, entry, http.MethodPost, post, player.AccessToken, body, http.StatusServiceUnavailable, nil)
 		})
@@ -166,11 +219,11 @@ func TestPostgresClientAnalyticsBackpressure(t *testing.T) {
 			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%INSERT INTO analytics_events AS stored%'`).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
-		if waiting == clientAnalyticsUploads {
+		if waiting == clientAnalyticsWriters {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("expected %d blocked analytics uploads, have %d", clientAnalyticsUploads, waiting)
+			t.Fatalf("expected %d blocked analytics uploads, have %d", clientAnalyticsWriters, waiting)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

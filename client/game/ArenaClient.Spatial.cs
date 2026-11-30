@@ -27,7 +27,9 @@ public partial class ArenaClient
     {
         var client = _client!;
         var movement = gameInput ? Input.GetVector("arena_left", "arena_right", "arena_up", "arena_down") : Vector2.Zero;
-        spatial.UpdateRoom(client, gameInput, movement, delta, _hud.ShowFeedback);
+        var correction = spatial.UpdateRoom(client, gameInput, movement, delta, _hud.ShowFeedback);
+        if (correction is { } pose && _managedGrant is { Map: not null } grant)
+            _lobby.CachePoseCorrection(grant, client.Epoch, client.ActorId, pose);
         HandleConnectionState();
         if (client.TryAuthoritativeActor(client.ActorId, out var local))
         {

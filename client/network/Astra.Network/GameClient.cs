@@ -21,7 +21,7 @@ public sealed partial class GameClient : IDisposable
     private readonly List<PendingAction> _pending = [];
     private readonly List<ActionReceipt> _results = [];
     private readonly Queue<(ulong Sequence, Position Pose)> _sentPoses = new();
-    private Position? _poseCorrection;
+    private PoseCorrection? _poseCorrection;
     private readonly RoomEventStream _events = new();
     private readonly RoomRecordReplica _records = new();
     private readonly Stopwatch _time = Stopwatch.StartNew();
@@ -327,9 +327,9 @@ public sealed partial class GameClient : IDisposable
     /// <summary>Submit a pose resolved by the local scene. The room authorizes or rejects it.</summary>
     public void UpdatePose(Position pose) => UpdateCore(default, pose);
 
-    public bool TryTakePoseCorrection(out Position position)
+    public bool TryTakePoseCorrection(out PoseCorrection correction)
     {
-        position = _poseCorrection.GetValueOrDefault();
+        correction = _poseCorrection.GetValueOrDefault();
         if (_poseCorrection is null)
             return false;
         _poseCorrection = null;
@@ -513,7 +513,7 @@ public sealed partial class GameClient : IDisposable
         {
             _sentPoses.Dequeue();
             if (proposed.Sequence == LastMoveAcknowledged && proposed.Pose != local.Position)
-                _poseCorrection = local.Position;
+                _poseCorrection = new(proposed.Pose, local.Position, proposed.Sequence, frame.Tick);
         }
         _stepInputs.Confirm(snapshot.LastInputSequence);
         _clock!.Observe(frame.Tick, now);

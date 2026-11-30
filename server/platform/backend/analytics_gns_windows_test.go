@@ -58,7 +58,7 @@ func TestPostgresSeatAnalyticsGNS(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer network.Close()
-	analytics, err := OpenSeatAnalytics(store, filepath.Join(t.TempDir(), "analytics.db"), "native-seat-fixture", nil)
+	analytics, err := OpenRoomAnalytics(store, filepath.Join(t.TempDir(), "analytics.db"), "native-seat-fixture", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestPostgresSeatAnalyticsGNS(t *testing.T) {
 	rooms, err := NewRooms(network, roomdirectory.Node{ID: "native-seat-fixture", API: "http://127.0.0.1:8080",
 		UDP: fmt.Sprintf("127.0.0.1:%d", endpoint.Port())}, []Mode{{Key: "fixture", Options: netcode.RoomOptions{
 		Config: roomConfig, NewWorld: func([]byte) (netcode.World, error) { return analyticsGNSWorld{}, nil },
-		ObserveSeats: analytics.Observer("fixture"), Active: online.Load,
+		ObserveSeats: analytics.SeatObserver("fixture"), Active: online.Load,
 	}}})
 	if err != nil {
 		t.Fatal(err)

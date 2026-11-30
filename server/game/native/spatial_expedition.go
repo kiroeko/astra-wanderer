@@ -17,18 +17,31 @@ import (
 )
 
 const (
-	SpatialExpeditionRuleset                 = "spatial-expedition/v1"
-	spatialGuardBase         netcode.ActorID = 1 << 31
-	vaultKey                 uint8           = 1
-	vaultClaimed             uint8           = 2
+	SpatialExpeditionRuleset                     = "spatial-expedition/v1"
+	spatialGuardBase             netcode.ActorID = 1 << 31
+	vaultKey                     uint8           = 1
+	vaultClaimed                 uint8           = 2
+	noBlockedVault                               = -1
+	SpatialProtectionDeniedEvent uint32          = 5
 )
 
 type spatialSeat struct {
-	Position spatial.Point
-	Health   int32
-	Speed    int32
-	Ready    netcode.Tick
-	Vaults   map[uint32]uint8
+	Position             spatial.Point
+	Health               int32
+	Speed                int32
+	Ready                netcode.Tick
+	Vaults               map[uint32]uint8
+	NextProtectionSample netcode.Tick `json:",omitempty"`
+}
+
+type protectionDenial struct {
+	Map         string        `json:"map"`
+	MapRevision string        `json:"map_revision"`
+	Reason      string        `json:"reason"`
+	Vault       int           `json:"vault"`
+	Before      spatial.Point `json:"before"`
+	After       spatial.Point `json:"after"`
+	Proposed    spatial.Point `json:"proposed"`
 }
 
 type spatialState struct {
@@ -180,17 +193,22 @@ func (w *spatialExpedition) join(change netcode.SeatChange) error {
 }
 
 func (w *spatialExpedition) allowsPosition(from, to spatial.Point, seat *spatialSeat) bool {
+	allowed, _ := w.positionVerdict(from, to, seat)
+	return allowed
+}
+
+func (w *spatialExpedition) positionVerdict(from, to spatial.Point, seat *spatialSeat) (allowed bool, blockedVault int) {
 	if !w.mapDef.ValidPosition(to) {
-		return false
+		return false, noBlockedVault
 	}
 	body := w.mapDef.Body
 	w.scratch = w.vaults.query(body.Bounds(from).Union(body.Bounds(to)), w.scratch)
 	for _, index := range w.scratch {
 		if (seat.Vaults[index]&vaultKey) == 0 && w.lib.cylinderCrosses(from, to, body, w.mapDef.Vaults[index].Volume) {
-			return false
+			return false, int(index)
 		}
 	}
-	return true
+	return true, noBlockedVault
 }
 
 func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (netcode.Frame, error) {
@@ -206,6 +224,8 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 	}
 	clear(w.wanted)
 	clear(w.wantedGuards)
+	var denial protectionDenial
+	var deniedActor netcode.ActorID
 	for _, player := range input.Players {
 		seat := w.state.Seats[player.Actor]
 		if seat == nil || !player.Observing {
@@ -214,8 +234,16 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 		previous := seat.Position
 		if player.Position != nil {
 			point := spatial.Point{X: player.Position.X, Y: player.Position.Y, Z: player.Position.Z}
-			if point != previous && w.allowsPosition(previous, point, seat) {
-				seat.Position = point
+			if point != previous {
+				allowed, vault := w.positionVerdict(previous, point, seat)
+				switch {
+				case allowed:
+					seat.Position = point
+				case vault != noBlockedVault && deniedActor == 0 && input.Tick >= seat.NextProtectionSample:
+					deniedActor = player.Actor
+					denial = protectionDenial{Map: w.layout.Key, MapRevision: w.state.Revision, Reason: "vault_locked",
+						Vault: vault, Before: previous, After: seat.Position, Proposed: point}
+				}
 			}
 		}
 		w.focus(seat.Position, previous)
@@ -240,6 +268,14 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 			frame.CommandApplied[i] = true
 			frame.Events = append(frame.Events, event)
 		}
+	}
+	// Leave gameplay its entire event budget. The diagnostic is visible only
+	// to the host's post-apply observer.
+	if deniedActor != 0 && len(frame.Events) < w.config.MaxEventsPerTick {
+		data, _ := json.Marshal(denial) // All fields have infallible JSON encodings.
+		frame.Events = append(frame.Events, netcode.WorldEvent{Kind: SpatialProtectionDeniedEvent, Source: deniedActor,
+			ServerData: data, Recipients: &netcode.EventRecipients{Only: []netcode.ActorID{}}})
+		w.state.Seats[deniedActor].NextProtectionSample = input.Tick + netcode.Tick(w.config.TicksPerSecond)
 	}
 	frame.Actors = w.actors()
 	return frame, nil

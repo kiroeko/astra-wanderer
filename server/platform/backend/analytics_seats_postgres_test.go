@@ -44,13 +44,13 @@ func TestPostgresSeatAnalyticsJournalRecovery(t *testing.T) {
 		Sequence: 1, Link: 1, Tick: 10, Kind: netcode.SeatJoined, ObservedAt: time.Now().UTC()}
 	leave := item
 	leave.Kind, leave.Sequence, leave.Tick, leave.Reason = netcode.SeatLeft, 2, 15, netcode.SeatAuthorityLost
-	first, err := OpenSeatAnalytics(store, path, "test-host", nil)
+	first, err := OpenRoomAnalytics(store, path, "test-host", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = first.Close(context.Background()) })
-	first.Observer("quest")(item)
-	first.Observer("quest")(leave)
+	first.SeatObserver("quest")(item)
+	first.SeatObserver("quest")(leave)
 	analyticsEventually(t, ctx, func() bool { return first.Stats().Journaled == 2 })
 	if first.Stats().Pending != 2 {
 		t.Fatalf("database lock did not leave journaled observations pending: %+v", first.Stats())
@@ -61,7 +61,7 @@ func TestPostgresSeatAnalyticsJournalRecovery(t *testing.T) {
 	if err := blocked.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	second, err := OpenSeatAnalytics(reader, path, "test-host", nil)
+	second, err := OpenRoomAnalytics(reader, path, "test-host", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,8 +77,8 @@ func TestPostgresSeatAnalyticsJournalRecovery(t *testing.T) {
 		return page.Events
 	}
 	prior := check()
-	second.Observer("quest")(item)
-	second.Observer("quest")(leave)
+	second.SeatObserver("quest")(item)
+	second.SeatObserver("quest")(leave)
 	analyticsEventually(t, ctx, func() bool { return second.Stats().Journaled == 2 && second.Stats().Pending == 0 })
 	current := check()
 	if prior[0].Sequence != current[0].Sequence || prior[1].Sequence != current[1].Sequence {
@@ -86,7 +86,7 @@ func TestPostgresSeatAnalyticsJournalRecovery(t *testing.T) {
 	}
 	newAuthority := item
 	newAuthority.Epoch++
-	second.Observer("quest")(newAuthority)
+	second.SeatObserver("quest")(newAuthority)
 	analyticsEventually(t, ctx, func() bool { return second.Stats().Journaled == 3 && second.Stats().Pending == 0 })
 	page, err := store.ReadAnalytics(ctx, AnalyticsQuery{Room: room, Kind: seatJoinedAnalytics})
 	if err != nil || len(page.Events) != 2 || page.Events[0].Key == page.Events[1].Key {
@@ -95,8 +95,8 @@ func TestPostgresSeatAnalyticsJournalRecovery(t *testing.T) {
 }
 
 func TestSeatAnalyticsDoesNotWaitForSaturatedIntake(t *testing.T) {
-	r := &SeatAnalytics{input: make(chan seatObservation, 1), stopping: make(chan struct{})}
-	observe := r.Observer("mode")
+	r := &RoomAnalytics{input: make(chan roomObservation, 1), stopping: make(chan struct{})}
+	observe := r.SeatObserver("mode")
 	observe(netcode.SeatLifecycleEvent{Room: "first"})
 	observe(netcode.SeatLifecycleEvent{Room: "second"})
 	close(r.stopping)

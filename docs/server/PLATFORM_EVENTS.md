@@ -79,7 +79,7 @@ SSE 先发送 `disconnected`，载荷为 `{"reason":"session_disconnected"}` 或
 
 模拟循环以非阻塞方式写入有界内存队列。宿主在后台把事件追加到独立日志，再幂等写入 PostgreSQL。已落盘事件可在宿主重启后补投。队列饱和、日志拒绝及交付失败会计数和记录。进程突然退出时，尚未落盘的尾部事件可能丢失，集群仍会在租约清理时记录房间移除。[真实 GNS 回归](../../server/platform/backend/analytics_gns_windows_test.go) · [日志回归](../../server/platform/backend/analytics_seats_postgres_test.go)
 
-运营台「分析事件」调用 `GET /v1/admin/analytics`，使用 `analytics.read`。接口接受 `kind`、`mode`、`room`、`source=client|server` 和 `account_id` 筛选。`account_id` 的查询和字段读取需要额外的 `accounts.read`。默认按入库序号倒序。带 `order=occurred` 时，按发生时间倒序，没有发生时间的服务端事件使用入库时间。返回十进制序号、来源、`recorded_at` 和客户端声明的 `occurred_at`。使用 `limit` 和 `after` 续页，游标绑定筛选条件和排序。 [接口权限回归](../../server/platform/backend/analytics_seats_postgres_test.go) · [客户端补发回归](../../server/platform/backend/client_analytics_postgres_test.go)
+运营台「分析事件」调用 `GET /v1/admin/analytics`，使用 `analytics.read`。页面支持按事件类型、模式、房间 ID 和来源筛选，每条记录都显示来源。接口还接受 `account_id` 筛选，该查询和字段读取需要额外的 `accounts.read`。默认按入库序号倒序。带 `order=occurred` 时，按发生时间倒序，没有发生时间的服务端事件使用入库时间。返回十进制序号、来源、`recorded_at` 和客户端声明的 `occurred_at`。使用 `limit` 和 `after` 续页，游标绑定筛选条件和排序。 [接口权限回归](../../server/platform/backend/analytics_seats_postgres_test.go) · [客户端补发回归](../../server/platform/backend/client_analytics_postgres_test.go)
 
 ## 客户端延后上报
 
@@ -105,21 +105,20 @@ SSE 先发送 `disconnected`，载荷为 `{"reason":"session_disconnected"}` 或
 | --- | --- |
 | `204` | 整批已提交，可以删除该批缓存。同账号、同 ID、相同时间与数据的重投也返回 `204`，保留原记录。 |
 | `400 invalid` | 请求格式、字段或批量限制有误。 |
+| `408 analytics_read_timeout` | 请求体读取超时。保留原批，之后重试。 |
 | `409 conflict` | 同账号下同 ID 的内容发生变化，本批整体回滚。 |
 | `429 analytics_busy` | 宿主的上报并发已满。保留缓存，按 `Retry-After` 退避。 |
 | `503 timeout` 或连接中断 | 保留缓存并用同一批 ID 重试，结果可能已经提交。 |
 
-宿主在独立的 HTTP 请求中处理上报，每个 API 实例有两个并发名额和两秒处理时限。入库时用一个事务写整批。普通移动可间隔采样，复查时用坐标、样本时间和传送等断点查看速度变化。客户端报告与房间的裁决分别保留各自来源。 [HTTP 接收](../../server/platform/backend/client_analytics.go) · [批量写入](../../server/platform/services/liveops/analytics/client_events.go)
+每个 API 实例最多并行读取 16 个已鉴权的请求体，HTTP 在处理请求时为读包设置两秒的连接读截止时间。读完并解析后立即释放读包名额，再尝试获取两个写库名额之一。写库阶段另设两秒上限，使用一个事务提交整批。 [HTTP 接收](../../server/platform/backend/client_analytics.go) · [真实慢连接与数据库阻塞回归](../../server/platform/backend/client_analytics_postgres_test.go)
 
-## 玩家行为埋点的接入缺口
+## 云桥保护区拒绝
 
-当前宿主自动持久化房间与席位生命周期，并接受客户端延后提交的事件。待接入的是常规玩法的生产事件和各玩法的移动采样。 [宿主接线](../../server/cmd/astra/room_runtime.go) · [可用查询](../../server/platform/backend/operator_analytics.go)
+云桥 `skyway` 的玩家试图穿越没取得钥匙的宝库时，房间保留上一次认可的位置，并在该步生效后把 `movement.protected_region_denied` 放入房间分析队列。每个席位最多每秒采一条，和席位事件共用后台日志与 PostgreSQL。`properties.tick` 是服务器作出裁决的 tick，`epoch` 和 `actor` 定位当时的席位，`detail` 包含地图和修订、拒绝原因 `vault_locked`、宝库编号，以及以毫米为单位的三个 XYZ 坐标。`before` 和 `after` 都是服务端认可的位置，拒绝时两者相同。`proposed` 是客户端提交的目的地。 [裁决与采样](../../server/game/native/spatial_expedition.go) · [宿主接线](../../server/cmd/astra/room_runtime.go)
 
-- **玩法结果**由服务端在裁决或提交后产生。首批覆盖区域准入及拒绝、机关完成、拾取和奖励结算。结算埋点沿用业务回执标识，重试归到同一事件。
-- **移动证据**由宿主按需采集认可的位置。围绕逻辑体拒绝或异常线索保留短片段，记录地图修订、房间、epoch、Actor、服务端 tick、前后坐标和拒绝原因。传送、跨空间和恢复基线标明轨迹断点。复查时用相邻样本的距离和时间差核对速度。 [三维开放世界的移动归属](ARCHITECTURE.md#三维开放世界的移动归属)
-- **客户端观察**用来补充场景接缝、加载停顿、碰撞异常等诊断。上报来源由宿主标记，客户端观察和服务端裁决各保留自己的来源和时间。启用了房间录制的对局可额外用原始 tick 输入核对。 [房间录制](REPLAY.md)
+Godot 收到位置纠偏后最多每秒保存一条 `movement.pose_corrected`。本地缓存按服务器地址和账号保存最近 32 条。登录大厅或离开房间后尝试补发，入房时暂停上报。只有整批得到确认才清掉对应缓存。该事件是客户端旁证，`snapshot_tick` 指携带确认的快照，另有 `move_sequence`、原提议和看到的认可位置。 [Godot 缓存](../../client/game/PoseCorrectionCache.cs)
 
-接入时沿用 PostgreSQL 分析表和运营台，生产事件在玩法确定结果后投递。房间热路径采用有界队列，采样和异常片段合批交给后台，队列饱和计数。首轮验收应在实际房间触发一次受保护区域拒绝，核对运营台能查到同一局的事件和地图修订，再用数据库阻塞场景检查房间仍能推进。[现有席位非阻塞回归](../../server/platform/backend/analytics_seats_postgres_test.go)
+在运营台打开「分析事件」，填入房间 ID，把来源选为「服务端」，再展开该条事件的属性。查看补报时选「客户端」，按同一房间、`epoch`、`actor` 和地图修订核对上下文。实际 Godot、GNS 与 PostgreSQL 的验收让一个角色从 `(12200, 0, 0)` 尝试穿越宝库到 `(19500, 0, 0)`，验证后台先查到 `vault_locked` 和实际保留的原位，重新启动同一个客户端并登录后才查到旁证。 [端到端验收](../../server/scripts/godot_skyway.py)
 
 ## 对照和验证
 

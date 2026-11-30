@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 )
 
@@ -30,12 +31,19 @@ func ReadLimited(w http.ResponseWriter, r *http.Request, value any, limit int64)
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(value); err != nil {
-		return ErrInvalid
+		return invalidBody(err)
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
-		return ErrInvalid
+		return invalidBody(err)
 	}
 	return nil
+}
+
+func invalidBody(err error) error {
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return errors.Join(ErrInvalid, os.ErrDeadlineExceeded)
+	}
+	return ErrInvalid
 }
 
 func Write(w http.ResponseWriter, status int, body any) {

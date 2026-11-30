@@ -17,8 +17,16 @@ func run():
     lobby.get_node("%Email").text = OS.get_environment("ASTRA_SKYWAY_EMAIL")
     lobby.get_node("%Password").text = OS.get_environment("ASTRA_SKYWAY_PASSWORD")
     lobby.show()
+    if role == "upload" and cached_reports() != 1:
+        fail("restart did not retain the correction cache")
+        return
     lobby.get_node("%SignIn").pressed.emit()
     if not await wait_for(func(): return lobby.get_node("%Worlds").visible, "sign in"):
+        return
+    if role == "upload":
+        if await wait_for(func(): return cached_reports() == 0, "remove the cache only after upload"):
+            print("SKYWAY_CORRECTION_REPORTED")
+            quit(0)
         return
     lobby.get_node("%RoomCode").text = OS.get_environment("ASTRA_SKYWAY_ROOM")
     lobby.get_node("%Join").pressed.emit()
@@ -77,13 +85,37 @@ func run():
                 and abs(game.SkywayHeight() - 10000) < 100), "land on the streamed ledge"):
             return
         mark("landed")
+        if not await reject_crossing(hud):
+            return
     elif not await wait_for(func(): return marked("landed"), "partner landed"):
         return
     if epoch != game.SkywayEpoch():
         fail("chunk transition replaced the room")
         return
-    print("SKYWAY_GODOT_PASS ", role, " ", epoch, " ", game.SkywayActor())
+    print("SKYWAY_GODOT_PASS ", role, " ", epoch, " ", game.SkywayActor(), " ", game.SkywayMapRevision())
     quit(0)
+
+func reject_crossing(hud: Control) -> bool:
+    # Advance two known poses through the real Godot/GNS movement path. Stop
+    # local capsule motion so the coordinates in the diagnosis are exact.
+    body.get_parent().set_physics_process(false)
+    body.position = Vector3(12.2, 0, 0)
+    if not await wait_for(func(): return game.SkywayAcceptedPosition() == Vector3i(12200, 0, 0), "accept the pose beside the vault"):
+        return false
+    body.position = Vector3(19.5, 0, 0)
+    var feedback = hud.get_node("%Feedback")
+    if not await wait_for(func(): return feedback.text == "无法进入该区域。" and abs(body.position.x - 12.2) < 0.01, "apply the vault correction"):
+        return false
+    return await wait_for(func(): return cached_reports() == 1, "cache the correction while in the room")
+
+func cached_reports() -> int:
+    var directory := "user://analytics/pose"
+    var count := 0
+    for scope in DirAccess.get_directories_at(directory):
+        for file in DirAccess.get_files_at(directory.path_join(scope)):
+            if file.ends_with(".json"):
+                count += 1
+    return count
 
 func travel(action: String, condition: Callable, label: String) -> bool:
     Input.action_press(action)

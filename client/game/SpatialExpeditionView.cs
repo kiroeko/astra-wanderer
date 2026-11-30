@@ -58,7 +58,7 @@ public partial class SpatialExpeditionView : Node3D
         SnapCamera();
     }
 
-    internal void UpdateRoom(GameClient client, bool input, Vector2 axes, double delta, Action<string> notice)
+    internal PoseCorrection? UpdateRoom(GameClient client, bool input, Vector2 axes, double delta, Action<string> notice)
     {
         _time += delta;
         AcceptDirectory();
@@ -90,9 +90,11 @@ public partial class SpatialExpeditionView : Node3D
         else
             client.Update();
 
-        if (client.TryTakePoseCorrection(out var corrected))
+        var corrected = client.TryTakePoseCorrection(out var correction);
+        if (corrected)
         {
-            _pawn.Position = new Vector3(corrected.X, corrected.Y, corrected.Z) / 1000;
+            var accepted = correction.Accepted;
+            _pawn.Position = new Vector3(accepted.X, accepted.Y, accepted.Z) / 1000;
             _velocity = Vector3.Zero;
             notice("无法进入该区域。");
         }
@@ -114,6 +116,7 @@ public partial class SpatialExpeditionView : Node3D
         var target = _pawn.Position + Vector3.Up * 0.9f;
         _camera.Position = _camera.Position.Lerp(target + CameraOffset, (float)(1 - Math.Exp(-10 * delta)));
         _camera.LookAt(target);
+        return corrected ? correction : null;
     }
 
     private string? _lastNotice;

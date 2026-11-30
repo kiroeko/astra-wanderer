@@ -84,15 +84,25 @@ func TestSpatialExpeditionFlightCombatAndResidency(t *testing.T) {
 	beforeVault := spatial.Point{X: 12_200}
 	beyondVault := spatial.Point{X: 19_500}
 	step(netcode.TickInput{Tick: 107, Players: []netcode.PlayerInput{move(1, beforeVault)}})
-	step(netcode.TickInput{Tick: 108, Players: []netcode.PlayerInput{move(1, beyondVault)}})
+	frame = step(netcode.TickInput{Tick: 108, Players: []netcode.PlayerInput{move(1, beyondVault)}})
 	if w.state.Seats[1].Position != beforeVault {
 		t.Fatal("a proposal crossed the protected vault with both endpoints outside")
+	}
+	if len(frame.Events) != 1 || frame.Events[0].Kind != SpatialProtectionDeniedEvent || frame.Events[0].Source != 1 ||
+		frame.Events[0].Recipients == nil || frame.Events[0].Recipients.Only == nil || len(frame.Events[0].Recipients.Only) != 0 {
+		t.Fatalf("expected one host-only vault denial: %+v", frame.Events)
+	}
+	var denial protectionDenial
+	if err := json.Unmarshal(frame.Events[0].ServerData, &denial); err != nil ||
+		denial != (protectionDenial{Map: layout.Key, MapRevision: layout.Spatial.Revision(), Reason: "vault_locked",
+			Before: beforeVault, After: beforeVault, Proposed: beyondVault}) {
+		t.Fatalf("incorrect denial evidence: %+v, %v", denial, err)
 	}
 	chest := layout.Spatial.Vaults[0].Chest
 	check := netcode.Command{Actor: 1, Kind: spatial.InspectVaultAction, Payload: make([]byte, 4)}
 	frame = step(netcode.TickInput{Tick: 109, Players: []netcode.PlayerInput{move(1, chest)}, Commands: []netcode.Command{check}})
-	if frame.CommandApplied[0] || w.state.Seats[1].Position != beforeVault {
-		t.Fatal("unauthorized chest access")
+	if frame.CommandApplied[0] || w.state.Seats[1].Position != beforeVault || len(frame.Events) != 0 {
+		t.Fatal("unauthorized chest access or repeated denial sample within one second")
 	}
 	key := layout.Spatial.Vaults[0].Key
 	frame = step(netcode.TickInput{Tick: 110, Players: []netcode.PlayerInput{move(1, key)}, Commands: []netcode.Command{check}})

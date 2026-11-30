@@ -95,6 +95,36 @@ test('season switches and tournament pagination keep the console signed in', asy
   expect(navigations).toEqual([]);
 });
 
+test('analytics filters a room by source and exposes the authoritative rejection', async ({ page }) => {
+  const room = 'skyway-fixture';
+  const common = { room, mode: 'skyway', recorded_at: dates.starts_at };
+  const events = [
+    { ...common, sequence: '1', kind: 'movement.protected_region_denied', source: 'server',
+      properties: { tick: '651', detail: { reason: 'vault_locked' } } },
+    { ...common, sequence: '2', kind: 'movement.pose_corrected', source: 'client', properties: { snapshot_tick: '652' } },
+  ];
+  const unexpected = await mockOperatorAPI(page, {
+    permissions: ['analytics.read'],
+    reads: [['/v1/admin/analytics', url => ({ events: events.filter(event =>
+      (!url.searchParams.has('room') || url.searchParams.get('room') === event.room) &&
+      (!url.searchParams.has('source') || url.searchParams.get('source') === event.source)) })]],
+  });
+  await signIn(page, operator);
+  await openView(page, 'analytics');
+  await expect(page.getByRole('cell', { name: 'Client', exact: true })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Room ID' }).fill(room);
+  await page.getByRole('combobox', { name: 'Source' }).selectOption('server');
+  const filter = page.waitForRequest(request => new URL(request.url()).searchParams.get('source') === 'server');
+  await page.getByRole('button', { name: 'Apply filters' }).click();
+  expect(new URL((await filter).url()).searchParams.get('room')).toBe(room);
+  await expect(page.getByRole('cell', { name: 'Client', exact: true })).toHaveCount(0);
+  const rejection = page.getByRole('row').filter({ hasText: 'Protected region denied entry' });
+  await expect(rejection.getByRole('cell', { name: 'Server', exact: true })).toBeVisible();
+  await rejection.getByText('Show properties', { exact: true }).click();
+  await expect(rejection.getByText(/vault_locked/)).toBeVisible();
+  expect(unexpected).toEqual([]);
+});
+
 test('tournament lists open without forms and their UTC fields validate typed dates', async ({ page }) => {
   const unexpected = await mockOperatorAPI(page);
   await signIn(page, operator);
