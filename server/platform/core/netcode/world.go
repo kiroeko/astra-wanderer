@@ -33,6 +33,12 @@ type Direction struct {
 	X, Z int32
 }
 
+type SpatialPosition struct {
+	X int32 `json:"x"`
+	Y int32 `json:"y,omitempty"`
+	Z int32 `json:"z"`
+}
+
 // ActorStatus is the public projection selected by the world. The identifier
 // belongs to the mode. The exclusive expiry uses the room clock; zero is indefinite.
 type ActorStatus struct {
@@ -43,6 +49,7 @@ type ActorStatus struct {
 type ActorState struct {
 	ID               ActorID
 	X, Z             int32
+	Y                int32 `json:",omitempty"`
 	Space            uint32
 	MotionRevision   uint32
 	MoveUnitsPerTick int32
@@ -122,6 +129,8 @@ type SeatChange struct {
 type PlayerInput struct {
 	Actor ActorID
 	Move  Direction
+	// Position is the newest proposal consumed this tick, if the client sent one.
+	Position *SpatialPosition `json:",omitempty"`
 	// Observing includes an attached peer waiting for its first current baseline.
 	Observing bool `json:",omitempty"`
 }

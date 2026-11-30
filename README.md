@@ -1,6 +1,6 @@
 # Astra Wanderer
 
-Astra Wanderer 是一个开发中的 2D 开放世界多人角色扮演游戏。目前 Windows x64 客户端可进行双人港湾演练、八人林地探索和共耕农场。Godot 客户端和 Go 权威房间共享 C++ 战斗规则，角色、持久世界和资产保存在 PostgreSQL。
+Astra Wanderer 是一个开发中的 3D 开放世界多人角色扮演游戏。Windows x64 客户端可进入云桥试炼，体验沿坡道登桥、低空飞行和同房协作。试玩还包括港湾演练、林地探索和共耕农场。Go 房间负责玩法裁决，Godot 负责本地场景，双方通过同一个 C++ 原生库查询三维空间。角色、持久世界和资产保存在 PostgreSQL。
 
 ## 从这里开始
 
@@ -9,6 +9,7 @@ Astra Wanderer 是一个开发中的 2D 开放世界多人角色扮演游戏。�
 - **框架与玩法**　通用 Go 模块、项目玩法和启动程序各有独立入口。[目录分层与部署设计](docs/server/ARCHITECTURE.md) · [联机实现范围](docs/server/ARCHITECTURE.md#联机实现范围) · [分层与同步调度](docs/server/SCHEDULING.md) · [能力对照与验收](docs/server/parity/README.md#当前进度估计)
 - **运行与运维**　初始化 PostgreSQL，部署 HTTP 和 UDP 服务，使用 React 运营台调整匹配、管理房间及查看指标。[生成部署压缩包](docs/server/DOCKER.md#生成部署压缩包) · [Docker Compose](docs/server/DOCKER.md) · [公网单机部署](docs/server/DOCKER.md#公网单机部署与运营台) · [Linux 构建](docs/server/README.md#linux-构建) · [部署与备份](docs/server/BACKEND.md) · [运营台](docs/admin/README.md) · [Steam 退款、订阅和对账](docs/server/COMMERCE.md) · [账号云存档](docs/server/DATA.md#账号云存档槽) · [玩家分群与配置发布](docs/server/CONFIGURATION.md#玩家分群)
 - **八人合作首版**　地图分块流送、客户端预判、世界结算与发行验收。[首版实现与验收边界](docs/server/FIRST_RELEASE.md)
+- **三维探索**　八叉树、飞行先行加载、场景释放与角色受击圆柱。[云桥地图与实现约定](docs/network/SPATIAL_WORLD.md)
 
 ## 服务端模块设计标准
 

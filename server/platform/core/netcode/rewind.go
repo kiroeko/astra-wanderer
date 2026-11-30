@@ -34,6 +34,7 @@ func (c Command) ViewedActor(history History, id ActorID, visible func(viewer, o
 		to, present := c.actorAt(history, view.ToTick, id, visible)
 		if present && found && from.continuousWith(to) {
 			to.X = extrapolatePosition(from.X, to.X, view)
+			to.Y = extrapolatePosition(from.Y, to.Y, view)
 			to.Z = extrapolatePosition(from.Z, to.Z, view)
 		}
 		return to, present
@@ -44,6 +45,7 @@ func (c Command) ViewedActor(history History, id ActorID, visible func(viewer, o
 	to, found := c.actorAt(history, view.ToTick, id, visible)
 	if found && from.continuousWith(to) {
 		from.X = interpolatePosition(from.X, to.X, view.Fraction)
+		from.Y = interpolatePosition(from.Y, to.Y, view.Fraction)
 		from.Z = interpolatePosition(from.Z, to.Z, view.Fraction)
 	}
 	return from, true

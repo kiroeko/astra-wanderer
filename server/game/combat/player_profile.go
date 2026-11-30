@@ -12,6 +12,7 @@ const (
 // combat worlds. An absent value uses the world's authored default.
 type PlayerProfile struct {
 	Spawn      *SpawnPosition    `json:"spawn,omitempty"`
+	SpawnY     int32             `json:"spawn_y,omitempty"`
 	Attributes FighterAttributes `json:"attributes,omitzero"`
 	Passage    *PassageCombat    `json:"passage,omitempty"`
 	// ProjectileActions comes from the admitted character's authored template.

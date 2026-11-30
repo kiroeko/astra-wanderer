@@ -38,7 +38,8 @@ func characterAdmission(character characters.Profile, templates TemplateCatalog,
 	spec, _ := templates.lookup(character.Template)
 	profile.ProjectileActions = spec.ProjectileActions
 	if point, found := saved.Positions[mapID]; spawn == nil && mapID != "" && found {
-		spawn = &point
+		spawn = &combat.SpawnPosition{X: point.X, Z: point.Z}
+		profile.SpawnY = point.Y
 	}
 	profile.Spawn = spawn
 	if err := profile.Validate(); err != nil {
@@ -68,9 +69,9 @@ func PositionProgress(mapID string, templates TemplateCatalog, growth GrowthRule
 				positions = make(map[string]json.RawMessage)
 			}
 		}
-		position := combat.SpawnPosition{X: actor.X, Z: actor.Z}
+		position := netcode.SpatialPosition{X: actor.X, Y: actor.Y, Z: actor.Z}
 		if value, found := positions[mapID]; found {
-			var previous combat.SpawnPosition
+			var previous netcode.SpatialPosition
 			if err := json.Unmarshal(value, &previous); err != nil {
 				return nil, err
 			}

@@ -15,6 +15,7 @@ import (
 
 func (s *Service) RegisterExplorationRoutes(a GameplayRoutes) {
 	a.Public("GET /v1/exploration/maps/{map}/{revision}/collision/{x}/{z}/{offset}", s.groundCollision)
+	a.Public("GET /v1/exploration/maps/{map}/{revision}/scenes", s.sceneIndex)
 	a.ProtectRoom("GET /v1/rooms/{room}/exploration", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
 		room := r.PathValue("room")
 		status, err := s.explorationStatus(r.Context(), room, user, r.URL.Query().Get("character_id"))
@@ -89,6 +90,19 @@ func (s *Service) RegisterExplorationRoutes(a GameplayRoutes) {
 		grant, err := s.traverse(r.Context(), room, user, input.Character, portal, request)
 		return httpjson.OK(w, grant, err)
 	})
+}
+
+func (s *Service) sceneIndex(w http.ResponseWriter, r *http.Request) error {
+	layout := s.layouts[r.PathValue("map")]
+	if layout == nil {
+		return postgres.ErrNotFound
+	}
+	index, found := layout.SceneIndex(r.PathValue("revision"))
+	if !found {
+		return postgres.ErrNotFound
+	}
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	return httpjson.OK(w, index, nil)
 }
 
 func (s *Service) groundCollision(w http.ResponseWriter, r *http.Request) error {

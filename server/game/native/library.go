@@ -20,6 +20,8 @@ type Library struct {
 	expeditionWake, expeditionSleep, expeditionDamage                nativeabi.Procedure
 	expeditionReset                                                  nativeabi.Procedure
 	mapMove                                                          nativeabi.Procedure
+	cylinderHit, cylinderCross                                       nativeabi.Procedure
+	octreeCreate, octreeDestroy, octreeQuery                         nativeabi.Procedure
 }
 
 func Load(path string) (*Library, error) {
@@ -44,6 +46,11 @@ func Load(path string) (*Library, error) {
 		{Name: "astra_expedition_reset_npc", Destination: &lib.expeditionReset},
 		{Name: "astra_expedition_damage_npc", Destination: &lib.expeditionDamage},
 		{Name: "astra_step_map_move", Destination: &lib.mapMove},
+		{Name: "astra_cylinder_overlaps_box", Destination: &lib.cylinderHit},
+		{Name: "astra_cylinder_crosses_region", Destination: &lib.cylinderCross},
+		{Name: "astra_octree_create", Destination: &lib.octreeCreate},
+		{Name: "astra_octree_destroy", Destination: &lib.octreeDestroy},
+		{Name: "astra_octree_query", Destination: &lib.octreeQuery},
 		{Name: "astra_expedition_set_player", Destination: &lib.expeditionSetPlayer},
 		{Name: "astra_expedition_restore_player", Destination: &lib.expeditionRestorePlayer},
 		{Name: "astra_expedition_read_frame", Destination: &lib.expeditionState},
@@ -52,9 +59,9 @@ func Load(path string) (*Library, error) {
 	if err != nil {
 		return nil, err
 	}
-	if version := nativeabi.ReadUint32(abi); version != 3 {
+	if version := nativeabi.ReadUint32(abi); version != 4 {
 		release()
-		return nil, fmt.Errorf("Astra simulation ABI %d, expected 3", version)
+		return nil, fmt.Errorf("Astra simulation ABI %d, expected 4", version)
 	}
 	if statusID := nativeabi.ReadUint32(attackBuffType); statusID != ArenaAttackBuffStatus {
 		release()

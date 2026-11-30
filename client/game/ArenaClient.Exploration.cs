@@ -28,7 +28,7 @@ public partial class ArenaClient
         _visibleWorldObjects = [];
         SetCollectionNodes([]);
         _worldObjectView?.Dispose();
-        _worldObjectView = _client is { } client && _managedGrant?.Map is not null ? WorldObjectsGraph.Bind(client) : null;
+        _worldObjectView = _client is { } client && _managedGrant?.Map is { Spatial: null } ? WorldObjectsGraph.Bind(client) : null;
         if (_worldObjectView is { } view)
             view.Updated += _ => _worldObjectsDirty = true;
         _worldObjectsDirty = true;
@@ -152,6 +152,12 @@ public partial class ArenaClient
 
     private async void Interact()
     {
+        if (_spatialView is { } spatial)
+        {
+            if (_client is { State: ClientState.Active } client && !_lobby.Visible)
+                spatial.Interact(client, _hud.ShowFeedback);
+            return;
+        }
         if (_interacting || _leaving || _lobby.Visible || _managedGrant is not { Map: not null } grant)
             return;
 

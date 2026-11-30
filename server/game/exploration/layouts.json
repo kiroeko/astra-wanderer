@@ -63,6 +63,45 @@
           "arrival": { "x": 4600, "z": -1600 }, "radius": 1200, "destination": "expedition"
         }
       ]
+    },
+    {
+      "key": "skyway",
+      "name": "云桥试炼",
+      "capacity": 8,
+      "record_grid": { "cell_size": 8000, "radius": 1, "idle_grace_ticks": 30 },
+      "spatial": {
+        "scenes": "skyway-v1",
+        "bounds": { "min": {"x": -29000, "y": -5000, "z": -15000}, "max": {"x": 29000, "y": 26000, "z": 15000} },
+        "camp": { "x": -18000, "y": 0, "z": 0 },
+        "body": { "radius": 350, "height": 1750 },
+        "vertical_aoi": 6500,
+        "simulation_radius": 11000,
+        "simulation_height": 4200,
+        "warm_grace_ticks": 90,
+        "chunks": [
+          { "id": "camp", "bounds": { "min": {"x": -28000, "y": -1000, "z": -14000}, "max": {"x": -8000, "y": 2000, "z": 14000} } },
+          { "id": "floor", "bounds": { "min": {"x": -8000, "y": -1000, "z": -14000}, "max": {"x": 8000, "y": 2000, "z": 14000} },
+            "guards": [{ "position": {"x": 1500, "y": 0, "z": 0}, "health": 45 }] },
+          { "id": "ramp", "bounds": { "min": {"x": -10200, "y": -350, "z": -2200}, "max": {"x": -3750, "y": 4400, "z": 2200} } },
+          { "id": "bridge", "bounds": { "min": {"x": -4000, "y": 3550, "z": -2200}, "max": {"x": 4000, "y": 5900, "z": 2200} },
+            "guards": [{ "position": {"x": 1500, "y": 4000, "z": 0}, "health": 45 }] },
+          { "id": "east", "bounds": { "min": {"x": 8000, "y": -1000, "z": -14000}, "max": {"x": 28000, "y": 2000, "z": 14000} } },
+          { "id": "ledge", "bounds": { "min": {"x": 8000, "y": 9400, "z": -5000}, "max": {"x": 12000, "y": 11900, "z": -1000} },
+            "guards": [{ "position": {"x": 10000, "y": 10000, "z": -3000}, "health": 45 }] },
+          { "id": "vault", "bounds": { "min": {"x": 13000, "y": -500, "z": -3000}, "max": {"x": 19000, "y": 3000, "z": 3000} } }
+        ],
+        "vaults": [
+          { "volume": { "min": {"x": 13000, "y": -500, "z": -3000}, "max": {"x": 19000, "y": 3000, "z": 3000} },
+            "key": {"x": -14000, "y": 0, "z": -3000}, "chest": {"x": 17200, "y": 0, "z": 0} }
+        ],
+        "attacks": [
+          { "kind": 1, "name": "skyway-strike", "damage": 15, "cooldown_ms": 420,
+            "boxes": [
+              { "min": {"x": -600, "y": 500, "z": 100}, "max": {"x": 600, "y": 1350, "z": 2100} },
+              { "min": {"x": -450, "y": 650, "z": 1400}, "max": {"x": 450, "y": 1450, "z": 2400} }
+            ] }
+        ]
+      }
     }
   ]
 }

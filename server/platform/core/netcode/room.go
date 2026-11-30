@@ -128,6 +128,7 @@ type seat struct {
 	welcomed          bool
 	baselineTick      Tick
 	move              Direction
+	proposedPosition  *SpatialPosition
 	moveTick          Tick
 	moveSequence      uint64
 	stepInputs        seatInputs
@@ -853,8 +854,10 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 		observing := s.peer != nil && !s.peer.gone.Load() && !s.peer.stop.Load()
 		if !observing || input.Tick-s.moveTick > Tick(r.config.MoveTimeoutTicks) {
 			s.move = Direction{}
+			s.proposedPosition = nil
 		}
-		input.Players = append(input.Players, PlayerInput{Actor: id, Move: s.move, Observing: observing})
+		input.Players = append(input.Players, PlayerInput{Actor: id, Move: s.move, Position: s.proposedPosition, Observing: observing})
+		s.proposedPosition = nil
 		if observing && s.welcomed {
 			input.Inputs = s.stepInputs.consume(input.Inputs, r.config.InputsPerTick)
 		}
@@ -1030,6 +1033,10 @@ func (r *Room) accept(s *seat, packet *wire.Packet, input *TickInput, hooks *roo
 		if move.Epoch == r.epoch && move.Sequence > s.moveSequence &&
 			move.X >= -1 && move.X <= 1 && move.Z >= -1 && move.Z <= 1 {
 			s.move, s.moveTick, s.moveSequence = Direction{move.X, move.Z}, input.Tick, move.Sequence
+			s.proposedPosition = nil
+			if point := move.Position; point != nil {
+				s.proposedPosition = &SpatialPosition{X: point.X, Y: point.Y, Z: point.Z}
+			}
 		}
 	case *wire.Packet_Action:
 		r.acceptAction(s, body.Action, input, hooks)
@@ -1327,7 +1334,7 @@ func encodeActors(states []ActorState) []*wire.Actor {
 	actors := make([]*wire.Actor, 0, len(states))
 	for _, state := range states {
 		actor := &wire.Actor{
-			Id: uint32(state.ID), X: state.X, Z: state.Z, Space: state.Space, MotionRevision: state.MotionRevision,
+			Id: uint32(state.ID), X: state.X, Y: state.Y, Z: state.Z, Space: state.Space, MotionRevision: state.MotionRevision,
 			MoveUnitsPerTick: state.MoveUnitsPerTick, Data: state.Data, PredictionOrigin: state.Origin.wire(),
 		}
 		if len(state.Statuses) > 0 {

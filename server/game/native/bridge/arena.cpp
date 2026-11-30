@@ -142,7 +142,7 @@ int32_t copy_frame(const Arena& arena, AstraExpeditionFrame& frame, std::span<As
 } // namespace
 
 uint32_t astra_sim_abi_version() {
-    return 3;
+    return 4;
 }
 
 uint32_t astra_arena_attack_buff_type() {

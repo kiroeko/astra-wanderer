@@ -1,0 +1,117 @@
+[gd_scene load_steps=18 format=3]
+
+[sub_resource type="StandardMaterial3D" id="Material1"]
+albedo_color = Color(0.27, 0.35, 0.44, 1)
+roughness = 0.91
+
+[sub_resource type="BoxMesh" id="Mesh1"]
+material = SubResource("Material1")
+size = Vector3(6, 2.8, 0.22)
+
+[sub_resource type="BoxShape3D" id="Shape1"]
+size = Vector3(6, 2.8, 0.22)
+
+[sub_resource type="StandardMaterial3D" id="Material2"]
+albedo_color = Color(0.27, 0.35, 0.44, 1)
+roughness = 0.91
+
+[sub_resource type="BoxMesh" id="Mesh2"]
+material = SubResource("Material2")
+size = Vector3(6, 2.8, 0.22)
+
+[sub_resource type="BoxShape3D" id="Shape2"]
+size = Vector3(6, 2.8, 0.22)
+
+[sub_resource type="StandardMaterial3D" id="Material3"]
+albedo_color = Color(0.27, 0.35, 0.44, 1)
+roughness = 0.91
+
+[sub_resource type="BoxMesh" id="Mesh3"]
+material = SubResource("Material3")
+size = Vector3(0.22, 2.8, 5.6)
+
+[sub_resource type="BoxShape3D" id="Shape3"]
+size = Vector3(0.22, 2.8, 5.6)
+
+[sub_resource type="StandardMaterial3D" id="Material4"]
+albedo_color = Color(0.72, 0.51, 0.28, 1)
+roughness = 0.91
+
+[sub_resource type="BoxMesh" id="Mesh4"]
+material = SubResource("Material4")
+size = Vector3(0.85, 0.55, 0.55)
+
+[sub_resource type="StandardMaterial3D" id="Material5"]
+albedo_color = Color(0.72, 0.51, 0.28, 1)
+roughness = 0.91
+
+[sub_resource type="BoxMesh" id="Mesh5"]
+material = SubResource("Material5")
+size = Vector3(0.2, 2.1, 0.32)
+
+[sub_resource type="BoxShape3D" id="Shape5"]
+size = Vector3(0.2, 2.1, 0.32)
+
+[sub_resource type="StandardMaterial3D" id="Material6"]
+albedo_color = Color(0.72, 0.51, 0.28, 1)
+roughness = 0.91
+
+[sub_resource type="BoxMesh" id="Mesh6"]
+material = SubResource("Material6")
+size = Vector3(0.2, 2.1, 0.32)
+
+[sub_resource type="BoxShape3D" id="Shape6"]
+size = Vector3(0.2, 2.1, 0.32)
+
+[node name="Vault" type="Node3D"]
+
+[node name="Piece1" type="StaticBody3D" parent="."]
+position = Vector3(16, 1.4, -2.89)
+
+[node name="Mesh" type="MeshInstance3D" parent="Piece1"]
+mesh = SubResource("Mesh1")
+
+[node name="Shape" type="CollisionShape3D" parent="Piece1"]
+shape = SubResource("Shape1")
+
+[node name="Piece2" type="StaticBody3D" parent="."]
+position = Vector3(16, 1.4, 2.89)
+
+[node name="Mesh" type="MeshInstance3D" parent="Piece2"]
+mesh = SubResource("Mesh2")
+
+[node name="Shape" type="CollisionShape3D" parent="Piece2"]
+shape = SubResource("Shape2")
+
+[node name="Piece3" type="StaticBody3D" parent="."]
+position = Vector3(18.89, 1.4, 0)
+
+[node name="Mesh" type="MeshInstance3D" parent="Piece3"]
+mesh = SubResource("Mesh3")
+
+[node name="Shape" type="CollisionShape3D" parent="Piece3"]
+shape = SubResource("Shape3")
+
+[node name="Piece4" type="Node3D" parent="."]
+position = Vector3(17.2, 0.275, 0)
+
+[node name="Mesh" type="MeshInstance3D" parent="Piece4"]
+mesh = SubResource("Mesh4")
+
+[node name="Piece5" type="StaticBody3D" parent="."]
+position = Vector3(13.1, 1.05, -2.5)
+
+[node name="Mesh" type="MeshInstance3D" parent="Piece5"]
+mesh = SubResource("Mesh5")
+
+[node name="Shape" type="CollisionShape3D" parent="Piece5"]
+shape = SubResource("Shape5")
+
+[node name="Piece6" type="StaticBody3D" parent="."]
+position = Vector3(13.1, 1.05, 2.5)
+
+[node name="Mesh" type="MeshInstance3D" parent="Piece6"]
+mesh = SubResource("Mesh6")
+
+[node name="Shape" type="CollisionShape3D" parent="Piece6"]
+shape = SubResource("Shape6")

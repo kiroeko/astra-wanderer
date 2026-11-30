@@ -7,7 +7,10 @@ public readonly record struct MoveDirection(int X, int Z)
     internal MoveDirection Normalized => new(Math.Sign(X), Math.Sign(Z));
 }
 
-public readonly record struct Position(int X, int Z);
+public readonly record struct Position(int X, int Z)
+{
+    public int Y { get; init; }
+}
 
 /// <summary>A mode-defined public status. A zero expiry lasts until the authority removes it.</summary>
 public readonly record struct ActorStatus(uint Id, ulong ExpiresAtTick)
@@ -71,7 +74,10 @@ public readonly record struct ActorState(
         Space == other.Space && MotionRevision == other.MotionRevision && Origin == other.Origin;
 }
 
-public readonly record struct RenderActor(ActorState State, double X, double Z);
+public readonly record struct RenderActor(ActorState State, double X, double Z)
+{
+    public double Y { get; init; } = State.Position.Y;
+}
 public readonly record struct ActionReceipt(ulong Sequence, ulong Tick, ResultCode Code)
 {
     /// <summary>Optional mode-defined data returned to the requesting seat.</summary>
@@ -197,7 +203,7 @@ internal sealed class SnapshotFrame(ulong tick, ActorState[] actors)
             var origin = PredictionOrigin.Read(actor.PredictionOrigin);
             if (origin is { } source && !(origins ??= []).Add(source))
                 throw new InvalidDataException("Duplicate snapshot prediction origin.");
-            actors[i] = new ActorState(actor.Id, new(actor.X, actor.Z), actor.Space, actor.MotionRevision,
+            actors[i] = new ActorState(actor.Id, new Position(actor.X, actor.Z) { Y = actor.Y }, actor.Space, actor.MotionRevision,
                 actor.MoveUnitsPerTick, fighter.Health, fighter.MaxHealth, fighter.HitRadius,
                 fighter.AttackImpactTick, fighter.AttackReadyTick)
             {

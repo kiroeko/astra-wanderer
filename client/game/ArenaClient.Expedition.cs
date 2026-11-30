@@ -10,7 +10,7 @@ public partial class ArenaClient
     private readonly List<uint> _expeditionDeparted = new();
     private uint _expeditionTarget;
 
-    private bool IsExpedition => _managedGrant?.Map is not null || _managedGrant?.Room.Mode == "expedition";
+    private bool IsExpedition => _managedGrant?.Map is { Spatial: null } || _managedGrant?.Room.Mode == "expedition";
 
     private void ResetExpedition()
     {

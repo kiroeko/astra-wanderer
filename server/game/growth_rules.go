@@ -8,6 +8,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
@@ -76,11 +77,11 @@ type characterGrowth struct {
 }
 
 type growthSave struct {
-	Level      *int                            `json:"level"`
-	Attributes combat.FighterAttributes        `json:"attributes"`
-	Positions  map[string]combat.SpawnPosition `json:"positions"`
-	Experience int64                           `json:"experience"`
-	Growth     characterGrowth                 `json:"growth"`
+	Level      *int                               `json:"level"`
+	Attributes combat.FighterAttributes           `json:"attributes"`
+	Positions  map[string]netcode.SpatialPosition `json:"positions"`
+	Experience int64                              `json:"experience"`
+	Growth     characterGrowth                    `json:"growth"`
 }
 
 func (s growthSave) level() int {

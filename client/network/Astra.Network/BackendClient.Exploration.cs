@@ -8,7 +8,7 @@ public sealed record BackendWorldObject(string Key, string Name, Position Positi
 public sealed record BackendWorldObjectReceipt(string Id, string WorldId, string MapKey, string ObjectKey, bool Active, ulong Revision);
 public sealed record BackendMap(string Key, string Name, BackendMapRect Bounds, Position Camp, bool Indoor,
     int CellSize, string Revision, BackendItem? PreviewGuardDrop = null, bool PuzzleDoors = false,
-    Dictionary<uint, BackendProjectileSkill>? RangedSkills = null);
+    Dictionary<uint, BackendProjectileSkill>? RangedSkills = null, BackendSpatialMap? Spatial = null);
 public readonly record struct BackendMapCell(int X, int Z);
 public sealed record BackendMapBlocker(uint Id, BackendMapRect Bounds, string? Mechanism = null);
 internal sealed record BackendCollisionPage(string Map, string Revision, int X, int Z, int Offset, int NextOffset,
@@ -48,8 +48,20 @@ public sealed partial class BackendClient
     private const int MaxMapBlockers = 65_536;
 
     /// <summary>Create a bounded collision stream for one room client.</summary>
-    public MapCollisionStream? CreateMapCollision(BackendMap? map) => map is null ? null :
+    public MapCollisionStream? CreateMapCollision(BackendMap? map) => map is null || map.Spatial is not null ? null :
         new(map, (cell, stop) => FetchMapCollisionAsync(map, cell, stop));
+
+    public async Task<BackendSceneIndex> FetchSceneIndexAsync(BackendMap map, CancellationToken stop = default)
+    {
+        if (map.Spatial is null)
+            throw new ArgumentException("The map does not supply spatial scenes.", nameof(map));
+        var path = $"v1/exploration/maps/{Uri.EscapeDataString(map.Key)}/{Uri.EscapeDataString(map.Revision)}/scenes";
+        var result = await SendAsync<BackendSceneIndex>(HttpMethod.Get, path, null, null, stop).ConfigureAwait(false);
+        if (result is null || result.Revision != map.Revision || result.Chunks is null ||
+            result.Chunks.Length is 0 or > 32_768)
+            throw new InvalidDataException("Invalid scene index or map revision.");
+        return result;
+    }
 
     /// <summary>Load all pages of one immutable ground collision cell, in authored order.</summary>
     public async Task<BackendMapBlocker[]> FetchMapCollisionAsync(BackendMap map, BackendMapCell cell,

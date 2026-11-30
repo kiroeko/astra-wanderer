@@ -126,6 +126,14 @@ message Move {
   uint64 sequence = 2;
   sint32 x = 3;
   sint32 z = 4;
+  // Used by modes that validate client-resolved traversal.
+  SpatialPosition position = 5;
+}
+
+message SpatialPosition {
+  sint32 x = 1;
+  sint32 y = 2;
+  sint32 z = 3;
 }
 
 message Action {
@@ -177,6 +185,7 @@ message Actor {
   bytes data = 7;
   repeated ActorStatus statuses = 12;
   PredictionOrigin prediction_origin = 13;
+  sint32 y = 14;
 }
 
 message Snapshot {

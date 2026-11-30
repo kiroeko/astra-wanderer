@@ -171,12 +171,20 @@ public partial class ArenaHud : Control
         _outcome.Hide();
         _activeRoom = room;
         _expedition = expedition;
+        _buff.Show();
         ClearProjectileButtons();
         _target.Visible = !expedition;
         _targetName.Text = expedition ? "林地守卫" : "演武人偶";
         _lastLatency = -1;
         UpdateRoomStatus(0, 1);
         _arena.Show();
+    }
+
+    internal void ShowSpatial(string room)
+    {
+        ShowArena(room, expedition: true);
+        _buff.Hide();
+        SetInteraction("互动", "E");
     }
 
     internal void ShowFarm(string room)
@@ -253,10 +261,10 @@ public partial class ArenaHud : Control
         }
     }
 
-    internal void SetInteraction(string? label)
+    internal void SetInteraction(string? label, string key = "F")
     {
         _interact.Visible = label is not null;
-        _interact.Text = label is null ? "" : $"{label}  [F]";
+        _interact.Text = label is null ? "" : $"{label}  [{key}]";
     }
 
     internal void UpdateExplorationProgress(BackendProgress? progress)

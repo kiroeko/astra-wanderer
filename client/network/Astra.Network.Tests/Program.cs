@@ -888,6 +888,8 @@ if (args.Length == 3 && args[0] == "certified")
     await CheckCertifiedAsync(args[1], args[2]);
 if (args.Length == 2 && args[0] == "expedition-seam")
     await ExplorationChecks.RunSeamPursuitAsync(args[1]);
+if (args.Length == 2 && args[0] == "skyway")
+    await SpatialChecks.RunAsync(args[1]);
 if (args.Length is 3 or 4 && args[0] == "exploration")
     await ExplorationChecks.RunAsync(args[1], args[2], args.Length == 4 && args[3] == "dense-map");
 if (args.Length == 2 && args[0] == "drop-journal")

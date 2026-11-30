@@ -32,6 +32,7 @@ type modeDeclaration struct {
 type rulesetDeclaration struct {
 	id                string
 	key               string // Empty for modes declared by the exploration map catalog.
+	matchesLayout     func(*exploration.Layout) bool
 	capacity          func(*exploration.Layout) modeCapacity
 	eventBudget       func(int, int, *exploration.Layout) (int, error)
 	describe          func(*Catalog, Settings, modeDeclaration, netcode.RoomConfig) (backend.Mode, error)
@@ -75,6 +76,7 @@ var rulesets = []rulesetDeclaration{
 	},
 	{
 		id: native.ExpeditionRuleset, native: true,
+		matchesLayout: func(layout *exploration.Layout) bool { return layout.Spatial == nil },
 		capacity: func(layout *exploration.Layout) modeCapacity {
 			return modeCapacity{layout.Capacity, netcode.MaxRoomPlayers, layout.MinimumGuardSlots()}
 		},
@@ -93,6 +95,19 @@ var rulesets = []rulesetDeclaration{
 			}
 			return nil
 		},
+	},
+	{
+		id: native.SpatialExpeditionRuleset, native: true,
+		matchesLayout: func(layout *exploration.Layout) bool { return layout.Spatial != nil },
+		capacity: func(layout *exploration.Layout) modeCapacity {
+			return modeCapacity{layout.Capacity, netcode.MaxRoomPlayers, layout.MinimumGuardSlots()}
+		},
+		eventBudget: func(seats, _ int, _ *exploration.Layout) (int, error) { return seats, nil },
+		describe:    describeSpatialExpedition,
+		newWorld: func(lib *native.Library, layout *exploration.Layout, initial []byte) (netcode.World, error) {
+			return lib.NewSpatialExpedition(layout, initial)
+		},
+		recoverySetting: "expedition_recovery", requestRecovery: func(s Settings) bool { return s.ExpeditionRecovery },
 	},
 }
 
@@ -122,6 +137,9 @@ func declareModes(layouts []exploration.Layout) ([]modeDeclaration, error) {
 		}
 		for n := range layouts {
 			layout := &layouts[n]
+			if rules.matchesLayout != nil && !rules.matchesLayout(layout) {
+				continue
+			}
 			var signals []string
 			if rules.personalSignals != nil {
 				signals = rules.personalSignals(layout)
@@ -211,4 +229,25 @@ func bindExpeditionEffects(mode *backend.Mode, declaration modeDeclaration, _ *b
 	if layout.Drop != nil {
 		mode.Options.CommitEvents = game.GuardDropCommitter(effects.Submit, native.ArenaDefeatedEvent, *layout.Drop, layout.Key)
 	}
+}
+
+func describeSpatialExpedition(c *Catalog, _ Settings, declaration modeDeclaration, config netcode.RoomConfig) (backend.Mode, error) {
+	layout := declaration.layout
+	layout.Capacity = config.MaxPlayers
+	initial, err := layout.RoomInitial()
+	if err != nil {
+		return backend.Mode{}, err
+	}
+	view, err := layout.View()
+	if err != nil {
+		return backend.Mode{}, err
+	}
+	public, err := json.Marshal(view)
+	if err != nil {
+		return backend.Mode{}, err
+	}
+	admit, checkpoint := roomProgress(layout.Key, c.templates, c.growth)
+	return backend.Mode{Name: layout.Name, PublicMap: public, AdmissionData: admit, Checkpoint: checkpoint,
+		Options: netcode.RoomOptions{Initial: initial, Actions: native.SpatialExpeditionActions(layout.Spatial),
+			VisibleActor: layout.SpatialActorsVisible}}, nil
 }

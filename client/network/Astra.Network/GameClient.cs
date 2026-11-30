@@ -20,6 +20,8 @@ public sealed partial class GameClient : IDisposable
     private readonly StepInputQueue _stepInputs = new();
     private readonly List<PendingAction> _pending = [];
     private readonly List<ActionReceipt> _results = [];
+    private readonly Queue<(ulong Sequence, Position Pose)> _sentPoses = new();
+    private Position? _poseCorrection;
     private readonly RoomEventStream _events = new();
     private readonly RoomRecordReplica _records = new();
     private readonly Stopwatch _time = Stopwatch.StartNew();
@@ -316,7 +318,27 @@ public sealed partial class GameClient : IDisposable
         return State == ClientState.Active && actorId != ActorId && _remote.TrySample(actorId, out actor);
     }
 
-    public void Update(MoveDirection direction = default)
+    public bool TryAuthoritativeActor(uint id, out ActorState actor)
+    {
+        actor = default;
+        return State == ClientState.Active && _latest is { } latest && latest.TryActor(id, out actor);
+    }
+
+    /// <summary>Submit a pose resolved by the local scene. The room authorizes or rejects it.</summary>
+    public void UpdatePose(Position pose) => UpdateCore(default, pose);
+
+    public bool TryTakePoseCorrection(out Position position)
+    {
+        position = _poseCorrection.GetValueOrDefault();
+        if (_poseCorrection is null)
+            return false;
+        _poseCorrection = null;
+        return true;
+    }
+
+    public void Update(MoveDirection direction = default) => UpdateCore(direction, null);
+
+    private void UpdateCore(MoveDirection direction, Position? pose)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         _results.Clear();
@@ -354,7 +376,7 @@ public sealed partial class GameClient : IDisposable
                     ConnectionLost("No authoritative room traffic within the application timeout.", now, retryable: true);
                 }
                 else
-                    UpdateActive(transport, direction.Normalized, now, delta);
+                    UpdateActive(transport, direction.Normalized, pose, now, delta);
             }
             else if ((State == ClientState.Connecting || State == ClientState.Joining) && now >= _joinDeadline)
                 Fail("Join timed out.");
@@ -487,6 +509,12 @@ public sealed partial class GameClient : IDisposable
         _latest = frame;
         _lastRoomActivity = now;
         LastMoveAcknowledged = snapshot.LastMoveSequence;
+        while (_sentPoses.TryPeek(out var proposed) && proposed.Sequence <= LastMoveAcknowledged)
+        {
+            _sentPoses.Dequeue();
+            if (proposed.Sequence == LastMoveAcknowledged && proposed.Pose != local.Position)
+                _poseCorrection = local.Position;
+        }
         _stepInputs.Confirm(snapshot.LastInputSequence);
         _clock!.Observe(frame.Tick, now);
         _snapshotTiming.Observe(frame.Tick, now);
@@ -552,6 +580,8 @@ public sealed partial class GameClient : IDisposable
         _predictionLead = Math.Min(_options.PredictionLeadTicks, welcome.MaxActionLeadTicks);
         _maxPending = welcome.MaxPendingActions;
         _moveSequence = LastMoveAcknowledged = baseline.LastMoveSequence;
+        _sentPoses.Clear();
+        _poseCorrection = null;
         _actionSequence = Math.Max(_actionSequence, welcome.LastActionSequence);
         _nextMoveTick = frame.Tick;
         _nextPing = now;
@@ -613,7 +643,7 @@ public sealed partial class GameClient : IDisposable
         return true;
     }
 
-    private void UpdateActive(NativeTransport transport, MoveDirection direction, double now, double delta)
+    private void UpdateActive(NativeTransport transport, MoveDirection direction, Position? pose, double now, double delta)
     {
         if (_welcomeAck is { } ack)
         {
@@ -647,11 +677,21 @@ public sealed partial class GameClient : IDisposable
                     TraceAction(ActionTraceStage.TransportAccepted, pending, LatestTick);
             }
         }
-        if (targetTick >= _nextMoveTick && _moveSequence < ulong.MaxValue)
+        if (targetTick >= _nextMoveTick && _moveSequence < ulong.MaxValue && (pose is null || _poseCorrection is null))
         {
             var move = new Move { Epoch = _epoch, Sequence = _moveSequence + 1, X = direction.X, Z = direction.Z };
+            if (pose is { } point)
+                move.Position = new SpatialPosition { X = point.X, Y = point.Y, Z = point.Z };
             if (transport.Send(new Packet { Move = move }.ToByteArray(), reliable: false))
+            {
                 _moveSequence++;
+                if (pose is { } sent)
+                {
+                    if (_sentPoses.Count >= _options.PredictionHistoryTicks)
+                        _sentPoses.Dequeue();
+                    _sentPoses.Enqueue((_moveSequence, sent));
+                }
+            }
             _nextMoveTick = targetTick + _moveInterval;
         }
         if (now >= _nextPing)

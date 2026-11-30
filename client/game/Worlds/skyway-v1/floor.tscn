@@ -1,0 +1,43 @@
+[gd_scene load_steps=7 format=3]
+
+[sub_resource type="StandardMaterial3D" id="Material1"]
+albedo_color = Color(0.34, 0.52, 0.45, 1)
+roughness = 0.91
+
+[sub_resource type="BoxMesh" id="Mesh1"]
+material = SubResource("Material1")
+size = Vector3(16, 1, 28)
+
+[sub_resource type="BoxShape3D" id="Shape1"]
+size = Vector3(16, 1, 28)
+
+[sub_resource type="StandardMaterial3D" id="Material2"]
+albedo_color = Color(0.27, 0.35, 0.44, 1)
+roughness = 0.91
+
+[sub_resource type="BoxMesh" id="Mesh2"]
+material = SubResource("Material2")
+size = Vector3(1.3, 1.5, 1.1)
+
+[sub_resource type="BoxShape3D" id="Shape2"]
+size = Vector3(1.3, 1.5, 1.1)
+
+[node name="Floor" type="Node3D"]
+
+[node name="Piece1" type="StaticBody3D" parent="."]
+position = Vector3(0, -0.5, 0)
+
+[node name="Mesh" type="MeshInstance3D" parent="Piece1"]
+mesh = SubResource("Mesh1")
+
+[node name="Shape" type="CollisionShape3D" parent="Piece1"]
+shape = SubResource("Shape1")
+
+[node name="Piece2" type="StaticBody3D" parent="."]
+position = Vector3(-1.4, 0.75, -7.3)
+
+[node name="Mesh" type="MeshInstance3D" parent="Piece2"]
+mesh = SubResource("Mesh2")
+
+[node name="Shape" type="CollisionShape3D" parent="Piece2"]
+shape = SubResource("Shape2")

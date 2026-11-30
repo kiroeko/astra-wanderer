@@ -1,0 +1,132 @@
+//go:build (windows && amd64) || (linux && cgo && (amd64 || arm64))
+
+package native
+
+import (
+	"encoding/json"
+	"slices"
+	"testing"
+
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+)
+
+func TestSpatialExpeditionFlightCombatAndResidency(t *testing.T) {
+	lib := expeditionLibrary(t)
+	layouts, err := exploration.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := slices.IndexFunc(layouts, func(layout exploration.Layout) bool { return layout.Key == "skyway" })
+	if index < 0 {
+		t.Fatal("missing built-in Skyway")
+	}
+	layout := &layouts[index]
+	open := func() *spatialExpedition {
+		t.Helper()
+		world, err := lib.NewSpatialExpedition(layout, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = world.Close() })
+		return world.(*spatialExpedition)
+	}
+	w := open()
+	step := func(input netcode.TickInput) netcode.Frame {
+		t.Helper()
+		frame, err := w.Step(input, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return frame
+	}
+	move := func(actor netcode.ActorID, point spatial.Point) netcode.PlayerInput {
+		return netcode.PlayerInput{Actor: actor, Observing: true,
+			Position: &netcode.SpatialPosition{X: point.X, Y: point.Y, Z: point.Z}}
+	}
+	camp := layout.Spatial.Camp
+	join := []netcode.SeatChange{{Actor: 1, Join: true}, {Actor: 2, Join: true}}
+	step(netcode.TickInput{Tick: 1, Seats: join, Players: []netcode.PlayerInput{move(1, camp), move(2, camp)}})
+	if len(w.active) != 0 {
+		t.Fatal("spawn should leave the distant combat tiles cold")
+	}
+
+	below := spatial.Point{X: -400}
+	above := spatial.Point{X: -400, Y: 4_000}
+	strike := netcode.Command{Actor: 1, Kind: 1, Payload: []byte{1}}
+	frame := step(netcode.TickInput{Tick: 2, Players: []netcode.PlayerInput{move(1, below), move(2, above)}, Commands: []netcode.Command{strike}})
+	if len(frame.Events) != 1 || frame.Events[0].Target != spatialGuardBase || w.health(0) != 30 || w.health(1) != 45 {
+		t.Fatalf("one strike must hit only the lower cylinder once, got %+v health %d/%d", frame.Events, w.health(0), w.health(1))
+	}
+	if !layout.SpatialActorsVisible(frame.Actors[0], frame.Actors[1]) {
+		t.Fatal("bridge observers should share the near vertical AOI")
+	}
+
+	sky := spatial.Point{X: 10_000, Y: 22_000, Z: -3_000}
+	step(netcode.TickInput{Tick: 3, Players: []netcode.PlayerInput{move(1, sky), move(2, sky)}})
+	step(netcode.TickInput{Tick: 104, Players: []netcode.PlayerInput{move(1, sky), move(2, sky)}})
+	if len(w.active) != 0 || len(w.state.Resident) != 0 || len(w.warmActors) != 0 {
+		t.Fatalf("high flight must leave ground cold, got %v / %v", w.active, w.state.Resident)
+	}
+	down := spatial.Point{X: sky.X, Y: 17_000, Z: sky.Z}
+	step(netcode.TickInput{Tick: 105, Players: []netcode.PlayerInput{move(1, down), move(2, sky)}})
+	if len(w.active) != 0 || w.state.Resident[5].WarmUntil < 105 {
+		t.Fatalf("descending must prewarm the ledge without activating its guard: %v", w.state.Resident)
+	}
+	ledge := spatial.Point{X: sky.X, Y: 10_000, Z: sky.Z}
+	step(netcode.TickInput{Tick: 106, Players: []netcode.PlayerInput{move(1, ledge), move(2, sky)}})
+	if _, ok := w.active[2]; !ok {
+		t.Fatal("landing did not activate the ledge guard")
+	}
+
+	beforeVault := spatial.Point{X: 12_200}
+	beyondVault := spatial.Point{X: 19_500}
+	step(netcode.TickInput{Tick: 107, Players: []netcode.PlayerInput{move(1, beforeVault)}})
+	step(netcode.TickInput{Tick: 108, Players: []netcode.PlayerInput{move(1, beyondVault)}})
+	if w.state.Seats[1].Position != beforeVault {
+		t.Fatal("a proposal crossed the protected vault with both endpoints outside")
+	}
+	chest := layout.Spatial.Vaults[0].Chest
+	check := netcode.Command{Actor: 1, Kind: spatial.InspectVaultAction, Payload: make([]byte, 4)}
+	frame = step(netcode.TickInput{Tick: 109, Players: []netcode.PlayerInput{move(1, chest)}, Commands: []netcode.Command{check}})
+	if frame.CommandApplied[0] || w.state.Seats[1].Position != beforeVault {
+		t.Fatal("unauthorized chest access")
+	}
+	key := layout.Spatial.Vaults[0].Key
+	frame = step(netcode.TickInput{Tick: 110, Players: []netcode.PlayerInput{move(1, key)}, Commands: []netcode.Command{check}})
+	if !frame.CommandApplied[0] || frame.CommandResponses[0][0] != 1 {
+		t.Fatal("key did not authorize its owner")
+	}
+	peerCheck := check
+	peerCheck.Actor = 2
+	frame = step(netcode.TickInput{Tick: 111, Players: []netcode.PlayerInput{move(1, chest), move(2, chest)}, Commands: []netcode.Command{check, peerCheck}})
+	if !frame.CommandApplied[0] || frame.CommandApplied[1] || frame.CommandResponses[0][0] != 2 ||
+		w.state.Seats[2].Position != sky {
+		t.Fatal("vault must be per seat and resolve before reward visibility")
+	}
+	step(netcode.TickInput{Tick: 112, Players: []netcode.PlayerInput{move(1, spatial.Point{X: 1 << 30, Y: 1 << 30})}})
+	if w.state.Seats[1].Position != chest {
+		t.Fatal("out-of-bounds proposal was installed")
+	}
+
+	saved, err := w.SaveReplayState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := open()
+	if err := restored.RestoreReplayState(saved); err != nil {
+		t.Fatal(err)
+	}
+	if restored.state.Seats[2].Position != sky || restored.health(0) != 30 ||
+		restored.state.Seats[1].Vaults[0] != vaultKey|vaultClaimed {
+		t.Fatal("checkpoint lost XYZ, dormant guard health or vault receipt")
+	}
+	newJoin, _ := json.Marshal(combat.PlayerProfile{Spawn: &combat.SpawnPosition{X: chest.X, Z: chest.Z}})
+	frame = step(netcode.TickInput{Tick: 113, Seats: []netcode.SeatChange{{Actor: 3, Join: true, Initial: newJoin}}})
+	spawn := frame.Actors[2]
+	if spawn.ID != 3 || spawn.X != camp.X || spawn.Y != camp.Y {
+		t.Fatalf("old protected location did not fall back to camp: %+v", spawn)
+	}
+}

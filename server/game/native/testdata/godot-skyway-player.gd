@@ -1,0 +1,114 @@
+extends SceneTree
+
+var role := OS.get_environment("ASTRA_SKYWAY_ROLE")
+var marks := OS.get_environment("ASTRA_SKYWAY_MARKS")
+var game
+var body: CharacterBody3D
+var chunks: Node3D
+
+func _initialize():
+    run.call_deferred()
+
+func run():
+    game = load("res://Arena.tscn").instantiate()
+    root.add_child(game)
+    var lobby = game.get_node("Interface/BackendLobby")
+    lobby.get_node("%Origin").text = OS.get_environment("ASTRA_SKYWAY_HOST")
+    lobby.get_node("%Email").text = OS.get_environment("ASTRA_SKYWAY_EMAIL")
+    lobby.get_node("%Password").text = OS.get_environment("ASTRA_SKYWAY_PASSWORD")
+    lobby.show()
+    lobby.get_node("%SignIn").pressed.emit()
+    if not await wait_for(func(): return lobby.get_node("%Worlds").visible, "sign in"):
+        return
+    lobby.get_node("%RoomCode").text = OS.get_environment("ASTRA_SKYWAY_ROOM")
+    lobby.get_node("%Join").pressed.emit()
+    var hud = game.get_node("Interface/HUD")
+    if not await wait_for(func(): return (game.has_node("SpatialExploration/SceneChunks/Camp") and
+            hud.get_node("%ArenaHud").visible and not lobby.visible and game.SkywayHeight() > -5000), "join and stream the camp"):
+        return
+    body = game.get_node("SpatialExploration/Explorer")
+    chunks = game.get_node("SpatialExploration/SceneChunks")
+    var epoch: String = game.SkywayEpoch()
+    if role == "lower":
+        if not await travel("arena_down", func(): return body.position.z >= 3.7, "walk around west ramp"):
+            return
+    if not await travel("arena_right", func(): return body.position.x >= -0.36, "cross the ground seam"):
+        return
+    if role == "lower":
+        if not await travel("arena_up", func(): return body.position.z <= 0.13, "walk under bridge"):
+            return
+        Input.action_press("arena_right")
+        await create_timer(0.055).timeout
+        Input.action_release("arena_right")
+    var upper = role == "upper"
+    if not await wait_for(func(): return ((game.SkywayHeight() >= 3800 if upper else abs(game.SkywayHeight()) < 100)
+            and game.SkywayGuardHealth(0) == 45 and game.SkywayGuardHealth(1) == 45
+            and game.SkywayVisiblePlayers() == 2), "two actors at separate bridge heights"):
+        return
+    mark("ready-" + role)
+    if not await wait_for(func(): return marked("ready-upper") and marked("ready-lower"), "both on the bridge column"):
+        return
+    var hit = 1 if upper else 0
+    if not upper and not await wait_for(func(): return marked("hit-upper"), "upper strike"):
+        return
+    hud.get_node("%Melee").pressed.emit()
+    if not await wait_for(func(): return game.SkywayGuardHealth(hit) == 30, "one hit on this level"):
+        return
+    if game.SkywayGuardHealth(1 - hit) != (45 if upper else 30):
+        fail("attack affected the wrong height or hit twice")
+        return
+    mark("hit-" + role)
+    if upper:
+        if not await wait_for(func(): return marked("hit-lower"), "lower strike"):
+            return
+        if not await travel("spatial_rise", func(): return body.position.y >= 14.2, "rise from bridge"):
+            return
+        if not await travel("arena_right", func(): return body.position.x >= 11.1, "fly across the eastern seam"):
+            return
+        if not await travel("arena_up", func(): return body.position.z <= -2.85, "approach elevated ledge"):
+            return
+        if not await wait_for(func(): return (game.SkywayHeight() >= 14000 and game.SkywayVisiblePlayers() == 1
+                and chunks.has_node("Ledge") and not chunks.has_node("Camp")), "unload the western camp and switch vertical AOI"):
+            return
+        Input.action_press("spatial_flight")
+        await create_timer(0.06).timeout
+        Input.action_release("spatial_flight")
+        if not await wait_for(func(): return (body.is_on_floor() and abs(body.position.y - 10.0) < 0.1
+                and abs(game.SkywayHeight() - 10000) < 100), "land on the streamed ledge"):
+            return
+        mark("landed")
+    elif not await wait_for(func(): return marked("landed"), "partner landed"):
+        return
+    if epoch != game.SkywayEpoch():
+        fail("chunk transition replaced the room")
+        return
+    print("SKYWAY_GODOT_PASS ", role, " ", epoch, " ", game.SkywayActor())
+    quit(0)
+
+func travel(action: String, condition: Callable, label: String) -> bool:
+    Input.action_press(action)
+    var passed = await wait_for(condition, label)
+    Input.action_release(action)
+    return passed
+
+func wait_for(condition: Callable, label: String) -> bool:
+    var until = Time.get_ticks_msec() + 8500
+    while not condition.call():
+        if Time.get_ticks_msec() >= until:
+            fail(label)
+            return false
+        await process_frame
+    return true
+
+func mark(key: String):
+    var file = FileAccess.open(marks.path_join(key), FileAccess.WRITE)
+    file.store_string("ready")
+
+func marked(key: String) -> bool:
+    return FileAccess.file_exists(marks.path_join(key))
+
+func fail(label: String):
+    push_error("Skyway %s: %s, local=%s, server_y=%s" % [
+        role, label, str(body.position) if is_instance_valid(body) else "pending", game.SkywayHeight()
+    ])
+    quit(1)

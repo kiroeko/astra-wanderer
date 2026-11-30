@@ -15,6 +15,8 @@ add_library(astra_sim STATIC
     src/behavior_tree.cpp
     src/behavior_tree_data.cpp
     src/buffs.cpp
+    src/octree.cpp
+    src/spatial.cpp
 )
 target_include_directories(astra_sim PUBLIC include)
 target_compile_features(astra_sim PUBLIC cxx_std_20)
@@ -28,7 +30,7 @@ if(PROJECT_IS_TOP_LEVEL)
         target_link_libraries(astra_sim_tests PRIVATE astra_sim)
         add_test(NAME astra_sim_arena COMMAND astra_sim_tests)
 
-        foreach(suite IN ITEMS actors buffs behavior_tree)
+        foreach(suite IN ITEMS actors buffs behavior_tree spatial)
             add_executable(astra_sim_${suite}_tests tests/${suite}_tests.cpp)
             target_link_libraries(astra_sim_${suite}_tests PRIVATE astra_sim)
             add_test(NAME astra_sim_${suite} COMMAND astra_sim_${suite}_tests)

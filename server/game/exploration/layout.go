@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
@@ -73,8 +74,10 @@ type Layout struct {
 	RangedSkills                RangedSkills          `json:"ranged_skills,omitzero"`
 	CollisionLayers             []CollisionLayer      `json:"collision_layers,omitempty"`
 	CollisionTransitions        []CollisionTransition `json:"collision_transitions,omitempty"`
+	Spatial                     *spatial.Definition   `json:"spatial,omitempty"`
 	portalIndex                 map[string]int
 	collision                   *CollisionCatalog
+	spatialRevision             string
 }
 
 type MapView struct {
@@ -88,6 +91,7 @@ type MapView struct {
 	PuzzleDoors      bool              `json:"puzzle_doors,omitempty"`
 	PreviewGuardDrop *GuardDropPreview `json:"preview_guard_drop,omitempty"`
 	RangedSkills     RangedSkills      `json:"ranged_skills"`
+	Spatial          *spatial.View     `json:"spatial,omitempty"`
 }
 
 type GuardDropPreview struct {
@@ -114,6 +118,18 @@ func (m Layout) CollisionGraceTicks() uint32 {
 }
 
 func (m *Layout) View() (MapView, error) {
+	if m.Spatial != nil {
+		if m.spatialRevision == "" {
+			copy := *m
+			if err := copy.prepareSpatial(); err != nil {
+				return MapView{}, err
+			}
+			m = &copy
+		}
+		view := m.Spatial.View()
+		return MapView{Key: m.Key, Name: m.Name, Bounds: m.Bounds, Camp: m.Camp, CellSize: m.InterestGrid().CellSize,
+			Revision: m.spatialRevision, Spatial: &view}, nil
+	}
 	catalog, err := m.CollisionCatalog()
 	if err != nil {
 		return MapView{}, err
@@ -189,16 +205,22 @@ func portalRecord(ordinal int, p Portal) (netcode.RegionChange, error) {
 }
 
 func (m Layout) RoomInitial() ([]byte, error) {
-	catalog, err := m.CollisionCatalog()
-	if err != nil {
-		return nil, err
-	}
-	if err := catalog.CheckProjectileCapacity(m.ProjectileSkills(), m.Capacity); err != nil {
-		return nil, fmt.Errorf("exploration map %q: %w", m.Key, err)
+	if m.Spatial == nil {
+		catalog, err := m.CollisionCatalog()
+		if err != nil {
+			return nil, err
+		}
+		if err := catalog.CheckProjectileCapacity(m.ProjectileSkills(), m.Capacity); err != nil {
+			return nil, fmt.Errorf("exploration map %q: %w", m.Key, err)
+		}
+		m.RangedSkills = m.ProjectileSkills()
+	} else if m.spatialRevision == "" {
+		if err := m.prepareSpatial(); err != nil {
+			return nil, err
+		}
 	}
 	grid := m.InterestGrid()
 	m.RecordGrid = &grid
-	m.RangedSkills = m.ProjectileSkills()
 	data, err := json.Marshal(m)
 	if err == nil && len(data) > netcode.MaxInitialBytes {
 		return nil, fmt.Errorf("exploration map %q exceeds the %d-byte initial data budget", m.Key, netcode.MaxInitialBytes)
@@ -314,11 +336,17 @@ func Load(path string) ([]Layout, error) {
 		m := &catalog.Maps[i]
 		grid := m.InterestGrid()
 		m.RecordGrid = &grid
-		collision, err := m.compileCollision()
-		if err != nil {
-			return nil, err
+		if m.Spatial != nil {
+			if err := m.prepareSpatial(); err != nil {
+				return nil, err
+			}
+		} else {
+			collision, err := m.compileCollision()
+			if err != nil {
+				return nil, err
+			}
+			m.collision = collision
 		}
-		m.collision = collision
 		skills := m.ProjectileSkills()
 		for _, action := range slices.Sorted(maps.Keys(skills)) {
 			key := skills[action].Key
@@ -339,7 +367,7 @@ func Load(path string) ([]Layout, error) {
 	for _, m := range catalog.Maps {
 		for _, p := range m.Portals {
 			dest, found := byKey[p.Destination]
-			if !found || !dest.Walkable(p.Arrival) ||
+			if !found || dest.Spatial != nil || !dest.Walkable(p.Arrival) ||
 				!(m.Parent == "" && dest.Parent == m.Key || m.Parent == dest.Key && dest.Parent == "") {
 				return nil, fmt.Errorf("invalid destination for portal %q in %q", p.Key, m.Key)
 			}

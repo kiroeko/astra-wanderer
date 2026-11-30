@@ -73,7 +73,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 		mode.Options.Ruleset = rule.id
 		if rule.requestRecovery != nil && rule.requestRecovery(settings) && mode.Parent == "" {
 			mode.Options.Recovery = &netcode.RoomRecovery{}
-			availableRecovery[rule.id] = true
+			availableRecovery[rule.recoverySetting] = true
 		}
 		if err := mode.Options.ValidateContract(); err != nil {
 			return nil, fmt.Errorf("mode %s: %w", mode.Key, err)
@@ -92,7 +92,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 		c.modes = append(c.modes, mode)
 	}
 	for _, rule := range rulesets {
-		if rule.requestRecovery != nil && rule.requestRecovery(settings) && !availableRecovery[rule.id] {
+		if rule.requestRecovery != nil && rule.requestRecovery(settings) && !availableRecovery[rule.recoverySetting] {
 			return nil, fmt.Errorf("gameplay.%s requires an enabled top-level mode using %s", rule.recoverySetting, rule.id)
 		}
 	}

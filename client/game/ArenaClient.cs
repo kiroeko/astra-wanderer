@@ -97,6 +97,11 @@ public partial class ArenaClient : Node2D
             return;
 
         var gameInput = !_lobby.Visible && !_traversing && !IsFarm;
+        if (_spatialView is { } spatial)
+        {
+            UpdateSpatialRoom(spatial, gameInput, delta);
+            return;
+        }
         var movement = gameInput && !_sessionFinished && _client.TryRenderLocal(out var previous) && previous.State.Health > 0
             ? Input.GetVector("arena_left", "arena_right", "arena_up", "arena_down")
             : Vector2.Zero;
@@ -321,7 +326,8 @@ public partial class ArenaClient : Node2D
                     ExpectedUdpHost = join.ExpectedUdpHost,
                     MapCollision = _lobby.CreateMapCollision(_managedGrant?.Map),
                     Reconnect = clustered ? new ReconnectPolicy { MaxDuration = TimeSpan.FromSeconds(35), MaxAttempts = 8 } : new ReconnectPolicy(),
-                }, prepareReconnect: clustered ? null : PrepareReconnectAsync,
+                }, movement: _managedGrant?.Map?.Spatial is null ? null : static (state, _) => state.Position,
+                    prepareReconnect: clustered ? null : PrepareReconnectAsync,
                     resolveReconnect: clustered ? ResolveManagedReconnectAsync : null);
                 if (_client.MapCollision is { } collision)
                     collision.VisibleBlockersChanged += _ground.SetCollision;
@@ -345,6 +351,7 @@ public partial class ArenaClient : Node2D
                 ResetFarm();
                 _joinedAuthorityGeneration = generation ?? "";
                 _client.Connect(join.Address, join.Room, ticketBytes ?? Encoding.UTF8.GetBytes(ticket), authorityGeneration: _joinedAuthorityGeneration);
+                ResetSpatialView(_managedGrant?.Map);
                 _lastJoin = join;
                 _activeTicket = ticket;
                 GetWindow().Title = _managedGrant is not null ? "Astra Wanderer · 在线" :
@@ -402,6 +409,7 @@ public partial class ArenaClient : Node2D
             ClearManagedUdp();
             ResetExpedition();
             ResetFarm();
+            ResetSpatialView(null);
             _hud.SetManagedConnection(false);
             _hud.ShowConnection(notice, false, false);
             _lobby.Open(message: notice);
@@ -444,6 +452,8 @@ public partial class ArenaClient : Node2D
                     _farmDirty = true;
                     _hud.ShowFarm(_managedGrant!.Room.Name);
                 }
+                else if (_spatialView is not null)
+                    _hud.ShowSpatial(_managedGrant?.Room.Name ?? _lastJoin.Room);
                 else
                     _hud.ShowArena(_managedGrant?.Room.Name ?? _lastJoin.Room, IsExpedition);
                 if (ReferenceEquals(_personalWorldArrival, _managedGrant) && _personalWorldArrival is not null)
@@ -596,6 +606,12 @@ public partial class ArenaClient : Node2D
 
     private void QueueAction(ArenaAction action, string source = "hud")
     {
+        if (_spatialView is { } spatial)
+        {
+            if (action == ArenaAction.Melee && !_lobby.Visible && _client is { State: ClientState.Active } client)
+                spatial.Attack(client);
+            return;
+        }
         ArenaCombatTrace.Stamp? pressed = action == ArenaAction.Melee && _combatTrace is not null
             ? ArenaCombatTrace.Now() : null;
         if (_client is null || _lobby.Visible || _traversing || _sessionFinished ||
@@ -874,6 +890,11 @@ public partial class ArenaClient : Node2D
         AddKeys("arena_interact", Key.F);
         AddKeys("expedition_bow", Key.E);
         AddKeys("expedition_charged_bow", Key.T);
+        AddKeys("spatial_attack", Key.J);
+        AddKeys("spatial_interact", Key.E);
+        AddKeys("spatial_rise", Key.Space);
+        AddKeys("spatial_lower", Key.C);
+        AddKeys("spatial_flight", Key.F);
     }
 
     private static void AddKeys(string action, params Key[] keys)

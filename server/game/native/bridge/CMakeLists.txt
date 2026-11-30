@@ -7,7 +7,7 @@ if(NOT (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR (NOT PROJECT_IS_TOP_LEVEL
 endif()
 
 add_subdirectory(../../../../simulation simulation EXCLUDE_FROM_ALL)
-add_library(astra_sim_objects OBJECT arena.cpp)
+add_library(astra_sim_objects OBJECT arena.cpp spatial.cpp)
 set_target_properties(astra_sim_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_features(astra_sim_objects PRIVATE cxx_std_20)
 target_compile_definitions(astra_sim_objects PRIVATE ASTRA_SIM_BRIDGE_EXPORTS)

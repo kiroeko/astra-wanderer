@@ -49,5 +49,8 @@ internal sealed class RemoteTimeline(int capacity, uint extrapolationTicks)
     private static RenderActor Between(ActorState from, ActorState to, double fraction, ActorState state) =>
         new(state,
             from.Position.X + ((double)to.Position.X - from.Position.X) * fraction,
-            from.Position.Z + ((double)to.Position.Z - from.Position.Z) * fraction);
+            from.Position.Z + ((double)to.Position.Z - from.Position.Z) * fraction)
+        {
+            Y = from.Position.Y + ((double)to.Position.Y - from.Position.Y) * fraction,
+        };
 }

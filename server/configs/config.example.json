@@ -78,7 +78,7 @@
     }
   },
   "gameplay": {
-    "enabled_modes": ["arena", "farm", "expedition", "forest-chamber"],
+    "enabled_modes": ["arena", "farm", "expedition", "forest-chamber", "skyway"],
     "prefer_filled_rooms": [],
     "character_templates": [
       {

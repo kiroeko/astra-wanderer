@@ -16,6 +16,28 @@ extern "C" {
 
 ASTRA_SIM_API uint32_t astra_sim_abi_version(void);
 
+typedef struct AstraSpatialPoint {
+    int32_t x, y, z;
+} AstraSpatialPoint;
+
+typedef struct AstraSpatialBox {
+    AstraSpatialPoint min, max;
+} AstraSpatialBox;
+
+typedef struct AstraOctreeEntry {
+    AstraSpatialBox bounds;
+    uint32_t id;
+} AstraOctreeEntry;
+
+ASTRA_SIM_API void* astra_octree_create(const AstraSpatialBox* bounds, const AstraOctreeEntry* entries, uint32_t count);
+ASTRA_SIM_API void astra_octree_destroy(void* tree);
+ASTRA_SIM_API uint32_t astra_octree_query(const void* tree, const AstraSpatialBox* bounds, uint32_t* ids, uint32_t capacity);
+
+ASTRA_SIM_API uint32_t astra_cylinder_overlaps_box(const AstraSpatialPoint* feet,
+    int32_t radius, int32_t height, const AstraSpatialBox* box);
+ASTRA_SIM_API uint32_t astra_cylinder_crosses_region(const AstraSpatialPoint* from, const AstraSpatialPoint* to,
+    int32_t radius, int32_t height, const AstraSpatialBox* box);
+
 typedef struct AstraFighterView {
     int32_t x, z;
     int32_t move_units_per_tick, health, max_health;

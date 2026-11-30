@@ -120,6 +120,9 @@ public partial class BackendLobby : Control
 
     internal MapCollisionStream? CreateMapCollision(BackendMap? map) => _backend?.CreateMapCollision(map);
 
+    internal Task<BackendSceneIndex> FetchSceneIndexAsync(BackendMap map, CancellationToken stop) =>
+        _backend!.FetchSceneIndexAsync(map, stop);
+
     internal Task<BackendPickup> PickUpAsync(BackendGrant grant, string loot) =>
         _backend!.PickUpAsync(grant.Room.Id, grant.CharacterId, loot, _lifetime.Token);
 
@@ -322,6 +325,7 @@ public partial class BackendLobby : Control
     {
         "arena" => "港湾演练",
         "expedition" => "林地探索",
+        "skyway" => "云桥试炼",
         "farm" => "共耕农场",
         _ => mode,
     };
