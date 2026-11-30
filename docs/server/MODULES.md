@@ -140,3 +140,7 @@ python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --nativ
 - 三个 Go 模块的常规测试通过。联合验收的 35 项指定检查全部报告 `PASS`，包括 Astra 的 `combined`、`matchmaker`、`room` 启停，真实 PostgreSQL 空库安装、支付事务、农场和榜单发奖、删号与延迟结算并发，以及真实 GNS 对战。
 - 独立对战服换用仅含 GNS 的原生库再次通过空库、开房、双人匹配入房、战斗、原席重连和关房。登记失败时目录无宿主记录。排空时新的开房请求被拒绝，数据库观察到续租，结束后房间、席位和宿主记录都已释放。
 - 独立对战服支持范围限于本机单宿主回环直连。Astra 验收覆盖三种节点的各自启停。支付验收使用测试商户适配器和真实 PostgreSQL。
+
+#### 资产授权与支付履约复验
+
+2026 年 11 月 30 日在代码提交 `9aaddb79873d54d69a141e4c7798a43f072e2d90` 运行了上述三条常规 Go 测试命令和使用 `astra_native.dll` 的完整联合验收，退出码均为 0。正式门槛的 37 项指定检查全部报告 `PASS`，包括新加入的待注销交易和已撤销会话的房内资产写入回归。支付并发去重、账本错误回滚和远征延迟结算也通过。[交易回归](../../server/platform/backend/assembly_trade_postgres_test.go) · [房间授权回归](../../server/platform/backend/world_mutation_postgres_test.go) · [支付回归](../../server/platform/backend/platforms_test.go)
