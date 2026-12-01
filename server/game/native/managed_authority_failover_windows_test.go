@@ -85,6 +85,14 @@ func TestPostgresManagedArenaRecoversAcrossSignedProductionHosts(t *testing.T) {
 		roomdirectory.CreateRoom{Name: "Recover the signed arena", Mode: "arena"}, &room); err != nil || code != http.StatusCreated {
 		t.Fatalf("create arena: %d %v", code, err)
 	}
+	// The managed player signs in as the owner and retires the creation login.
+	// Read public room occupancy with a different account that never takes a seat.
+	viewerName, viewerPassword := strings.ToLower(rand.Text()), rand.Text()
+	registerFixtureCampaignPlayer(t, ctx, store, origin, viewerName, viewerPassword, "Recovery observer", nil)
+	viewer, err := store.Login(ctx, viewerName, viewerPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
 	survivor, _ := startProductionRecoveryHost(t, ctx, binary, configuration, work, rand.Text())
 	var clients [ArenaPlayerCapacity]*productionArenaClient
 	var seats [ArenaPlayerCapacity][]uint64
@@ -125,7 +133,7 @@ func TestPostgresManagedArenaRecoversAcrossSignedProductionHosts(t *testing.T) {
 	lead.write("DIAL")
 	var reached roomdirectory.RoomView
 	awaitRecovery(t, ctx, func() bool {
-		status, err := nativeRecoveryHTTP(ctx, survivor+"/v1/rooms/"+room.ID, session.AccessToken, nil, &reached)
+		status, err := nativeRecoveryHTTP(ctx, survivor+"/v1/rooms/"+room.ID, viewer.AccessToken, nil, &reached)
 		return err == nil && status == http.StatusOK && reached.Node.ID != room.Node.ID &&
 			reached.Connected == 1 && reached.Reconnecting == 1
 	})

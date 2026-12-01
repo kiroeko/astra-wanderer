@@ -26,7 +26,7 @@ func TestPostgresPersonalWorldSharedDoorAndResourceRefresh(t *testing.T) {
 	origin, _ := startProductionRecoveryHost(t, ctx, binary, config, work, rand.Text())
 	owner := personalRecoveryPlayer{Username: strings.ToLower(rand.Text()), Password: rand.Text()}
 	character := registerFixtureCampaignPlayer(t, ctx, store, origin, owner.Username, owner.Password, "World owner",
-		[]byte(strings.Replace(personalRecoveryCharacterSave, `"attack_damage":4`, `"attack_damage":1000`, 1)))
+		[]byte(`{"level":1,"positions":{"expedition":{"x":0,"z":0}},"attributes":{"max_health":5000,"move_units_per_tick":24,"attack_damage":1000,"attack_range":1400}}`))
 	owner.Character = character.ID
 	fixture := struct {
 		Origin       string
