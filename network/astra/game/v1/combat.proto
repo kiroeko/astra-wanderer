@@ -19,6 +19,8 @@ message View {
   string character_id = 13;
   string character_template = 14;
   bool withdrawing = 15;
+  // This body fell and another member can take control on the following tick.
+  bool awaiting_formation_switch = 16;
 }
 
 message ProjectileSkillView {

@@ -675,7 +675,7 @@ public partial class ArenaClient : Node2D
         }
         catch (BackendException error)
         {
-            _hud.ShowFeedback(error.Code == "roster_still_alive" ? "还有存活角色，请返回大厅切换角色" : "复活请求未完成，请重试");
+            _hud.ShowFeedback(error.Code == "roster_still_alive" ? "正在切换到存活角色" : "复活请求未完成，请重试");
         }
         catch (HttpRequestException)
         {

@@ -85,7 +85,7 @@ var rulesets = []rulesetDeclaration{
 			return modeCapacity{layout.Capacity, netcode.MaxRoomPlayers, layout.MinimumGuardSlots()}
 		},
 		eventBudget: func(seats, actors int, layout *exploration.Layout) (int, error) {
-			return native.ExpeditionEventBudget(native.ExpeditionFormationBodies(seats, layout), actors, layout)
+			return native.ExpeditionEventBudget(native.ExpeditionFormationBodies(seats), actors, layout)
 		}, describe: describeExpedition,
 		newWorld: func(lib *native.Library, layout *exploration.Layout, initial []byte) (netcode.World, error) {
 			if layout == nil {

@@ -80,8 +80,9 @@ public partial class ArenaClient
         _expeditionTarget = target?.Id ?? 0;
         _hud.SetExpeditionTarget(target);
         _sessionFinished = local.State.Health <= 0;
-        _hud.UpdateOutcome(_sessionFinished ? (_restartPending ? "正在返回营地…" : "已倒下") : null,
-            _sessionFinished, _restartPending);
+        var awaitingSwitch = local.State.AwaitingFormationSwitch;
+        var outcome = awaitingSwitch ? "正在切换角色…" : _restartPending ? "正在返回营地…" : "队伍已倒下";
+        _hud.UpdateOutcome(_sessionFinished ? outcome : null, _sessionFinished && !awaitingSwitch, _restartPending);
         _camera.Position = _player.Position - new Vector2(0, 20);
         if (respawned)
             _camera.ResetSmoothing();

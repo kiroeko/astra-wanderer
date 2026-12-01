@@ -18,7 +18,7 @@ import (
 )
 
 var errRosterStillAlive = &httpapi.HTTPError{Status: http.StatusConflict, Code: "roster_still_alive",
-	Message: "select another living character before requesting a full revival"}
+	Message: "the formation still has a living character"}
 
 func otherCharacterAlive(ctx context.Context, tx *sql.Tx, account, except string) (bool, error) {
 	var alive bool

@@ -53,7 +53,7 @@ func (w *formationExpedition) ConfigureRoom(cfg netcode.RoomConfig) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
-	bodies := ExpeditionFormationBodies(cfg.MaxPlayers, w.layout)
+	bodies := ExpeditionFormationBodies(cfg.MaxPlayers)
 	budget, err := ExpeditionEventBudget(bodies, cfg.MaxActors, w.layout)
 	if err != nil {
 		return err
@@ -61,10 +61,7 @@ func (w *formationExpedition) ConfigureRoom(cfg netcode.RoomConfig) error {
 	return w.configureRuntime(bodies, cfg.MaxActors-bodies, max(cfg.MaxEventsPerTick, budget), cfg.TicksPerSecond)
 }
 
-func ExpeditionFormationBodies(seats int, layout *exploration.Layout) int {
-	if layout.ForbidCharacterSwitch {
-		return seats
-	}
+func ExpeditionFormationBodies(seats int) int {
 	return seats * combat.FormationSize
 }
 
@@ -204,7 +201,7 @@ func (w *formationExpedition) switchBody(input *netcode.TickInput, form *formati
 	}
 	old, next := form.Fighters[form.Active], form.Fighters[id]
 	previous := slices.Index(w.players, old.Actor)
-	if previous < 0 || form.Activity != nil && form.Activity.LockCharacterSwitch {
+	if previous < 0 {
 		return false, nil
 	}
 	if next.Actor != 0 {
@@ -232,6 +229,31 @@ func (w *formationExpedition) switchBody(input *netcode.TickInput, form *formati
 	return true, nil
 }
 
+func (w *formationExpedition) switchDefeatedBodies(input *netcode.TickInput, players []netcode.PlayerInput) error {
+	for _, player := range players {
+		form := w.forms[player.Actor]
+		if form == nil || len(form.Slots) < 2 {
+			continue
+		}
+		body := form.Fighters[form.Active]
+		if index := slices.Index(w.players, body.Actor); index < 0 || w.fighters[index].health > 0 {
+			continue
+		}
+		start := slices.Index(form.Slots, form.Active)
+		for step := 1; step < len(form.Slots); step++ {
+			id := form.Slots[(start+step)%len(form.Slots)]
+			changed, err := w.switchBody(input, form, id)
+			if err != nil {
+				return err
+			}
+			if changed {
+				break
+			}
+		}
+	}
+	return nil
+}
+
 func (w *formationExpedition) Step(input netcode.TickInput, history netcode.History) (netcode.Frame, error) {
 	translated := input
 	translated.Seats, translated.Commands, translated.Players, translated.Signals = nil, nil, nil, nil
@@ -239,6 +261,9 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 		return netcode.Frame{}, err
 	}
 	if err := w.parkBodies(&translated); err != nil {
+		return netcode.Frame{}, err
+	}
+	if err := w.switchDefeatedBodies(&translated, input.Players); err != nil {
 		return netcode.Frame{}, err
 	}
 	signalIndices, results, err := w.stageFormationSignals(input, &translated)
@@ -255,7 +280,8 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 				continue
 			}
 			if command.Kind == combat.SwitchFighterAction {
-				if !w.layout.ForbidCharacterSwitch && len(command.Payload) == 1 && int(command.Payload[0]) < len(form.Slots) {
+				maySwitch := !w.layout.ForbidCharacterSwitch && (form.Activity == nil || !form.Activity.LockCharacterSwitch)
+				if maySwitch && len(command.Payload) == 1 && int(command.Payload[0]) < len(form.Slots) {
 					applied[i], err = w.switchBody(&translated, form, form.Slots[command.Payload[0]])
 					if err != nil {
 						return netcode.Frame{}, err
@@ -361,6 +387,11 @@ func (w *formationExpedition) projectFormation(frame *netcode.Frame) {
 		}
 		if index, found := indices[form.Fighters[form.Active].Actor]; found {
 			actor := &frame.Actors[index]
+			if progress.Health[form.Active] == 0 && !progress.AllDefeated() {
+				view := combat.ReadView(*actor)
+				view.AwaitingFormationSwitch = true
+				*actor = combat.WithView(*actor, view)
+			}
 			actor.ControlledBy = seat
 			actor.SeatData, _ = json.Marshal(progress)
 		}

@@ -140,3 +140,81 @@ func TestExpeditionFormationHandsOffControlWithoutHandingOffCombat(t *testing.T)
 		})
 	}
 }
+
+func TestExpeditionFormationSelectsNextLivingBodyAfterDefeat(t *testing.T) {
+	lib := expeditionLibrary(t)
+	for _, lock := range []string{"open", "manual_switch_locked"} {
+		t.Run(lock, func(t *testing.T) {
+			layout := residencyLayout(0)
+			layout.ForbidCharacterSwitch = lock == "manual_switch_locked"
+			world, err := lib.NewFormationExpedition(&layout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := world.(*formationExpedition)
+			defer w.Close()
+			cfg := netcode.DefaultRoomConfig()
+			cfg.MaxPlayers = 1
+			if err := w.ConfigureRoom(cfg); err != nil {
+				t.Fatal(err)
+			}
+			const seat netcode.ActorID = 1
+			zero := int32(0)
+			initial, err := json.Marshal(combat.PlayerProfile{Formation: &combat.FormationAdmission{ID: "team", Active: "alpha",
+				Members: []combat.FormationMember{
+					{ID: "alpha", Template: "hero", Profile: combat.PlayerProfile{Campaign: true}},
+					{ID: "bravo", Template: "hero", Profile: combat.PlayerProfile{Campaign: true, Health: &zero}},
+					{ID: "charlie", Template: "hero", Profile: combat.PlayerProfile{Campaign: true}},
+				}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			step := func(changes ...netcode.SeatChange) netcode.Frame {
+				t.Helper()
+				frame, err := w.Step(netcode.TickInput{Tick: w.tick + 1, Seats: changes,
+					Players: []netcode.PlayerInput{{Actor: seat, Observing: true}}}, expeditionHistory{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return frame
+			}
+			controlled := func(frame netcode.Frame) netcode.ActorState {
+				t.Helper()
+				index := slices.IndexFunc(frame.Actors, func(actor netcode.ActorState) bool { return actor.ControlledBy == seat })
+				if index < 0 {
+					t.Fatal("no controlled character")
+				}
+				return frame.Actors[index]
+			}
+			defeat := func(actor netcode.ActorState) {
+				t.Helper()
+				index := slices.Index(w.players, actor.ID)
+				if index < 0 || lib.restoreExpeditionPlayer(w.handle, index, 0, 0) != 0 {
+					t.Fatal("could not set the fixture fighter's health to zero")
+				}
+			}
+			alpha := controlled(step(netcode.SeatChange{Actor: seat, Join: true, Initial: initial}))
+			defeat(alpha)
+			fallen := controlled(step())
+			if view := combat.ReadView(fallen); view.GetHealth() != 0 || !view.GetAwaitingFormationSwitch() {
+				t.Fatalf("first defeat should wait for the automatic switch: %v", view)
+			}
+			switched := step()
+			charlie := controlled(switched)
+			if view := combat.ReadView(charlie); view.GetCharacterId() != "charlie" || view.GetHealth() <= 0 || view.GetAwaitingFormationSwitch() {
+				t.Fatalf("control should skip defeated bravo and go to living charlie: %v", view)
+			}
+			index := slices.IndexFunc(switched.Actors, func(actor netcode.ActorState) bool { return actor.ID == alpha.ID })
+			if index < 0 || !combat.ReadView(switched.Actors[index]).GetWithdrawing() || switched.Actors[index].ControlledBy != 0 {
+				t.Fatal("switching after defeat removed or continued to control the original body")
+			}
+			defeat(charlie)
+			last := controlled(step())
+			var progress combat.FormationProgress
+			if err := json.Unmarshal(last.SeatData, &progress); err != nil || !progress.AllDefeated() ||
+				combat.ReadView(last).GetAwaitingFormationSwitch() || controlled(step()).ID != charlie.ID {
+				t.Fatalf("a defeated formation should stay defeated while no character can take control: %+v (%v)", progress, err)
+			}
+		})
+	}
+}
