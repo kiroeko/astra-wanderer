@@ -4,19 +4,28 @@ import { useLocale } from './i18n/LocaleProvider.jsx';
 
 export function AccountDataActions({ account, api, action, path, canExport, canDelete, onDeletion }) {
   const { t, errorText } = useLocale();
-  const [operation, setOperation] = useState('');
+  const [showExport, setShowExport] = useState(false);
   const [error, setError] = useState(null);
   const [exporting, setExporting] = useState(false);
   const deleteIntent = useRef(null);
-  const deleting = operation === 'delete';
-  const canUseOperation = deleting ? canDelete : operation === 'export' && canExport;
 
-  function choose(operation) {
-    setError(null);
-    setOperation(operation);
+  function openDeletionConfirmation() {
+    if (deleteIntent.current?.accountId !== account.id) {
+      deleteIntent.current = { accountId: account.id, key: crypto.randomUUID() };
+    }
+    action({
+      title: { key: 'accountData.deletePermanent' },
+      target: { key: 'accountData.deleteTarget', values: { name: account.display_name, id: account.id } },
+      path, method: 'DELETE', requestKey: deleteIntent.current.key, destructive: true,
+      body: { confirm_account_id: account.id, reason: 'Confirmed in the operator console' },
+      onSuccess: (receipt) => {
+        onDeletion(account.id, receipt);
+        return { key: 'accountData.deleteSubmitted' };
+      },
+    });
   }
 
-  async function submit(event) {
+  async function submitExport(event) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     const reason = String(fields.get('reason')).trim();
@@ -25,26 +34,6 @@ export function AccountDataActions({ account, api, action, path, canExport, canD
       setError({ key: 'account.invalidReason' });
       return;
     }
-    if (deleting) {
-      const confirmAccountId = String(fields.get('confirm_account_id')).trim();
-      if (confirmAccountId !== account.id) {
-        setError({ key: 'accountArchive.confirmMismatch' });
-        return;
-      }
-      if (deleteIntent.current?.reason !== reason) deleteIntent.current = { reason, key: crypto.randomUUID() };
-      action({
-        title: { key: 'accountData.deletePermanent' },
-        target: { key: 'accountData.deleteTarget', values: { name: account.display_name, id: account.id } },
-        path, method: 'DELETE', requestKey: deleteIntent.current.key, destructive: true,
-        body: { confirm_account_id: confirmAccountId, reason },
-        onSuccess: (receipt) => {
-          onDeletion(account.id, receipt);
-          return { key: 'accountData.deleteSubmitted' };
-        },
-      });
-      return;
-    }
-
     setExporting(true);
     try {
       const archive = await api(`${path}/export`, { method: 'POST', body: { reason }, responseType: 'blob' });
@@ -54,7 +43,7 @@ export function AccountDataActions({ account, api, action, path, canExport, canD
       link.download = `astra-account-${account.id}-v1.json`;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setOperation('');
+      setShowExport(false);
     } catch (failure) {
       setError({ failure });
     } finally {
@@ -63,20 +52,18 @@ export function AccountDataActions({ account, api, action, path, canExport, canD
   }
 
   if (!canExport && !canDelete) return null;
-  if (!canUseOperation) return <div className="button-row">
-    {canExport && <button className="secondary" onClick={() => choose('export')}>{t('accountData.export')}</button>}
-    {canDelete && <button className="danger" onClick={() => choose('delete')}>{t('accountData.delete')}</button>}
+  if (!canExport || !showExport) return <div className="button-row">
+    {canExport && <button className="secondary" onClick={() => { setError(null); setShowExport(true); }}>{t('accountData.export')}</button>}
+    {canDelete && <button className="danger" onClick={openDeletionConfirmation}>{t('accountData.delete')}</button>}
   </div>;
 
   return <>
-    <form className="inline-form" onSubmit={submit} key={operation}>
-      {deleting && <label>{t('accountArchive.confirmAccount')}<input name="confirm_account_id" maxLength={64}
-        autoComplete="off" spellCheck={false} required /></label>}
-      <label>{t(deleting ? 'accountData.deleteReason' : 'accountData.exportReason')}
+    <form className="inline-form" onSubmit={submitExport}>
+      <label>{t('accountData.exportReason')}
         <input name="reason" maxLength={320} disabled={exporting} required /></label>
-      <button className={deleting ? 'danger' : 'primary'} disabled={exporting}>
-        {t(deleting ? 'accountData.reviewDeletion' : exporting ? 'accountData.exporting' : 'accountData.download')}</button>
-      <button type="button" className="secondary" disabled={exporting} onClick={() => choose('')}>{t('common.cancel')}</button>
+      <button className="primary" disabled={exporting}>
+        {t(exporting ? 'accountData.exporting' : 'accountData.download')}</button>
+      <button type="button" className="secondary" disabled={exporting} onClick={() => setShowExport(false)}>{t('common.cancel')}</button>
     </form>
     {error && <p className="notice error" role="alert">{error.key ? t(error.key) : errorText(error.failure)}</p>}
   </>;

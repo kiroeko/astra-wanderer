@@ -229,6 +229,47 @@ test('a playtest account uses the server-defined starter and accepts no recovery
   expect(unexpected).toEqual([]);
 });
 
+test('deleting an existing player takes one confirmation and shows cleanup progress', async ({ page }) => {
+  const account = { id: 'old-player', display_name: 'Old playtester', role: 'player', created_at: dates.starts_at };
+  const path = '/v1/admin/accounts/' + account.id;
+  const submitted = [];
+  const receipt = { state: 'pending', requested_at: dates.starts_at };
+  const unexpected = await mockOperatorAPI(page, {
+    permissions: ['accounts.read', 'accounts.delete'],
+    reads: [
+      ['/v1/admin/accounts', () => ({ accounts: submitted.length ? [] : [account] })],
+      [path, () => ({ account })],
+      [path + '/deletion', () => ({ ...receipt, state: 'complete', completed_at: dates.ends_at })],
+    ],
+    writes: new Map([['DELETE ' + path, async (request) => {
+      submitted.push({ body: request.postDataJSON(), key: await request.headerValue('Idempotency-Key') });
+      return { status: 202, json: receipt };
+    }]]),
+  });
+  await signIn(page, operator);
+  await openView(page, 'accounts');
+  await page.getByRole('link', { name: 'View account', exact: true }).click();
+  await page.getByRole('link', { name: 'Characters and saves', exact: true }).click();
+  const button = page.getByRole('button', { name: 'Delete player', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Permanently delete player' });
+  await button.click();
+  await expect(dialog.getByText('Old playtester (old-player)', { exact: false })).toBeVisible();
+  await expect(dialog.locator('input, textarea')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(submitted).toEqual([]);
+
+  await button.click();
+  await dialog.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect(page.getByText('Deletion request submitted.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Deleted', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'View account', exact: true })).toHaveCount(0);
+  expect(submitted).toEqual([{ key: expect.any(String), body: {
+    confirm_account_id: account.id, reason: 'Confirmed in the operator console',
+  } }]);
+  expect(unexpected).toEqual([]);
+});
+
 test('narrow room and queue views explain admission and show the latency metrics', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   const node = { id: 'test-host', role: 'combined' };
