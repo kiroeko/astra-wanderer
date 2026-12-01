@@ -176,51 +176,27 @@ unique_name_in_owner = true
 layout_mode = 2
 text = "进入我的世界"
 
-[node name="RoomDivider" type="HSeparator" parent="Center/Card/Content/Worlds"]
+[node name="ActivityDivider" type="HSeparator" parent="Center/Card/Content/Worlds"]
 layout_mode = 2
 
-[node name="Rooms" type="OptionButton" parent="Center/Card/Content/Worlds"]
+[node name="Activities" type="OptionButton" parent="Center/Card/Content/Worlds"]
 unique_name_in_owner = true
 layout_mode = 2
 
-[node name="RoomCode" type="LineEdit" parent="Center/Card/Content/Worlds"]
-unique_name_in_owner = true
-layout_mode = 2
-placeholder_text = "用房间编号进入（可选）"
-max_length = 64
-
-[node name="RoomActions" type="HBoxContainer" parent="Center/Card/Content/Worlds"]
+[node name="ActivityActions" type="HBoxContainer" parent="Center/Card/Content/Worlds"]
 layout_mode = 2
 
-[node name="Refresh" type="Button" parent="Center/Card/Content/Worlds/RoomActions"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "刷新房间"
-
-[node name="Join" type="Button" parent="Center/Card/Content/Worlds/RoomActions"]
+[node name="ActivitySolo" type="Button" parent="Center/Card/Content/Worlds/ActivityActions"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
-text = "加入房间"
+text = "单人挑战"
 
-[node name="RoomCreate" type="HBoxContainer" parent="Center/Card/Content/Worlds"]
-layout_mode = 2
-
-[node name="Modes" type="OptionButton" parent="Center/Card/Content/Worlds/RoomCreate"]
-unique_name_in_owner = true
-layout_mode = 2
-
-[node name="RoomName" type="LineEdit" parent="Center/Card/Content/Worlds/RoomCreate"]
+[node name="ActivityMultiplayer" type="Button" parent="Center/Card/Content/Worlds/ActivityActions"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
-placeholder_text = "新房间名称"
-max_length = 32
-
-[node name="CreateRoom" type="Button" parent="Center/Card/Content/Worlds/RoomCreate"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "创建房间"
+text = "匹配联机"
 
 [node name="PartyMenu" type="Button" parent="Center/Card/Content/Worlds"]
 unique_name_in_owner = true
@@ -297,29 +273,33 @@ unique_name_in_owner = true
 layout_mode = 2
 text = "拒绝邀请"
 
-[node name="MatchRoomID" type="LineEdit" parent="Center/Card/Content/PartyPanel"]
-unique_name_in_owner = true
-layout_mode = 2
-placeholder_text = "整队进房编号（留空自动匹配）"
-max_length = 64
-
 [node name="QueueActions" type="HBoxContainer" parent="Center/Card/Content/PartyPanel"]
 layout_mode = 2
 
 [node name="QueueMatch" type="Button" parent="Center/Card/Content/PartyPanel/QueueActions"]
 unique_name_in_owner = true
 layout_mode = 2
-text = "匹配演武"
+text = "队伍匹配"
 
-[node name="CancelMatch" type="Button" parent="Center/Card/Content/PartyPanel/QueueActions"]
+[node name="ReturnFromParty" type="Button" parent="Center/Card/Content/PartyPanel/QueueActions"]
 unique_name_in_owner = true
+layout_mode = 2
+text = "返回"
+
+[node name="ActivityMatchActions" type="HBoxContainer" parent="Center/Card/Content"]
+layout_mode = 2
+
+[node name="ConfirmActivityMatch" type="Button" parent="Center/Card/Content/ActivityMatchActions"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+text = "确认参加"
+
+[node name="CancelActivityMatch" type="Button" parent="Center/Card/Content/ActivityMatchActions"]
+unique_name_in_owner = true
+visible = false
 layout_mode = 2
 text = "取消匹配"
-
-[node name="ReturnToRooms" type="Button" parent="Center/Card/Content/PartyPanel/QueueActions"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "返回房间列表"
 
 [node name="Message" type="Label" parent="Center/Card/Content"]
 unique_name_in_owner = true

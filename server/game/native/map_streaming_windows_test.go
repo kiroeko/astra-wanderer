@@ -52,6 +52,7 @@ func TestPostgresExpeditionStreamsDenseMapAcrossHosts(t *testing.T) {
 		"host": map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true,
 			"cluster_key": rand.Text() + rand.Text(), "dll": dll, "exploration_config": layout,
 			"effect_journal_directory": filepath.Join(work, "effects")},
+		"gameplay": map[string]any{"special_room_modes": []string{"expedition"}},
 	})
 	if err != nil {
 		t.Fatal(err)

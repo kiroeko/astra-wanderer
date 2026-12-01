@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 )
 
 func writeServeConfig(t *testing.T, body string) string {
@@ -75,6 +76,10 @@ func TestServeConfigPrecedenceAndRoomSnapshots(t *testing.T) {
 			if len(stages) != 2 || stages[0].PreferredPlayers != 2 || stages[0].MaxLevelGap == nil || *stages[0].MaxLevelGap != 0 ||
 				stages[1].AfterSeconds != 12 || stages[1].PreferredPlayers != 0 || stages[1].MaxLevelGap != nil {
 				t.Fatalf("arena lost staged matchmaking policy: %+v", stages)
+			}
+		} else if mode.Key == "skyway" {
+			if len(stages) != 1 || stages[0] != (backend.MatchWaitStage{}) || mode.ActivityPlayers != 2 {
+				t.Fatalf("Skyway did not use its own default activity minimum: %+v", stages)
 			}
 		} else if len(stages) != 0 {
 			t.Fatalf("mode %s inherited arena stages: %+v", mode.Key, stages)

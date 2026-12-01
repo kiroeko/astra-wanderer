@@ -150,7 +150,7 @@ public partial class ArenaHud : Control
         _connect.Disabled = busy;
         _openLobby.Disabled = busy;
         _cancelOnlineSeat.Visible = _managed || reconnecting;
-        _cancelOnlineSeat.Text = _managed ? "离开在线房间" : "取消重连";
+        _cancelOnlineSeat.Text = _managed ? "离开当前场景" : "取消重连";
         _address.Editable = _room.Editable = _ticket.Editable = !busy;
     }
 

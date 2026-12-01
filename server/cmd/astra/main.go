@@ -379,6 +379,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	gameService.OpenOwnedWorld = rooms.OpenOwnedWorld
 	gameService.OpenOwnedWorldMap = rooms.OpenOwnedWorldMap
 	gameService.OpenActivityRoom = rooms.OpenUnlistedRoom
+	gameService.MatchActivity = api.Matchmaker().Submit
 	gameService.CloseQuestRoom = func(ctx context.Context, room, account string) error {
 		return rooms.Close(ctx, room, account, false)
 	}

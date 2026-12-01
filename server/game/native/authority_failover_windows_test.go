@@ -47,7 +47,7 @@ func TestPostgresNativeArenaContinuesAfterProductionHostLoss(t *testing.T) {
 	}
 	work := t.TempDir()
 	bin := buildProductionRecoveryHost(t, ctx, work)
-	mode := map[string]any{"arena_recovery": true, "enabled_modes": []string{"arena"}}
+	mode := map[string]any{"arena_recovery": true, "enabled_modes": []string{"arena"}, "special_room_modes": []string{"arena"}}
 	node := map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true,
 		"cluster_key": rand.Text() + rand.Text(), "dll": dll, "effect_journal_directory": filepath.Join(work, "effects")}
 	config := filepath.Join(work, "configured.json")

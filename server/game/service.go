@@ -13,6 +13,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
@@ -84,6 +85,7 @@ type Service struct {
 	quests              questCatalog
 	worldPolicies       map[string]WorldPolicy
 	startingWorld       string
+	activities          []Activity
 	SignalRoom          func(context.Context, string, string, []byte) ([]byte, error)
 	HasFormationSeat    func(context.Context, *sql.Tx, string) (bool, error)
 	CloseQuestRoom      func(context.Context, string, string) error
@@ -91,6 +93,7 @@ type Service struct {
 	OpenOwnedWorld      func(context.Context, identity.Identity, string, string) (admission.Grant, error)
 	OpenOwnedWorldMap   func(context.Context, identity.Identity, string, string) (admission.Grant, error)
 	OpenActivityRoom    func(context.Context, identity.Identity, string, string) (admission.Grant, error)
+	MatchActivity       func(context.Context, identity.Identity, matchmaking.Request) (matchmaking.Status, error)
 	settlementSignal    atomic.Pointer[settlementSignal]
 }
 

@@ -19,18 +19,13 @@ public partial class BackendLobby : Control
     private LineEdit _password = null!;
     private LineEdit _displayName = null!;
     private BackendPlayerSave? _playerSave;
-    private LineEdit _roomName = null!;
-    private LineEdit _roomCode = null!;
     private OptionButton _characters = null!;
-    private OptionButton _rooms = null!;
-    private OptionButton _modes = null!;
     private Label _identity = null!;
     private Label _message = null!;
     private Button _logout = null!;
     private Button _back = null!;
     private Button[] _buttons = [];
     private BackendCharacter[] _characterList = [];
-    private BackendRoom[] _roomList = [];
     private BackendMode[] _modeList = [];
     private bool _busy;
 
@@ -43,11 +38,7 @@ public partial class BackendLobby : Control
         _contactEmail = GetNode<LineEdit>("%ContactEmail");
         _password = GetNode<LineEdit>("%Password");
         _displayName = GetNode<LineEdit>("%DisplayName");
-        _roomName = GetNode<LineEdit>("%RoomName");
-        _roomCode = GetNode<LineEdit>("%RoomCode");
         _characters = GetNode<OptionButton>("%Characters");
-        _rooms = GetNode<OptionButton>("%Rooms");
-        _modes = GetNode<OptionButton>("%Modes");
         _identity = GetNode<Label>("%Identity");
         _message = GetNode<Label>("%Message");
         var login = GetNode<Button>("%SignIn");
@@ -55,12 +46,9 @@ public partial class BackendLobby : Control
         var registerMode = GetNode<Button>("%RegisterMode");
         var recovery = GetNode<Button>("%OpenRecovery");
         var enterWorld = GetNode<Button>("%EnterPlayerWorld");
-        var createRoom = GetNode<Button>("%CreateRoom");
-        var refresh = GetNode<Button>("%Refresh");
-        var join = GetNode<Button>("%Join");
         _back = GetNode<Button>("%Back");
         _logout = GetNode<Button>("%Logout");
-        _buttons = [login, register, registerMode, enterWorld, createRoom, refresh, join, _back, _logout];
+        _buttons = [login, register, registerMode, enterWorld, _back, _logout];
         login.Pressed += () => Run(stop => SignInAsync(false, stop));
         register.Pressed += () => Run(stop => SignInAsync(true, stop));
         registerMode.Toggled += enabled =>
@@ -75,12 +63,9 @@ public partial class BackendLobby : Control
                 _contactEmail.Clear();
         };
         enterWorld.Pressed += () => Run(OpenStartingWorldAsync);
-        createRoom.Pressed += () => Run(CreateRoomAsync);
-        refresh.Pressed += () => Run(stop => RefreshAsync(stop));
-        join.Pressed += () => Run(JoinAsync);
-        _rooms.ItemSelected += _ => _roomCode.Clear();
         _back.Pressed += Hide;
         _logout.Pressed += () => Run(LogoutAsync);
+        InitializeActivities();
         InitializeParties();
         InitializeCommunity();
         InitializePasswordRecovery();
@@ -92,7 +77,6 @@ public partial class BackendLobby : Control
     {
         _lifetime.Cancel();
         StopLiveSubscription();
-        StopRoomLobbySubscription();
         _backend?.Dispose();
     }
 
@@ -104,10 +88,13 @@ public partial class BackendLobby : Control
         {
             _roomCommunity = null;
             _showCommunity = false;
+            _showPersonalWorlds = false;
         }
         UpdatePanels();
         _message.Text = message;
         Show();
+        _matchChanged = true;
+        _partyPollDue = 0;
         UploadPoseReports();
     }
 
@@ -155,9 +142,12 @@ public partial class BackendLobby : Control
         _partyPanel.Visible = session is not null && _showParty && !_showCommunity;
         _community.Visible = session is not null && _showCommunity;
         _communityBack.Visible = session is not null && _showCommunity && _roomCommunity is null;
+        _manageVisitsInGame.Visible = _showCommunity && _roomCommunity?.Room.Personal == true;
+        _openMyWorld.Visible = _enterKnownWorld.Visible = _roomCommunity is null;
         _personalWorldPanel.Visible = session is not null && _showPersonalWorlds && !_showCommunity;
         UpdateGrowthPanel(session is not null);
         _identity.Text = session is null ? "" : session.DisplayName;
+        UpdateActivityActions();
     }
 
     private async void Run(Func<CancellationToken, Task> action)
@@ -205,6 +195,7 @@ public partial class BackendLobby : Control
         _backend?.Dispose();
         _backend = next;
         _playerSave = null;
+        ResetActivityMatch();
         ResetCommunity();
         ResetPersonalWorlds();
         ResetGrowth();
@@ -233,32 +224,23 @@ public partial class BackendLobby : Control
             if (character is not null)
                 EnterPersonalWorld(entry.Grant, character, stop);
         }
+        else
+            PresentMatch(await CurrentActivityMatchAsync(next, stop));
         UploadPoseReports();
     }
 
-    private async Task RefreshAsync(CancellationToken stop, string? selectedCharacter = null, string? selectedRoom = null)
+    private async Task RefreshAsync(CancellationToken stop)
     {
-        selectedCharacter ??= SelectedCharacter()?.Id;
-        selectedRoom ??= SelectedRoom()?.Id;
+        var selectedCharacter = SelectedCharacter()?.Id;
         var save = await _backend!.PlayerSaveAsync(stop);
         var characters = await _backend.CharactersAsync(stop);
-        var rooms = await _backend.SearchPublicRoomsAsync(stop: stop);
-        var mode = SelectedMode;
         var modes = await _backend.ModesAsync(stop);
+        var activities = await _backend.ActivitiesAsync(stop);
         stop.ThrowIfCancellationRequested();
         _playerSave = save;
         _modeList = modes;
         SetCharacters(characters, selectedCharacter ?? save.ResumeCharacterId);
-        SetRooms(rooms, selectedRoom);
-        SetOptions(_modes, modes.Select(item => $"{item.Name ?? ModeName(item.Key)} · {item.Capacity} 人"),
-            Array.FindIndex(modes, item => item.Key == mode), "暂无玩法");
-    }
-
-    private void SetRooms(IEnumerable<BackendRoom> rooms, string? selectedRoom)
-    {
-        _roomList = rooms.Where(room => !room.Unlisted && !room.Personal).ToArray();
-        SetOptions(_rooms, _roomList.Select(item => $"{item.Name} · {ModeName(item.Mode)} · {item.Connected + item.Reserved + item.Reconnecting}/{item.Capacity}"),
-            Array.FindIndex(_roomList, item => item.Id == selectedRoom), "暂无房间");
+        SetActivities(activities);
     }
 
     private static void SetOptions(OptionButton picker, IEnumerable<string> items, int index, string empty)
@@ -277,38 +259,6 @@ public partial class BackendLobby : Control
         SetOptions(_characters, characters.Select(item => item.Name), Array.FindIndex(characters, item => item.Id == selected), "暂无角色");
     }
 
-    private async Task CreateRoomAsync(CancellationToken stop)
-    {
-        if (string.IsNullOrWhiteSpace(_roomName.Text))
-        {
-            _message.Text = "输入房间名称。";
-            return;
-        }
-        var room = await _backend!.CreateRoomAsync(_roomName.Text, SelectedMode, unlisted: false, stop);
-        stop.ThrowIfCancellationRequested();
-        _roomName.Text = "";
-        await RefreshAsync(stop, selectedRoom: room.Id);
-        _roomCode.Text = room.Id;
-        _message.Text = $"房间编号 {room.Id}";
-    }
-
-    private async Task JoinAsync(CancellationToken stop)
-    {
-        var character = SelectedCharacter();
-        var code = _roomCode.Text.Trim();
-        if (code.Length == 0)
-            code = SelectedRoom()?.Id ?? "";
-        if (character is null || code.Length == 0)
-        {
-            _message.Text = "选一个角色和房间。";
-            return;
-        }
-        var grant = await _backend!.ReserveAsync(code, character.Id, stop);
-        stop.ThrowIfCancellationRequested();
-        Hide();
-        RoomRequested?.Invoke(grant, character.Name);
-    }
-
     private async Task LogoutAsync(CancellationToken stop)
     {
         CancelPoseReportUpload();
@@ -316,8 +266,9 @@ public partial class BackendLobby : Control
         _poseReports = null;
         _characterList = [];
         _playerSave = null;
-        _roomList = [];
         _modeList = [];
+        ResetActivityMatch();
+        SetActivities([]);
         _showParty = false;
         _party = null;
         ResetCommunity();
@@ -328,11 +279,7 @@ public partial class BackendLobby : Control
     private BackendCharacter? SelectedCharacter() => _characters.Selected >= 0 && _characters.Selected < _characterList.Length
         ? _characterList[_characters.Selected] : null;
 
-    private BackendRoom? SelectedRoom() => _rooms.Selected >= 0 && _rooms.Selected < _roomList.Length
-        ? _roomList[_rooms.Selected] : null;
-
-    private string SelectedMode => _modes.Selected >= 0 && _modes.Selected < _modeList.Length
-        ? _modeList[_modes.Selected].Key : "arena";
+    private string SelectedMode => SelectedActivity?.Key ?? "arena";
 
     private static string ModeName(string mode) => mode switch
     {
@@ -348,10 +295,11 @@ public partial class BackendLobby : Control
 
     internal static string Describe(Exception error) => error switch
     {
-        BackendException { Status: HttpStatusCode.Unauthorized } => "请检查邮箱和密码，或重新登录。",
-        BackendException { Code: "room_full" } => "房间已满。",
-        BackendException { Code: "room_locked" } => "房间暂时不接收新玩家。",
+        BackendException { Status: HttpStatusCode.Unauthorized } => "请检查用户名和密码，或重新登录。",
+        BackendException { Code: "room_full" } => "当前世界或活动人数已满。",
+        BackendException { Code: "room_locked" } => "当前世界或活动暂时不接收新玩家。",
         BackendException { Code: "world_recovering" } => "原世界正在恢复，请稍后重试。",
+        BackendException { Code: "world_visits_closed" } => "世界主人暂时关闭了来访。",
         BackendException { Code: "portal_reentry_required" } => "传送已结束。请从大厅重新进入探索，角色将从最近保存的位置继续。",
         BackendException { Code: "client_release_mismatch" } => "客户端版本与服务器不同，请下载当前版本。",
         BackendException { Code: "client_package_invalid" } => "客户端文件校验失败，请重新下载完整安装包。",

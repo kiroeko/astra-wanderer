@@ -10,6 +10,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
@@ -17,6 +18,7 @@ type accountWorldExport struct {
 	MainWorld
 	Quest          string                 `json:"quest,omitempty"`
 	State          json.RawMessage        `json:"state"`
+	VisitsOpen     bool                   `json:"visits_open"`
 	RevivalUnlocks []string               `json:"revival_unlocks"`
 	Positions      []accountWorldPosition `json:"positions"`
 	Chests         []accountChestClaim    `json:"chests"`
@@ -35,7 +37,7 @@ type accountChestClaim struct {
 
 func exportAccountWorlds(ctx context.Context, tx *sql.Tx, account string, rows, bytesLeft *int) ([]accountWorldExport, error) {
 	payload, err := exportGameRows(ctx, tx, account, rows, bytesLeft, `SELECT w.id AS world_id, w.mode_key AS mode,
-		COALESCE(q.quest_key,'') AS quest,w.state_data AS state,COALESCE(h.revival_point,'') AS revival_point,
+		COALESCE(q.quest_key,'') AS quest,w.state_data AS state,w.visits_open,COALESCE(h.revival_point,'') AS revival_point,
 		json_build_object('x',COALESCE(h.safe_x,0),'y',COALESCE(h.safe_y,0),'z',COALESCE(h.safe_z,0)) AS safe_position,
 		COALESCE((SELECT json_agg(r.point_key ORDER BY r.point_key) FROM player_revival_unlocks r WHERE r.world_id=w.id),'[]') AS revival_unlocks,
 		COALESCE((SELECT json_agg(json_build_object('character',p.character_id,'map',p.mode_key,
@@ -172,6 +174,9 @@ func restoreAccountWorlds(ctx context.Context, tx *sql.Tx, account string, archi
 
 func restoreArchivedWorldProgress(ctx context.Context, tx *sql.Tx, account, world string, previous accountWorldExport, mapping map[string]string) error {
 	if previous.Quest == "" {
+		if _, err := admission.SetVisitsOpenTx(ctx, tx, world, account, previous.VisitsOpen); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE player_main_worlds SET safe_x=$2,safe_y=$3,safe_z=$4,revival_point=$5 WHERE world_id=$1`,
 			world, previous.SafePosition.X, previous.SafePosition.Y, previous.SafePosition.Z, previous.RevivalPoint); err != nil {
 			return err

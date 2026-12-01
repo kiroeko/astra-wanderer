@@ -32,6 +32,9 @@ func (a *API) registerPersonalWorldRoutes() {
 	a.Protect("PUT "+base+"/{world}/visitors/{account}", a.setPersonalVisitor)
 	a.Protect("DELETE "+base+"/{world}/visitors/{account}", a.removePersonalVisitor)
 	a.Protect("DELETE "+base+"/{world}/presence/{character}", a.leavePersonalWorld)
+	a.Protect("PUT "+base+"/{world}/visit-policy", a.setWorldVisitPolicy)
+	a.Protect("PUT "+base+"/{world}/visit-requests/{account}", a.resolveWorldVisitRequest)
+	a.Protect("DELETE "+base+"/{world}/visit-requests", a.cancelWorldVisitRequest)
 }
 
 func (a *API) personalJoinInput(w http.ResponseWriter, r *http.Request, user Identity, recover bool) (Character, string, error) {
@@ -125,6 +128,9 @@ func (r *Rooms) joinPersonalWorld(ctx context.Context, world PersonalWorld, user
 	mode := r.modes[world.Mode]
 	if !mode.PersonalWorld || mode.Parent != "" {
 		return admission.Grant{}, ErrNotFound
+	}
+	if world.Owner != user.ID && !world.VisitsOpen {
+		return admission.Grant{}, admission.ErrVisitsClosed
 	}
 	var membership worldMembership
 	var err error

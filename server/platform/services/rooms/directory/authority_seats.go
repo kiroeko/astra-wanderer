@@ -105,7 +105,23 @@ type PersonalVisit struct {
 // is live or recoverable.
 func (r Repository) BeginPersonalVisit(ctx context.Context, world, character, session, token string) (PersonalVisit, error) {
 	var visit PersonalVisit
-	err := r.db.QueryRowContext(ctx, `INSERT INTO personal_world_memberships
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return PersonalVisit{}, err
+	}
+	defer tx.Rollback()
+	var id string
+	err = tx.QueryRowContext(ctx, `SELECT w.id FROM world_states w JOIN characters c ON c.id=$2
+		WHERE w.id=$1 AND w.personal AND w.retired_at IS NULL AND (w.owner_id=c.account_id OR
+			(w.visits_open AND EXISTS (SELECT 1 FROM personal_world_visitors v WHERE v.world_id=w.id AND v.account_id=c.account_id)))
+		FOR SHARE OF w`, world, character).Scan(&id)
+	if isMissing(err) {
+		return PersonalVisit{}, ErrForbidden
+	}
+	if err != nil {
+		return PersonalVisit{}, err
+	}
+	err = tx.QueryRowContext(ctx, `INSERT INTO personal_world_memberships
 		(character_id,world_id,session_id,token) VALUES($1,$2,$3,$4)
 		ON CONFLICT(character_id) DO UPDATE SET
 		world_id=EXCLUDED.world_id, session_id=EXCLUDED.session_id,
@@ -128,7 +144,10 @@ func (r Repository) BeginPersonalVisit(ctx context.Context, world, character, se
 	if isMissing(err) {
 		return PersonalVisit{}, ErrConflict
 	}
-	return visit, err
+	if err != nil {
+		return PersonalVisit{}, err
+	}
+	return visit, tx.Commit()
 }
 
 // LockSessionAccessTx checks a bound game login in the caller's seat

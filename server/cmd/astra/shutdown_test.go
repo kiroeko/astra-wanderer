@@ -54,7 +54,7 @@ func TestHostShutdownPhases(t *testing.T) {
 		"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "node": node, "drain": "700ms",
 		"cluster": true, "cluster_key": rand.Text() + rand.Text(), "effect_journal_directory": settings.EffectJournalDirectory, "dll": dll,
 		"record_directory": recordDirectory,
-	}})
+	}, "gameplay": map[string]any{"special_room_modes": []string{"arena"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

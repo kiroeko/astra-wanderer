@@ -510,7 +510,7 @@ func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 		status, code = http.StatusServiceUnavailable, "password_recovery_unavailable"
 	case errors.Is(err, identity.ErrAccountProofRejected):
 		status, code = http.StatusForbidden, "account_proof_rejected"
-	case errors.Is(err, ErrForbidden), errors.Is(err, identity.ErrOperatorPasswordTarget), errors.Is(err, guilds.ErrForbidden), errors.Is(err, inbox.ErrForbidden):
+	case errors.Is(err, ErrForbidden), errors.Is(err, admission.ErrForbidden), errors.Is(err, identity.ErrOperatorPasswordTarget), errors.Is(err, guilds.ErrForbidden), errors.Is(err, inbox.ErrForbidden):
 		status, code = http.StatusForbidden, "forbidden"
 	case errors.Is(err, ErrNotFound), errors.Is(err, staff.ErrNotFound), errors.Is(err, tournaments.ErrNotFound), errors.Is(err, scoreboards.ErrNotFound), errors.Is(err, configs.ErrNotFound), errors.Is(err, guilds.ErrNotFound), errors.Is(err, inbox.ErrNotFound):
 		status, code = http.StatusNotFound, "not_found"
@@ -536,6 +536,8 @@ func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 		status, code = appError.Status, appError.Code
 	case errors.Is(err, admission.ErrPaused):
 		status, code = http.StatusConflict, "mode_paused"
+	case errors.Is(err, admission.ErrVisitsClosed):
+		status, code = http.StatusConflict, "world_visits_closed"
 	case errors.Is(err, netcode.ErrRoomLocked):
 		status, code = http.StatusConflict, "room_locked"
 	case errors.Is(err, errRateLimited), errors.Is(err, identity.ErrOperatorPasswordLocked), errors.Is(err, netcode.ErrRoomBusy):

@@ -19,7 +19,8 @@ import sys
 import threading
 import time
 
-from postgres_scenarios import game_host, host_config, request
+from postgres_scenarios import complete_fixture_tutorial, game_host, host_config, request
+from prepare_godot_fixture import prepare
 from test_postgresql import SERVER, docker_command, temporary_postgresql, temporary_workspace
 
 
@@ -194,18 +195,18 @@ def udp_string(address):
     return f"{address[0]}:{address[1]}"
 
 
-def create_trace_seat(origin, seat):
+def create_trace_seat(origin, seat, database):
     username = f"trace-{seat}-{secrets.token_hex(5)}"
     password = secrets.token_hex(24)
     login = {"username": username, "password": password}
-    request(origin, "/v1/accounts", {**login, "display_name": f"Trace {seat}"})
+    account = request(origin, "/v1/accounts", {**login, "display_name": f"Trace {seat}"})
+    complete_fixture_tutorial(database, account["id"])
     session = request(origin, "/v1/sessions", login)["access_token"]
     return (username, password), session
 
 
 @contextmanager
-def trace_client(godot, seat, trial, origin, room, credentials, env):
-    game = SERVER.parent / "client/game"
+def trace_client(godot, game, seat, trial, origin, room, credentials, env):
     trace = trial / f"{seat}.jsonl"
     log = trial / f"{seat}.log"
     ready = trial / f"{seat}.ready"
@@ -325,7 +326,7 @@ def correlate(room, server_rows, attacker_rows, observer_rows):
     }
 
 
-def check_trial(args, profile, seed, binary, work, env, label, index):
+def check_trial(args, profile, seed, binary, work, env, label, index, game, database):
     trial = work / f"{label}-{index}"
     trial.mkdir()
     authority_trace = trial / "authority.jsonl"
@@ -337,15 +338,15 @@ def check_trial(args, profile, seed, binary, work, env, label, index):
             cfg = host_config(work, f"{trial.name}.json", host={
                 "public_udp": relay.address, "combat_trace_file": str(authority_trace),
                 "effect_journal_directory": str(trial / "effects"), "record_directory": str(trial / "rooms"),
-            })
+            }, gameplay={"special_room_modes": ["arena"]})
         with game_host(binary, args.native, work, env, trial.name, config=cfg, udp_bind=udp_string(upstream)) as origin:
-            observer, _ = create_trace_seat(origin, "observer")
-            attacker, session = create_trace_seat(origin, "attacker")
+            observer, _ = create_trace_seat(origin, "observer", database)
+            attacker, session = create_trace_seat(origin, "attacker", database)
             room = request(origin, "/v1/rooms", {"name": "Trace combat", "mode": "arena"}, session)
             with relay.running(), ExitStack() as clients:
                 seen = []
                 for seat, credentials in zip(SEATS, (observer, attacker), strict=True):
-                    client = clients.enter_context(trace_client(args.godot, seat, trial, origin, room["id"], credentials, env))
+                    client = clients.enter_context(trace_client(args.godot, game, seat, trial, origin, room["id"], credentials, env))
                     seen.append(client)
                     await_clients(relay, seen, client[1].exists, 20, f"Godot {seat} did not become ready.")
                 relay.combat_started.set()
@@ -373,12 +374,7 @@ def run(args, report):
                                    "host": {"cluster_key": secrets.token_hex(32)}}), encoding="utf-8")
         subprocess.run([binary, "migrate", "-config", cfg], cwd=SERVER, env=env, check=True, timeout=30,
                        creationflags=subprocess.CREATE_NO_WINDOW)
-        game = SERVER.parent / "client/game"
-        subprocess.run(["dotnet", "build", game / "Astra.Game.csproj", "--nologo"], env=env, check=True, timeout=90)
-        imported = subprocess.run([args.godot, "--headless", "--path", game, "--editor", "--import"], env=env,
-                                  timeout=60, capture_output=True, encoding="utf-8", errors="replace")
-        if imported.returncode:
-            raise RuntimeError("Godot import failed:\n" + imported.stdout + imported.stderr)
+        game = prepare(args.godot, work, SERVER / "game/native/testdata/GodotFixtureAdmission.cs")
         for label in dict.fromkeys(args.case or PROFILES):
             profile = PROFILES[label]
             group = {
@@ -387,7 +383,7 @@ def run(args, report):
             }
             report["profiles"][label] = group
             for index in range(args.samples):
-                sample = check_trial(args, profile, args.seed + index, binary, work, env, label, index)
+                sample = check_trial(args, profile, args.seed + index, binary, work, env, label, index, game, database)
                 group["samples"].append(sample)
                 delay = sample["durations"]["client_gns_to_receipt_ms"]
                 print(f"{label} {index + 1}/{args.samples}: client GNS to receipt {delay:.1f} ms", flush=True)

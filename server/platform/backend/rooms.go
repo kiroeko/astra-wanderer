@@ -28,6 +28,14 @@ const (
 	matchIdleTimeout   = time.Minute
 )
 
+type PlayerRoomEntry uint8
+
+const (
+	DirectPlayerRoom PlayerRoomEntry = iota
+	WorldPlayerRoom
+	ActivityPlayerRoom
+)
+
 type Mode struct {
 	Key               string
 	Name              string
@@ -39,9 +47,11 @@ type Mode struct {
 	// Parent designates a linked child mode which cannot be entered directly.
 	Parent string
 	// PublicMap is optional client-facing metadata included verbatim in admission grants.
-	PublicMap   json.RawMessage
-	MatchLevel  func(Character) int
-	Matchmaking MatchPolicy
+	PublicMap       json.RawMessage
+	MatchLevel      func(Character) int
+	Matchmaking     MatchPolicy
+	PlayerEntry     PlayerRoomEntry
+	ActivityPlayers int
 	// PreferFilledRooms ranks available public quick-join rooms by held seats.
 	PreferFilledRooms bool
 	AdmissionData     func(Character) ([]byte, error)

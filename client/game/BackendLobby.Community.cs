@@ -46,7 +46,7 @@ public partial class BackendLobby
         BuildGuilds();
         BuildTournaments();
         BuildAccountEmail();
-        _communityBack = AddControlButton((Container)_back.GetParent(), "返回房间列表",
+        _communityBack = AddControlButton((Container)_back.GetParent(), "返回",
             () => { _showCommunity = false; UpdatePanels(); }, "CommunityBack");
         _communityBack.Hide();
         var menu = GetNode<Button>("%CommunityMenu");
@@ -75,12 +75,14 @@ public partial class BackendLobby
             return;
         _roomCommunity = null;
         _showCommunity = false;
+        _showPersonalWorlds = false;
         Hide();
     }
 
     private async Task ShowCommunityAsync(BackendGrant? grant, CancellationToken stop)
     {
         _showParty = false;
+        _showPersonalWorlds = false;
         _showCommunity = true;
         _roomCommunity = grant;
         SetCommunityTab(grant is null ? FriendsTab : ChatTab);
@@ -240,7 +242,7 @@ public partial class BackendLobby
         _chatPartyId = (await _backend.PartyAsync(stop))?.Id;
         _guild = await _backend.CurrentGuildAsync(stop);
         stop.ThrowIfCancellationRequested();
-        SetOptions(_chatScope, _roomCommunity is null ? ["全局", "私聊", "队伍", "公会"] : ["全局", "私聊", "队伍", "房间", "公会"],
+        SetOptions(_chatScope, _roomCommunity is null ? ["全局", "私聊", "队伍", "公会"] : ["全局", "私聊", "队伍", "当前场景", "公会"],
             privatePeer is not null ? 1 : _roomCommunity is not null ? 3 : 0, "");
         SetAccounts(_chatPeer, _chatFriends, privatePeer, "暂无好友");
         await ChangeChatAsync(stop);

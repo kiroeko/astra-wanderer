@@ -49,7 +49,7 @@ func TestPostgresExplorerReentersAfterProductionPortalHostLoss(t *testing.T) {
 		"database":       map[string]string{"dsn": dsn},
 		"host": map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true,
 			"cluster_key": rand.Text() + rand.Text(), "dll": dll, "effect_journal_directory": filepath.Join(work, "effects")},
-		"gameplay": map[string]any{"enabled_modes": []string{"expedition", "forest-chamber"}},
+		"gameplay": map[string]any{"enabled_modes": []string{"expedition", "forest-chamber"}, "special_room_modes": []string{"expedition"}},
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -7,11 +7,11 @@ import sys
 from xml.sax.saxutils import escape
 
 
-def prepare(godot: Path, work: Path, probe: Path | None = None) -> Path:
+def prepare(godot: Path, work: Path, *probes: Path) -> Path:
     client = Path(__file__).resolve().parents[2] / "client"
     project = work / "scene"
     shutil.copytree(client / "game", project, ignore=shutil.ignore_patterns(".godot", "obj", "bin"))
-    if probe is not None:
+    for probe in probes:
         shutil.copyfile(probe, project / probe.name)
     csproj = project / "Astra.Game.csproj"
     network = client / "network" / "Astra.Network" / "Astra.Network.csproj"

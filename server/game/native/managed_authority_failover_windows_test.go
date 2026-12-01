@@ -55,7 +55,7 @@ func TestPostgresManagedArenaRecoversAcrossSignedProductionHosts(t *testing.T) {
 		"host": map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true,
 			"cluster_key": rand.Text() + rand.Text(), "dll": dll, "udp_ca": authority,
 			"effect_journal_directory": filepath.Join(work, "effects")},
-		"gameplay": map[string]any{"arena_recovery": true, "enabled_modes": []string{"arena"}},
+		"gameplay": map[string]any{"arena_recovery": true, "enabled_modes": []string{"arena"}, "special_room_modes": []string{"arena"}},
 	})
 	if err != nil {
 		t.Fatal(err)

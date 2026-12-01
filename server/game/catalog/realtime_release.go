@@ -26,6 +26,8 @@ type releaseMode struct {
 	Persistent      bool
 	PersonalWorld   bool
 	Recovery        bool
+	PlayerEntry     backend.PlayerRoomEntry
+	Activity        *game.ActivityRule `json:",omitempty"`
 	Config          netcode.RoomConfig
 	Initial         []byte
 	Actions         []netcode.RoomActionInfo
@@ -84,6 +86,13 @@ func (c *Catalog) RealtimeFingerprints(release string) (map[string]string, error
 			slices.Sort(text[key])
 		}
 		declaration := c.declarations[mode.Key]
+		var activity *game.ActivityRule
+		for _, entry := range c.activities {
+			if entry.Key == mode.Key {
+				activity = &entry.ActivityRule
+				break
+			}
+		}
 		signals := slices.Clone(mode.Options.SignalNames)
 		slices.Sort(signals)
 		personalSignals := slices.Clone(declaration.personalSignals)
@@ -91,6 +100,7 @@ func (c *Catalog) RealtimeFingerprints(release string) (map[string]string, error
 		families[root] = append(families[root], releaseMode{
 			Key: mode.Key, Name: mode.Name, Parent: mode.Parent, Ruleset: mode.Options.Ruleset, Ranked: mode.Ranked,
 			Persistent: mode.Persistent, PersonalWorld: mode.PersonalWorld, Recovery: mode.Options.Recovery != nil, Config: mode.Options.Config,
+			PlayerEntry: mode.PlayerEntry, Activity: activity,
 			Initial: mode.Options.Initial, Actions: actions, Schemas: schemas, Graphs: graphs, Signals: signals, PersonalSignals: personalSignals,
 			PublicMap: mode.PublicMap, Layouts: c.layouts[mode.Key], Labels: labels, Properties: properties, Text: text, Payout: declaration.payout,
 		})

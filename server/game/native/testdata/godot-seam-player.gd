@@ -30,8 +30,7 @@ func run():
         if characters.get_item_text(index) == OS.get_environment("ASTRA_SEAM_CHARACTER"):
             characters.select(index)
             break
-    lobby.get_node("%RoomCode").text = OS.get_environment("ASTRA_SEAM_ROOM")
-    lobby.get_node("%Join").pressed.emit()
+    lobby.JoinFixtureRoom(OS.get_environment("ASTRA_SEAM_ROOM"))
     var hud = game.get_node("Interface/HUD")
     melee = hud.get_node("%Melee")
     if not await wait_for(func(): return probe.CanWatch() and hud.get_node("%ArenaHud").visible and not lobby.visible, "join both live Godot players"):
@@ -98,8 +97,8 @@ func run():
         if not await wait_for(func(): return interact.visible and "拾取" in interact.text, "personal drop in the Godot scene"):
             return
         interact.pressed.emit()
-    var progress = hud.get_node("%ExplorationProgress")
-    if not await wait_for(func(): return progress.visible and "经验 100" in progress.text, "own claimed experience"):
+    var feedback = hud.get_node("%Feedback")
+    if not await wait_for(func(): return "获得 seam-mark" in feedback.text, "own confirmed drop"):
         return
     mark("looted-" + role)
     if not await wait_for(func(): return marked("looted-a") and marked("looted-b"), "both personal pickups"):
@@ -127,7 +126,7 @@ func run():
 
 func equip_and_reenter(lobby: Control, hud: Control) -> bool:
     if not probe.HasCombatStats(6, 0):
-        fail("experience modified an already admitted character")
+        fail("pickup unexpectedly modified an admitted character")
         return false
     hud.get_node("%Leave").pressed.emit()
     var growth_menu = lobby.get_node("%GrowthMenu")
@@ -138,22 +137,21 @@ func equip_and_reenter(lobby: Control, hud: Control) -> bool:
     var summary = lobby.find_child("GrowthSummary", true, false)
     var equipment = lobby.find_child("GrowthEquipment", true, false)
     var equip = lobby.find_child("EquipGrowthItem", true, false)
-    if not await wait_for(func(): return "等级 2" in summary.text and "近战 7" in summary.text \
-            and "远程伤害 +1" in summary.text and not equip.disabled, "level bonus and a confirmed crafting material"):
+    if not await wait_for(func(): return "等级 1" in summary.text and "近战 6" in summary.text \
+            and not equip.disabled, "level and a confirmed crafting material"):
         return false
     equip.pressed.emit()
-    if not await wait_for(func(): return "试炼剑" in equipment.text and "近战 12" in summary.text \
-            and "远程伤害 +6" in summary.text, "craft and equip from the growth panel"):
+    if not await wait_for(func(): return "试炼剑" in equipment.text and "近战 11" in summary.text \
+            and "远程伤害 +5" in summary.text, "craft and equip from the growth panel"):
         return false
     var back = lobby.find_child("GrowthBack", true, false)
     if not await wait_for(func(): return not back.disabled, "growth request completed"):
         return false
     back.pressed.emit()
-    lobby.get_node("%RoomCode").text = OS.get_environment("ASTRA_SEAM_ROOM")
-    lobby.get_node("%Join").pressed.emit()
-    if not await wait_for(func(): return not lobby.visible and probe.HasCombatStats(12, 6), "same room uses equipped combat stats"):
+    lobby.JoinFixtureRoom(OS.get_environment("ASTRA_SEAM_ROOM"))
+    if not await wait_for(func(): return not lobby.visible and probe.HasCombatStats(11, 5), "same room uses equipped combat stats"):
         return false
-    print("GODOT_GROWTH_PASS equip melee=12 ranged_bonus=6")
+    print("GODOT_GROWTH_PASS equip melee=11 ranged_bonus=5")
     return true
 
 func strike(hud = null) -> bool:

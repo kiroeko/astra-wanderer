@@ -121,7 +121,11 @@ python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --cluste
 
 用户名注册、试玩开通与邮箱所有权验证见[玩家账号与邮箱](ACCOUNTS.md)。
 
-HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用用户名和密码调用 `POST /v1/sessions` 登录，再以 `Authorization: Bearer <access_token>` 调用角色和房间接口。注册时初始化主角和个人世界。用 `GET /v1/player-save` 获取存档摘要，用 `GET /v1/characters` 读取已拥有的角色。`GET /v1/rooms` 列出房间，`POST /v1/rooms` 新建房间。`POST /v1/rooms/{room}/reservations` 接受 `character_id`，返回 UDP 地址、房间 ID 和 Base64URL 票据。UDP `Join.ticket` 使用解码后的原始字节。主动离房通过 `DELETE /v1/rooms/{room}/members/{character}`，断线则沿用 UDP 重连凭证。HTTP 可用性检查使用 `/healthz` 和 `/readyz`。持久化格式见 [数据协议](DATA.md)。
+HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用用户名和密码调用 `POST /v1/sessions` 登录，再以 `Authorization: Bearer <access_token>` 调用角色和入场接口。注册时初始化主角和个人世界。用 `GET /v1/player-save` 获取存档摘要，用 `GET /v1/characters` 读取已拥有的角色。HTTP 可用性检查使用 `/healthz` 和 `/readyz`。持久化格式见 [数据协议](DATA.md)。
+
+Astra 的个人世界通过存档和访问权取票。用 `GET /v1/activities` 查询活动及其单人和联机选项，向 `POST /v1/activities/{activity}/enter` 提交 `play: "solo"` 或 `play: "multiplayer"`，后者可附 `party_id`。单人响应带 `grant`，联机响应带 `match`，后续通过现有匹配状态查询和确认入口拿到入场票。玩家不需要提交目标房间标识。[世界和活动规则](../gameplay/WORLDS_AND_MAPS.md#进入世界与玩法)
+
+平台提供 `GET /v1/rooms` 查询房间。`POST /v1/rooms`、`POST /v1/rooms/{room}/reservations` 和直接加入接口在 Astra 只对明确开启直接入口的特殊模式开放。入场票包含 UDP 地址、房间 ID 和 Base64URL 票据。UDP `Join.ticket` 使用解码后的原始字节。主动离房通过 `DELETE /v1/rooms/{room}/members/{character}`，断线沿用 UDP 重连凭证。
 
 房主可通过 `PATCH /v1/rooms/{room}/listing` 修改大厅目录，也可由运营调用 `PATCH /v1/admin/rooms/{room}/listing`。提交 `labels` 会替换标签，空对象会清空标签。可单独提交 `unlisted` 来改变发现范围。只接受模式声明的标签。更新由当前权威宿主处理，提交后其他节点的筛选使用新目录。重新提交原建房请求仍返回原房间的当前视图。
 
@@ -446,7 +450,7 @@ C# SDK 通过 `BackendClient.RoomMembershipAsync` 接收类型化事件，`Backe
 
 `Mode.Persistent` 使用 `Options.Initial` 定义首次建档的 JSON 数据。同一账号再次创建同一个持久玩法时，会打开同一个世界存档。世界已在线时返回现有房间。宿主丢失后，过期席位按原规则回收，重新打开时从 PostgreSQL 得到最新状态和新的 UDP 票据。房间线程按版本消费已提交数据。
 
-在账号大厅选择「共耕农场」并创建或加入房间。玩家共享六块地，可点击空地播种。当前作物五秒成熟，只能由播种角色收获。`POST /v1/rooms/{room}/farm/{plot}` 接受 `character_id` 和 `operation`（`plant` 或 `harvest`），写入使用 `Idempotency-Key`。地块和作物通过 `farm.graph` 对象图同步。地块更新后客户端显示短暂的播种或收获提示，重连直接显示当前地块。[状态对象图](../network/STATE_SCHEMA.md#状态对象图) · [状态和效果顺序](../network/PROTOCOL.md#状态和效果的顺序)
+共耕农场演练可通过特殊模式的接口配置和进入。玩家共享六块地，可点击空地播种。当前作物五秒成熟，只能由播种角色收获。`POST /v1/rooms/{room}/farm/{plot}` 接受 `character_id` 和 `operation`（`plant` 或 `harvest`），写入使用 `Idempotency-Key`。地块和作物通过 `farm.graph` 对象图同步。地块更新后客户端显示短暂的播种或收获提示，重连直接显示当前地块。[特殊玩法配置](CONFIGURATION.md#活动与特殊玩法入口) · [状态对象图](../network/STATE_SCHEMA.md#状态对象图)
 
 `python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --cluster` 会停止一个已播种的宿主。存活节点恢复原世界、成熟时间和旧操作收据，并验证两次同时收获只发一份物品。
 

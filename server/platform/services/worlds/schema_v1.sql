@@ -6,6 +6,7 @@ CREATE TABLE world_states (
     revision NUMERIC(20, 0) NOT NULL DEFAULT 1 CHECK (revision BETWEEN 0 AND 18446744073709551615),
     state_data JSONB NOT NULL,
     personal BOOLEAN NOT NULL DEFAULT FALSE,
+    visits_open BOOLEAN NOT NULL DEFAULT TRUE,
     temporary BOOLEAN NOT NULL DEFAULT FALSE,
     retired_at TIMESTAMPTZ(6),
     updated_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
@@ -25,6 +26,14 @@ CREATE TABLE personal_world_visitors (
     PRIMARY KEY (world_id, account_id)
 );
 CREATE INDEX personal_world_visitors_account ON personal_world_visitors (account_id, world_id);
+
+CREATE TABLE personal_world_visit_requests (
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    requested_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    PRIMARY KEY (world_id, account_id)
+);
+CREATE INDEX personal_world_visit_requests_account ON personal_world_visit_requests (account_id, world_id);
 
 CREATE TABLE personal_world_memberships (
     character_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,

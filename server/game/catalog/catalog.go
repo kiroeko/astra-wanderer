@@ -24,6 +24,7 @@ type Catalog struct {
 	start        game.PlayerStart
 	layouts      map[string]*exploration.Layout
 	modes        []backend.Mode
+	activities   []game.Activity
 	declarations map[string]modeDeclaration
 }
 
@@ -164,6 +165,9 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 		}
 		*mode = mode.CloneDefinition()
 	}
+	if err := c.configurePlayerEntry(settings); err != nil {
+		return nil, err
+	}
 	return c, nil
 }
 
@@ -175,7 +179,9 @@ func (c *Catalog) Templates() game.TemplateCatalog { return c.templates }
 func (c *Catalog) PlayerStart() game.PlayerStart { return c.start }
 
 func (c *Catalog) NewService(store game.GameplayPersistence, configs game.GameplayConfigs) *game.Service {
-	return game.NewService(store, configs, c.layouts, c.growth, c.templates, c.start)
+	service := game.NewService(store, configs, c.layouts, c.growth, c.templates, c.start)
+	service.SetActivities(c.activities)
+	return service
 }
 
 // Definitions adapts the same mode catalog for a matcher with no local simulation.

@@ -20,24 +20,11 @@ func run():
         return
     if not await check_live_ops(lobby):
         return
-    var modes = lobby.get_node("%Modes")
-    for i in range(modes.item_count):
-        if modes.get_item_text(i).begins_with("林地探索"):
-            modes.select(i)
-            break
-    if not modes.get_item_text(modes.selected).begins_with("林地探索"):
-        fail("Expedition was missing from the mode selector.")
-        return
     if lobby.get_node("%Characters").item_count != 1:
         fail("The new account should have exactly the initialized protagonist.")
         return
     lobby.get_node("%Characters").select(0)
-    lobby.get_node("%RoomName").text = "Smoke Expedition"
-    lobby.get_node("%CreateRoom").pressed.emit()
-    if not await until(func(): return lobby.get_node("%RoomCode").text.length() > 0):
-        fail("The expedition room was absent from the lobby.")
-        return
-    lobby.get_node("%Join").pressed.emit()
+    lobby.get_node("%EnterPlayerWorld").pressed.emit()
     var hud = game.get_node("Interface/HUD")
     if not await until(func(): return hud.get_node("%ArenaHud").visible and game.get_node("Fighters").get_child_count() >= 4):
         fail("Godot did not join the UDP room or render a remote fighter.")
@@ -67,24 +54,10 @@ func run():
 
 func check_farm(lobby, hud):
     hud.get_node("%Leave").pressed.emit()
-    if not await until(func(): return lobby.visible and not lobby.get_node("%CreateRoom").disabled):
+    if not await until(func(): return lobby.visible and not lobby.get_node("%EnterPlayerWorld").disabled):
         fail("Godot failed to leave the expedition before joining the farm.")
         return false
-    var modes = lobby.get_node("%Modes")
-    for i in range(modes.item_count):
-        if modes.get_item_text(i).begins_with("共耕农场"):
-            modes.select(i)
-            break
-    if not modes.get_item_text(modes.selected).begins_with("共耕农场"):
-        fail("The farm mode was missing from the lobby.")
-        return false
-    lobby.get_node("%RoomCode").text = ""
-    lobby.get_node("%RoomName").text = "Smoke Farm"
-    lobby.get_node("%CreateRoom").pressed.emit()
-    if not await until(func(): return lobby.get_node("%RoomCode").text.length() > 0):
-        fail("The farm was absent from the room directory.")
-        return false
-    lobby.get_node("%Join").pressed.emit()
+    lobby.JoinFixtureRoom(OS.get_environment("ASTRA_SMOKE_FARM"))
     var plot = hud.get_node("%FarmPlots/Plot1")
     var status = hud.get_node("%FarmStatus")
     if not await until(func(): return hud.get_node("%FarmHud").visible and "播种" in plot.text):
@@ -107,10 +80,13 @@ func check_farm(lobby, hud):
 
 func check_exploration(game, hud):
     var interact = hud.get_node("%Interact")
-    var progress = hud.get_node("%ExplorationProgress")
+    var feedback = hud.get_node("%Feedback")
     var player = game.get_node("Fighters/Marin")
     var melee = hud.get_node("%Melee")
     var health = hud.get_node("%TargetHealth")
+    if not await walk_to(player, Vector2(190, 0)):
+        fail("The player could not walk from the main world's starting area to the camp.")
+        return false
     if not await until(func(): return not melee.disabled):
         fail("The expedition melee button did not become available.")
         return false
@@ -127,8 +103,8 @@ func check_exploration(game, hud):
         fail("The defeated guard did not produce a visible pickup interaction.")
         return false
     interact.pressed.emit()
-    if not await until(func(): return progress.visible and "经验 100" in progress.text):
-        fail("The exploration HUD did not render the saved pickup experience.")
+    if not await until(func(): return "获得 forest-mark" in feedback.text):
+        fail("The exploration HUD did not confirm the pickup.")
         return false
 
     if not await walk_to(player, Vector2(492, -97)) or not await until(func(): return interact.visible and "林地石室" in interact.text):
@@ -143,7 +119,7 @@ func check_exploration(game, hud):
         fail("The chamber scene did not show its return portal.")
         return false
     interact.pressed.emit()
-    if not await until(func(): return hud.get_node("%ArenaHud").visible and "Smoke Expedition" in status.text):
+    if not await until(func(): return hud.get_node("%ArenaHud").visible and "林地探索" in status.text):
         fail("Godot did not return to the original forest.")
         return false
     return true
@@ -263,7 +239,7 @@ func check_live_ops(lobby):
         return false
     enter.pressed.emit()
     var board = tabs.find_child("TournamentLeaderboard", true, false)
-    if not await until(func(): return board.item_count > 0 and "Smoke Character" in board.get_item_text(0)):
+    if not await until(func(): return board.item_count > 0 and OS.get_environment("ASTRA_SMOKE_CHARACTER") in board.get_item_text(0)):
         fail("Registering a character did not populate the tournament board.")
         return false
     lobby.find_child("CommunityBack", true, false).pressed.emit()

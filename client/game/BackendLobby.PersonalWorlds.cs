@@ -8,6 +8,9 @@ public partial class BackendLobby
     private VBoxContainer _personalWorldPanel = null!;
     private OptionButton _personalWorldList = null!;
     private HBoxContainer _personalWorldPermissions = null!;
+    private Button _openMyWorld = null!;
+    private Button _enterKnownWorld = null!;
+    private Button _manageVisitsInGame = null!;
     private LineEdit _personalWorldVisitor = null!;
     private CheckButton _personalWorldEdit = null!;
     private BackendPersonalWorld[] _personalWorlds = [];
@@ -15,24 +18,22 @@ public partial class BackendLobby
 
     private void InitializePersonalWorlds()
     {
-        AddControlButton((Container)_worlds, "个人世界", () => Run(async stop =>
-        {
-            _showPersonalWorlds = true;
-            UpdatePanels();
-            await RefreshPersonalWorldsAsync(stop);
-        }), "PersonalWorldsMenu");
+        AddControlButton((Container)_worlds, "世界来访", () => Run(ShowPersonalWorldsAsync), "PersonalWorldsMenu");
+        _manageVisitsInGame = AddControlButton((Container)_back.GetParent(), "世界来访",
+            () => Run(ShowPersonalWorldsAsync), "ManageVisitsInGame");
+        _manageVisitsInGame.Hide();
 
         _personalWorldPanel = new VBoxContainer { Name = "PersonalWorlds", Visible = false };
         var content = _message.GetParent();
         content.AddChild(_personalWorldPanel);
         content.MoveChild(_personalWorldPanel, _message.GetIndex());
         var characters = AddRow(_personalWorldPanel);
-        AddControlButton(characters, "进入我的世界", () => Run(stop => JoinPersonalWorldAsync(null, stop)), "OpenPersonalWorld");
+        _openMyWorld = AddControlButton(characters, "进入我的世界", () => Run(OpenStartingWorldAsync), "OpenPersonalWorld");
 
         var worlds = AddRow(_personalWorldPanel);
         _personalWorldList = AddPicker(worlds, "PersonalWorldList");
         _personalWorldList.ItemSelected += _ => UpdatePersonalWorldPermissions();
-        AddControlButton(worlds, "进入所选世界", () => Run(VisitSelectedWorldAsync), "VisitPersonalWorld");
+        _enterKnownWorld = AddControlButton(worlds, "进入所选世界", () => Run(VisitSelectedWorldAsync), "VisitPersonalWorld");
         AddControlButton(worlds, "刷新", () => Run(RefreshPersonalWorldsAsync), "RefreshPersonalWorlds");
 
         _personalWorldPermissions = AddRow(_personalWorldPanel);
@@ -41,7 +42,21 @@ public partial class BackendLobby
         _personalWorldPermissions.AddChild(_personalWorldEdit);
         AddControlButton(_personalWorldPermissions, "授权", () => Run(stop => UpdateVisitorAsync(true, stop)), "GrantPersonalWorldVisit");
         AddControlButton(_personalWorldPermissions, "撤销", () => Run(stop => UpdateVisitorAsync(false, stop)), "RevokePersonalWorldVisit");
-        AddControlButton(_personalWorldPanel, "返回房间列表", () => { _showPersonalWorlds = false; UpdatePanels(); });
+        InitializeWorldVisits();
+        AddControlButton(_personalWorldPanel, "返回", () =>
+        {
+            _showPersonalWorlds = false;
+            _showCommunity = _roomCommunity is not null;
+            UpdatePanels();
+        });
+    }
+
+    private async Task ShowPersonalWorldsAsync(CancellationToken stop)
+    {
+        _showPersonalWorlds = true;
+        _showCommunity = false;
+        UpdatePanels();
+        await RefreshPersonalWorldsAsync(stop);
     }
 
     private void ResetPersonalWorlds()
@@ -50,6 +65,7 @@ public partial class BackendLobby
         _showPersonalWorlds = false;
         _personalWorldVisitor.Clear();
         _personalWorldEdit.ButtonPressed = false;
+        ResetWorldVisits();
     }
 
     private async Task RefreshPersonalWorldsAsync(CancellationToken stop)
@@ -62,26 +78,39 @@ public partial class BackendLobby
         SetOptions(_personalWorldList, worlds.Select(world =>
         {
             var owner = world.OwnerId == account ? "我的世界" : world.Name ?? world.OwnerId;
-            return $"{owner} · {ModeName(world.Mode)} · {(world.CanEdit ? "可改世界状态" : "访客")}";
+            return $"{owner} · {ModeName(world.Mode)}{(world.VisitsOpen ? "" : " · 来访已关闭")}";
         }), Array.FindIndex(worlds, world => world.WorldId == selected), "暂无已授权的世界");
         UpdatePersonalWorldPermissions();
+        await RefreshWorldVisitsAsync(stop);
     }
 
     private BackendPersonalWorld? SelectedPersonalWorld => _personalWorldList.Selected >= 0 &&
         _personalWorldList.Selected < _personalWorlds.Length ? _personalWorlds[_personalWorldList.Selected] : null;
 
-    private void UpdatePersonalWorldPermissions() => _personalWorldPermissions.Visible =
-        SelectedPersonalWorld is { } world && world.OwnerId == _backend?.Session?.Id;
+    private void UpdatePersonalWorldPermissions()
+    {
+        var world = SelectedPersonalWorld;
+        _personalWorldPermissions.Visible = world is not null && world.OwnerId == _backend?.Session?.Id;
+        _worldVisitsToggle.Visible = world is { Temporary: false } && _personalWorldPermissions.Visible;
+        _worldVisitsToggle.Text = world?.VisitsOpen == true ? "关闭来访" : "开放来访";
+    }
 
     private Task VisitSelectedWorldAsync(CancellationToken stop)
     {
         if (SelectedPersonalWorld is { } world)
+        {
+            if (world.OwnerId != _backend?.Session?.Id && !world.VisitsOpen)
+            {
+                _message.Text = "世界主人暂时关闭了来访。";
+                return Task.CompletedTask;
+            }
             return JoinPersonalWorldAsync(world, stop);
+        }
         _message.Text = "选择一个已授权的世界。";
         return Task.CompletedTask;
     }
 
-    private async Task JoinPersonalWorldAsync(BackendPersonalWorld? world, CancellationToken stop)
+    private async Task JoinPersonalWorldAsync(BackendPersonalWorld world, CancellationToken stop)
     {
         var character = CampaignSeatCharacter;
         if (character is null)
@@ -89,10 +118,7 @@ public partial class BackendLobby
             _message.Text = "请选择已拥有的角色。";
             return;
         }
-        if (world is null)
-            await OpenStartingWorldAsync(stop);
-        else
-            EnterPersonalWorld(await _backend!.VisitPersonalWorldAsync(world.WorldId, character.Id, stop), character, stop);
+        EnterPersonalWorld(await _backend!.VisitPersonalWorldAsync(world.WorldId, character.Id, stop), character, stop);
     }
 
     private BackendCharacter? CampaignSeatCharacter =>

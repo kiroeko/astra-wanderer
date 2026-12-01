@@ -15,11 +15,11 @@ from prepare_godot_fixture import prepare
 TESTDATA = Path(__file__).resolve().parents[1] / "game" / "native" / "testdata"
 
 
-def launch_args(godot, project, host, work, room, role, credentials, data_scope):
+def launch_args(godot, project, host, work, role, credentials, data_scope):
     appdata = work / "appdata" / data_scope
     appdata.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, APPDATA=str(appdata), ASTRA_SKYWAY_ROLE=role, ASTRA_SKYWAY_MARKS=str(work),
-               ASTRA_SKYWAY_HOST=host, ASTRA_SKYWAY_ROOM=room,
+               ASTRA_SKYWAY_HOST=host,
                ASTRA_SKYWAY_USERNAME=credentials["username"], ASTRA_SKYWAY_PASSWORD=credentials["password"])
     env.pop("ASTRA_SKYWAY_OPERATOR_TOKEN", None)
     return [godot, "--headless", "--path", project, "--max-fps", "90", "--script", TESTDATA / "godot-skyway-player.gd"], env
@@ -36,7 +36,7 @@ def check_protection_analytics(host, room, upper, token):
         if events or time.monotonic() >= expires:
             break
         time.sleep(0.05)
-    _, epoch, actor, revision = upper
+    _, epoch, actor, revision, _ = upper
     before = {"x": 12200, "y": 0, "z": 0}
     proposed = {"x": 19500, "y": 0, "z": 0}
     expected = {"map": "skyway", "map_revision": revision, "reason": "vault_locked", "vault": 0,
@@ -59,15 +59,12 @@ def run(godot: Path, host: str, work: Path) -> None:
     project = prepare(godot, work, TESTDATA / "GodotSkywayProbe.cs")
     operator_token = os.environ["ASTRA_SKYWAY_OPERATOR_TOKEN"]
     participants = {}
-    room = None
     for role, player in zip(("upper", "lower"), players, strict=True):
         credentials = {"username": player["username"], "password": player["password"]}
         token = request(host, "/v1/sessions", credentials)["access_token"]
         characters = request(host, "/v1/characters", token=token)
         if [character["id"] for character in characters] != [player["character"]]:
             raise RuntimeError("The provisioned account could not load its starter character")
-        if room is None:
-            room = request(host, "/v1/rooms", {"name": "Skyway scene stream", "mode": "skyway"}, token)
         participants[role] = credentials
 
     children = []
@@ -75,7 +72,7 @@ def run(godot: Path, host: str, work: Path) -> None:
         with ExitStack() as streams:
             for role, credentials in participants.items():
                 log = work / f"godot-{role}.log"
-                args, env = launch_args(godot, project, host, work, room["id"], role, credentials, role)
+                args, env = launch_args(godot, project, host, work, role, credentials, role)
                 process = subprocess.Popen(
                     args, env=env, stdout=streams.enter_context(log.open("wb")), stderr=subprocess.STDOUT,
                     creationflags=subprocess.CREATE_NO_WINDOW)
@@ -96,24 +93,27 @@ def run(godot: Path, host: str, work: Path) -> None:
         output = log.read_text(encoding="utf-8", errors="replace")
         print(output)
         proof = [line.split()[1:] for line in output.splitlines() if line.startswith("SKYWAY_GODOT_PASS ")]
-        if process.returncode != 0 or len(proof) != 1 or len(proof[0]) != 4 or proof[0][0] != role:
+        if process.returncode != 0 or len(proof) != 1 or len(proof[0]) != 5 or proof[0][0] != role:
             raise RuntimeError(f"Skyway {role} did not complete live 3D acceptance")
         proofs.append(proof[0])
     if proofs[0][1] == "0" or proofs[0][1] != proofs[1][1] or proofs[0][2] == proofs[1][2]:
         raise RuntimeError(f"Expected two different actors in one authority epoch: {proofs}")
     if len(proofs[0][3]) != 64 or proofs[0][3] != proofs[1][3]:
         raise RuntimeError(f"Expected one map revision for both clients: {proofs}")
-    print("SKYWAY_TWO_GODOT_PASS", room["id"])
+    room = proofs[0][4]
+    if not room or proofs[1][4] != room:
+        raise RuntimeError(f"Matchmaking did not send the two Godot clients to the same activity: {proofs}")
+    print("SKYWAY_TWO_GODOT_PASS", room)
 
-    authoritative = check_protection_analytics(host, room["id"], proofs[0], operator_token)
-    args, env = launch_args(godot, project, host, work, room["id"], "upload", participants["upper"], "upper")
+    authoritative = check_protection_analytics(host, room, proofs[0], operator_token)
+    args, env = launch_args(godot, project, host, work, "upload", participants["upper"], "upper")
     uploaded = subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               encoding="utf-8", errors="replace", timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
     print(uploaded.stdout)
     if uploaded.returncode != 0 or "SKYWAY_CORRECTION_REPORTED" not in uploaded.stdout:
         raise RuntimeError("The restarted client did not drain its persistent correction cache")
-    events = room_events(host, room["id"], operator_token, "client", "movement.pose_corrected")
-    if len(events) != 1 or events[0]["source"] != "client" or events[0]["room"] != room["id"]:
+    events = room_events(host, room, operator_token, "client", "movement.pose_corrected")
+    if len(events) != 1 or events[0]["source"] != "client" or events[0]["room"] != room:
         raise RuntimeError(f"Expected one client observation after lobby upload, got {events}")
     report = events[0]["properties"]
     detail = authoritative["detail"]
@@ -122,7 +122,7 @@ def run(godot: Path, host: str, work: Path) -> None:
             report["accepted"] != detail["after"] or int(report["snapshot_tick"]) < int(authoritative["tick"]) or
             int(report["move_sequence"]) <= 0):
         raise RuntimeError(f"Client correction did not match the vault observation: {report}")
-    print("SKYWAY_PROTECTION_ANALYTICS_PASS", room["id"], authoritative["tick"], detail["map_revision"])
+    print("SKYWAY_PROTECTION_ANALYTICS_PASS", room, authoritative["tick"], detail["map_revision"])
 
 
 if __name__ == "__main__":

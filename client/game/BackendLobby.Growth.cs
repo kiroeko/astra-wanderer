@@ -60,7 +60,7 @@ public partial class BackendLobby
         _acquireGrowthCharacter = AddControlButton(_growthAcquisitionControls, "获得角色", () => Run(AcquireGrowthAsync), "AcquireGrowthCharacter");
 
         var navigation = AddRow(_growthPanel);
-        AddControlButton(navigation, "返回房间列表", () => { _showGrowth = false; UpdatePanels(); }, "GrowthBack");
+        AddControlButton(navigation, "返回", () => { _showGrowth = false; UpdatePanels(); }, "GrowthBack");
         AddControlButton(navigation, "刷新", () => Run(RefreshGrowthAsync), "RefreshGrowth");
         _retryGrowth = AddControlButton(navigation, "重试上次操作", () => Run(RetryGrowthAsync), "RetryGrowth");
         _retryGrowth.Hide();
@@ -199,7 +199,7 @@ public partial class BackendLobby
             {
                 var receipt = await _backend!.AcquireCharacterAsync(character.Id, mutation.Item, mutation.Key, stop);
                 _pendingGrowth.Remove(character.Id);
-                confirmation = receipt.Created ? $"已获得{mutation.Name}。返回房间列表可选择出战。" :
+                confirmation = receipt.Created ? $"已获得{mutation.Name}。返回后可选择出战。" :
                     $"{mutation.Name}的培养已提升至 {receipt.Refinement}，下次进房生效。";
             }
         }

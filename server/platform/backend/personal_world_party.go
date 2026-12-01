@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
@@ -82,6 +83,9 @@ func (s *Store) sharePartyWorld(ctx context.Context, owner, party string, mode M
 		world, err := scanPersonalWorld(tx.QueryRowContext(ctx, personalWorldsFor+` AND w.id=$2 FOR UPDATE OF w`, owner, saved.ID))
 		if err != nil {
 			return PersonalWorld{}, err
+		}
+		if !world.VisitsOpen {
+			return PersonalWorld{}, admission.ErrVisitsClosed
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO personal_world_visitors(world_id,account_id,can_edit)
 			SELECT $3, a.id, false FROM party_members m JOIN accounts a ON a.id=m.account_id

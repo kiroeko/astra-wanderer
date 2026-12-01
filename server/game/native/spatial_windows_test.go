@@ -25,7 +25,7 @@ func TestPostgresSkywayNativeClient(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
 	defer cancel()
-	host, _ := startNativeWorldFixture(t, ctx, []string{"skyway"})
+	host, _ := startNativeWorldFixture(t, ctx, []string{"skyway"}, []string{"skyway"})
 	store, err := backend.OpenStore(ctx, os.Getenv("ASTRA_TEST_POSTGRES_DSN"))
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +51,7 @@ func TestPostgresSkywayGodotSceneStreaming(t *testing.T) {
 	defer cancel()
 	admin := backend.AdministratorDefinition{Username: "fixture_" + strings.ToLower(rand.Text()[:16]),
 		DisplayName: "Skyway operator", Password: rand.Text()}
-	host, work := startNativeWorldFixture(t, ctx, []string{"skyway"}, admin)
+	host, work := startNativeWorldFixture(t, ctx, []string{"skyway"}, nil, admin)
 	var session struct {
 		AccessToken string `json:"access_token"`
 	}
@@ -83,7 +83,7 @@ func TestPostgresGodotFirstPlayerArrival(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
 	defer cancel()
-	host, work := startNativeWorldFixture(t, ctx, []string{"expedition", "forest-chamber"})
+	host, work := startNativeWorldFixture(t, ctx, []string{"expedition", "forest-chamber"}, nil)
 
 	username, password := strings.ToLower(rand.Text()), rand.Text()
 	code, err := nativeRecoveryHTTP(ctx, host+"/v1/accounts", "",
@@ -121,7 +121,7 @@ func TestPostgresGodotFirstPlayerArrival(t *testing.T) {
 	}
 }
 
-func startNativeWorldFixture(t *testing.T, ctx context.Context, modes []string, administrators ...backend.AdministratorDefinition) (string, string) {
+func startNativeWorldFixture(t *testing.T, ctx context.Context, modes, special []string, administrators ...backend.AdministratorDefinition) (string, string) {
 	t.Helper()
 	dsn, dll := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
 	if dsn == "" || dll == "" {
@@ -129,12 +129,16 @@ func startNativeWorldFixture(t *testing.T, ctx context.Context, modes []string, 
 	}
 	work := t.TempDir()
 	config := filepath.Join(work, "config.json")
+	gameplay := map[string]any{"enabled_modes": modes, "expedition_recovery": true}
+	if len(special) != 0 {
+		gameplay["special_room_modes"] = special
+	}
 	settings := map[string]any{
 		"format_version": 1,
 		"database":       map[string]string{"dsn": dsn},
 		"host": map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true, "dll": dll,
 			"cluster_key": rand.Text() + rand.Text(), "effect_journal_directory": filepath.Join(work, "effects")},
-		"gameplay": map[string]any{"enabled_modes": modes, "expedition_recovery": true},
+		"gameplay": gameplay,
 	}
 	if len(administrators) != 0 {
 		settings["administrators"] = administrators

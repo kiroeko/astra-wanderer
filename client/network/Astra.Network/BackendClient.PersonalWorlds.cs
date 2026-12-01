@@ -1,11 +1,32 @@
 namespace Astra.Network;
 
-public sealed record BackendPersonalWorld(string WorldId, string OwnerId, string Mode, bool CanEdit, string? Name = null);
+public sealed record BackendPersonalWorld(string WorldId, string OwnerId, string Mode, bool CanEdit, string? Name = null,
+    bool VisitsOpen = true, bool Temporary = false);
+public sealed record BackendWorldVisitRequest(string WorldId, string OwnerId, string OwnerName, string ApplicantId,
+    string Applicant, DateTimeOffset RequestedAt, bool VisitsOpen);
 
 public sealed partial class BackendClient
 {
     public Task<BackendPersonalWorld[]> PersonalWorldsAsync(CancellationToken stop = default) =>
         AuthorizedAsync<BackendPersonalWorld[]>(HttpMethod.Get, "v1/personal-worlds", null, stop);
+
+    public Task<BackendWorldVisitRequest[]> WorldVisitRequestsAsync(CancellationToken stop = default) =>
+        AuthorizedAsync<BackendWorldVisitRequest[]>(HttpMethod.Get, "v1/player-save/world-visits", null, stop);
+
+    public Task RequestWorldVisitAsync(string owner, CancellationToken stop = default) =>
+        AuthorizedAsync<object?>(HttpMethod.Post, $"v1/player-save/world-visits/{Uri.EscapeDataString(owner)}", null, stop);
+
+    public Task ResolveWorldVisitAsync(string world, string applicant, bool allow, bool edit = false, CancellationToken stop = default) =>
+        AuthorizedAsync<object?>(HttpMethod.Put,
+            $"v1/personal-worlds/{Uri.EscapeDataString(world)}/visit-requests/{Uri.EscapeDataString(applicant)}",
+            new { Allow = allow, CanEdit = edit }, stop);
+
+    public Task CancelWorldVisitRequestAsync(string world, CancellationToken stop = default) =>
+        AuthorizedAsync<object?>(HttpMethod.Delete, $"v1/personal-worlds/{Uri.EscapeDataString(world)}/visit-requests", null, stop);
+
+    public Task<BackendPersonalWorld> SetWorldVisitPolicyAsync(string world, bool open, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendPersonalWorld>(HttpMethod.Put, $"v1/personal-worlds/{Uri.EscapeDataString(world)}/visit-policy",
+            new { Open = open }, stop);
 
     public Task<BackendGrant> OpenPersonalWorldAsync(string mode, string character, CancellationToken stop = default) =>
         AuthorizedAsync<BackendGrant>(HttpMethod.Post, $"v1/personal-worlds/{Uri.EscapeDataString(mode)}/open",

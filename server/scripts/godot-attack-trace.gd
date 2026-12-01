@@ -23,8 +23,7 @@ func run():
     if not await until(func(): return lobby.get_node("%Worlds").visible):
         fail("Account lobby sign-in did not complete.")
         return
-    lobby.get_node("%RoomCode").text = room
-    lobby.get_node("%Join").pressed.emit()
+    lobby.JoinFixtureRoom(room)
 
     var hud = game.get_node("Interface/HUD")
     var health = hud.get_node("%TargetHealth")

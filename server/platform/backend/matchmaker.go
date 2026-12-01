@@ -153,11 +153,18 @@ func (m *Matchmaker) Submit(ctx context.Context, user Identity, request matchmak
 	if mode.Parent != "" || mode.Persistent && request.RoomID == "" {
 		return matchmaking.Status{}, ErrForbidden
 	}
+	if mode.PlayerEntry == WorldPlayerRoom || mode.PlayerEntry == ActivityPlayerRoom &&
+		(mode.ActivityPlayers < 2 || request.RoomID != "" || request.MinPlayers != 0 && request.MinPlayers != mode.ActivityPlayers) {
+		return matchmaking.Status{}, ErrForbidden
+	}
 	if err := normalizeMatchStrings(mode, &request); err != nil {
 		return matchmaking.Status{}, err
 	}
 	if request.MinPlayers == 0 {
 		request.MinPlayers = capacity
+		if mode.PlayerEntry == ActivityPlayerRoom {
+			request.MinPlayers = mode.ActivityPlayers
+		}
 	}
 	var result matchmaking.Status
 	var inserted *matchmaking.Ticket
@@ -758,6 +765,9 @@ func (m *Matchmaker) assign(ctx context.Context, tickets []*matchmaking.Ticket, 
 	var room roomdirectory.RoomView
 	if roomID == "" {
 		name := "匹配房间"
+		if mode := m.rooms.modes[request.Mode]; mode.PlayerEntry == ActivityPlayerRoom && validName(mode.Name) {
+			name = mode.Name
+		}
 		if first.Data.RoomPlan != nil && first.Data.RoomPlan.RoomName != "" {
 			name = first.Data.RoomPlan.RoomName
 		}

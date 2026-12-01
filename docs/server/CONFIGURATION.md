@@ -232,7 +232,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 | `gameplay.character_templates` | 角色模板列表。每项包含唯一的 `key`、显示名 `name` 和存档对象 `initial`。`projectile_actions` 最多列出 8 个授予角色的投射物动作编号，例如 `[9]` 授予远射蓄力。只对当前地图定义的动作生效。带 `unlock_cost` 的模板在大厅的角色成长中消耗已确认材料获得，重复获得时培养同一个实例。费用填写物品 `key` 和 `quantity`。至少保留一个可直接创角的模板。[投射物配置](../network/WORLD_RESIDENCY.md#远程攻击配置) |
 | `gameplay.growth` | 可覆盖整份成长规则。`per_level` 和 `per_refinement` 填 `max_health` 与 `attack_damage` 增量。`equipment` 各项包含 `key`、`name`、`slot`、材料 `cost` 和属性 `bonus`。材料费用包含物品 `key` 和 `quantity`。省略时使用内置配置。 [首版成长规则](FIRST_RELEASE.md#角色成长) |
 | `gameplay.arena_victory` | 演练击败目标 NPC 时，给每名参与角色发放 `gold` 和 `item`。可只写金币或只写物品，例如 `{"gold":40}`。金币和道具数量各不超过 1,000,000，至少一项大于零。 |
-| `gameplay.arena_recovery` | 默认 `false`。在共同部署的演练宿主配置中设为 `true`，且启用 `host.cluster`，可恢复原房间、角色席位和近期战斗状态。各宿主需使用相同玩法配置。接管条件和恢复窗口见 [权威房间检查点](REPLAY.md#权威房间检查点)。 |
+| `gameplay.arena_recovery` | 默认 `false`。将 `arena` 列为允许直接开房的特殊玩法，同时启用 `host.cluster` 后，可设为 `true` 以恢复原房间、角色席位和近期战斗状态。各宿主需使用相同玩法配置。接管条件和恢复窗口见 [权威房间检查点](REPLAY.md#权威房间检查点)。 |
 | `gameplay.expedition_recovery` | 默认 `false`。启用时需要 `host.cluster` 和至少一个顶层远征地图。所有匹配入口和宿主使用相同配置后，个人世界的顶层房支持原房间接管。新宿主验证检查点、原席、访问权及已提交世界修订。超出检查点窗口或地图子房丢失时使用安全重进。 [个人世界恢复](PLAYER_WORLDS.md#断线与宿主更替) |
 | `gameplay.combat_attribute_view` | 演练房向本席展示的 C++ 有效属性。默认包括 `attack_damage`、`attack_range` 和 `move_units_per_tick`。空数组关闭投影。最多 64 个不重复的名称，每个用最多 32 位小写 ASCII 字母、数字、下划线或连字符。未拥有的属性省略。选择参与房间发布指纹。 [状态图设计](../network/STATE_GRAPH_DESIGN.md#可扩展属性) |
 
@@ -241,6 +241,25 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 省略 `gameplay.character_templates` 时，海军先锋（`vanguard`）可直接创建，远射手（`farshot`）消耗两枚 `forest-mark` 获取。两者初始等级为 1，生命 200、移速 80、攻击 10、范围 1000，远射手拥有探索远射蓄力技能。演练胜利默认发放 25 金币和 1 枚 `arena-medal`。多节点部署时，同一玩法的规则、模板、成长和奖励应随同一批配置部署。客户端访问的入口节点决定它可以看到和申请的模式，分配器跳过未启用该模式的候选宿主。
 
 `initial` 是创角时写入的实例初始存档。启动校验和入房读取使用同一份等级、经验、成长、位置和战斗属性定义，自定义字段随实例保留。省略的战斗属性使用大厅、成长计算和模拟共用的玩法默认值，显式填写的 `0` 按该属性允许的取值处理。投射物授权始终按实例的模板键从服务器模板读取。[角色模板](../../server/game/template.go)
+
+### 活动与特殊玩法入口
+
+`gameplay.activities` 按玩法键声明单人和联机入口。省略时，对已启用的 `arena` 和 `skyway` 自动开放单人及联机，两人即可开局。只有一席的模式默认只开放单人。传空对象可隐藏全部活动。
+
+```json
+{
+  "gameplay": {
+    "activities": {
+      "arena": { "solo": true, "multiplayer": true },
+      "skyway": { "solo": true, "multiplayer": true, "players": 2 }
+    }
+  }
+}
+```
+
+自定义活动以 `players` 指定联机开局人数，范围为 2 至该玩法的 `max_players`，省略时使用容量上限。等待时限、确认和匹配偏好沿用对应配置。秘境和小游戏活动必须是独立临时玩法，不可同时声明为私人持久世界、任务变体或子地图。最后一位在线玩家离开后回收实例。
+
+`gameplay.special_room_modes` 可显式列出允许玩家直接开房、预留和加入的特殊模式。默认空列表。活动和特殊房间使用不同入口，同一个模式只能选其中一种。主世界和任务通过各自的用例取票。[玩家的世界和玩法入口](../gameplay/WORLDS_AND_MAPS.md#进入世界与玩法)
 
 ### 世界与任务
 

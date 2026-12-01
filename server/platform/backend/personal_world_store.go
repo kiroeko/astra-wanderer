@@ -13,11 +13,13 @@ import (
 )
 
 type PersonalWorld struct {
-	ID      string `json:"world_id"`
-	Owner   string `json:"owner_id"`
-	Mode    string `json:"mode"`
-	Name    string `json:"name"`
-	CanEdit bool   `json:"can_edit"`
+	ID         string `json:"world_id"`
+	Owner      string `json:"owner_id"`
+	Mode       string `json:"mode"`
+	Name       string `json:"name"`
+	CanEdit    bool   `json:"can_edit"`
+	VisitsOpen bool   `json:"visits_open"`
+	Temporary  bool   `json:"temporary"`
 }
 
 type PersonalPosition = worlds.PersonalPosition
@@ -83,14 +85,14 @@ func openPersonalWorld(ctx context.Context, tx *sql.Tx, owner, mode string) (wor
 
 func scanPersonalWorld(row rowScanner) (PersonalWorld, error) {
 	var world PersonalWorld
-	err := row.Scan(&world.ID, &world.Owner, &world.Mode, &world.Name, &world.CanEdit)
+	err := row.Scan(&world.ID, &world.Owner, &world.Mode, &world.Name, &world.CanEdit, &world.VisitsOpen, &world.Temporary)
 	if IsMissing(err) {
 		return PersonalWorld{}, ErrNotFound
 	}
 	return world, err
 }
 
-const personalWorldsFor = `SELECT w.id,w.owner_id,w.mode_key,o.display_name,(w.owner_id=$1 OR COALESCE(v.can_edit,false))
+const personalWorldsFor = `SELECT w.id,w.owner_id,w.mode_key,o.display_name,(w.owner_id=$1 OR COALESCE(v.can_edit,false)),w.visits_open,w.temporary
 	FROM world_states w JOIN accounts o ON o.id=w.owner_id
 	LEFT JOIN personal_world_visitors v ON v.world_id=w.id AND v.account_id=$1
 	WHERE w.personal AND w.retired_at IS NULL AND o.deletion_requested_at IS NULL AND (w.owner_id=$1 OR v.account_id IS NOT NULL)`
@@ -168,7 +170,7 @@ func (s *Store) validatePersonalReservation(ctx context.Context, proof personalR
 		SELECT 1 FROM personal_world_memberships m JOIN world_states w ON w.id=m.world_id
 		JOIN accounts o ON o.id=w.owner_id
 		WHERE m.character_id=$1 AND m.world_id=$2 AND m.token=$3 AND m.session_id=$4 AND w.personal AND w.retired_at IS NULL AND
-			o.deletion_requested_at IS NULL AND (w.owner_id=$5 OR EXISTS (SELECT 1 FROM personal_world_visitors v
+			o.deletion_requested_at IS NULL AND (w.owner_id=$5 OR w.visits_open AND EXISTS (SELECT 1 FROM personal_world_visitors v
 			WHERE v.world_id=w.id AND v.account_id=$5))
 		)`, character.ID, proof.WorldID, proof.Token, character.roomAccess.Session, character.AccountID).Scan(&valid)
 	if err == nil && !valid {
@@ -187,7 +189,7 @@ func (r *Rooms) recordPersonalReservation(ctx context.Context, room string, proo
 		room_id=$4,host_id=$6,host_incarnation=$7,updated_at=statement_timestamp()
 		FROM world_states w WHERE m.character_id=$1 AND m.world_id=$2 AND m.token=$3 AND m.session_id=$8
 			AND w.id=m.world_id AND w.personal AND w.retired_at IS NULL AND ($5='' OR m.room_id=$5 OR m.previous_room_id=$5)
-			AND (w.owner_id=$9 OR EXISTS (SELECT 1 FROM personal_world_visitors v WHERE v.world_id=w.id AND v.account_id=$9))`,
+			AND (w.owner_id=$9 OR w.visits_open AND EXISTS (SELECT 1 FROM personal_world_visitors v WHERE v.world_id=w.id AND v.account_id=$9))`,
 		character.ID, proof.WorldID, proof.Token, room, proof.RecoverFrom, r.node.ID, generation,
 		character.roomAccess.Session, character.AccountID)
 	if err != nil {

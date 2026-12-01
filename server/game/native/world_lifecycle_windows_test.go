@@ -25,6 +25,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 func TestPostgresProductionWorldLifecycles(t *testing.T) {
@@ -78,12 +79,15 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 			t.Fatalf("%s: got HTTP %d, want %d (%v)", path, status, expected, err)
 		}
 	}
+	logins := make(map[string]map[string]string)
 	player := func() (backend.Session, game.PlayerSave) {
 		t.Helper()
 		username, password := strings.ToLower(rand.Text()), rand.Text()
 		call("/v1/accounts", "", map[string]string{"username": username, "password": password, "display_name": "Dungeon explorer"}, nil, http.StatusCreated)
 		var session backend.Session
-		call("/v1/sessions", "", map[string]string{"username": username, "password": password}, &session, http.StatusCreated)
+		login := map[string]string{"username": username, "password": password}
+		call("/v1/sessions", "", login, &session, http.StatusCreated)
+		logins[session.ID] = login
 		if _, err := store.DB().ExecContext(ctx, `UPDATE player_quests SET step_key='waypoint',completed=TRUE,entered=FALSE
 			WHERE account_id=$1 AND quest_key='first-steps'`, session.ID); err != nil {
 			t.Fatal(err)
@@ -94,16 +98,26 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	}
 	a, aSave := player()
 	b, bSave := player()
-	var room directory.RoomView
-	call("/v1/rooms", a.AccessToken, directory.CreateRoom{Name: "Single run", Mode: "arena"}, &room, http.StatusCreated)
-	if room.WorldID != "" || room.Capacity < 2 {
-		t.Fatalf("dungeon unexpectedly owns permanent progress or has no co-op seats: %+v", room)
+	c, cSave := player()
+	for _, mode := range []string{"arena", "expedition"} {
+		call("/v1/rooms", a.AccessToken, directory.CreateRoom{Name: "Player room", Mode: mode}, nil, http.StatusForbidden)
 	}
-	reserve := func(session backend.Session, save game.PlayerSave) admission.Grant {
+	call("/v1/matchmaking", a.AccessToken, matchmaking.Request{Mode: "expedition", CharacterID: aSave.ProtagonistID}, nil, http.StatusForbidden)
+	call("/v1/matchmaking", a.AccessToken, matchmaking.Request{Mode: "arena", CharacterID: aSave.ProtagonistID, MinPlayers: 1}, nil, http.StatusForbidden)
+	var activities []game.Activity
+	call("/v1/activities", a.AccessToken, nil, &activities, http.StatusOK)
+	if len(activities) != 1 || activities[0].Key != "arena" || !activities[0].Solo || !activities[0].Multiplayer {
+		t.Fatalf("unexpected activity choices: %+v", activities)
+	}
+	type activityEntry struct {
+		Grant *admission.Grant
+		Match *matchmaking.Status
+	}
+	enter := func(session backend.Session, play string) activityEntry {
 		t.Helper()
-		var grant admission.Grant
-		call("/v1/rooms/"+room.ID+"/reservations", session.AccessToken, map[string]string{"character_id": save.ProtagonistID}, &grant, http.StatusCreated)
-		return grant
+		var entry activityEntry
+		call("/v1/activities/arena/enter", session.AccessToken, map[string]string{"play": play}, &entry, http.StatusOK)
+		return entry
 	}
 	sockets := testSockets(t)
 	connect := func(grant admission.Grant, resume []byte) (*gns.Endpoint, netcode.Connection, *wire.Packet) {
@@ -133,7 +147,53 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		}
 		return endpoint, connection, reply
 	}
-	aGrant, bGrant := reserve(a, aSave), reserve(b, bSave)
+	awaitDisposed := func(room string) {
+		t.Helper()
+		awaitRecovery(t, ctx, func() bool {
+			var rooms, seats int
+			err := store.DB().QueryRowContext(ctx, `SELECT (SELECT count(*) FROM hosted_rooms WHERE id=$1),
+				(SELECT count(*) FROM hosted_seats WHERE room_id=$1)`, room).Scan(&rooms, &seats)
+			return err == nil && rooms == 0 && seats == 0
+		})
+	}
+	solo := enter(a, "solo").Grant
+	if solo == nil || solo.Room.WorldID != "" || !solo.Room.Unlisted {
+		t.Fatalf("expected a transient solo instance: %+v", solo)
+	}
+	call("/v1/rooms/"+solo.Room.ID+"/reservations", b.AccessToken, map[string]string{"character_id": bSave.ProtagonistID}, nil, http.StatusForbidden)
+	link, _, reply := connect(*solo, nil)
+	if reply.GetWelcome() == nil {
+		t.Fatalf("solo player could not enter: %v", reply)
+	}
+	link.Close()
+	awaitDisposed(solo.Room.ID)
+	firstEntry := enter(a, "multiplayer")
+	if firstEntry.Grant != nil || firstEntry.Match == nil || firstEntry.Match.State != "queued" || firstEntry.Match.Grant != nil {
+		t.Fatalf("the first player should wait for a teammate: %+v", firstEntry)
+	}
+	enter(b, "multiplayer")
+	assigned := func(session backend.Session) admission.Grant {
+		t.Helper()
+		var match matchmaking.Status
+		awaitRecovery(t, ctx, func() bool {
+			call("/v1/matchmaking/current", session.AccessToken, nil, &match, http.StatusOK)
+			return match.Grant != nil
+		})
+		if match.State != "matched" {
+			t.Fatalf("expected a completed match: %+v", match)
+		}
+		return *match.Grant
+	}
+	aGrant, bGrant := assigned(a), assigned(b)
+	room := aGrant.Room
+	if room.ID == solo.Room.ID || room.ID != bGrant.Room.ID || room.WorldID != "" || !room.Unlisted ||
+		aGrant.Character != aSave.ProtagonistID || bGrant.Character != bSave.ProtagonistID {
+		t.Fatalf("the queue did not allocate a shared transient dungeon: %+v / %+v", aGrant.Room, bGrant.Room)
+	}
+	var laterLogin backend.Session
+	call("/v1/sessions", "", logins[a.ID], &laterLogin, http.StatusCreated)
+	call("/v1/matchmaking/current", laterLogin.AccessToken, nil, nil, http.StatusForbidden)
+	call("/v1/activities/arena/enter", laterLogin.AccessToken, map[string]string{"play": "multiplayer"}, nil, http.StatusForbidden)
 	linkA, _, packetA := connect(aGrant, nil)
 	linkB, _, packetB := connect(bGrant, nil)
 	first, second := packetA.GetWelcome(), packetB.GetWelcome()
@@ -152,12 +212,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	}
 	linkA.Close()
 	linkB.Close()
-	awaitRecovery(t, ctx, func() bool {
-		var rooms, seats int
-		err := store.DB().QueryRowContext(ctx, `SELECT (SELECT count(*) FROM hosted_rooms WHERE id=$1),
-			(SELECT count(*) FROM hosted_seats WHERE room_id=$1)`, room.ID).Scan(&rooms, &seats)
-		return err == nil && rooms == 0 && seats == 0
-	})
+	awaitDisposed(room.ID)
 	_, _, stale := connect(aGrant, first.ResumeToken)
 	if stale.GetFailure() == nil {
 		t.Fatalf("the disposed dungeon accepted a reconnect: %v", stale)
@@ -211,6 +266,53 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	if !returned {
 		t.Fatalf("continued actor did not return to the main world's safe point: %v", home)
 	}
+	t.Run("world visits", func(t *testing.T) {
+		worldPath := "/v1/personal-worlds/" + aSave.WorldID
+		requestPath := "/v1/player-save/world-visits/" + a.ID
+		joinB := map[string]string{"character_id": bSave.ProtagonistID}
+		call(worldPath+"/visit", b.AccessToken, joinB, nil, http.StatusNotFound)
+		call(requestPath, b.AccessToken, struct{}{}, nil, http.StatusNoContent)
+		call(requestPath, b.AccessToken, struct{}{}, nil, http.StatusNoContent)
+		var requests []admission.VisitRequest
+		call("/v1/player-save/world-visits", a.AccessToken, nil, &requests, http.StatusOK)
+		if len(requests) != 1 || requests[0].ApplicantID != b.ID || requests[0].WorldID != aSave.WorldID {
+			t.Fatalf("repeated applications did not yield one request for the owner: %+v", requests)
+		}
+		approval := worldPath + "/visit-requests/"
+		put(approval+b.ID, c.AccessToken, `{"allow":true}`, http.StatusNotFound)
+		put(approval+b.ID, a.AccessToken, `{"allow":true}`, http.StatusNoContent)
+		var guest admission.Grant
+		call(worldPath+"/visit", b.AccessToken, joinB, &guest, http.StatusOK)
+		link, _, reply := connect(guest, nil)
+		defer link.Close()
+		if guest.Room.ID != continued.Grant.Room.ID || reply.GetWelcome() == nil {
+			t.Fatalf("guest did not enter the owner's running world: %+v, %v", guest.Room, reply)
+		}
+		call(requestPath, c.AccessToken, struct{}{}, nil, http.StatusNoContent)
+		put(approval+c.ID, a.AccessToken, `{"allow":true}`, http.StatusNoContent)
+		joinC := map[string]string{"character_id": cSave.ProtagonistID}
+		var unused admission.Grant
+		call(worldPath+"/visit", c.AccessToken, joinC, &unused, http.StatusOK)
+		put(worldPath+"/visit-policy", b.AccessToken, `{"open":false}`, http.StatusNotFound)
+		put(worldPath+"/visit-policy", a.AccessToken, `{"open":false}`, http.StatusOK)
+		call(worldPath+"/visit", b.AccessToken, joinB, nil, http.StatusConflict)
+		call(worldPath+"/recover", b.AccessToken, map[string]string{"character_id": bSave.ProtagonistID, "room_id": guest.Room.ID}, nil, http.StatusConflict)
+		var retained directory.RoomView
+		awaitRecovery(t, ctx, func() bool {
+			call("/v1/rooms/"+continued.Grant.Room.ID, a.AccessToken, nil, &retained, http.StatusOK)
+			return retained.Connected == 1 && retained.Reserved == 0 && retained.Reconnecting == 0
+		})
+		put(worldPath+"/visit-policy", a.AccessToken, `{"open":true}`, http.StatusOK)
+		old, _, refused := connect(unused, nil)
+		old.Close()
+		if refused.GetFailure() == nil {
+			t.Fatalf("reopening restored an invalidated guest ticket: %v", refused)
+		}
+		call(worldPath+"/visit", c.AccessToken, joinC, &unused, http.StatusOK)
+		if unused.Room.ID != retained.ID {
+			t.Fatal("reopening moved the owner out of their world")
+		}
+	})
 	actorA := welcome.Baseline.ControlledActorId
 	sendUDP(t, homeLink, homeConnection, &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
 		Epoch: welcome.Baseline.Epoch, Sequence: 1, Kind: combat.SwitchFighterAction, IssuedTick: welcome.Baseline.Tick + 1,

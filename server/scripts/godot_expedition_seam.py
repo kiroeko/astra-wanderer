@@ -18,7 +18,7 @@ TESTDATA = SERVER / "game" / "native" / "testdata"
 
 def run(godot: Path, host: str, work: Path) -> None:
     players = json.load(sys.stdin)
-    project = prepare(godot, work, TESTDATA / "GodotSeamProbe.cs")
+    project = prepare(godot, work, TESTDATA / "GodotSeamProbe.cs", TESTDATA / "GodotFixtureAdmission.cs")
     engine = [godot, "--headless", "--path", project]
 
     participants = []

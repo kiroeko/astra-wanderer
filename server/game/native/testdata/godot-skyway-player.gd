@@ -3,6 +3,7 @@ extends SceneTree
 var role := OS.get_environment("ASTRA_SKYWAY_ROLE")
 var marks := OS.get_environment("ASTRA_SKYWAY_MARKS")
 var game
+var lobby: Control
 var body: CharacterBody3D
 var chunks: Node3D
 
@@ -12,7 +13,7 @@ func _initialize():
 func run():
     game = load("res://Arena.tscn").instantiate()
     root.add_child(game)
-    var lobby = game.get_node("Interface/BackendLobby")
+    lobby = game.get_node("Interface/BackendLobby")
     lobby.get_node("%Origin").text = OS.get_environment("ASTRA_SKYWAY_HOST")
     lobby.get_node("%Username").text = OS.get_environment("ASTRA_SKYWAY_USERNAME")
     lobby.get_node("%Password").text = OS.get_environment("ASTRA_SKYWAY_PASSWORD")
@@ -28,8 +29,7 @@ func run():
             print("SKYWAY_CORRECTION_REPORTED")
             quit(0)
         return
-    lobby.get_node("%RoomCode").text = OS.get_environment("ASTRA_SKYWAY_ROOM")
-    lobby.get_node("%Join").pressed.emit()
+    lobby.get_node("%ActivityMultiplayer").pressed.emit()
     var hud = game.get_node("Interface/HUD")
     if not await wait_for(func(): return (game.has_node("SpatialExploration/SceneChunks/Camp") and
             hud.get_node("%ArenaHud").visible and not lobby.visible and game.SkywayHeight() > -5000), "join and stream the camp"):
@@ -99,7 +99,7 @@ func run():
     if epoch != game.SkywayEpoch():
         fail("chunk transition replaced the room")
         return
-    print("SKYWAY_GODOT_PASS ", role, " ", epoch, " ", game.SkywayActor(), " ", game.SkywayMapRevision())
+    print("SKYWAY_GODOT_PASS ", role, " ", epoch, " ", game.SkywayActor(), " ", game.SkywayMapRevision(), " ", game.SkywayInstance())
     quit(0)
 
 func reject_crossing(hud: Control) -> bool:
@@ -177,7 +177,7 @@ func marked(key: String) -> bool:
     return FileAccess.file_exists(marks.path_join(key))
 
 func fail(label: String):
-    push_error("Skyway %s: %s, local=%s, server_y=%s" % [
-        role, label, str(body.position) if is_instance_valid(body) else "pending", game.SkywayHeight()
+    push_error("Skyway %s: %s, local=%s, server_y=%s, lobby=%s" % [
+        role, label, str(body.position) if is_instance_valid(body) else "pending", game.SkywayHeight(), lobby.get_node("%Message").text
     ])
     quit(1)

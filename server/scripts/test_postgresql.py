@@ -298,6 +298,8 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, native: Path, 
     settings = {"format_version": 1, "database": {"dsn": database.dsn},
                 "host": {"record_directory": str(directory / "journals"), "cluster_key": secrets.token_hex(32)},
                 "smtp": {"enabled": False}, "steam": {"enabled": False},
+                # The optional framework scenarios exercise explicit room reservations.
+                "gameplay": {"special_room_modes": ["arena", "expedition", "farm", "skyway"]},
                 "modes": {"farm": {"ticks_per_second": 30}}}
     env = dict(os.environ, ASTRA_TEST_POSTGRES_DSN=database.dsn)
     env.pop("ASTRA_EXAMPLE_TEST_POSTGRES_DSN", None)

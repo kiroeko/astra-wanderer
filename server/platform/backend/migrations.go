@@ -130,8 +130,9 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		{"mode admission", `SELECT mode_key, paused, changed_at FROM mode_admission LIMIT 0`},
 		{"durable room passages", `SELECT source_epoch, source_actor, target_epoch, host_incarnation, access_generation,
 			reservation_expires, retained_until, committed_at FROM room_passages LIMIT 0`},
-		{"personal worlds", `SELECT w.personal, v.can_edit, m.room_id, m.previous_room_id, m.session_id, m.token, m.host_incarnation, p.mode_key, p.x, p.z
+		{"personal worlds", `SELECT w.personal, w.visits_open, v.can_edit, g.requested_at, m.room_id, m.previous_room_id, m.session_id, m.token, m.host_incarnation, p.mode_key, p.x, p.z
 			FROM world_states w LEFT JOIN personal_world_visitors v ON v.world_id = w.id
+			LEFT JOIN personal_world_visit_requests g ON g.world_id = w.id
 			LEFT JOIN personal_world_memberships m ON m.world_id = w.id LEFT JOIN personal_world_positions p ON p.world_id = w.id LIMIT 0`},
 		{"room directory labels and name", `SELECT labels, room_name FROM hosted_rooms LIMIT 0`},
 		{"room authority checkpoints", `SELECT r.checkpoint_enabled, r.checkpoint_min_tick, r.match_room, r.recovery_ready, r.recovery_claim, r.recovery_claim_until, s.access_generation,

@@ -28,6 +28,11 @@ def host_config(directory: Path, name: str, **settings) -> Path:
     config = json.loads((directory / "isolated.json").read_text(encoding="utf-8"))
     if "host" in settings:
         settings["host"] = dict(config["host"], **settings["host"])
+    if "gameplay" in settings:
+        gameplay = dict(config.get("gameplay", {}), **settings["gameplay"])
+        if "enabled_modes" in gameplay and "special_room_modes" in gameplay:
+            gameplay["special_room_modes"] = [mode for mode in gameplay["special_room_modes"] if mode in gameplay["enabled_modes"]]
+        settings["gameplay"] = gameplay
     config.update(settings)
     target = directory / name
     target.write_text(json.dumps(config), encoding="utf-8")
@@ -143,7 +148,7 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "live", lobby, worker], check=True, timeout=28)
             check_storage(lobby, worker)
             if godot is not None and not certified:
-                check_godot(godot, lobby, native, env, operator_username, operator_password, database_now)
+                check_godot(godot, lobby, native, env, operator_username, operator_password, postgres, directory)
             check_host_config(lobby, worker, operator, wait_stages["arena"], (
                 str(config), str(worker_config), str(native), cluster_key, explicit_database["password"], explicit_database["name"],
             ))
@@ -223,7 +228,7 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
             with game_host(exe, native, directory, env, "secure-room", authority_b) as worker:
                 subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "certified", lobby, worker], check=True, timeout=40)
                 if godot is not None:
-                    check_godot(godot, lobby, native, env, operator_username, operator_password, database_now)
+                    check_godot(godot, lobby, native, env, operator_username, operator_password, postgres, directory)
         if openssl is not None:
             check_https_credentials(exe, native, directory, env, authority_b, openssl)
     if godot is not None:
@@ -419,12 +424,16 @@ def provision_explorers(origin, postgres, names):
     for name in names:
         username, password = secrets.token_hex(12), secrets.token_hex(24)
         account = request(origin, "/v1/accounts", {"username": username, "password": password, "display_name": name})
-        postgres.exec("--set", f"account={account['id']}", input="""
-            UPDATE player_quests SET step_key='waypoint', completed=TRUE, entered=FALSE, playing=FALSE
-            WHERE account_id=:'account' AND quest_key='first-steps';
-        """, text=True)
+        complete_fixture_tutorial(postgres, account["id"])
         explorers.append({"username": username, "password": password, "name": name})
     return explorers
+
+
+def complete_fixture_tutorial(postgres, account):
+    postgres.exec("--set", f"account={account}", input="""
+        UPDATE player_quests SET step_key='waypoint', completed=TRUE, entered=FALSE, playing=FALSE
+        WHERE account_id=:'account' AND quest_key='first-steps';
+    """, text=True)
 
 
 def protagonist(origin, session):
@@ -502,9 +511,10 @@ def check_lease_failover(directory: Path, native: Path, env: dict[str, str], pos
 
 
 def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str], admin_username: str,
-                admin_password: str, database_now) -> None:
+                admin_password: str, postgres, directory: Path) -> None:
     smoke_username, smoke_password = "godot-smoke", secrets.token_hex(24)
     account = request(origin, "/v1/accounts", {"username": smoke_username, "password": smoke_password, "display_name": "Smoke Player"})
+    complete_fixture_tutorial(postgres, account["id"])
     session = request(origin, "/v1/sessions", {"username": smoke_username, "password": smoke_password})["access_token"]
     character = protagonist(origin, session)
     peer, other = create_player(origin, "godot-peer")
@@ -516,7 +526,7 @@ def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str]
         "body": "服务维护公告\n[测试] 正文按纯文本显示。",
     }, admin, request_key="godot-announcement")
     wait_for_announcement(origin, notice["id"], admin, request)
-    now = database_now()
+    now = postgres.now()
     request(origin, "/v1/admin/tournaments", {"mode": "arena", "name": "Smoke Tournament", "reward_gold": 1,
             "starts_at": now.isoformat(), "ends_at": (now + timedelta(minutes=2)).isoformat()}, admin)
     item = {"key": "smoke-pearl", "quantity": 1}
@@ -529,12 +539,12 @@ def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str]
     request(origin, f"/v1/characters/{other['id']}/trades",
             {"buyer_id": character["id"], "item": item, "price": 7}, peer, request_key="godot-incoming")
 
-    game = SERVER.parent / "client/game"
-    subprocess.run(["dotnet", "build", game / "Astra.Game.csproj", "--nologo"], check=True, timeout=45)
+    farm = request(origin, "/v1/rooms", {"name": "Smoke Farm", "mode": "farm"}, session)
+    from prepare_godot_fixture import prepare
+    game = prepare(executable, directory / "godot-smoke", SERVER / "game/native/testdata/GodotFixtureAdmission.cs")
     env = dict(env, ASTRA_SMOKE_ORIGIN=origin, ASTRA_NATIVE_DLL=str(native),
-               ASTRA_SMOKE_USERNAME=smoke_username, ASTRA_SMOKE_PASSWORD=smoke_password)
-    subprocess.run([executable, "--headless", "--path", game, "--editor", "--import"],
-                   check=True, timeout=45, capture_output=True)
+               ASTRA_SMOKE_USERNAME=smoke_username, ASTRA_SMOKE_PASSWORD=smoke_password,
+               ASTRA_SMOKE_FARM=farm["id"], ASTRA_SMOKE_CHARACTER=character["name"])
     result = subprocess.run([executable, "--headless", "--path", game, "--script", SERVER / "scripts/godot-lobby-smoke.gd"],
                             env=env, timeout=45, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
     summary = "Godot community, expedition and farm scenes passed."

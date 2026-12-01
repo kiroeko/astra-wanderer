@@ -32,4 +32,5 @@ public partial class ArenaClient
     public string SkywayEpoch() => _client?.Epoch.ToString() ?? "0";
     public string SkywayActor() => _client?.ActorId.ToString() ?? "0";
     public string SkywayMapRevision() => _managedGrant?.Map?.Revision ?? "";
+    public string SkywayInstance() => _managedGrant?.Room.Id ?? "";
 }

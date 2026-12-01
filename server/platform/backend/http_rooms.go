@@ -59,7 +59,12 @@ func (r *Rooms) RegisterPlayerAdmission(player httpapi.Player, forward roomhttp.
 }
 
 func (r *Rooms) registerPlayerAdmission(player httpapi.Player, db *sql.DB, forward roomhttp.Forward) error {
-	if err := roomhttp.RegisterCreation(player, r.Create); err != nil {
+	if err := roomhttp.RegisterCreation(player, func(ctx context.Context, owner string, request roomdirectory.CreateRoom, key string) (roomdirectory.RoomView, error) {
+		if err := r.requireDirectPlayerEntry(request.Mode); err != nil {
+			return roomdirectory.RoomView{}, err
+		}
+		return r.Create(ctx, owner, request, key)
+	}); err != nil {
 		return err
 	}
 	entry := roomEntry{rooms: r, load: func(ctx context.Context, account, id string) (Character, error) {
@@ -72,6 +77,9 @@ func (r *Rooms) registerPlayerAdmission(player httpapi.Player, db *sql.DB, forwa
 		return err
 	}
 	if err := roomhttp.RegisterClose(player, func(ctx context.Context, room, owner string) error {
+		if err := r.requireDirectPlayerRoom(ctx, room); err != nil {
+			return err
+		}
 		return r.Close(ctx, room, owner, false)
 	}, forward); err != nil {
 		return err
@@ -81,6 +89,25 @@ func (r *Rooms) registerPlayerAdmission(player httpapi.Player, db *sql.DB, forwa
 		location, err := seats.Locate(ctx, room, participant, user.ID, user.SessionID, checkpointLeaseLagSeconds)
 		return location, seatError(err)
 	})
+}
+
+func (r *Rooms) requireDirectPlayerEntry(mode string) error {
+	rule, found := r.modes[mode]
+	if !found {
+		return ErrInvalid
+	}
+	if rule.PlayerEntry != DirectPlayerRoom {
+		return ErrForbidden
+	}
+	return nil
+}
+
+func (r *Rooms) requireDirectPlayerRoom(ctx context.Context, id string) error {
+	room, err := r.lookup(ctx, id)
+	if err != nil {
+		return err
+	}
+	return r.requireDirectPlayerEntry(room.Mode)
 }
 
 type roomEntry struct {
@@ -97,6 +124,9 @@ func (e roomEntry) character(ctx context.Context, user Identity, participant str
 }
 
 func (e roomEntry) Reserve(ctx context.Context, user Identity, room, participant string) (admission.Grant, error) {
+	if err := e.rooms.requireDirectPlayerRoom(ctx, room); err != nil {
+		return admission.Grant{}, err
+	}
 	character, err := e.character(ctx, user, participant)
 	if err != nil {
 		return admission.Grant{}, err
@@ -117,6 +147,9 @@ func (e roomEntry) Leave(ctx context.Context, user Identity, room, participant s
 }
 
 func (e roomEntry) JoinExisting(ctx context.Context, user Identity, participant string, filter roomdirectory.JoinRoomFilter) (admission.Grant, error) {
+	if err := e.rooms.requireDirectPlayerEntry(filter.Mode); err != nil {
+		return admission.Grant{}, err
+	}
 	character, err := e.character(ctx, user, participant)
 	if err != nil {
 		return admission.Grant{}, err
@@ -125,6 +158,9 @@ func (e roomEntry) JoinExisting(ctx context.Context, user Identity, participant 
 }
 
 func (e roomEntry) JoinOrCreate(ctx context.Context, user Identity, participant string, filter roomdirectory.JoinRoomFilter, name string) (admission.Grant, error) {
+	if err := e.rooms.requireDirectPlayerEntry(filter.Mode); err != nil {
+		return admission.Grant{}, err
+	}
 	character, err := e.character(ctx, user, participant)
 	if err != nil {
 		return admission.Grant{}, err
