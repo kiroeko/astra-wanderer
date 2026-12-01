@@ -13,6 +13,63 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
+func TestActivityRestrictionStaysWithSeatAcrossFighterSwitch(t *testing.T) {
+	layout := residencyLayout(0)
+	layout.Blockers = nil
+	world, err := expeditionLibrary(t).NewFormationExpedition(&layout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = world.Close() })
+	w := world.(*formationExpedition)
+	const seat netcode.ActorID = 1
+	initial, err := json.Marshal(combat.PlayerProfile{
+		Formation: &combat.FormationAdmission{ID: "team", Active: "alpha", Members: []combat.FormationMember{
+			{ID: "alpha", Template: "vanguard"}, {ID: "bravo", Template: "vanguard"},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := dungeonTick(t, w, netcode.TickInput{Seats: []netcode.SeatChange{{Actor: seat, Join: true, Initial: initial}}})
+	alpha := dungeonFighter(t, frame, seat)
+	players := []netcode.PlayerInput{{Actor: seat, Observing: true, Move: netcode.Direction{X: 1}}}
+	switchTo := func(actor netcode.ActorID, slot byte) []netcode.Command {
+		return []netcode.Command{{Actor: seat, ControlledActor: actor, Kind: combat.SwitchFighterAction, Payload: []byte{slot}}}
+	}
+	patch := func(id netcode.ActorID, policy combat.ActivityPolicy) netcode.RoomSignal {
+		t.Helper()
+		payload, err := json.Marshal(combat.ActivityUpdate{Seat: id, Policy: policy})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return netcode.RoomSignal{Name: combat.ActivitySignal, Payload: payload}
+	}
+	frame = dungeonTick(t, w, netcode.TickInput{Commands: switchTo(alpha.ID, 1)})
+	bravo := dungeonFighter(t, frame, seat)
+	if !frame.CommandApplied[0] || bravo.ID == alpha.ID {
+		t.Fatal("expected control to move to the second fighter")
+	}
+	policy := combat.ActivityPolicy{Revision: 2, Bounds: &combat.ActivityBounds{
+		Min: combat.SpawnPosition{X: bravo.X - 400, Z: bravo.Z - 400},
+		Max: combat.SpawnPosition{X: bravo.X + 20, Z: bravo.Z + 400},
+	}}
+	frame = dungeonTick(t, w, netcode.TickInput{Players: players, Signals: []netcode.RoomSignal{patch(seat, policy)}})
+	if frame.SignalResults[0].Rejected || dungeonFighter(t, frame, seat).X != bravo.X {
+		t.Fatal("the task restriction did not reach the currently controlled fighter")
+	}
+	frame = dungeonTick(t, w, netcode.TickInput{Players: players, Commands: switchTo(bravo.ID, 0),
+		Signals: []netcode.RoomSignal{patch(alpha.ID, combat.ActivityPolicy{Revision: 3})}})
+	if !frame.SignalResults[0].Rejected || !frame.CommandApplied[0] || dungeonFighter(t, frame, seat).X != alpha.X {
+		t.Fatal("a withdrawn fighter's ID bypassed the seat restriction when switching back")
+	}
+	frame = dungeonTick(t, w, netcode.TickInput{Players: players,
+		Signals: []netcode.RoomSignal{patch(seat, combat.ActivityPolicy{Revision: 3})}})
+	if frame.SignalResults[0].Rejected || dungeonFighter(t, frame, seat).X <= policy.Bounds.Max.X {
+		t.Fatal("completing the task did not remove the seat's restriction")
+	}
+}
+
 func TestExpeditionFormationHandsOffControlWithoutHandingOffCombat(t *testing.T) {
 	lib := expeditionLibrary(t)
 	layout := residencyLayout(0)

@@ -3,7 +3,9 @@
 package native
 
 import (
+	"encoding/json"
 	"slices"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
@@ -11,12 +13,13 @@ import (
 )
 
 type dungeonCombatState struct {
-	Defeated  map[uint32]struct{}
-	ClearedAt netcode.Tick
-	Finisher  netcode.ActorID
-	Phase     combat.DungeonPhase
-	Attempt   uint32
-	LastRetry string `json:",omitempty"`
+	Defeated   map[uint32]struct{}
+	PreparedAt netcode.Tick
+	ClearedAt  netcode.Tick
+	Finisher   netcode.ActorID
+	Phase      combat.DungeonPhase
+	Attempt    uint32
+	LastRetry  string `json:",omitempty"`
 }
 
 func validDungeonTargets(layout *exploration.Layout) bool {
@@ -37,14 +40,19 @@ func (state *dungeonCombatState) valid(targets []uint32, retries uint16, tick ne
 	if len(targets) == 0 {
 		return state == nil
 	}
-	if state == nil || state.Defeated == nil || state.ClearedAt > tick ||
+	if state == nil || state.Defeated == nil || state.ClearedAt > tick || state.PreparedAt > tick ||
 		state.Attempt == 0 || state.Attempt > uint32(retries)+1 ||
 		state.Attempt == 1 && state.LastRetry != "" ||
-		state.Attempt > 1 && !validDungeonDecisionID(state.LastRetry) {
+		state.Attempt > 1 && (state.PreparedAt == 0 || !validDungeonDecisionID(state.LastRetry)) ||
+		!state.preparing() && state.PreparedAt == 0 {
 		return false
 	}
 	allDefeated := len(targets) == len(state.Defeated)
 	switch state.Phase {
+	case combat.DungeonPreparing:
+		if state.ClearedAt != 0 || state.Finisher != 0 || len(state.Defeated) != 0 {
+			return false
+		}
 	case combat.DungeonCleared:
 		if state.ClearedAt == 0 || !allDefeated {
 			return false
@@ -66,6 +74,49 @@ func (state *dungeonCombatState) valid(targets []uint32, retries uint16, tick ne
 		}
 	}
 	return true
+}
+
+func (state *dungeonCombatState) preparing() bool {
+	return state != nil && state.Phase == combat.DungeonPreparing
+}
+
+func (w *formationExpedition) prepareDungeon(input netcode.TickInput) *netcode.WorldEvent {
+	state := w.dungeon
+	if !state.preparing() {
+		return nil
+	}
+	ready := 0
+	for _, player := range input.Players {
+		if !player.Observing || w.forms[player.Actor] == nil {
+			continue
+		}
+		if state.PreparedAt == 0 {
+			state.PreparedAt = input.Tick
+		}
+		if player.ObservedSnapshot >= state.PreparedAt {
+			ready++
+		}
+	}
+	if ready == 0 {
+		return nil
+	}
+	// Give all selected seats time to finish their first connection. A paid
+	// retry restarts an existing group and needs one observer of the new run.
+	entryGrace := netcode.Tick(netcode.DefaultReservationTTL / time.Second * time.Duration(w.rate))
+	if state.Attempt == 1 && ready < w.dungeonSeats && input.Tick-state.PreparedAt < entryGrace {
+		return nil
+	}
+	state.Phase = combat.DungeonFighting
+	w.guardsHeld = false
+	for cell := range w.residency.simulated {
+		w.residency.pendingGuards[cell] |= criticalGuard | ordinaryGuard
+	}
+	if state.Attempt == 1 {
+		return nil
+	}
+	payload, _ := json.Marshal(combat.DungeonRetryDecision{Attempt: state.Attempt - 1, ID: state.LastRetry})
+	return &netcode.WorldEvent{Kind: combat.DungeonRetriedEvent, ServerData: payload,
+		Recipients: &netcode.EventRecipients{Only: []netcode.ActorID{}}}
 }
 
 func (w *formationExpedition) progressDungeon(tick netcode.Tick, frame *netcode.Frame) {
@@ -102,5 +153,5 @@ func (w *formationExpedition) progressDungeon(tick netcode.Tick, frame *netcode.
 }
 
 func (state *dungeonCombatState) frozen() bool {
-	return state != nil && state.Phase == combat.DungeonFailed
+	return state.preparing() || state != nil && state.Phase == combat.DungeonFailed
 }

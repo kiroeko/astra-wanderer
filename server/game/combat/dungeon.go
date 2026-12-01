@@ -9,10 +9,11 @@ const DungeonRetrySignal = "dungeon-apply-retry"
 type DungeonPhase string
 
 const (
-	DungeonFighting DungeonPhase = "fighting"
-	DungeonReviving DungeonPhase = "reviving"
-	DungeonFailed   DungeonPhase = "failed"
-	DungeonCleared  DungeonPhase = "cleared"
+	DungeonPreparing DungeonPhase = "preparing"
+	DungeonFighting  DungeonPhase = "fighting"
+	DungeonReviving  DungeonPhase = "reviving"
+	DungeonFailed    DungeonPhase = "failed"
+	DungeonCleared   DungeonPhase = "cleared"
 )
 
 type DungeonProgress struct {

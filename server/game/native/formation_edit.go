@@ -62,19 +62,28 @@ func (w *formationExpedition) stageFormationSignals(input netcode.TickInput, tra
 				indices = append(indices, index)
 				translated.Signals = append(translated.Signals, signal)
 			}
-		default:
-			if signal.Name == combat.ActivitySignal {
-				var update combat.ActivityUpdate
-				if json.Unmarshal(signal.Payload, &update) == nil && w.validActivity(update.Policy) {
-					for _, form := range w.forms {
-						if form.Fighters[form.Active].Actor == update.Actor &&
-							(form.Activity == nil || update.Policy.Revision >= form.Activity.Revision) {
-							form.Activity = &update.Policy
-							break
-						}
-					}
-				}
+		case combat.ActivitySignal:
+			var update combat.ActivityUpdate
+			if json.Unmarshal(signal.Payload, &update) != nil || update.Seat == 0 ||
+				update.Seat >= firstFormationActor || !w.validActivity(update.Policy) {
+				results[index].Rejected = true
+				continue
 			}
+			if form := w.forms[update.Seat]; form != nil {
+				if form.Activity != nil && update.Policy.Revision < form.Activity.Revision {
+					continue
+				}
+				form.Activity = &update.Policy
+				update.Seat = form.Fighters[form.Active].Actor
+				payload, err := json.Marshal(update)
+				if err != nil {
+					return nil, nil, err
+				}
+				signal.Payload = payload
+			}
+			indices = append(indices, index)
+			translated.Signals = append(translated.Signals, signal)
+		default:
 			indices = append(indices, index)
 			translated.Signals = append(translated.Signals, signal)
 		}

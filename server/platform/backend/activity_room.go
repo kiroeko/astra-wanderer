@@ -45,7 +45,7 @@ func (r *Rooms) ConnectedAccounts(room string) ([]string, error) {
 // OpenLinkedActivity allocates a private activity alongside the originating
 // saved map. The activity has its own unsaved state and only accepts transfers
 // from that map. Its host and return map stay together for the run.
-func (r *Rooms) OpenLinkedActivity(ctx context.Context, origin, owner, modeKey, request string) (directory.RoomView, error) {
+func (r *Rooms) OpenLinkedActivity(ctx context.Context, origin, owner, modeKey, request string, members int) (directory.RoomView, error) {
 	mode, found := r.modes[modeKey]
 	if !found || !mode.acceptsLinkedActivity() || !ValidKey(request, 96) {
 		return directory.RoomView{}, ErrInvalid
@@ -57,12 +57,27 @@ func (r *Rooms) OpenLinkedActivity(ctx context.Context, origin, owner, modeKey, 
 	if !source.Personal || source.Owner != owner {
 		return directory.RoomView{}, ErrForbidden
 	}
-	return r.createRoom(ctx, owner, directory.CreateRoom{Name: mode.Name, Mode: modeKey, Unlisted: true}, request, false, origin, "")
+	return r.createRoom(ctx, owner, directory.CreateRoom{Name: mode.Name, Mode: modeKey, Unlisted: true},
+		request, false, origin, "", mode.activitySeats(members))
 }
 
 func (m Mode) acceptsLinkedActivity() bool {
 	return m.PlayerEntry == ActivityPlayerRoom && !m.PersonalWorld && !m.Persistent &&
 		m.Parent == "" && m.Options.EndWhenVacant
+}
+
+func (m Mode) activitySeats(members int) int {
+	if m.FixedActivitySeats {
+		return members
+	}
+	return 0
+}
+
+func (m Mode) allowsActivitySeats(request directory.CreateRoom, seats int) bool {
+	if !m.FixedActivitySeats {
+		return seats == 0
+	}
+	return request.Unlisted && !request.Personal && m.acceptsLinkedActivity() && seats > 0 && seats <= m.Options.Config.MaxPlayers
 }
 
 // LeaveActivity releases an authenticated participant's transient seat. This
@@ -111,11 +126,13 @@ func (r *Rooms) OpenUnlistedRoom(ctx context.Context, user Identity, character, 
 	}
 	profile.roomAccess = roomAccessFor(user)
 	key := fmt.Sprintf("resume-%x", sha256.Sum256([]byte(character+"/"+mode)))
-	name := r.modes[mode].Name
+	definition := r.modes[mode]
+	name := definition.Name
 	if !validName(name) {
 		name = mode
 	}
-	room, err := r.Create(ctx, user.ID, directory.CreateRoom{Name: name, Mode: mode, Unlisted: true}, key)
+	room, err := r.allocateRoom(ctx, user.ID, directory.CreateRoom{Name: name, Mode: mode, Unlisted: true},
+		key, false, "", "", definition.activitySeats(1))
 	if err != nil {
 		return admission.Grant{}, err
 	}

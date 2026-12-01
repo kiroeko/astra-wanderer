@@ -70,6 +70,10 @@ func (w *formationExpedition) RestoreReplayState(data []byte) error {
 		return errors.New("dungeon attempt does not match its native combat checkpoint")
 	}
 	w.dungeon = state.Dungeon
+	w.guardsHeld = w.dungeon.preparing()
+	if w.guardsHeld && w.last.npcCount != 0 {
+		return errors.New("dungeon preparation checkpoint contains active guards")
+	}
 	for _, form := range w.forms {
 		for _, fighter := range form.Fighters {
 			if !w.validRevival(fighter) {

@@ -89,7 +89,7 @@ func (r *Rooms) joinOrCreate(ctx context.Context, character Character, filter Jo
 	if !noCandidate {
 		return grant, err
 	}
-	room, err := r.allocateRoom(ctx, character.AccountID, roomdirectory.CreateRoom{Name: name, Mode: filter.Mode, Labels: filter.Labels}, token, false, key, filter.Region)
+	room, err := r.allocateRoom(ctx, character.AccountID, roomdirectory.CreateRoom{Name: name, Mode: filter.Mode, Labels: filter.Labels}, token, false, key, filter.Region, 0)
 	if err != nil {
 		return admission.Grant{}, err
 	}

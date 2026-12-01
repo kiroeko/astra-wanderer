@@ -2307,11 +2307,13 @@ func (x *Events) GetAfterRecordsTick() uint64 {
 }
 
 type Ping struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Epoch         uint64                 `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	Nonce         uint64                 `protobuf:"varint,2,opt,name=nonce,proto3" json:"nonce,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Epoch uint64                 `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Nonce uint64                 `protobuf:"varint,2,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	// Latest authority snapshot the client has assembled for this link.
+	ObservedSnapshotTick uint64 `protobuf:"varint,3,opt,name=observed_snapshot_tick,json=observedSnapshotTick,proto3" json:"observed_snapshot_tick,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *Ping) Reset() {
@@ -2354,6 +2356,13 @@ func (x *Ping) GetEpoch() uint64 {
 func (x *Ping) GetNonce() uint64 {
 	if x != nil {
 		return x.Nonce
+	}
+	return 0
+}
+
+func (x *Ping) GetObservedSnapshotTick() uint64 {
+	if x != nil {
+		return x.ObservedSnapshotTick
 	}
 	return 0
 }
@@ -2652,10 +2661,11 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"\x04tick\x18\x02 \x01(\x04R\x04tick\x122\n" +
 	"\x05items\x18\x03 \x03(\v2\x1c.astra.network.v1.WorldEventR\x05items\x121\n" +
 	"\x12after_records_tick\x18\x04 \x01(\x04H\x00R\x10afterRecordsTick\x88\x01\x01B\x15\n" +
-	"\x13_after_records_tick\"2\n" +
+	"\x13_after_records_tick\"h\n" +
 	"\x04Ping\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12\x14\n" +
-	"\x05nonce\x18\x02 \x01(\x04R\x05nonce\"S\n" +
+	"\x05nonce\x18\x02 \x01(\x04R\x05nonce\x124\n" +
+	"\x16observed_snapshot_tick\x18\x03 \x01(\x04R\x14observedSnapshotTick\"S\n" +
 	"\x04Pong\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12\x14\n" +
 	"\x05nonce\x18\x02 \x01(\x04R\x05nonce\x12\x1f\n" +

@@ -186,12 +186,12 @@ func (s *Service) startDungeonParty(w http.ResponseWriter, r *http.Request, user
 	if err != nil {
 		return err
 	}
-	instance, err := s.ActivityRooms.OpenLinkedActivity(ctx, room, party.Owner, party.Activity, "dungeon-"+party.ID)
+	instance, err := s.ActivityRooms.OpenLinkedActivity(ctx, room, party.Owner, party.Activity, "dungeon-"+party.ID, len(party.Members))
 	if err != nil {
 		return err
 	}
 	if instance.ParentRoom != room || instance.Owner != party.Owner || instance.Personal ||
-		instance.WorldID != "" || instance.Mode != party.Activity {
+		instance.WorldID != "" || instance.Mode != party.Activity || instance.Capacity != len(party.Members) {
 		return postgres.ErrConflict
 	}
 	party.ActivityRoom = instance.ID

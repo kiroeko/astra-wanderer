@@ -781,7 +781,7 @@ public partial class ArenaClient : Node2D
         BinaryPrimitives.WriteUInt32LittleEndian(payload, revision);
         if (target != 0)
             BinaryPrimitives.WriteUInt32LittleEndian(payload[4..], target);
-        if (!_client.TryQueuePredictedAction((uint)action, payload, out var sequence))
+        if (!_client.TryQueuePredictedAction((uint)action, payload, out var sequence, target))
             return false;
         _pending.Add(sequence, action);
         if (action == ArenaAction.AttackBuff)

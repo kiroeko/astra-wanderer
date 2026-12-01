@@ -52,6 +52,8 @@ type Mode struct {
 	Matchmaking     MatchPolicy
 	PlayerEntry     PlayerRoomEntry
 	ActivityPlayers int
+	// FixedActivitySeats sizes each instance to its authorized entry group.
+	FixedActivitySeats bool
 	// PreferFilledRooms ranks available public quick-join rooms by held seats.
 	PreferFilledRooms bool
 	AdmissionData     func(Character) ([]byte, error)
@@ -212,7 +214,7 @@ func NewRooms(network *netcode.Server, node roomdirectory.Node, modes []Mode) (*
 			return nil, ErrInvalid
 		}
 		if mode.Persistent && (mode.Parent != "" || !validSave(mode.Options.Initial)) ||
-			len(mode.PublicMap) > 0 && !json.Valid(mode.PublicMap) {
+			len(mode.PublicMap) > 0 && !json.Valid(mode.PublicMap) || mode.FixedActivitySeats && !mode.acceptsLinkedActivity() {
 			return nil, ErrInvalid
 		}
 		if mode.PersonalWorld && (mode.Persistent || mode.PersonalAdmission == nil || mode.Options.Recovery != nil && mode.Parent != "") {
@@ -289,17 +291,18 @@ func (r *Rooms) Create(ctx context.Context, owner string, request roomdirectory.
 }
 
 func (r *Rooms) create(ctx context.Context, owner string, request roomdirectory.CreateRoom, requestID string, matchRoom bool) (roomdirectory.RoomView, error) {
-	return r.createRoom(ctx, owner, request, requestID, matchRoom, "", "")
+	return r.createRoom(ctx, owner, request, requestID, matchRoom, "", "", 0)
 }
 
 func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirectory.CreateRoom, requestID string, matchRoom bool,
-	parent, joinFilterKey string) (roomdirectory.RoomView, error) {
+	parent, joinFilterKey string, activitySeats int) (roomdirectory.RoomView, error) {
 	if r.network == nil {
 		return roomdirectory.RoomView{}, netcode.ErrRoomLocked
 	}
 	request.Name = strings.TrimSpace(request.Name)
 	mode, exists := r.modes[request.Mode]
-	if !exists || !validName(request.Name) || !mode.validLabels(request.Labels) || requestID != "" && !ValidKey(requestID, 96) {
+	if !exists || !validName(request.Name) || !mode.validLabels(request.Labels) || requestID != "" && !ValidKey(requestID, 96) ||
+		!mode.allowsActivitySeats(request, activitySeats) {
 		return roomdirectory.RoomView{}, ErrInvalid
 	}
 	request.Labels = maps.Clone(request.Labels)
@@ -360,6 +363,9 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 		return roomdirectory.RoomView{}, netcode.ErrRoomBusy
 	}
 	options := r.roomOptions(mode)
+	if activitySeats != 0 {
+		options.Config.MaxPlayers = activitySeats
+	}
 	if parent != "" || mode.PersonalWorld && !request.Personal {
 		options.Recovery = nil
 	}

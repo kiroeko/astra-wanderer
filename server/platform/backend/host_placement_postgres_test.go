@@ -116,7 +116,7 @@ func TestPostgresRoomPlacementFencesIncompatibleRelease(t *testing.T) {
 	}); !errors.Is(err, netcode.ErrRoomLocked) {
 		t.Fatalf("incompatible worker accepted a late allocation: %v", err)
 	}
-	room, err := entry.allocateRoom(ctx, player.ID, input, rand.Text(), false, "", "east")
+	room, err := entry.allocateRoom(ctx, player.ID, input, rand.Text(), false, "", "east", 0)
 	if err != nil || room.Node.ID != worker.node.ID {
 		t.Fatalf("compatible worker did not allocate: %+v, %v", room, err)
 	}

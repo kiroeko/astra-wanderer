@@ -396,7 +396,7 @@ func TestPostgresJoinExistingOnlyReservesEligibleRooms(t *testing.T) {
 	countRooms(mode.Key, 3)
 
 	public := create(roomdirectory.CreateRoom{Name: "Eligible", Mode: mode.Key, Labels: filter.Labels})
-	childRoom, err := second.createRoom(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Linked child", Mode: child.Key, Unlisted: true}, "", false, public.ID, "")
+	childRoom, err := second.createRoom(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Linked child", Mode: child.Key, Unlisted: true}, "", false, public.ID, "", 0)
 	if err != nil || childRoom.ParentRoom != public.ID {
 		t.Fatalf("expected an actual linked room: %v", err)
 	}

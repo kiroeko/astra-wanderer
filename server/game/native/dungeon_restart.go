@@ -45,7 +45,7 @@ func (w *formationExpedition) applyDungeonRetry(input netcode.TickInput, transla
 		}
 	}
 	previous := w.expedition
-	next := &expedition{lib: previous.lib, layout: previous.layout, catalog: previous.catalog}
+	next := &expedition{lib: previous.lib, layout: previous.layout, catalog: previous.catalog, guardsHeld: true}
 	if err := next.configureRuntime(len(previous.players), len(previous.npcs), len(previous.events), previous.rate); err != nil {
 		return false, err
 	}
@@ -74,9 +74,7 @@ func (w *formationExpedition) applyDungeonRetry(input netcode.TickInput, transla
 			return false, err
 		}
 	}
-	*state = dungeonCombatState{Defeated: make(map[uint32]struct{}), Phase: combat.DungeonFighting,
-		Attempt: state.Attempt + 1, LastRetry: decision.ID}
-	restart.Events = append(restart.Events, netcode.WorldEvent{Kind: combat.DungeonRetriedEvent, ServerData: payload,
-		Recipients: &netcode.EventRecipients{Only: []netcode.ActorID{}}})
+	*state = dungeonCombatState{Defeated: make(map[uint32]struct{}), Phase: combat.DungeonPreparing,
+		PreparedAt: input.Tick, Attempt: state.Attempt + 1, LastRetry: decision.ID}
 	return true, nil
 }

@@ -17,10 +17,10 @@ func (e *expedition) validActivity(policy combat.ActivityPolicy) bool {
 
 func (e *expedition) updateActivity(payload []byte) (bool, error) {
 	var update combat.ActivityUpdate
-	if err := json.Unmarshal(payload, &update); err != nil || update.Actor == 0 || !e.validActivity(update.Policy) {
+	if err := json.Unmarshal(payload, &update); err != nil || update.Seat == 0 || !e.validActivity(update.Policy) {
 		return false, nil
 	}
-	seat := slices.Index(e.players, update.Actor)
+	seat := slices.Index(e.players, update.Seat)
 	if seat < 0 {
 		return false, nil
 	}

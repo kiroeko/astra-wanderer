@@ -290,11 +290,12 @@ public sealed partial class GameClient : IDisposable
     }
 
     /// <summary>Start a local effect and reconcile it with the authoritative action receipt.</summary>
-    public bool TryQueuePredictedAction(uint kind, ReadOnlySpan<byte> payload, out ulong sequence) =>
-        TryQueueAction(kind, payload, predicted: true, reply: null, out sequence);
+    /// <remarks>When a remote target is supplied, use the snapshot that supplies its displayed state.</remarks>
+    public bool TryQueuePredictedAction(uint kind, ReadOnlySpan<byte> payload, out ulong sequence, uint targetActorId = 0) =>
+        TryQueueAction(kind, payload, predicted: true, reply: null, out sequence, targetActorId);
 
     private bool TryQueueAction(uint kind, ReadOnlySpan<byte> payload, bool predicted, TaskCompletionSource<ActionReceipt>? reply,
-        out ulong sequence)
+        out ulong sequence, uint targetActorId = 0)
     {
         sequence = 0;
         if (State != ClientState.Active || kind == 0 || payload.Length > MaxPayloadBytes ||
@@ -308,7 +309,7 @@ public sealed partial class GameClient : IDisposable
             Kind = kind,
             IssuedTick = NextActionTick,
             Payload = ByteString.CopyFrom(payload),
-            View = _remote.CaptureView(),
+            View = targetActorId != 0 && _latest is { } latest ? _remote.CaptureView(latest, targetActorId) : _remote.CaptureView(),
             ControlledActorId = ActorId == SeatActorId ? 0 : ActorId,
         };
         var pending = new PendingAction(sequence, kind, action.IssuedTick, new Packet { Action = action }.ToByteArray(), predicted, reply);
@@ -727,7 +728,7 @@ public sealed partial class GameClient : IDisposable
         }
         if (now >= _nextPing)
         {
-            var ping = new Ping { Epoch = _epoch, Nonce = ++_pingId };
+            var ping = new Ping { Epoch = _epoch, Nonce = ++_pingId, ObservedSnapshotTick = LatestTick };
             if (ping.Nonce == 0)
                 ping.Nonce = ++_pingId;
             if (transport.Send(new Packet { Ping = ping }.ToByteArray(), reliable: false))

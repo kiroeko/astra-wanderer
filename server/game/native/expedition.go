@@ -69,6 +69,7 @@ type expedition struct {
 	completedGuards           map[uint32]bool
 	guardStage                *combat.GuardStage
 	guardStageRevision        uint64
+	guardsHeld                bool
 	worldRank                 exploration.WorldRank
 	encounterStrength         struct{ level, players uint32 }
 	worldEncounterStateLoaded bool

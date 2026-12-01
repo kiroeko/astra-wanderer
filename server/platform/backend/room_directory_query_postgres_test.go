@@ -31,7 +31,7 @@ func TestPostgresTrustedRoomDirectoryAcrossHosts(t *testing.T) {
 		return room
 	}
 	local, authority, hidden := create(a, false), create(b, false), create(b, true)
-	child, err := b.createRoom(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Linked Directory", Mode: "inner-listing", Unlisted: true}, "", false, authority.ID, "")
+	child, err := b.createRoom(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Linked Directory", Mode: "inner-listing", Unlisted: true}, "", false, authority.ID, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -140,6 +140,7 @@ type remoteRoomAllocation struct {
 	Match           bool                     `json:"match"`
 	Parent          string                   `json:"parent,omitempty"`
 	JoinFilterKey   string                   `json:"join_filter_key,omitempty"`
+	ActivitySeats   int                      `json:"activity_seats,omitempty"`
 	ModeFingerprint string                   `json:"mode_fingerprint,omitempty"`
 }
 
@@ -168,7 +169,8 @@ func (a *API) registerHostRoutes() {
 			// An endpoint can be replaced after it was selected. Let the entry try another host.
 			return netcode.ErrRoomLocked
 		}
-		room, err := a.rooms.createRoom(r.Context(), input.Owner, input.Request, input.RequestID, input.Match, input.Parent, input.JoinFilterKey)
+		room, err := a.rooms.createRoom(r.Context(), input.Owner, input.Request, input.RequestID, input.Match,
+			input.Parent, input.JoinFilterKey, input.ActivitySeats)
 		return Respond(w, room, err)
 	})
 	a.handle("DELETE /internal/v1/rooms/{room}", func(w http.ResponseWriter, r *http.Request) error {
@@ -249,21 +251,22 @@ func (a *API) registerHostRoutes() {
 }
 
 func (r *Rooms) allocate(ctx context.Context, owner string, request roomdirectory.CreateRoom, requestID string, match bool) (roomdirectory.RoomView, error) {
-	return r.allocateRoom(ctx, owner, request, requestID, match, "", "")
+	return r.allocateRoom(ctx, owner, request, requestID, match, "", "", 0)
 }
 
 func (r *Rooms) allocateRoom(ctx context.Context, owner string, request roomdirectory.CreateRoom, requestID string, match bool,
-	joinFilterKey, preferredRegion string) (roomdirectory.RoomView, error) {
+	joinFilterKey, preferredRegion string, activitySeats int) (roomdirectory.RoomView, error) {
 	d := r.directory
 	if d == nil {
-		return r.create(ctx, owner, request, requestID, match)
+		return r.createRoom(ctx, owner, request, requestID, match, "", "", activitySeats)
 	}
 	if requestID == "" {
 		requestID = rand.Text()
 	}
 	request.Name = strings.TrimSpace(request.Name)
 	mode, found := r.modes[request.Mode]
-	if !found || !validName(request.Name) || !mode.validLabels(request.Labels) || !ValidKey(requestID, 96) {
+	if !found || !validName(request.Name) || !mode.validLabels(request.Labels) || !ValidKey(requestID, 96) ||
+		!mode.allowsActivitySeats(request, activitySeats) {
 		return roomdirectory.RoomView{}, ErrInvalid
 	}
 	if mode.Parent != "" {
@@ -297,11 +300,11 @@ func (r *Rooms) allocateRoom(ctx context.Context, owner string, request roomdire
 		var room roomdirectory.RoomView
 		var createErr error
 		if host.ID == r.node.ID {
-			room, createErr = r.createRoom(ctx, owner, request, requestID, match, "", joinFilterKey)
+			room, createErr = r.createRoom(ctx, owner, request, requestID, match, "", joinFilterKey, activitySeats)
 		} else {
 			room, createErr = d.createOnHost(ctx, host,
 				remoteRoomAllocation{Owner: owner, Request: request, RequestID: requestID, Match: match,
-					JoinFilterKey: joinFilterKey, ModeFingerprint: d.modeFingerprints[request.Mode]})
+					JoinFilterKey: joinFilterKey, ActivitySeats: activitySeats, ModeFingerprint: d.modeFingerprints[request.Mode]})
 		}
 		if createErr == nil {
 			return room, nil

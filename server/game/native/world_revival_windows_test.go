@@ -241,7 +241,15 @@ func joinCampaignFixture(t *testing.T, ctx context.Context, lib *gns.Library, gr
 		t.Fatalf("the authority refused the campaign fixture: %v", packet.GetFailure())
 	}
 	acknowledgeProductionWelcome(t, endpoint, connection, welcome)
+	reportObservedSnapshot(t, endpoint, connection, welcome.Baseline)
 	return endpoint, connection, welcome
+}
+
+func reportObservedSnapshot(t *testing.T, endpoint *gns.Endpoint, connection netcode.Connection, snapshot *wire.Snapshot) {
+	t.Helper()
+	sendUDP(t, endpoint, connection, &wire.Packet{Body: &wire.Packet_Ping{Ping: &wire.Ping{
+		Epoch: snapshot.Epoch, Nonce: snapshot.Tick, ObservedSnapshotTick: snapshot.Tick,
+	}}})
 }
 
 func controlledFixtureActor(snapshot *wire.Snapshot) *wire.Actor {

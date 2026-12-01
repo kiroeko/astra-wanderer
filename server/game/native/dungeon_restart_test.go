@@ -15,12 +15,12 @@ import (
 )
 
 func TestDungeonWaitsForRevivalBeforeFailureAndRestartsOnlyOnce(t *testing.T) {
-	world := revivalDungeon(t)
+	world := revivalDungeon(t, 1)
 	initial := dungeonRevivalSeat(t, 1, 2, combat.RevivalSkills{
 		OnDefeat: combat.RevivalEffect{HealthPercent: 50, DelayMS: 180},
 	})
 	players := []netcode.PlayerInput{{Actor: 1, Observing: true}}
-	frame := dungeonTick(t, world, netcode.TickInput{Seats: []netcode.SeatChange{initial}, Players: players})
+	frame := beginDungeon(t, world, players, initial)
 	original := dungeonFighter(t, frame, 1)
 	guard := dungeonGuard(t, frame)
 	if world.lib.damageExpeditionNPC(world.handle, 0, 1, 30) <= 0 {
@@ -70,20 +70,12 @@ func TestDungeonWaitsForRevivalBeforeFailureAndRestartsOnlyOnce(t *testing.T) {
 	signal := netcode.RoomSignal{Name: combat.DungeonRetrySignal, Payload: payload}
 	frame = dungeonTick(t, world, netcode.TickInput{Players: players, Signals: []netcode.RoomSignal{signal, signal}})
 	second := dungeonFighter(t, frame, 1)
-	freshGuard := dungeonGuard(t, frame)
-	restarts := 0
-	for _, event := range frame.Events {
-		if event.Kind == combat.DungeonRetriedEvent {
-			restarts++
-		}
-	}
-	if world.dungeon.Attempt != 2 || world.dungeon.Phase != combat.DungeonFighting || second.ID == original.ID ||
+	if world.dungeon.Attempt != 2 || world.dungeon.Phase != combat.DungeonPreparing || second.ID == original.ID ||
 		second.X != original.X || second.Z != original.Z || combat.ReadView(second).GetHealth() != 2 ||
-		freshGuard.MotionRevision == guard.MotionRevision || combat.ReadView(freshGuard).GetHealth() != combat.ReadView(guard).GetMaxHealth() ||
-		combat.ReadView(freshGuard).GetAttackImpactTick() <= uint64(world.tick) ||
-		frame.SignalResults[0].Rejected || frame.SignalResults[1].Rejected || restarts != 1 {
-		t.Fatalf("retry did not replace the simulation once on the same seat: %+v %+v", world.dungeon, frame.Events)
+		frame.SignalResults[0].Rejected || frame.SignalResults[1].Rejected || len(frame.Events) != 0 || world.last.npcCount != 0 {
+		t.Fatalf("retry did not prepare the simulation once without starting combat: %+v %+v", world.dungeon, frame.Events)
 	}
+	preparedAt := world.tick
 	image, err = world.SaveReplayState()
 	if err != nil {
 		t.Fatal(err)
@@ -92,22 +84,44 @@ func TestDungeonWaitsForRevivalBeforeFailureAndRestartsOnlyOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	frame = dungeonTick(t, world, netcode.TickInput{Players: players, Signals: []netcode.RoomSignal{signal}})
+	if frame.SignalResults[0].Rejected || len(frame.Events) != 0 || world.dungeon.Phase != combat.DungeonPreparing ||
+		dungeonFighter(t, frame, 1).ID != second.ID {
+		t.Fatal("the old approval reset a room that was already restarted")
+	}
+	players[0].ObservedSnapshot = preparedAt
+	frame = dungeonTick(t, world, netcode.TickInput{Players: players})
+	freshGuard := dungeonGuard(t, frame)
+	restarts := 0
+	for _, event := range frame.Events {
+		if event.Kind == combat.DungeonRetriedEvent {
+			restarts++
+			if string(event.ServerData) != string(payload) {
+				t.Fatalf("the start settled a different retry: %s", event.ServerData)
+			}
+		}
+	}
+	if world.dungeon.Phase != combat.DungeonFighting || restarts != 1 || freshGuard.MotionRevision == guard.MotionRevision ||
+		combat.ReadView(freshGuard).GetHealth() != combat.ReadView(guard).GetMaxHealth() ||
+		combat.ReadView(freshGuard).GetAttackImpactTick() <= uint64(world.tick) {
+		t.Fatalf("the observed retry did not start a fresh encounter: %+v %+v", world.dungeon, frame.Events)
+	}
+	frame = dungeonTick(t, world, netcode.TickInput{Players: players, Signals: []netcode.RoomSignal{signal}})
 	if frame.SignalResults[0].Rejected || slices.ContainsFunc(frame.Events, func(event netcode.WorldEvent) bool {
 		return event.Kind == combat.DungeonRetriedEvent
-	}) || dungeonFighter(t, frame, 1).ID != second.ID {
-		t.Fatal("the old approval reset a room that was already restarted")
+	}) {
+		t.Fatal("replaying the approval settled the same attempt again")
 	}
 }
 
 func TestDungeonAllyRevivalSurvivesCasterDefeat(t *testing.T) {
-	world := revivalDungeon(t)
+	world := revivalDungeon(t, 2)
 	players := []netcode.PlayerInput{{Actor: 1, Observing: true}, {Actor: 2, Observing: true}}
 	healer := dungeonRevivalSeat(t, 2, 200, combat.RevivalSkills{Ally: combat.AllyRevival{
 		RevivalEffect: combat.RevivalEffect{DelayMS: 250, HealthPercent: 30},
 		Range:         2_000, CooldownMS: 1_000,
 	}})
 	downed := dungeonRevivalSeat(t, 1, 200, combat.RevivalSkills{})
-	frame := dungeonTick(t, world, netcode.TickInput{Players: players, Seats: []netcode.SeatChange{downed, healer}})
+	frame := beginDungeon(t, world, players, downed, healer)
 	target, caster := dungeonFighter(t, frame, 1), dungeonFighter(t, frame, 2)
 	setDefeated := func(actor netcode.ActorState) {
 		t.Helper()
@@ -142,7 +156,7 @@ func TestDungeonAllyRevivalSurvivesCasterDefeat(t *testing.T) {
 	}
 }
 
-func revivalDungeon(t *testing.T) *formationExpedition {
+func revivalDungeon(t *testing.T, seats int) *formationExpedition {
 	t.Helper()
 	layout := residencyLayout(0)
 	layout.Blockers = nil
@@ -155,7 +169,21 @@ func revivalDungeon(t *testing.T) *formationExpedition {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = w.Close() })
+	config := netcode.DefaultRoomConfig()
+	config.MaxPlayers = seats
+	if err := w.(*formationExpedition).ConfigureRoom(config); err != nil {
+		t.Fatal(err)
+	}
 	return w.(*formationExpedition)
+}
+
+func beginDungeon(t *testing.T, world *formationExpedition, players []netcode.PlayerInput, seats ...netcode.SeatChange) netcode.Frame {
+	t.Helper()
+	dungeonTick(t, world, netcode.TickInput{Players: players, Seats: seats})
+	for i := range players {
+		players[i].ObservedSnapshot = world.tick
+	}
+	return dungeonTick(t, world, netcode.TickInput{Players: players})
 }
 
 func dungeonRevivalSeat(t *testing.T, seat netcode.ActorID, health int32, skills combat.RevivalSkills) netcode.SeatChange {

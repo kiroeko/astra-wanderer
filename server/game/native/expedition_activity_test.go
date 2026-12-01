@@ -45,7 +45,7 @@ func TestExpeditionActivityBoundsAndHealthSurviveCheckpoint(t *testing.T) {
 	if state.X <= camp.X || state.X > policy.Bounds.Max.X || combat.ReadView(state).GetHealth() != health {
 		t.Fatalf("checkpoint lost the activity boundary or the saved health: %+v", state)
 	}
-	update, err := json.Marshal(combat.ActivityUpdate{Actor: actorID, Policy: combat.ActivityPolicy{Revision: 2}})
+	update, err := json.Marshal(combat.ActivityUpdate{Seat: actorID, Policy: combat.ActivityPolicy{Revision: 2}})
 	if err != nil {
 		t.Fatal(err)
 	}

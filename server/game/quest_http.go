@@ -229,7 +229,11 @@ func (s *Service) changeRoomQuest(w http.ResponseWriter, r *http.Request, user i
 		if policy.Revision == 0 || s.SignalRoom == nil {
 			return nil
 		}
-		payload, err := json.Marshal(combat.ActivityUpdate{Actor: member.Actor.ID, Policy: policy})
+		seatID := member.Actor.ControlledBy
+		if seatID == 0 {
+			seatID = member.Actor.ID
+		}
+		payload, err := json.Marshal(combat.ActivityUpdate{Seat: seatID, Policy: policy})
 		if err != nil {
 			return err
 		}

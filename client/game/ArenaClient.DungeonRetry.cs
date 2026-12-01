@@ -58,6 +58,10 @@ public partial class ArenaClient
         {
             _paidDungeonRetry = null;
             _lobby.NotifyInventoryChanged(grant.CharacterId);
+        }
+        if (prior is not null && run is { Attempt: > 1 } && run.Phase != "preparing" &&
+            (run.Attempt > prior.Attempt || prior.Phase == "preparing"))
+        {
             _hud.ShowFeedback($"开始第 {run.Attempt} 次挑战");
         }
     }

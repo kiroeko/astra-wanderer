@@ -43,7 +43,7 @@ func (stage GuardStage) Allows(spawn uint32) bool {
 }
 
 type ActivityUpdate struct {
-	Actor  netcode.ActorID `json:"actor"`
+	Seat   netcode.ActorID `json:"seat"`
 	Policy ActivityPolicy  `json:"policy"`
 }
 

@@ -71,7 +71,7 @@ func TestExpeditionQuestStagesWakeOnlySelectedNearbyGuards(t *testing.T) {
 	}
 	change := func(next combat.ActivityPolicy) netcode.TickInput {
 		t.Helper()
-		payload, err := json.Marshal(combat.ActivityUpdate{Actor: player, Policy: next})
+		payload, err := json.Marshal(combat.ActivityUpdate{Seat: player, Policy: next})
 		if err != nil {
 			t.Fatal(err)
 		}

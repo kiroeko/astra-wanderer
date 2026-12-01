@@ -90,9 +90,11 @@ public partial class ArenaClient
         if (_dungeonRun is { } run)
         {
             var failed = run.Phase == "failed";
-            _sessionFinished |= failed;
+            var preparing = run.Phase == "preparing";
+            _sessionFinished |= failed || preparing;
             var pending = _requestingDungeonRetry || _paidDungeonRetry == run.Attempt;
-            outcome = pending ? "正在准备再战…" : failed ? "挑战失败" :
+            outcome = pending || preparing && run.Attempt > 1 ? "正在准备再战…" :
+                preparing ? (_managedGrant?.Room.Capacity > 1 ? "等待队友进入…" : "正在准备挑战…") : failed ? "挑战失败" :
                 awaitingSwitch ? "正在切换角色…" : run.Phase == "reviving" ? "等待复活效果结算…" : "队伍已倒下 · 观战";
             _hud.UpdateOutcome(_sessionFinished ? outcome : null, failed && (run.Retry is not null || pending), pending, "再战  [R]");
         }
@@ -100,7 +102,7 @@ public partial class ArenaClient
         {
             _hud.UpdateOutcome(_sessionFinished ? outcome : null, _sessionFinished && !awaitingSwitch, _restartPending);
         }
-        var focus = _sessionFinished && !awaitingSwitch && _dungeonRun?.Phase != "failed" && _dungeonRun is not null
+        var focus = _sessionFinished && !awaitingSwitch && _dungeonRun is { Phase: not ("failed" or "preparing") }
             ? spectated?.Position ?? _player.Position
             : _player.Position;
         _camera.Position = focus - new Vector2(0, 20);

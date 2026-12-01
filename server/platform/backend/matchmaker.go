@@ -773,24 +773,28 @@ func (m *Matchmaker) assign(ctx context.Context, tickets []*matchmaking.Ticket, 
 		return roomdirectory.ErrUnavailable
 	}
 	roomID := first.DestinationRoom()
+	mode := m.rooms.modes[request.Mode]
+	activitySeats := mode.activitySeats(len(characters))
 	var room roomdirectory.RoomView
 	if roomID == "" {
 		name := "匹配房间"
-		if mode := m.rooms.modes[request.Mode]; mode.PlayerEntry == ActivityPlayerRoom && validName(mode.Name) {
+		if mode.PlayerEntry == ActivityPlayerRoom && validName(mode.Name) {
 			name = mode.Name
 		}
 		if first.Data.RoomPlan != nil && first.Data.RoomPlan.RoomName != "" {
 			name = first.Data.RoomPlan.RoomName
 		}
 		room, err = m.rooms.allocateRoom(ctx, first.Data.Leader,
-			roomdirectory.CreateRoom{Name: name, Mode: request.Mode, Unlisted: true, Labels: request.Labels}, "match-"+first.Batch, true, "", request.Region)
+			roomdirectory.CreateRoom{Name: name, Mode: request.Mode, Unlisted: true, Labels: request.Labels},
+			"match-"+first.Batch, true, "", request.Region, activitySeats)
 	} else {
 		room, err = m.rooms.lookup(ctx, roomID)
 	}
 	if err != nil {
 		return m.assignmentFailed(ctx, tickets, room, err)
 	}
-	if room.Mode != request.Mode || !roomdirectory.MatchesLabels(room.Labels, request.Labels) {
+	if room.Mode != request.Mode || !roomdirectory.MatchesLabels(room.Labels, request.Labels) ||
+		activitySeats != 0 && room.Capacity != activitySeats {
 		return m.assignmentFailed(ctx, tickets, room, ErrInvalid)
 	}
 	if !m.canSchedule() {

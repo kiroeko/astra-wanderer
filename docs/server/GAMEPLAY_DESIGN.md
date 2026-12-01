@@ -61,6 +61,8 @@
 
 专用任务地图的每个节点可声明当前启用的守卫出生点。切换节点更新房间策略，区块按需激活附近的本阶段守卫。上阶段停用的守卫由 C++ 收回到休眠状态，保留已有生命值和位置，结束该守卫尚未落地的近战动作。上阶段的迟到战果不能推进新阶段。重进时用持久任务节点确定怪群，房间原地检查点保留当时的阶段和模拟状态。[存档与进度验收](../../server/game/quest_guard_stages_postgres_test.go) · [阶段切换及检查点验收](../../server/game/native/expedition_guard_stage_test.go) · [GNS 联测](../../server/game/native/world_lifecycle_windows_test.go)
 
+任务的活动范围和换人限制绑定房间席位。主动或阵亡切换角色时，新的受控角色继续遵循该席的最新任务修订。[切人交错回归](../../server/game/native/formation_expedition_test.go)
+
 通行证和成就从权威的击杀、采集或开箱、机关激活和任务完成事件读进度。目标按开始和结束时间、地图及内容来源筛选，按发生时间判断有效性。每个账号在同一个目标下只消费一次同一事件，多名出战角色的贡献合为一份。剧情期间照常消费符合条件的事件。服务端在一个事务写入目标计数和去重记录，账号档案保留计数及完成时间。[目标配置](CONFIGURATION.md#世界与任务) · [真实数据库回归](../../server/game/player_objectives_postgres_test.go)
 
 ## 本地拾取与背包确认
@@ -111,6 +113,8 @@ Godot 的地面拾取、开箱和采集可在交互时立即显示取得效果�
 
 本世界队伍开局时，入口地图的宿主开一个私有实例。它拥有自己的怪物、位置和模拟状态，独立于永久世界存档。入口和秘境之间用原有过图回执交接一份席位，保留编队及每名角色的生命值，重置即时技能效果和冷却。同一次取票或回程重试可取回原票。实例有人或有待接入的席位时保留入口地图。普通公开队列独立分配实例。
 
+每趟秘境按实际分配的队伍人数开场。首位玩家入场后进入 `preparing`，所有预定席位收到并回报本趟快照后开放移动和战斗。在 20 秒入场宽限期内，角色在起点等待，守卫保持休眠，暂停团灭判定。宽限期满后，有至少一人就绪便可开战，仍持有效票的队友可以正常进入。[迟到队友与宽限期回归](../../server/game/native/dungeon_retry_windows_test.go)
+
 结束或主动离开时，同世界队伍返回房主原地图的秘境入口。访客归来时仍要满足原世界来访权限，房主离线或许可失效时回自己的安全位置。单人和公开匹配直接回各自的安全位置。永久地图掉落、机关进度和玩家位置仍按各自的世界存档读取。[真实 PostgreSQL 与 GNS 联测](../../server/game/native/dungeon_party_windows_test.go)
 
 | 玩家接口 | 用途 |
@@ -138,9 +142,9 @@ Godot 的地面拾取、开箱和采集可在交互时立即显示取得效果�
 
 失败后，配置允许再战且背包持有道具的玩家可以确认消耗。原房间和原席位保留，队伍满血回到开局位置，怪物、冷却、即时效果和挑战计数重新开始。默认林地试炼允许消耗一枚先前获得的试炼令牌再战一次。[配置方式](CONFIGURATION.md#活动与特殊玩法入口)
 
-`GET /v1/rooms/{room}/exploration` 的 `dungeon_run` 返回当前 `attempt` 和 `phase`。状态为 `fighting`、`reviving`、`failed` 或 `cleared`。可确认消耗时同时返回 `retry` 物品栈。确认调用 `PUT /v1/rooms/{room}/dungeon-retry`，请求体含 `character_id` 和 `attempt`。同一房间代次和轮次只有一份确认回执，原付款人重试取回同一决定。
+`GET /v1/rooms/{room}/exploration` 的 `dungeon_run` 返回当前 `attempt` 和 `phase`。状态为 `preparing`、`fighting`、`reviving`、`failed` 或 `cleared`。可确认消耗时同时返回 `retry` 物品栈。确认调用 `PUT /v1/rooms/{room}/dungeon-retry`，请求体含 `character_id` 和 `attempt`。同一房间代次和轮次只有一份确认回执，原付款人重试取回同一决定和最新状态。
 
-扣除道具和登记决定用同一事务。房间完成重置后，在公布新状态前提交已应用回执。普通战斗 tick 无需查询库存。确认请求断开时由维护任务重试投递。临时房间已销毁而重置尚未生效时，任务在同一事务退回道具并结束决定。已经生效的挑战离场后按正常的临时房间规则处理。[数据库回归](../../server/game/dungeon_retry_postgres_test.go) · [GNS 与 Godot 回归](../../server/game/native/dungeon_retry_windows_test.go)
+扣除道具和登记 `pending` 决定用同一事务。房间重置后先发布新一轮的起点快照，至少一条当前席位的连接回报该快照后，才把回执标为 `applied` 并开放战斗。确认请求断开时由维护任务重试投递。临时房间结束时，仍处于 `pending` 的决定在同一事务退还道具并标为 `refunded`。已确认开局后按正常的临时房间规则处理。[数据库回归](../../server/game/dungeon_retry_postgres_test.go) · [强停退款与 Godot 回归](../../server/game/native/dungeon_retry_windows_test.go)
 
 ## 首轮验收
 

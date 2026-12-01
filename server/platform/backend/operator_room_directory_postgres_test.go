@@ -53,7 +53,7 @@ func TestPostgresOperatorRoomDirectoryAcrossHosts(t *testing.T) {
 	}
 	public, hidden := create(second, false), create(first, true)
 	child, err := second.createRoom(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Inner Boundary", Mode: "inner-listing", Unlisted: true,
-		Labels: map[string]string{"phase": "waiting"}}, "", false, public.ID, "")
+		Labels: map[string]string{"phase": "waiting"}}, "", false, public.ID, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +298,7 @@ func TestOperatorRoomDirectoryStandalone(t *testing.T) {
 		t.Fatal(err)
 	}
 	child, err := rooms.createRoom(ctx, "owner", roomdirectory.CreateRoom{Name: "Standalone child", Mode: "inner-listing", Unlisted: true,
-		Labels: map[string]string{"phase": "waiting"}}, "", false, parent.ID, "")
+		Labels: map[string]string{"phase": "waiting"}}, "", false, parent.ID, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

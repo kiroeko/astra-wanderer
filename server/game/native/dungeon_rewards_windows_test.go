@@ -32,10 +32,12 @@ import (
 )
 
 type dungeonRewardFixture struct {
-	ctx    context.Context
-	origin string
-	work   string
-	store  *backend.Store
+	ctx            context.Context
+	origin         string
+	work           string
+	store          *backend.Store
+	host           *exec.Cmd
+	binary, config string
 }
 
 func startDungeonRewardFixture(t *testing.T, ctx context.Context, dsn, dll string) dungeonRewardFixture {
@@ -81,8 +83,8 @@ func startDungeonRewardFixture(t *testing.T, ctx context.Context, dsn, dll strin
 	if err := os.WriteFile(config, settings, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	origin, _ := startProductionRecoveryHost(t, ctx, bin, config, work, rand.Text())
-	return dungeonRewardFixture{ctx: ctx, origin: origin, work: work, store: store}
+	origin, host := startProductionRecoveryHost(t, ctx, bin, config, work, rand.Text())
+	return dungeonRewardFixture{ctx: ctx, origin: origin, work: work, store: store, host: host, binary: bin, config: config}
 }
 
 func (f dungeonRewardFixture) request(method, path, token string, input, output any) (int, error) {
@@ -183,6 +185,11 @@ func TestPostgresDungeonRewardsUseCompletionRoster(t *testing.T) {
 					map[string]string{"character_id": pilot.character}, output, status)
 			}
 			claim(one, nil, http.StatusConflict)
+			awaitRecovery(t, ctx, func() bool {
+				var status game.ExplorationStatus
+				fixture.call(t, http.MethodGet, observe(one), one.session.AccessToken, nil, &status, http.StatusOK)
+				return status.DungeonRun != nil && status.DungeonRun.Phase == combat.DungeonFighting
+			})
 			peer.Close()
 			awaitRecovery(t, ctx, func() bool {
 				status, _ := fixture.request(http.MethodGet, observe(two), two.session.AccessToken, nil, nil)
@@ -283,7 +290,14 @@ func TestPostgresDungeonRewardsUseCompletionRoster(t *testing.T) {
 func defeatDungeonWarden(t *testing.T, ctx context.Context, endpoint *gns.Endpoint, connection netcode.Connection) {
 	t.Helper()
 	ready := waitForUDP(t, ctx, endpoint, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message },
-		func(p *wire.Packet) bool { return p.GetSnapshot() != nil }).GetSnapshot()
+		func(p *wire.Packet) bool {
+			for _, actor := range p.GetSnapshot().GetActors() {
+				if actor.Id == uint32(ArenaNPC) {
+					return true
+				}
+			}
+			return false
+		}).GetSnapshot()
 	actor := controlledFixtureActor(ready)
 	if actor == nil {
 		t.Fatal("dungeon fighter missing from its own snapshot")
@@ -347,7 +361,7 @@ const dungeonRewardFixtureMaps = `{"format_version":1,"maps":[
   "camp":{"x":-1600,"z":0},"guards":[{"x":-900,"z":0},{"x":4300,"z":0}],"guard_spawn_keys":["warden","patrol"],"detection_range":600},
  {"key":"trial-station","name":"Exchange Trial","capacity":2,"bounds":{"min":{"x":-5000,"z":-3000},"max":{"x":5000,"z":3000}},
   "camp":{"x":-1600,"z":0},"guards":[{"x":-900,"z":0},{"x":4300,"z":0}],"guard_spawn_keys":["warden","patrol"],"detection_range":600},
- {"key":"trial-retry","name":"Retry Trial","capacity":2,"bounds":{"min":{"x":-5000,"z":-3000},"max":{"x":5000,"z":3000}},
+ {"key":"trial-retry","name":"Retry Trial","capacity":4,"bounds":{"min":{"x":-5000,"z":-3000},"max":{"x":5000,"z":3000}},
   "camp":{"x":0,"z":0},"guards":[{"x":500,"z":0}],"detection_range":2400}]}`
 
 func TestPostgresGodotConfirmsDungeonExchange(t *testing.T) {

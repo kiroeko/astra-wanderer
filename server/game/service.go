@@ -78,7 +78,7 @@ type Passages interface {
 type ActivityRooms interface {
 	ActivityAlive(ctx context.Context, room string) (bool, error)
 	ConnectedAccounts(room string) ([]string, error)
-	OpenLinkedActivity(ctx context.Context, origin, owner, mode, request string) (directory.RoomView, error)
+	OpenLinkedActivity(ctx context.Context, origin, owner, mode, request string, members int) (directory.RoomView, error)
 	TransferLinkedActivity(ctx context.Context, from, to string, caller identity.Identity, character, key, request string,
 		plan func(RoomObservation) (admission.LinkedTransfer, error)) (admission.Grant, error)
 	LeaveActivity(ctx context.Context, room string, caller identity.Identity, character string) error

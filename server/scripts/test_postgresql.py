@@ -104,9 +104,13 @@ if os.name == "nt":
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresVisitorRevivesAtOwnersBeaconAcrossMaps"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresDungeonPartyAdmissionAndReturn"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestDungeonGuardProgressSurvivesReplayCheckpoint"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestDungeonStartsWithReadySeatsWhenEntryGraceEnds"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestActivityRestrictionStaysWithSeatAcrossFighterSwitch"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestDungeonWaitsForRevivalBeforeFailureAndRestartsOnlyOnce"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestDungeonAllyRevivalSurvivesCasterDefeat"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresDungeonRetryUsesSameRoomAndOnePayment"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresDungeonWaitsForAllocatedTeammate"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresDungeonRetryRefundsAfterHostDiesBeforeObservation"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresDungeonRewardsUseCompletionRoster/trial-direct"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresDungeonRewardsUseCompletionRoster/trial-station"))
 EXAMPLE_ASSEMBLIES = {

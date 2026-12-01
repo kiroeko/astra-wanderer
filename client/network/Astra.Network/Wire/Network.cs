@@ -114,31 +114,32 @@ namespace Astra.Network.Wire {
             "IooBCgZFdmVudHMSDQoFZXBvY2gYASABKAQSDAoEdGljaxgCIAEoBBIrCgVp",
             "dGVtcxgDIAMoCzIcLmFzdHJhLm5ldHdvcmsudjEuV29ybGRFdmVudBIfChJh",
             "ZnRlcl9yZWNvcmRzX3RpY2sYBCABKARIAIgBAUIVChNfYWZ0ZXJfcmVjb3Jk",
-            "c190aWNrIiQKBFBpbmcSDQoFZXBvY2gYASABKAQSDQoFbm9uY2UYAiABKAQi",
-            "OQoEUG9uZxINCgVlcG9jaBgBIAEoBBINCgVub25jZRgCIAEoBBITCgtzZXJ2",
-            "ZXJfdGljaxgDIAEoBCJGCgdGYWlsdXJlEisKBGNvZGUYASABKA4yHS5hc3Ry",
-            "YS5uZXR3b3JrLnYxLkZhaWx1cmVDb2RlEg4KBnJlYXNvbhgCIAEoCSp2ChFJ",
-            "bnB1dE9yaWdpblN0cmVhbRIjCh9JTlBVVF9PUklHSU5fU1RSRUFNX1VOU1BF",
-            "Q0lGSUVEEAASHgoaSU5QVVRfT1JJR0lOX1NUUkVBTV9BQ1RJT04QARIcChhJ",
-            "TlBVVF9PUklHSU5fU1RSRUFNX1NURVAQAiq2AQoKUmVzdWx0Q29kZRIbChdS",
-            "RVNVTFRfQ09ERV9VTlNQRUNJRklFRBAAEhcKE1JFU1VMVF9DT0RFX0FQUExJ",
-            "RUQQARIYChRSRVNVTFRfQ09ERV9SRUpFQ1RFRBACEhcKE1JFU1VMVF9DT0RF",
-            "X0VYUElSRUQQAxIhCh1SRVNVTFRfQ09ERV9BTFJFQURZX1BST0NFU1NFRBAE",
-            "EhwKGFJFU1VMVF9DT0RFX09VVF9PRl9PUkRFUhAFKooECgtGYWlsdXJlQ29k",
-            "ZRIcChhGQUlMVVJFX0NPREVfVU5TUEVDSUZJRUQQABIZChVGQUlMVVJFX0NP",
-            "REVfUFJPVE9DT0wQARIfChtGQUlMVVJFX0NPREVfUk9PTV9OT1RfRk9VTkQQ",
-            "AhIdChlGQUlMVVJFX0NPREVfVU5BVVRIT1JJWkVEEAMSGgoWRkFJTFVSRV9D",
-            "T0RFX1JPT01fRlVMTBAEEh8KG0ZBSUxVUkVfQ09ERV9SRVNVTUVfRVhQSVJF",
-            "RBAFEhsKF0ZBSUxVUkVfQ09ERV9PVkVSTE9BREVEEAYSHAoYRkFJTFVSRV9D",
-            "T0RFX1JPT01fQ0xPU0VEEAcSIAocRkFJTFVSRV9DT0RFX0lERU5USVRZX0lO",
-            "X1VTRRAIEiIKHkZBSUxVUkVfQ09ERV9SRUNPUkRfVklFV19MSU1JVBAJEh4K",
-            "GkZBSUxVUkVfQ09ERV9KT0lOX1JFSkVDVEVEEAoSFwoTRkFJTFVSRV9DT0RF",
-            "X0tJQ0tFRBALEhwKGEZBSUxVUkVfQ09ERV9ST09NX0ZBSUxFRBAMEiQKIEZB",
-            "SUxVUkVfQ09ERV9ST09NX0FVVEhPUklUWV9MT1NUEA0SJAogRkFJTFVSRV9D",
-            "T0RFX1ZJU0lUX09XTkVSX09GRkxJTkUQDhIhCh1GQUlMVVJFX0NPREVfU0VT",
-            "U0lPTl9SRVBMQUNFRBAPQldaQGdpdGh1Yi5jb20va2lyb2Vrby9hc3RyYS13",
-            "YW5kZXJlci9zZXJ2ZXIvcGxhdGZvcm0vY29yZS93aXJlO3dpcmWqAhJBc3Ry",
-            "YS5OZXR3b3JrLldpcmViBnByb3RvMw=="));
+            "c190aWNrIkQKBFBpbmcSDQoFZXBvY2gYASABKAQSDQoFbm9uY2UYAiABKAQS",
+            "HgoWb2JzZXJ2ZWRfc25hcHNob3RfdGljaxgDIAEoBCI5CgRQb25nEg0KBWVw",
+            "b2NoGAEgASgEEg0KBW5vbmNlGAIgASgEEhMKC3NlcnZlcl90aWNrGAMgASgE",
+            "IkYKB0ZhaWx1cmUSKwoEY29kZRgBIAEoDjIdLmFzdHJhLm5ldHdvcmsudjEu",
+            "RmFpbHVyZUNvZGUSDgoGcmVhc29uGAIgASgJKnYKEUlucHV0T3JpZ2luU3Ry",
+            "ZWFtEiMKH0lOUFVUX09SSUdJTl9TVFJFQU1fVU5TUEVDSUZJRUQQABIeChpJ",
+            "TlBVVF9PUklHSU5fU1RSRUFNX0FDVElPThABEhwKGElOUFVUX09SSUdJTl9T",
+            "VFJFQU1fU1RFUBACKrYBCgpSZXN1bHRDb2RlEhsKF1JFU1VMVF9DT0RFX1VO",
+            "U1BFQ0lGSUVEEAASFwoTUkVTVUxUX0NPREVfQVBQTElFRBABEhgKFFJFU1VM",
+            "VF9DT0RFX1JFSkVDVEVEEAISFwoTUkVTVUxUX0NPREVfRVhQSVJFRBADEiEK",
+            "HVJFU1VMVF9DT0RFX0FMUkVBRFlfUFJPQ0VTU0VEEAQSHAoYUkVTVUxUX0NP",
+            "REVfT1VUX09GX09SREVSEAUqigQKC0ZhaWx1cmVDb2RlEhwKGEZBSUxVUkVf",
+            "Q09ERV9VTlNQRUNJRklFRBAAEhkKFUZBSUxVUkVfQ09ERV9QUk9UT0NPTBAB",
+            "Eh8KG0ZBSUxVUkVfQ09ERV9ST09NX05PVF9GT1VORBACEh0KGUZBSUxVUkVf",
+            "Q09ERV9VTkFVVEhPUklaRUQQAxIaChZGQUlMVVJFX0NPREVfUk9PTV9GVUxM",
+            "EAQSHwobRkFJTFVSRV9DT0RFX1JFU1VNRV9FWFBJUkVEEAUSGwoXRkFJTFVS",
+            "RV9DT0RFX09WRVJMT0FERUQQBhIcChhGQUlMVVJFX0NPREVfUk9PTV9DTE9T",
+            "RUQQBxIgChxGQUlMVVJFX0NPREVfSURFTlRJVFlfSU5fVVNFEAgSIgoeRkFJ",
+            "TFVSRV9DT0RFX1JFQ09SRF9WSUVXX0xJTUlUEAkSHgoaRkFJTFVSRV9DT0RF",
+            "X0pPSU5fUkVKRUNURUQQChIXChNGQUlMVVJFX0NPREVfS0lDS0VEEAsSHAoY",
+            "RkFJTFVSRV9DT0RFX1JPT01fRkFJTEVEEAwSJAogRkFJTFVSRV9DT0RFX1JP",
+            "T01fQVVUSE9SSVRZX0xPU1QQDRIkCiBGQUlMVVJFX0NPREVfVklTSVRfT1dO",
+            "RVJfT0ZGTElORRAOEiEKHUZBSUxVUkVfQ09ERV9TRVNTSU9OX1JFUExBQ0VE",
+            "EA9CV1pAZ2l0aHViLmNvbS9raXJvZWtvL2FzdHJhLXdhbmRlcmVyL3NlcnZl",
+            "ci9wbGF0Zm9ybS9jb3JlL3dpcmU7d2lyZaoCEkFzdHJhLk5ldHdvcmsuV2ly",
+            "ZWIGcHJvdG8z"));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { },
           new pbr::GeneratedClrTypeInfo(new[] {typeof(global::Astra.Network.Wire.InputOriginStream), typeof(global::Astra.Network.Wire.ResultCode), typeof(global::Astra.Network.Wire.FailureCode), }, null, new pbr::GeneratedClrTypeInfo[] {
@@ -167,7 +168,7 @@ namespace Astra.Network.Wire {
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.ActionResult), global::Astra.Network.Wire.ActionResult.Parser, new[]{ "Epoch", "Sequence", "Tick", "Code", "Payload" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.WorldEvent), global::Astra.Network.Wire.WorldEvent.Parser, new[]{ "Kind", "Source", "Target", "Value", "Payload", "Index", "PredictionOrigin" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Events), global::Astra.Network.Wire.Events.Parser, new[]{ "Epoch", "Tick", "Items", "AfterRecordsTick" }, new[]{ "AfterRecordsTick" }, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Ping), global::Astra.Network.Wire.Ping.Parser, new[]{ "Epoch", "Nonce" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Ping), global::Astra.Network.Wire.Ping.Parser, new[]{ "Epoch", "Nonce", "ObservedSnapshotTick" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Pong), global::Astra.Network.Wire.Pong.Parser, new[]{ "Epoch", "Nonce", "ServerTick" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Failure), global::Astra.Network.Wire.Failure.Parser, new[]{ "Code", "Reason" }, null, null, null, null)
           }));
@@ -9362,6 +9363,7 @@ namespace Astra.Network.Wire {
     public Ping(Ping other) : this() {
       epoch_ = other.epoch_;
       nonce_ = other.nonce_;
+      observedSnapshotTick_ = other.observedSnapshotTick_;
       _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
     }
 
@@ -9395,6 +9397,21 @@ namespace Astra.Network.Wire {
       }
     }
 
+    /// <summary>Field number for the "observed_snapshot_tick" field.</summary>
+    public const int ObservedSnapshotTickFieldNumber = 3;
+    private ulong observedSnapshotTick_;
+    /// <summary>
+    /// Latest authority snapshot the client has assembled for this link.
+    /// </summary>
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public ulong ObservedSnapshotTick {
+      get { return observedSnapshotTick_; }
+      set {
+        observedSnapshotTick_ = value;
+      }
+    }
+
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public override bool Equals(object other) {
@@ -9412,6 +9429,7 @@ namespace Astra.Network.Wire {
       }
       if (Epoch != other.Epoch) return false;
       if (Nonce != other.Nonce) return false;
+      if (ObservedSnapshotTick != other.ObservedSnapshotTick) return false;
       return Equals(_unknownFields, other._unknownFields);
     }
 
@@ -9421,6 +9439,7 @@ namespace Astra.Network.Wire {
       int hash = 1;
       if (Epoch != 0UL) hash ^= Epoch.GetHashCode();
       if (Nonce != 0UL) hash ^= Nonce.GetHashCode();
+      if (ObservedSnapshotTick != 0UL) hash ^= ObservedSnapshotTick.GetHashCode();
       if (_unknownFields != null) {
         hash ^= _unknownFields.GetHashCode();
       }
@@ -9447,6 +9466,10 @@ namespace Astra.Network.Wire {
         output.WriteRawTag(16);
         output.WriteUInt64(Nonce);
       }
+      if (ObservedSnapshotTick != 0UL) {
+        output.WriteRawTag(24);
+        output.WriteUInt64(ObservedSnapshotTick);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(output);
       }
@@ -9465,6 +9488,10 @@ namespace Astra.Network.Wire {
         output.WriteRawTag(16);
         output.WriteUInt64(Nonce);
       }
+      if (ObservedSnapshotTick != 0UL) {
+        output.WriteRawTag(24);
+        output.WriteUInt64(ObservedSnapshotTick);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(ref output);
       }
@@ -9480,6 +9507,9 @@ namespace Astra.Network.Wire {
       }
       if (Nonce != 0UL) {
         size += 1 + pb::CodedOutputStream.ComputeUInt64Size(Nonce);
+      }
+      if (ObservedSnapshotTick != 0UL) {
+        size += 1 + pb::CodedOutputStream.ComputeUInt64Size(ObservedSnapshotTick);
       }
       if (_unknownFields != null) {
         size += _unknownFields.CalculateSize();
@@ -9498,6 +9528,9 @@ namespace Astra.Network.Wire {
       }
       if (other.Nonce != 0UL) {
         Nonce = other.Nonce;
+      }
+      if (other.ObservedSnapshotTick != 0UL) {
+        ObservedSnapshotTick = other.ObservedSnapshotTick;
       }
       _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
     }
@@ -9526,6 +9559,10 @@ namespace Astra.Network.Wire {
             Nonce = input.ReadUInt64();
             break;
           }
+          case 24: {
+            ObservedSnapshotTick = input.ReadUInt64();
+            break;
+          }
         }
       }
     #endif
@@ -9551,6 +9588,10 @@ namespace Astra.Network.Wire {
           }
           case 16: {
             Nonce = input.ReadUInt64();
+            break;
+          }
+          case 24: {
+            ObservedSnapshotTick = input.ReadUInt64();
             break;
           }
         }

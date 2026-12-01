@@ -126,7 +126,7 @@ func TestRoomLookupLocalVisibility(t *testing.T) {
 
 func makeLookupRoom(t *testing.T, ctx context.Context, rooms *Rooms, owner, mode, parent string, unlisted bool) string {
 	t.Helper()
-	room, err := rooms.createRoom(ctx, owner, roomdirectory.CreateRoom{Name: "Lookup fixture", Mode: mode, Unlisted: unlisted}, "", false, parent, "")
+	room, err := rooms.createRoom(ctx, owner, roomdirectory.CreateRoom{Name: "Lookup fixture", Mode: mode, Unlisted: unlisted}, "", false, parent, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

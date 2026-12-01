@@ -134,6 +134,7 @@ type seat struct {
 	deviceHandoff     bool      // An authenticated replacement is joining the same seat.
 	welcomed          bool
 	baselineTick      Tick
+	observedSnapshot  Tick
 	move              Direction
 	proposedPosition  *SpatialPosition
 	moveTick          Tick
@@ -670,6 +671,7 @@ func (r *Room) disconnectSeat(s *seat, tick Tick, departure RoomPluginDeparture)
 	r.membersChanged = true
 	r.membershipDirty = r.membershipDirty || s.membershipAdmitted
 	s.welcomed = false
+	s.observedSnapshot = 0
 	s.resetRecords()
 	// A restored link can drop again while parked for its cohort. It has
 	// yet to receive a baseline and still owes the original wall deadline.
@@ -793,6 +795,7 @@ func (r *Room) join(ctx context.Context, in roomInput, join *wire.Join, input *T
 	s.move = Direction{}
 	s.lastPing = 0
 	s.welcomed = false
+	s.observedSnapshot = 0
 	r.byPeer[p] = s
 	if r.actionTrace != nil {
 		p.traceActor.Store(uint32(s.id))
@@ -889,7 +892,8 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 			s.move = Direction{}
 			s.proposedPosition = nil
 		}
-		input.Players = append(input.Players, PlayerInput{Actor: id, Move: s.move, Position: s.proposedPosition, Observing: observing})
+		input.Players = append(input.Players, PlayerInput{Actor: id, Move: s.move, Position: s.proposedPosition,
+			Observing: observing, ObservedSnapshot: s.observedSnapshot})
 		s.proposedPosition = nil
 		if observing && s.welcomed {
 			input.Inputs = s.stepInputs.consume(input.Inputs, r.config.InputsPerTick)
@@ -1085,8 +1089,15 @@ func (r *Room) accept(s *seat, packet *wire.Packet, input *TickInput, hooks *roo
 		}
 	case *wire.Packet_Ping:
 		ping := body.Ping
-		if ping.Epoch == r.epoch && ping.Nonce != 0 &&
-			(s.lastPing == 0 || r.tick-s.lastPing >= Tick(max(1, r.config.TicksPerSecond/5))) {
+		if ping.Epoch != r.epoch || ping.Nonce == 0 {
+			return
+		}
+		observed := Tick(ping.ObservedSnapshotTick)
+		if observed > s.observedSnapshot && observed >= s.baselineTick && observed <= r.tick &&
+			(observed == s.baselineTick || observed%Tick(r.config.SnapshotIntervalTicks) == 0) {
+			s.observedSnapshot = observed
+		}
+		if s.lastPing == 0 || r.tick-s.lastPing >= Tick(max(1, r.config.TicksPerSecond/5)) {
 			s.lastPing = r.tick
 			data := packetBytes(&wire.Packet{Body: &wire.Packet_Pong{Pong: &wire.Pong{
 				Epoch: r.epoch, Nonce: ping.Nonce, ServerTick: uint64(r.tick),

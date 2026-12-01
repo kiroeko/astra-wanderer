@@ -252,6 +252,8 @@ message Events {
 message Ping {
   uint64 epoch = 1;
   uint64 nonce = 2;
+  // Latest authority snapshot the client has assembled for this link.
+  uint64 observed_snapshot_tick = 3;
 }
 
 message Pong {

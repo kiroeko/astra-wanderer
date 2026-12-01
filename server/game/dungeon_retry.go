@@ -123,8 +123,10 @@ func (s *Service) confirmDungeonRetry(ctx context.Context, room string, caller i
 	if err != nil {
 		return DungeonRetryReceipt{}, err
 	}
-	if approved.State == dungeonRetryPending && s.sendDungeonRetry(ctx, approved) == nil {
-		approved.State = dungeonRetryApplied
+	if approved.State == dungeonRetryPending {
+		// A successful signal stages the new run. The room settles the
+		// receipt after a client has observed the prepared attempt.
+		_ = s.sendDungeonRetry(ctx, approved)
 	}
 	return approved.DungeonRetryReceipt, nil
 }
@@ -190,9 +192,8 @@ func (s *Service) sendDungeonRetry(ctx context.Context, record dungeonRetryRecor
 	return err
 }
 
-// CommitDungeonRetry is the room's publication fence for an explicit restart.
-// It is called only for the reset frame, before the new state or signal reply
-// can reach a client. An already refunded decision cannot start a new attempt.
+// CommitDungeonRetry settles the charge before a prepared attempt enables
+// combat. At least one current link has reported a snapshot of that attempt.
 func (s *Service) CommitDungeonRetry(ctx context.Context, batch netcode.RoomEvents) error {
 	for _, event := range batch.Events {
 		if event.Kind != combat.DungeonRetriedEvent {
@@ -216,7 +217,7 @@ func (s *Service) CommitDungeonRetry(ctx context.Context, batch netcode.RoomEven
 
 // ReconcileDungeonRetries retries a committed charge whose original HTTP
 // request vanished. If the temporary instance is gone, refund only charges
-// that never passed the room's publication fence.
+// that never reached an observed new attempt.
 func (s *Service) ReconcileDungeonRetries(ctx context.Context) error {
 	rows, err := s.Store.DB().QueryContext(ctx, `WITH due AS (
 		SELECT decision_id FROM dungeon_retries WHERE state='pending' AND check_after<=statement_timestamp()

@@ -72,6 +72,7 @@ func (c *Catalog) configurePlayerEntry(settings Settings, activities map[string]
 		}
 		worldPartyCapacity := 0
 		if rule.Dungeon != nil {
+			mode.FixedActivitySeats = true
 			for _, entrance := range rule.Dungeon.Entrances {
 				if _, enabled := c.configs[entrance.Map]; !enabled {
 					return fmt.Errorf("gameplay.activities.%s uses disabled entrance map %q", mode.Key, entrance.Map)
