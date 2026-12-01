@@ -94,6 +94,7 @@ type Service struct {
 	ReleaseDefeatedSeat func(context.Context, string, identity.Identity, string, netcode.ActorID, uint32) error
 	OpenOwnedWorld      func(context.Context, identity.Identity, string, string) (admission.Grant, error)
 	OpenOwnedWorldMap   func(context.Context, identity.Identity, string, string) (admission.Grant, error)
+	VisitPersonalMap    func(context.Context, identity.Identity, string, string, string) (admission.Grant, error)
 	OpenActivityRoom    func(context.Context, identity.Identity, string, string) (admission.Grant, error)
 	MatchActivity       func(context.Context, identity.Identity, matchmaking.Request) (matchmaking.Status, error)
 	settlementSignal    atomic.Pointer[settlementSignal]

@@ -77,7 +77,7 @@
     }
   },
   "gameplay": {
-    "enabled_modes": ["arena", "farm", "expedition", "forest-chamber", "skyway"],
+    "enabled_modes": ["arena", "farm", "expedition", "forest-chamber", "forest-home", "skyway"],
     "starting_character": "vanguard",
     "starting_world": "expedition",
     "worlds": {

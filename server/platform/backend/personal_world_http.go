@@ -24,6 +24,7 @@ func (a *API) registerPersonalWorldRoutes(persistentGrants bool) {
 		worlds, err := a.store.listPersonalWorlds(r.Context(), user.ID)
 		return Respond(w, worlds, err)
 	})
+	a.Protect("GET "+base+"/maps", a.listPersonalMaps)
 	a.Protect("POST "+base+"/{mode}/open", a.openOwnPersonalWorld)
 	a.Protect("POST "+base+"/{world}/visit", a.visitPersonalWorld)
 	a.Protect("POST "+base+"/{world}/recover", a.recoverPersonalWorld)
@@ -37,6 +38,12 @@ func (a *API) registerPersonalWorldRoutes(persistentGrants bool) {
 	a.Protect("PUT "+base+"/{world}/visit-policy", a.setWorldVisitPolicy)
 	a.Protect("PUT "+base+"/{world}/visit-requests/{account}", a.resolveWorldVisitRequest)
 	a.Protect("DELETE "+base+"/{world}/visit-requests", a.cancelWorldVisitRequest)
+	const mapPath = base + "/{world}/maps/{map}"
+	a.Protect("GET "+mapPath+"/visit-policy", a.readMapVisitPolicy)
+	a.Protect("PUT "+mapPath+"/visit-policy", a.setMapVisitPolicy)
+	a.Protect("PUT "+mapPath+"/visit-requests/{account}", a.resolveWorldVisitRequest)
+	a.Protect("DELETE "+mapPath+"/visit-requests", a.cancelWorldVisitRequest)
+	a.Protect("PUT "+mapPath+"/editors/{account}", a.setMapEditor)
 }
 
 func (a *API) personalJoinInput(w http.ResponseWriter, r *http.Request, user Identity, recover bool) (Character, string, error) {
@@ -122,7 +129,12 @@ func (a *API) joinPersonalWorld(w http.ResponseWriter, r *http.Request, user Ide
 			return err
 		}
 	}
-	world, err := a.store.personalWorld(r.Context(), worldID, user.ID)
+	var world PersonalWorld
+	if recover {
+		world, err = a.store.readPersonalWorld(r.Context(), worldID)
+	} else {
+		world, err = a.store.personalWorld(r.Context(), worldID, user.ID)
+	}
 	if err != nil {
 		return err
 	}
@@ -136,27 +148,39 @@ func (r *Rooms) joinPersonalWorld(ctx context.Context, world PersonalWorld, user
 	if !mode.PersonalWorld || mode.Parent != "" {
 		return admission.Grant{}, ErrNotFound
 	}
-	if world.Owner != user.ID && !world.VisitsOpen {
-		return admission.Grant{}, admission.ErrVisitsClosed
+	var membership worldMembership
+	var err error
+	if oldRoom != "" {
+		membership, err = r.store.recoverPersonalVisit(ctx, world.ID, user, character.ID, oldRoom)
+		if err != nil {
+			return admission.Grant{}, err
+		}
+		mapKey = membership.MapKey
 	}
 	destinationMode := mode
 	if mapKey != "" {
 		destinationMode = r.modes[mapKey]
+		if destinationMode.Parent != world.Mode || !destinationMode.PersonalWorld {
+			return admission.Grant{}, ErrNotFound
+		}
+	}
+	scope := destinationMode.visitScope()
+	if scope == "" && world.Owner != user.ID && !world.VisitsOpen {
+		return admission.Grant{}, admission.ErrVisitsClosed
 	}
 	if destinationMode.RequireOnlineOwnerForVisitors && world.Owner != user.ID {
 		if err := admission.RequireOnlineOwner(ctx, r.store.db, world.Owner); err != nil {
 			return admission.Grant{}, err
 		}
 	}
-	var membership worldMembership
-	var err error
 	if oldRoom == "" {
-		membership, err = r.beginPersonalVisit(ctx, world.ID, user, character.ID)
-	} else {
-		membership, err = r.store.recoverPersonalVisit(ctx, world.ID, user, character.ID, oldRoom)
-	}
-	if err != nil {
-		return admission.Grant{}, err
+		if world.Owner == user.ID {
+			scope = ""
+		}
+		membership, err = r.beginPersonalVisit(ctx, world.ID, user, character.ID, scope)
+		if err != nil {
+			return admission.Grant{}, err
+		}
 	}
 	if oldRoom != "" {
 		if _, err := r.lookup(ctx, oldRoom); err == nil {
@@ -192,7 +216,7 @@ func (r *Rooms) joinPersonalWorld(ctx context.Context, world PersonalWorld, user
 	return grants[0], nil
 }
 
-func (r *Rooms) beginPersonalVisit(ctx context.Context, world string, user Identity, character string) (worldMembership, error) {
+func (r *Rooms) beginPersonalVisit(ctx context.Context, world string, user Identity, character, mapKey string) (worldMembership, error) {
 	if r.directory == nil {
 		release, err := r.lockCharacterTransitions(ctx, true, character)
 		if err != nil {
@@ -200,7 +224,7 @@ func (r *Rooms) beginPersonalVisit(ctx context.Context, world string, user Ident
 		}
 		defer release()
 		placed := r.placementOf(character)
-		if placed.room != nil && (placed.personalWorld != world || placed.access.Session != user.SessionID) {
+		if placed.room != nil && (placed.personalWorld != world || placed.visitMap != mapKey || placed.access.Session != user.SessionID) {
 			for _, member := range placed.room.Members() {
 				if member.Principal == character {
 					return worldMembership{}, ErrConflict
@@ -208,7 +232,7 @@ func (r *Rooms) beginPersonalVisit(ctx context.Context, world string, user Ident
 			}
 		}
 	}
-	return r.store.beginPersonalVisit(ctx, world, user, character)
+	return r.store.beginPersonalVisit(ctx, world, user, character, mapKey)
 }
 
 func personalRecoveryError(err error, oldRoom string) error {

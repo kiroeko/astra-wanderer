@@ -73,7 +73,9 @@ type Mode struct {
 	TemporaryPersonalWorld bool
 	// RequireOnlineOwnerForVisitors makes current game presence a visit condition.
 	RequireOnlineOwnerForVisitors bool
-	PreparePersonalRoom           func(context.Context, PersonalRoom, netcode.RoomOptions) (netcode.RoomOptions, error)
+	// IndependentVisitPolicy gives this linked map its own visit permissions.
+	IndependentVisitPolicy bool
+	PreparePersonalRoom    func(context.Context, PersonalRoom, netcode.RoomOptions) (netcode.RoomOptions, error)
 	// LoadPersonalRoomStart reads committed first-tick data for a fresh
 	// personal instance after the previous room's ordered results settled.
 	LoadPersonalRoomStart func(context.Context, *sql.Tx, string, uint32) ([]byte, error)
@@ -108,6 +110,13 @@ func (m Mode) CloneDefinition() Mode {
 
 type ModeView = roomdirectory.ModeView
 
+func (m Mode) visitScope() string {
+	if m.IndependentVisitPolicy {
+		return m.Key
+	}
+	return ""
+}
+
 type roomInstance struct {
 	control       *roomControlGate
 	room          *netcode.Room
@@ -126,6 +135,7 @@ type placement struct {
 	room                 *netcode.Room
 	account              string
 	personalWorld        string
+	visitMap             string
 	access               admission.AccessState
 	progress             *characterProgress
 	passage              *passageReceipt
@@ -672,6 +682,9 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 			characters[0].roomAccess == nil || !ValidKey(personal.Token, 64) {
 			return nil, ErrForbidden
 		}
+		if characters[0].AccountID != item.owner && personal.MapKey != mode.visitScope() {
+			return nil, ErrForbidden
+		}
 		if mode.RequireOnlineOwnerForVisitors && characters[0].AccountID != item.owner {
 			onlineOwner = item.owner
 			if err := admission.RequireOnlineOwner(ctx, r.store.db, onlineOwner); err != nil {
@@ -766,6 +779,7 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 			placed := placement{room: item.room, account: character.AccountID, access: access[index]}
 			if personal != nil {
 				placed.personalWorld = personal.WorldID
+				placed.visitMap = personal.MapKey
 			}
 			r.setPlacement(character.ID, placed)
 		}
@@ -932,7 +946,7 @@ func (r *Rooms) releaseSeat(ctx context.Context, roomID, character string) error
 		}
 	} else if placed.personalWorld != "" {
 		if _, err := r.store.db.ExecContext(ctx, `UPDATE personal_world_memberships SET token='',updated_at=statement_timestamp()
-			WHERE character_id=$1 AND room_id=$2 AND visit_approved_until IS NOT NULL`, character, roomID); err != nil {
+			WHERE character_id=$1 AND room_id=$2 AND (visit_approved_until IS NOT NULL OR visit_map<>'')`, character, roomID); err != nil {
 			return err
 		}
 	}

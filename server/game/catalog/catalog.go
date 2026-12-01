@@ -115,6 +115,9 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 				worldMode = layout.Parent
 			}
 			policy, defined := start.WorldPolicy(worldMode)
+			if layout.Home && (!defined || !policy.RecordChanges || policy.Lifetime != game.WorldPermanent) {
+				return nil, fmt.Errorf("home map %q requires a permanent saved parent world", layout.Key)
+			}
 			declaration.recordChanges = !defined || policy.RecordChanges
 			declaration.temporary = defined && policy.Lifetime == game.WorldTemporary
 			if declaration.temporary {
@@ -144,7 +147,8 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			mode.TemporaryPersonalWorld = mode.PersonalWorld && policy.Lifetime == game.WorldTemporary
 			mode.Options.EndWhenVacant = policy.EndsWhenVacant()
 		}
-		mode.RequireOnlineOwnerForVisitors = mode.PersonalWorld && !declaration.temporary
+		mode.IndependentVisitPolicy = declaration.layout != nil && declaration.layout.Home
+		mode.RequireOnlineOwnerForVisitors = mode.PersonalWorld && !declaration.temporary && !mode.IndependentVisitPolicy
 		if rule.requestRecovery != nil && rule.requestRecovery(settings) && mode.Parent == "" && !mode.Options.EndWhenVacant {
 			mode.Options.Recovery = &netcode.RoomRecovery{}
 			availableRecovery[rule.recoverySetting] = true

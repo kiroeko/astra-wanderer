@@ -49,6 +49,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	work := t.TempDir()
 	config := filepath.Join(work, "config.json")
 	const stageMap, stageQuest = "guard-stage-variant", "guard-stage-quest"
+	const homeMap = "forest-home"
 	layouts, err := exploration.Load("")
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +85,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		"database":       map[string]string{"dsn": dsn},
 		"host": map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true, "dll": dll, "exploration_config": layoutPath,
 			"cluster_key": rand.Text() + rand.Text(), "effect_journal_directory": filepath.Join(work, "effects")},
-		"gameplay": map[string]any{"enabled_modes": []string{"arena", "expedition", "forest-chamber", stageMap},
+		"gameplay": map[string]any{"enabled_modes": []string{"arena", "expedition", "forest-chamber", homeMap, stageMap},
 			"worlds": map[string]game.WorldPolicy{"arena": {Lifetime: game.WorldTemporary}}, "quests": quests,
 			"player_progression": game.PlayerProgressRules{ExperienceThresholds: []int64{0, 1, 2}, WorldUnlockLevels: []int{1, 2, 3}}},
 	})
@@ -655,5 +656,125 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		if returned.Grant.Room.WorldID != visitorSave.WorldID || returned.Grant.Room.ID == visit.Room.ID {
 			t.Fatalf("the disconnected visitor could not continue their own saved world: %+v", returned.Grant.Room)
 		}
+	})
+	t.Run("home visits", func(t *testing.T) {
+		owner, ownerSave := player()
+		guest, guestSave := player()
+		worldPath := "/v1/personal-worlds/" + ownerSave.WorldID
+		mapPath := worldPath + "/maps/" + homeMap
+		visitPath := "/v1/player-save/world-visits/" + owner.ID + "/maps/" + homeMap
+		enterHome := visitPath + "/enter"
+		var settings struct{ Policy string }
+		call(mapPath+"/visit-policy", owner.AccessToken, nil, &settings, http.StatusOK)
+		if settings.Policy != "closed" {
+			t.Fatalf("fresh home was not private: %q", settings.Policy)
+		}
+		put(mapPath+"/visit-policy", owner.AccessToken, `{"policy":"anyone_request"}`, http.StatusBadRequest)
+		put(mapPath+"/visit-policy", guest.AccessToken, `{"policy":"friends_open"}`, http.StatusNotFound)
+		put(mapPath+"/visit-policy", owner.AccessToken, `{"policy":"friends_open"}`, http.StatusOK)
+		call(enterHome, guest.AccessToken, struct{}{}, nil, http.StatusForbidden)
+		request(http.MethodPost, "/v1/social/friends/"+guest.ID+"/request", owner.AccessToken, "", http.StatusNoContent)
+		request(http.MethodPost, "/v1/social/friends/"+owner.ID+"/accept", guest.AccessToken, "", http.StatusNoContent)
+		request(http.MethodDelete, "/v1/sessions/current", owner.AccessToken, "", http.StatusNoContent)
+		var grant admission.Grant
+		call(enterHome, guest.AccessToken, struct{}{}, &grant, http.StatusOK)
+		if grant.Room.WorldID != ownerSave.WorldID || grant.Room.Mode != homeMap || grant.Room.ParentRoom == "" {
+			t.Fatalf("direct friend visit did not attach to the same world's home map: %+v", grant.Room)
+		}
+		link, _, joined := connect(grant, nil)
+		defer link.Close()
+		if joined.GetWelcome() == nil {
+			t.Fatalf("the offline owner's home did not accept the granted visit: %v", joined)
+		}
+		call(worldPath+"/visit", guest.AccessToken, map[string]string{"character_id": guestSave.ProtagonistID}, nil, http.StatusNotFound)
+		call("/v1/rooms/"+grant.Room.ParentRoom, guest.AccessToken, nil, nil, http.StatusNotFound)
+		call("/v1/rooms/"+grant.Room.ID, guest.AccessToken, nil, nil, http.StatusOK)
+
+		activate := func(want int) {
+			t.Helper()
+			path := origin + "/v1/rooms/" + grant.Room.ID + "/world-objects/garden-lantern"
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, path,
+				strings.NewReader(`{"character_id":"`+guestSave.ProtagonistID+`"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+guest.AccessToken)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Idempotency-Key", "home-lantern")
+			response, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			if response.StatusCode != want {
+				t.Fatalf("home edit returned HTTP %d, wanted %d", response.StatusCode, want)
+			}
+			if want == http.StatusOK {
+				var receipt game.WorldObjectReceipt
+				if err := json.NewDecoder(response.Body).Decode(&receipt); err != nil ||
+					receipt.WorldID != ownerSave.WorldID || receipt.MapKey != homeMap || !receipt.Active {
+					t.Fatalf("house edit did not write to the host's map: %+v (%v)", receipt, err)
+				}
+			}
+		}
+		activate(http.StatusForbidden)
+		call("/v1/sessions", "", logins[owner.ID], &owner, http.StatusCreated)
+		put(mapPath+"/editors/"+guest.ID, owner.AccessToken, `{"can_edit":true}`, http.StatusNoContent)
+		request(http.MethodDelete, "/v1/sessions/current", owner.AccessToken, "", http.StatusNoContent)
+		activate(http.StatusOK)
+		link.Close()
+		rejoin, _, rejoined := connect(grant, joined.GetWelcome().GetResumeToken())
+		defer rejoin.Close()
+		if rejoined.GetWelcome().GetActorId() != joined.GetWelcome().GetActorId() {
+			t.Fatalf("the visit did not retain its original seat while the owner was offline: %v", rejoined)
+		}
+		call("/v1/sessions", "", logins[owner.ID], &owner, http.StatusCreated)
+		var main struct{ Grant admission.Grant }
+		call("/v1/player-save/continue", owner.AccessToken, struct{}{}, &main, http.StatusOK)
+		mainLink, _, mainWelcome := connect(main.Grant, nil)
+		defer mainLink.Close()
+		if mainWelcome.GetWelcome() == nil {
+			t.Fatalf("the owner could not continue the outdoor map: %v", mainWelcome)
+		}
+		put("/v1/rooms/"+main.Grant.Room.ID+"/quests/stone-story/participation", owner.AccessToken,
+			`{"character_id":"`+ownerSave.ProtagonistID+`","interaction_key":"stone-guide"}`, http.StatusOK)
+		activate(http.StatusOK)
+
+		put(mapPath+"/visit-policy", owner.AccessToken, `{"policy":"friends_request"}`, http.StatusOK)
+		call(enterHome, guest.AccessToken, struct{}{}, nil, http.StatusForbidden)
+		staleLink, _, stale := connect(grant, rejoined.GetWelcome().GetResumeToken())
+		staleLink.Close()
+		if stale.GetFailure() == nil {
+			t.Fatalf("a direct visit remained resumable after changing the policy to approval: %v", stale)
+		}
+		call(visitPath, guest.AccessToken, struct{}{}, nil, http.StatusNoContent)
+		var pending []admission.VisitRequest
+		call("/v1/player-save/world-visits", owner.AccessToken, nil, &pending, http.StatusOK)
+		if !slices.ContainsFunc(pending, func(request admission.VisitRequest) bool {
+			return request.WorldID == ownerSave.WorldID && request.MapKey == homeMap && request.ApplicantID == guest.ID && request.VisitsOpen
+		}) {
+			t.Fatalf("the home application did not keep its map scope during the story: %+v", pending)
+		}
+		put(mapPath+"/visit-requests/"+guest.ID, owner.AccessToken, `{"allow":true}`, http.StatusNoContent)
+		call(enterHome, guest.AccessToken, struct{}{}, &grant, http.StatusOK)
+		approved, _, connected := connect(grant, nil)
+		defer approved.Close()
+		if connected.GetWelcome() == nil || grant.Room.Mode != homeMap {
+			t.Fatalf("main story suspension incorrectly affected the approved home guest: %v", connected)
+		}
+		request(http.MethodDelete, "/v1/social/friends/"+guest.ID, owner.AccessToken, "", http.StatusNoContent)
+		wait, cancel := context.WithTimeout(ctx, 7*time.Second)
+		defer cancel()
+		awaitRecovery(t, wait, func() bool {
+			var ended bool
+			if err := store.DB().QueryRowContext(wait, `SELECT EXISTS (SELECT 1 FROM personal_world_memberships m
+				WHERE m.character_id=$1 AND m.world_id=$2 AND m.visit_map=$3 AND m.token=''
+				AND NOT EXISTS (SELECT 1 FROM hosted_seats h WHERE h.character_id=m.character_id))`,
+				guestSave.ProtagonistID, ownerSave.WorldID, homeMap).Scan(&ended); err != nil {
+				t.Fatal(err)
+			}
+			return ended
+		})
+		call(worldPath+"/recover", guest.AccessToken, map[string]string{"character_id": guestSave.ProtagonistID, "room_id": grant.Room.ID}, nil, http.StatusNotFound)
 	})
 }

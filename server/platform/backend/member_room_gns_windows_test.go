@@ -232,7 +232,7 @@ func TestPostgresSlowPersonalActionKeepsOtherRoomAdmissionAvailable(t *testing.T
 		if err != nil {
 			t.Fatal(err)
 		}
-		membership, err := store.beginPersonalVisit(ctx, view.WorldID, caller, character.ID)
+		membership, err := store.beginPersonalVisit(ctx, view.WorldID, caller, character.ID, "")
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -9,7 +9,7 @@ public sealed record BackendWorldObjectReceipt(string Id, string WorldId, string
 public sealed record BackendMap(string Key, string Name, BackendMapRect Bounds, Position Camp, bool Indoor,
     int CellSize, string Revision, BackendItem? PreviewGuardDrop = null, bool PuzzleDoors = false,
     Dictionary<uint, BackendProjectileSkill>? RangedSkills = null, BackendSpatialMap? Spatial = null,
-    bool ForbidCharacterSwitch = false, uint[]? NoGuardLootPreview = null);
+    bool ForbidCharacterSwitch = false, uint[]? NoGuardLootPreview = null, bool Home = false);
 public readonly record struct BackendMapCell(int X, int Z);
 public sealed record BackendMapBlocker(uint Id, BackendMapRect Bounds, string? Mechanism = null);
 internal sealed record BackendCollisionPage(string Map, string Revision, int X, int Z, int Offset, int NextOffset,

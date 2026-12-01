@@ -33,12 +33,17 @@ func (a *API) setWorldVisitPolicy(w http.ResponseWriter, r *http.Request, user I
 }
 
 func (a *API) resolveWorldVisitRequest(w http.ResponseWriter, r *http.Request, user Identity) error {
-	world, applicant := r.PathValue("world"), r.PathValue("account")
+	world, applicant, mapKey := r.PathValue("world"), r.PathValue("account"), r.PathValue("map")
 	var input struct {
 		Allow *bool `json:"allow"`
 	}
 	if !ValidKey(world, 64) || !ValidKey(applicant, 64) || ReadJSON(w, r, &input) != nil || input.Allow == nil {
 		return ErrInvalid
+	}
+	if mapKey != "" {
+		if _, err := a.personalMapOwnedBy(r, user.ID); err != nil {
+			return err
+		}
 	}
 	_, err := InTx(r.Context(), a.store, func(tx *sql.Tx) (struct{}, error) {
 		ctx := r.Context()
@@ -57,17 +62,17 @@ func (a *API) resolveWorldVisitRequest(w http.ResponseWriter, r *http.Request, u
 				}
 			}
 		}
-		return struct{}{}, admission.ResolveVisitTx(ctx, tx, world, user.ID, applicant, *input.Allow)
+		return struct{}{}, admission.ResolveVisitTx(ctx, tx, world, user.ID, applicant, mapKey, *input.Allow)
 	})
 	return emptyResponse(w, visitRequestError(err))
 }
 
 func (a *API) cancelWorldVisitRequest(w http.ResponseWriter, r *http.Request, user Identity) error {
-	world := r.PathValue("world")
-	if !ValidKey(world, 64) {
+	world, mapKey := r.PathValue("world"), r.PathValue("map")
+	if !ValidKey(world, 64) || mapKey != "" && !ValidKey(mapKey, 64) {
 		return ErrInvalid
 	}
-	return emptyResponse(w, admission.CancelVisitRequest(r.Context(), a.store.db, world, user.ID))
+	return emptyResponse(w, admission.CancelVisitRequest(r.Context(), a.store.db, world, user.ID, mapKey))
 }
 
 func visitRequestError(err error) error {

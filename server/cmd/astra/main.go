@@ -380,6 +380,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	gameService.ReleaseDefeatedSeat = rooms.LeavePersonalMember
 	gameService.OpenOwnedWorld = rooms.OpenOwnedWorld
 	gameService.OpenOwnedWorldMap = rooms.OpenOwnedWorldMap
+	gameService.VisitPersonalMap = rooms.VisitPersonalMap
 	gameService.OpenActivityRoom = rooms.OpenUnlistedRoom
 	gameService.MatchActivity = api.Matchmaker().Submit
 	gameService.CloseQuestRoom = func(ctx context.Context, room, account string) error {

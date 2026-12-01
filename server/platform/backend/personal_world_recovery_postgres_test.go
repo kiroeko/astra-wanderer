@@ -89,7 +89,7 @@ func preparePersonalRecoveryFixture(t *testing.T, ctx context.Context, mutatesWo
 	}
 	for i, user := range f.players {
 		character := f.characters[i]
-		presence, err := f.store.beginPersonalVisit(ctx, f.view.WorldID, user, character.ID)
+		presence, err := f.store.beginPersonalVisit(ctx, f.view.WorldID, user, character.ID, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -388,7 +388,7 @@ func TestPostgresPersonalRoomCheckpointCannotRestoreReleasedCredentialAfterResea
 	if err := f.source.Leave(ctx, f.view.ID, character.ID); err != nil {
 		t.Fatal(err)
 	}
-	visit, err := f.store.beginPersonalVisit(ctx, f.view.WorldID, guest, character.ID)
+	visit, err := f.store.beginPersonalVisit(ctx, f.view.WorldID, guest, character.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}

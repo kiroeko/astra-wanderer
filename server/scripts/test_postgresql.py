@@ -89,6 +89,7 @@ if os.name == "nt":
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles/world_visits"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles/quest_guard_stages"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles/owner_presence_expires"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles/home_visits"))
 EXAMPLE_ASSEMBLIES = {
     "storage": "TestPostgresAccountsAndStorageFromEmptyDatabase",
     "configs": "TestPostgresConfigurationFromEmptyDatabase",

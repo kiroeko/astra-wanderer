@@ -58,6 +58,7 @@ type PlayerStart struct {
 	objectives    objectiveCatalog
 	progression   PlayerProgressRules
 	worldPolicies map[string]WorldPolicy
+	homeParents   map[string]string
 }
 
 type PlayerStartDefinition struct {

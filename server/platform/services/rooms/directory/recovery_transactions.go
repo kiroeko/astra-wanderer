@@ -415,8 +415,8 @@ func validateCheckpointPlacement(ctx context.Context, tx *sql.Tx, world, owner, 
 		var character string
 		err := tx.QueryRowContext(ctx, `SELECT m.character_id FROM personal_world_memberships m WHERE m.character_id = $1
 			AND m.world_id = $2 AND m.room_id = $3 AND m.session_id = $4 AND m.token <> ''
-			AND ($5 = $6 OR m.visit_approved_until IS NOT NULL OR EXISTS (SELECT 1 FROM personal_world_visitors v WHERE v.world_id = $2 AND v.account_id = $5))
-			FOR SHARE OF m`, seat.Character, world, identity.Room, seat.Session, seat.Account, owner).Scan(&character)
+			AND EXISTS (SELECT 1 FROM authorized_personal_world_memberships v WHERE v.character_id=m.character_id)
+			FOR SHARE OF m`, seat.Character, world, identity.Room, seat.Session).Scan(&character)
 		if isMissing(err) {
 			return nil, ErrForbidden
 		}

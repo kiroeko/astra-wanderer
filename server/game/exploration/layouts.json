@@ -81,6 +81,22 @@
       ]
     },
     {
+      "key": "forest-home",
+      "name": "林地家园",
+      "parent": "expedition",
+      "home": true,
+      "capacity": 8,
+      "bounds": { "min": { "x": -7000, "z": -7000 }, "max": { "x": 7000, "z": 7000 } },
+      "camp": { "x": 0, "z": 0 },
+      "world_objects": [
+        { "key": "garden-lantern", "name": "花园灯", "position": { "x": 600, "z": 0 }, "radius": 1800 }
+      ],
+      "detection_range": 1000,
+      "blockers": [],
+      "guards": [],
+      "portals": []
+    },
+    {
       "key": "skyway",
       "name": "云桥试炼",
       "capacity": 8,

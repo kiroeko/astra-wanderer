@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"slices"
 	"time"
 
@@ -17,13 +18,14 @@ import (
 
 type accountWorldExport struct {
 	MainWorld
-	Quest          string                   `json:"quest,omitempty"`
-	State          json.RawMessage          `json:"state"`
-	VisitPolicy    worlds.VisitPolicy       `json:"visit_policy"`
-	RevivalUnlocks []string                 `json:"revival_unlocks"`
-	Positions      []accountWorldPosition   `json:"positions"`
-	Collections    []accountCollectionState `json:"collections"`
-	GuardRefreshes []guardRefresh           `json:"guard_refreshes"`
+	Quest          string                        `json:"quest,omitempty"`
+	State          json.RawMessage               `json:"state"`
+	VisitPolicy    worlds.VisitPolicy            `json:"visit_policy"`
+	MapVisits      map[string]worlds.VisitPolicy `json:"map_visits,omitempty"`
+	RevivalUnlocks []string                      `json:"revival_unlocks"`
+	Positions      []accountWorldPosition        `json:"positions"`
+	Collections    []accountCollectionState      `json:"collections"`
+	GuardRefreshes []guardRefresh                `json:"guard_refreshes"`
 }
 
 type accountWorldPosition struct {
@@ -42,6 +44,8 @@ type accountCollectionState struct {
 func exportAccountWorlds(ctx context.Context, tx *sql.Tx, account string, rows, bytesLeft *int) ([]accountWorldExport, error) {
 	payload, err := exportGameRows(ctx, tx, account, rows, bytesLeft, `SELECT w.id AS world_id, w.mode_key AS mode,
 		COALESCE(q.quest_key,'') AS quest,w.state_data AS state,w.visit_policy,COALESCE(h.revival_point,'') AS revival_point,
+		COALESCE((SELECT json_object_agg(v.map_key,v.visit_policy) FROM personal_world_map_visits v
+			WHERE v.world_id=w.id),'{}') AS map_visits,
 		json_build_object('x',COALESCE(h.safe_x,0),'y',COALESCE(h.safe_y,0),'z',COALESCE(h.safe_z,0)) AS safe_position,
 		COALESCE((SELECT json_agg(r.point_key ORDER BY r.point_key) FROM player_revival_unlocks r WHERE r.world_id=w.id),'[]') AS revival_unlocks,
 		COALESCE((SELECT json_agg(json_build_object('character',p.character_id,'map',p.mode_key,
@@ -99,6 +103,11 @@ func validImportedWorlds(start PlayerStart, archive accountPlayerSaveExport, cha
 		}
 		if !validArchivedWorldProgress(world, characters) {
 			return false
+		}
+		for key, policy := range world.MapVisits {
+			if world.Quest != "" || start.homeParents[key] != world.Mode || !policy.ValidForMap() {
+				return false
+			}
 		}
 	}
 	return active && firstWorld
@@ -189,6 +198,9 @@ func restoreArchivedWorldProgress(ctx context.Context, tx *sql.Tx, account, worl
 		if _, err := admission.SetVisitPolicyTx(ctx, tx, world, account, previous.VisitPolicy); err != nil {
 			return err
 		}
+		if err := restoreMapVisitPolicies(ctx, tx, world, account, previous.MapVisits); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE player_main_worlds SET safe_x=$2,safe_y=$3,safe_z=$4,revival_point=$5 WHERE world_id=$1`,
 			world, previous.SafePosition.X, previous.SafePosition.Y, previous.SafePosition.Z, previous.RevivalPoint); err != nil {
 			return err
@@ -219,4 +231,30 @@ func restoreArchivedWorldProgress(ctx context.Context, tx *sql.Tx, account, worl
 		}
 	}
 	return writeGuardRefreshes(ctx, tx, world, previous.GuardRefreshes)
+}
+
+func restoreMapVisitPolicies(ctx context.Context, tx *sql.Tx, world, account string, saved map[string]worlds.VisitPolicy) error {
+	policies := make(map[string]worlds.VisitPolicy, len(saved))
+	rows, err := tx.QueryContext(ctx, `SELECT map_key FROM personal_world_map_visits WHERE world_id=$1`, world)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var mapKey string
+		if err := rows.Scan(&mapKey); err != nil {
+			return err
+		}
+		policies[mapKey] = worlds.VisitsClosed
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	maps.Copy(policies, saved)
+	for _, key := range slices.Sorted(maps.Keys(policies)) {
+		if _, err := admission.SetMapVisitPolicyTx(ctx, tx, world, account, key, policies[key]); err != nil {
+			return err
+		}
+	}
+	return nil
 }

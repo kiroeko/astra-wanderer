@@ -103,7 +103,7 @@ func TestPostgresPersonalPassageMovesRecoveryRecordWithSeat(t *testing.T) {
 	if _, err := store.changePersonalVisitor(ctx, source.WorldID, owner.ID, guest.ID, &canEdit); err != nil {
 		t.Fatal(err)
 	}
-	membership, err := store.beginPersonalVisit(ctx, source.WorldID, guestIdentity, character.ID)
+	membership, err := store.beginPersonalVisit(ctx, source.WorldID, guestIdentity, character.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestPostgresPersonalPassageMovesRecoveryRecordWithSeat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.beginPersonalVisit(ctx, other.ID, guestIdentity, character.ID); !errors.Is(err, ErrConflict) {
+	if _, err := store.beginPersonalVisit(ctx, other.ID, guestIdentity, character.ID, ""); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a live seat permitted its recovery record to be replaced with another world: %v", err)
 	}
 	intent := admission.Passage{Authority: first.directory.seatAuthority(), Account: guest.ID, Session: guest.SessionID,
@@ -191,7 +191,7 @@ func TestPostgresPersonalWorldReapsRevokedReservation(t *testing.T) {
 	if _, err := host.Reserve(ctx, view.ID, []Character{character}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("an ordinary reservation accepted a private room ID: %v", err)
 	}
-	membership, err := store.beginPersonalVisit(ctx, view.WorldID, identity, character.ID)
+	membership, err := store.beginPersonalVisit(ctx, view.WorldID, identity, character.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}

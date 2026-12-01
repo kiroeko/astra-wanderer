@@ -100,7 +100,7 @@ func (r Repository) RecoveryResumeAllowed(ctx context.Context, room, character, 
 }
 
 type PersonalVisit struct {
-	World, Token, Room string
+	World, Token, Room, Map string
 }
 
 const personalVisitRecoveryGrace = `INTERVAL '75 seconds'`
@@ -109,27 +109,27 @@ const personalVisitRecoveryGrace = `INTERVAL '75 seconds'`
 // survivor already opened the world and the old directory seats are gone.
 func (r Repository) ReadPersonalVisitForRecovery(ctx context.Context, world, character, session, oldRoom string) (PersonalVisit, error) {
 	var visit PersonalVisit
-	err := r.db.QueryRowContext(ctx, `SELECT m.world_id,m.token,m.room_id FROM personal_world_memberships m
+	err := r.db.QueryRowContext(ctx, `SELECT m.world_id,m.token,m.room_id,m.visit_map FROM authorized_personal_world_memberships m
 		WHERE m.character_id=$1 AND m.world_id=$2 AND m.session_id=$3
 		AND (m.room_id=$4 OR m.previous_room_id=$4) AND m.room_id<>'' AND m.token<>''
-		AND (m.visit_approved_until IS NULL OR m.recover_until>statement_timestamp() OR EXISTS (
+		AND (m.visit_approved_until IS NULL AND m.visit_map='' OR m.recover_until>statement_timestamp() OR EXISTS (
 			SELECT 1 FROM room_hosts h WHERE h.id=m.host_id AND h.incarnation=m.host_incarnation
 			AND h.lease_until+`+personalVisitRecoveryGrace+`>statement_timestamp()))`, character, world, session, oldRoom).
-		Scan(&visit.World, &visit.Token, &visit.Room)
+		Scan(&visit.World, &visit.Token, &visit.Room, &visit.Map)
 	if isMissing(err) {
 		return PersonalVisit{}, ErrNotFound
 	}
 	return visit, err
 }
 
-// HasWorldGuestsTx checks the family's durable guest seats, including seats
-// still reserved for an admission or reconnection.
+// HasWorldGuestsTx checks the default visitor scope, including reservations
+// and reconnecting guests. Independently managed maps keep their own seats.
 func HasWorldGuestsTx(ctx context.Context, tx *sql.Tx, world, owner string) (bool, error) {
 	var occupied bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM hosted_seats s JOIN hosted_rooms r ON r.id=s.room_id
 		JOIN room_hosts h ON h.id=r.host_id JOIN characters c ON c.id=s.character_id
-		JOIN personal_world_memberships m ON m.character_id=c.id AND m.world_id=r.world_id AND m.token<>''
+		JOIN personal_world_memberships m ON m.character_id=c.id AND m.world_id=r.world_id AND m.token<>'' AND m.visit_map=''
 		WHERE r.world_id=$1 AND c.account_id<>$2 AND (h.lease_until>clock_timestamp() OR `+roomRetainsCheckpoint+`))`,
 		world, owner).Scan(&occupied)
 	return occupied, err
@@ -137,7 +137,7 @@ func HasWorldGuestsTx(ctx context.Context, tx *sql.Tx, world, owner string) (boo
 
 // BeginPersonalVisit pins the visit to a durable seat while that authority
 // is live or recoverable.
-func (r Repository) BeginPersonalVisit(ctx context.Context, world, character, session, token string,
+func (r Repository) BeginPersonalVisit(ctx context.Context, world, character, session, token, mapKey string,
 	checkVisitor func(context.Context, *sql.Tx, string, string, worlds.VisitPolicy) error) (PersonalVisit, error) {
 	if checkVisitor == nil {
 		return PersonalVisit{}, ErrInvalid
@@ -150,17 +150,29 @@ func (r Repository) BeginPersonalVisit(ctx context.Context, world, character, se
 	defer tx.Rollback()
 	var owner, account string
 	var policy worlds.VisitPolicy
-	var permanent bool
-	err = tx.QueryRowContext(ctx, `SELECT w.owner_id,c.account_id,w.visit_policy,w.owner_id=c.account_id OR EXISTS (
+	var permanent, open bool
+	err = tx.QueryRowContext(ctx, `SELECT w.owner_id,c.account_id,w.visit_policy,w.visits_open,w.owner_id=c.account_id OR $3='' AND EXISTS (
 			SELECT 1 FROM personal_world_visitors v WHERE v.world_id=w.id AND v.account_id=c.account_id)
 		FROM world_states w JOIN characters c ON c.id=$2
-		WHERE w.id=$1 AND w.personal AND w.retired_at IS NULL AND (w.owner_id=c.account_id OR w.visits_open)
-		FOR UPDATE OF w`, world, character).Scan(&owner, &account, &policy, &permanent)
+		WHERE w.id=$1 AND w.personal AND w.retired_at IS NULL AND (w.owner_id=c.account_id OR NOT w.temporary)
+		FOR UPDATE OF w`, world, character, mapKey).Scan(&owner, &account, &policy, &open, &permanent)
 	if isMissing(err) {
 		return PersonalVisit{}, ErrForbidden
 	}
 	if err != nil {
 		return PersonalVisit{}, err
+	}
+	if owner == account {
+		mapKey = ""
+	} else if mapKey != "" {
+		scoped, err := worlds.ReadMapVisitPolicy(ctx, tx, world, mapKey)
+		if err != nil {
+			return PersonalVisit{}, err
+		}
+		policy, open = scoped, scoped != worlds.VisitsClosed
+	}
+	if owner != account && !open {
+		return PersonalVisit{}, ErrForbidden
 	}
 	var approval sql.NullTime
 	if !permanent {
@@ -173,51 +185,55 @@ func (r Repository) BeginPersonalVisit(ctx context.Context, world, character, se
 		if err := checkVisitor(ctx, tx, owner, account, policy); err != nil {
 			return PersonalVisit{}, err
 		}
-		err = tx.QueryRowContext(ctx, `SELECT m.world_id,m.token,m.room_id FROM personal_world_memberships m
-			WHERE m.character_id=$1 AND m.world_id=$2 AND m.session_id=$3 AND m.token<>'' AND m.visit_approved_until IS NOT NULL
-			AND ((m.room_id='' AND m.visit_approved_until > statement_timestamp()) OR
+		err = tx.QueryRowContext(ctx, `SELECT m.world_id,m.token,m.room_id,m.visit_map FROM authorized_personal_world_memberships m
+			WHERE m.character_id=$1 AND m.world_id=$2 AND m.session_id=$3 AND m.visit_map=$4
+			AND (m.room_id='' OR
 			(m.room_id<>'' AND (m.host_incarnation='' OR EXISTS (SELECT 1 FROM hosted_seats s
 				JOIN hosted_rooms r ON r.id=s.room_id JOIN room_hosts h ON h.id=r.host_id
 				WHERE s.character_id=m.character_id AND s.room_id=m.room_id AND s.access_session_id=m.session_id
-				AND (h.lease_until>clock_timestamp() OR `+roomRetainsCheckpoint+`)))))`, character, world, session).
-			Scan(&visit.World, &visit.Token, &visit.Room)
+				AND (h.lease_until>clock_timestamp() OR `+roomRetainsCheckpoint+`)))))`, character, world, session, mapKey).
+			Scan(&visit.World, &visit.Token, &visit.Room, &visit.Map)
 		if !isMissing(err) {
 			if err != nil {
 				return PersonalVisit{}, err
 			}
 			return visit, tx.Commit()
 		}
-		err = tx.QueryRowContext(ctx, `DELETE FROM personal_world_visit_requests
-			WHERE world_id=$1 AND account_id=$2 AND approved_until>statement_timestamp() RETURNING approved_until`, world, account).Scan(&approval)
-		if isMissing(err) {
-			return PersonalVisit{}, ErrForbidden
-		}
-		if err != nil {
-			return PersonalVisit{}, err
+		if policy != worlds.FriendsMayVisit {
+			err = tx.QueryRowContext(ctx, `DELETE FROM personal_world_visit_requests
+				WHERE world_id=$1 AND account_id=$2 AND map_key=$3 AND approved_until>statement_timestamp() RETURNING approved_until`,
+				world, account, mapKey).Scan(&approval)
+			if isMissing(err) {
+				return PersonalVisit{}, ErrForbidden
+			}
+			if err != nil {
+				return PersonalVisit{}, err
+			}
 		}
 	}
 	err = tx.QueryRowContext(ctx, `INSERT INTO personal_world_memberships
-		(character_id,world_id,session_id,token,visit_approved_until) VALUES($1,$2,$3,$4,$5)
+		(character_id,world_id,session_id,token,visit_approved_until,visit_map) VALUES($1,$2,$3,$4,$5,$6)
 		ON CONFLICT(character_id) DO UPDATE SET
-		world_id=EXCLUDED.world_id, session_id=EXCLUDED.session_id,visit_approved_until=EXCLUDED.visit_approved_until,
-		token=CASE WHEN EXCLUDED.visit_approved_until IS NULL AND personal_world_memberships.world_id=$2 AND personal_world_memberships.session_id=$3 AND personal_world_memberships.token<>''
+		world_id=EXCLUDED.world_id, session_id=EXCLUDED.session_id,visit_approved_until=EXCLUDED.visit_approved_until,visit_map=EXCLUDED.visit_map,
+		token=CASE WHEN $7 AND personal_world_memberships.world_id=$2 AND personal_world_memberships.session_id=$3 AND personal_world_memberships.token<>''
 			THEN personal_world_memberships.token ELSE EXCLUDED.token END,
-		room_id=CASE WHEN EXCLUDED.visit_approved_until IS NULL AND personal_world_memberships.world_id=$2 AND personal_world_memberships.session_id=$3
+		room_id=CASE WHEN $7 AND personal_world_memberships.world_id=$2 AND personal_world_memberships.session_id=$3
 			THEN personal_world_memberships.room_id ELSE '' END,
-		previous_room_id=CASE WHEN EXCLUDED.visit_approved_until IS NULL AND personal_world_memberships.world_id=$2 AND personal_world_memberships.session_id=$3
+		previous_room_id=CASE WHEN $7 AND personal_world_memberships.world_id=$2 AND personal_world_memberships.session_id=$3
 			THEN personal_world_memberships.previous_room_id ELSE '' END,
-		host_id=CASE WHEN EXCLUDED.visit_approved_until IS NULL AND personal_world_memberships.world_id=$2 AND personal_world_memberships.session_id=$3
+		host_id=CASE WHEN $7 AND personal_world_memberships.world_id=$2 AND personal_world_memberships.session_id=$3
 			THEN personal_world_memberships.host_id ELSE '' END,
-		host_incarnation=CASE WHEN EXCLUDED.visit_approved_until IS NULL AND personal_world_memberships.world_id=$2 AND personal_world_memberships.session_id=$3
+		host_incarnation=CASE WHEN $7 AND personal_world_memberships.world_id=$2 AND personal_world_memberships.session_id=$3
 			THEN personal_world_memberships.host_incarnation ELSE '' END,
 		recover_until=NULL,
 		ended_by_owner_offline=FALSE,
 		updated_at=statement_timestamp()
-		WHERE (personal_world_memberships.world_id, personal_world_memberships.session_id) = ($2,$3)
+		WHERE (personal_world_memberships.world_id, personal_world_memberships.session_id,personal_world_memberships.visit_map) = ($2,$3,$6)
 		OR NOT EXISTS (SELECT 1 FROM hosted_seats s JOIN hosted_rooms r ON r.id=s.room_id
 			JOIN room_hosts h ON h.id=r.host_id
 			WHERE s.character_id=$1 AND (h.lease_until > clock_timestamp() OR `+roomRetainsCheckpoint+`))
-		RETURNING world_id, token, room_id`, character, world, session, token, approval).Scan(&visit.World, &visit.Token, &visit.Room)
+		RETURNING world_id, token, room_id, visit_map`, character, world, session, token, approval, mapKey, permanent).
+		Scan(&visit.World, &visit.Token, &visit.Room, &visit.Map)
 	if isMissing(err) {
 		return PersonalVisit{}, ErrConflict
 	}
@@ -255,7 +271,7 @@ func (r Repository) ReleaseSeatAtCheckpointBoundary(ctx context.Context, host, i
 		DELETE FROM hosted_seats s USING authority a WHERE s.room_id = a.id AND s.character_id = $4 RETURNING s.room_id,s.character_id
 	), cleared_visit AS (
 		UPDATE personal_world_memberships m SET token='',updated_at=statement_timestamp()
-		FROM released s WHERE m.room_id=s.room_id AND m.character_id=s.character_id AND m.visit_approved_until IS NOT NULL
+		FROM released s WHERE m.room_id=s.room_id AND m.character_id=s.character_id AND (m.visit_approved_until IS NOT NULL OR m.visit_map<>'')
 	), fenced AS (
 		UPDATE hosted_rooms r SET checkpoint_min_tick = GREATEST(r.checkpoint_min_tick, $5)
 		FROM released s WHERE r.id = s.room_id AND r.checkpoint_enabled

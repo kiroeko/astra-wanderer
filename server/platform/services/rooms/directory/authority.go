@@ -6,12 +6,9 @@ import (
 )
 
 // The visit still points to the former host during staging.
-const personalCheckpointSeat = `EXISTS (SELECT 1 FROM personal_world_memberships m
-	JOIN world_states w ON w.id=m.world_id
+const personalCheckpointSeat = `EXISTS (SELECT 1 FROM authorized_personal_world_memberships m
 	WHERE m.world_id = r.world_id AND m.room_id = r.id AND m.character_id = s.character_id
-	AND m.session_id = s.access_session_id AND m.token <> '' AND (r.owner_id = c.account_id
-	OR (w.visits_open AND (m.visit_approved_until IS NOT NULL OR EXISTS (
-		SELECT 1 FROM personal_world_visitors v WHERE v.world_id = r.world_id AND v.account_id = c.account_id)))))`
+	AND m.session_id = s.access_session_id)`
 
 // Occupied child rooms and passages use the durable reopening path.
 const checkpointRootCanMove = `NOT EXISTS (SELECT 1 FROM hosted_rooms child JOIN hosted_seats held ON held.room_id = child.id WHERE child.parent_room_id = r.id)

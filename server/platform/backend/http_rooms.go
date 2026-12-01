@@ -25,7 +25,7 @@ func (a *API) registerRoomRoutes(persistentWorldGrants bool) error {
 		Get: func(ctx context.Context, viewer, roomID string) (roomdirectory.RoomView, error) {
 			room, err := a.rooms.lookup(ctx, roomID)
 			if err == nil && room.Personal {
-				_, err = a.store.personalWorld(ctx, room.WorldID, viewer)
+				err = a.rooms.authorizePersonalRoomRead(ctx, room, viewer)
 			}
 			return room, err
 		},

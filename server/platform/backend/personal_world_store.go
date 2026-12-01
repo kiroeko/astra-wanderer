@@ -98,13 +98,21 @@ const personalWorldsFor = `SELECT w.id,w.owner_id,w.mode_key,o.display_name,(w.o
 	LEFT JOIN personal_world_visitors v ON v.world_id=w.id AND v.account_id=$1
 	WHERE w.personal AND w.retired_at IS NULL AND o.deletion_requested_at IS NULL AND
 	(w.owner_id=$1 OR v.account_id IS NOT NULL OR EXISTS (SELECT 1 FROM personal_world_visit_requests g
-		WHERE g.world_id=w.id AND g.account_id=$1 AND g.approved_until>statement_timestamp()) OR EXISTS (
+		WHERE g.world_id=w.id AND g.account_id=$1 AND g.map_key='' AND g.approved_until>statement_timestamp()) OR EXISTS (
 		SELECT 1 FROM personal_world_memberships m JOIN characters c ON c.id=m.character_id
-		WHERE m.world_id=w.id AND c.account_id=$1 AND m.token<>'' AND m.visit_approved_until IS NOT NULL
+		WHERE m.world_id=w.id AND c.account_id=$1 AND m.visit_map='' AND m.token<>'' AND m.visit_approved_until IS NOT NULL
 		AND (m.room_id<>'' OR m.visit_approved_until>statement_timestamp())))`
 
 func (s *Store) personalWorld(ctx context.Context, world, account string) (PersonalWorld, error) {
 	return scanPersonalWorld(s.db.QueryRowContext(ctx, personalWorldsFor+` AND w.id=$2`, account, world))
+}
+
+// readPersonalWorld is metadata used by routes that verify a map policy or a
+// held seat explicitly before returning any world data to the caller.
+func (s *Store) readPersonalWorld(ctx context.Context, world string) (PersonalWorld, error) {
+	return scanPersonalWorld(s.db.QueryRowContext(ctx, `SELECT w.id,w.owner_id,w.mode_key,o.display_name,false,
+		w.visits_open,w.visit_policy,w.temporary FROM world_states w JOIN accounts o ON o.id=w.owner_id
+		WHERE w.id=$1 AND w.personal AND w.retired_at IS NULL AND o.deletion_requested_at IS NULL`, world))
 }
 
 func (s *Store) listPersonalWorlds(ctx context.Context, account string) ([]PersonalWorld, error) {
@@ -124,7 +132,14 @@ func (s *Store) listPersonalWorlds(ctx context.Context, account string) ([]Perso
 	return worlds, rows.Err()
 }
 
-func canEditWorldTx(ctx context.Context, tx *sql.Tx, world, account string) (bool, error) {
+func canEditWorldTx(ctx context.Context, tx *sql.Tx, world, account, mapKey string) (bool, error) {
+	if mapKey != "" {
+		var edit bool
+		err := tx.QueryRowContext(ctx, `SELECT owner_id=$2 OR EXISTS (SELECT 1 FROM personal_world_map_editors e
+			WHERE e.world_id=$1 AND e.account_id=$2 AND e.map_key=$3) FROM world_states WHERE id=$1`,
+			world, account, mapKey).Scan(&edit)
+		return edit, err
+	}
 	current, err := scanPersonalWorld(tx.QueryRowContext(ctx, personalWorldsFor+` AND w.id=$2`, account, world))
 	if errors.Is(err, ErrNotFound) {
 		return false, nil
@@ -136,6 +151,7 @@ type personalReservation struct {
 	WorldID     string `json:"world_id"`
 	Token       string `json:"token"`
 	RecoverFrom string `json:"recover_from,omitempty"`
+	MapKey      string `json:"map_key,omitempty"`
 }
 
 type worldMembership struct {
@@ -149,16 +165,17 @@ func (r *Rooms) HasWorldGuestsTx(ctx context.Context, tx *sql.Tx, world, owner s
 		return roomdirectory.HasWorldGuestsTx(ctx, tx, world, owner)
 	}
 	for _, placed := range r.placementSnapshot() {
-		if placed.personalWorld == world && placed.account != owner && placed.room != nil && !placed.room.Closed() {
+		if placed.personalWorld == world && placed.visitMap == "" && placed.account != owner && placed.room != nil && !placed.room.Closed() {
 			return true, nil
 		}
 	}
 	return false, nil
 }
 
-func (s *Store) beginPersonalVisit(ctx context.Context, world string, user Identity, character string) (worldMembership, error) {
-	visit, err := roomdirectory.New(s.db).BeginPersonalVisit(ctx, world, character, user.SessionID, rand.Text(), admission.RequireEligibleVisitor)
-	return worldMembership{personalReservation: personalReservation{WorldID: visit.World, Token: visit.Token}, Room: visit.Room}, seatError(directoryError(err))
+func (s *Store) beginPersonalVisit(ctx context.Context, world string, user Identity, character, mapKey string) (worldMembership, error) {
+	visit, err := roomdirectory.New(s.db).BeginPersonalVisit(ctx, world, character, user.SessionID, rand.Text(), mapKey, admission.RequireEligibleVisitor)
+	return worldMembership{personalReservation: personalReservation{WorldID: visit.World, Token: visit.Token, MapKey: visit.Map},
+		Room: visit.Room}, seatError(directoryError(err))
 }
 
 func (s *Store) recoverPersonalVisit(ctx context.Context, world string, user Identity, character, oldRoom string) (worldMembership, error) {
@@ -166,19 +183,16 @@ func (s *Store) recoverPersonalVisit(ctx context.Context, world string, user Ide
 	if err != nil {
 		return worldMembership{}, directoryError(err)
 	}
-	return worldMembership{personalReservation: personalReservation{WorldID: visit.World, Token: visit.Token, RecoverFrom: oldRoom}, Room: visit.Room}, nil
+	return worldMembership{personalReservation: personalReservation{WorldID: visit.World, Token: visit.Token, MapKey: visit.Map, RecoverFrom: oldRoom},
+		Room: visit.Room}, nil
 }
 
 func (s *Store) validatePersonalReservation(ctx context.Context, proof personalReservation, character Character) error {
 	var valid bool
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM personal_world_memberships m JOIN world_states w ON w.id=m.world_id
-		JOIN accounts o ON o.id=w.owner_id
-		WHERE m.character_id=$1 AND m.world_id=$2 AND m.token=$3 AND m.session_id=$4 AND w.personal AND w.retired_at IS NULL AND
-			o.deletion_requested_at IS NULL AND (w.owner_id=$5 OR w.visits_open AND
-			((m.visit_approved_until IS NOT NULL AND (m.room_id<>'' OR m.visit_approved_until>statement_timestamp())) OR
-			EXISTS (SELECT 1 FROM personal_world_visitors v WHERE v.world_id=w.id AND v.account_id=$5)))
-		)`, character.ID, proof.WorldID, proof.Token, character.roomAccess.Session, character.AccountID).Scan(&valid)
+		SELECT 1 FROM authorized_personal_world_memberships m
+		WHERE m.character_id=$1 AND m.world_id=$2 AND m.token=$3 AND m.session_id=$4 AND m.visit_map=$5
+		)`, character.ID, proof.WorldID, proof.Token, character.roomAccess.Session, proof.MapKey).Scan(&valid)
 	if err == nil && !valid {
 		return ErrForbidden
 	}
@@ -194,16 +208,14 @@ func (r *Rooms) recordPersonalReservation(ctx context.Context, room string, proo
 		previous_room_id=CASE WHEN $5<>'' THEN $5 WHEN m.room_id<>$4 THEN '' ELSE m.previous_room_id END,
 		room_id=$4,host_id=$6,host_incarnation=$7,recover_until=NULL,updated_at=statement_timestamp()
 		FROM world_states w WHERE m.character_id=$1 AND m.world_id=$2 AND m.token=$3 AND m.session_id=$8
-			AND w.id=m.world_id AND w.personal AND w.retired_at IS NULL AND ($5='' OR m.room_id=$5 OR m.previous_room_id=$5)
-			AND (w.owner_id=$9 OR w.visits_open AND
-			((m.visit_approved_until IS NOT NULL AND (m.room_id<>'' OR m.visit_approved_until>statement_timestamp())) OR
-			EXISTS (SELECT 1 FROM personal_world_visitors v WHERE v.world_id=w.id AND v.account_id=$9)))`
+			AND w.id=m.world_id AND m.visit_map=$9 AND ($5='' OR m.room_id=$5 OR m.previous_room_id=$5)
+			AND EXISTS (SELECT 1 FROM authorized_personal_world_memberships v WHERE v.character_id=m.character_id)`
 	if onlineOwner != "" {
 		query += ` AND EXISTS (SELECT 1 FROM online_game_presence p WHERE p.account_id=w.owner_id)`
 	}
 	result, err := r.store.db.ExecContext(ctx, query,
 		character.ID, proof.WorldID, proof.Token, room, proof.RecoverFrom, r.node.ID, generation,
-		character.roomAccess.Session, character.AccountID)
+		character.roomAccess.Session, proof.MapKey)
 	if err != nil {
 		return err
 	}

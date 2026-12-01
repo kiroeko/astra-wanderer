@@ -12,11 +12,44 @@ type VisitPolicy string
 const (
 	AnyoneMayRequest  VisitPolicy = "anyone_request"
 	FriendsMayRequest VisitPolicy = "friends_request"
+	FriendsMayVisit   VisitPolicy = "friends_open"
 	VisitsClosed      VisitPolicy = "closed"
 )
 
 func (p VisitPolicy) Valid() bool {
 	return p == AnyoneMayRequest || p == FriendsMayRequest || p == VisitsClosed
+}
+
+func (p VisitPolicy) ValidForMap() bool {
+	return p == FriendsMayVisit || p == FriendsMayRequest || p == VisitsClosed
+}
+
+func ReadMapVisitPolicy(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, world, mapKey string) (VisitPolicy, error) {
+	var policy VisitPolicy
+	err := db.QueryRowContext(ctx, `SELECT COALESCE((SELECT visit_policy FROM personal_world_map_visits
+		WHERE world_id=$1 AND map_key=$2),'closed')`, world, mapKey).Scan(&policy)
+	return policy, err
+}
+
+// SetMapVisitPolicyTx locks the owning world before changing one map's policy.
+func SetMapVisitPolicyTx(ctx context.Context, tx *sql.Tx, world, owner, mapKey string, policy VisitPolicy) (VisitPolicy, error) {
+	if mapKey == "" || !policy.ValidForMap() {
+		return "", postgres.ErrInvalid
+	}
+	var id string
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM world_states WHERE id=$1 AND owner_id=$2 AND personal
+		AND NOT temporary AND retired_at IS NULL FOR UPDATE`, world, owner).Scan(&id); err != nil {
+		return "", err
+	}
+	previous, err := ReadMapVisitPolicy(ctx, tx, world, mapKey)
+	if err != nil || previous == policy {
+		return previous, err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO personal_world_map_visits (world_id,map_key,visit_policy)
+		VALUES($1,$2,$3) ON CONFLICT (world_id,map_key) DO UPDATE SET visit_policy=EXCLUDED.visit_policy`, world, mapKey, policy)
+	return previous, err
 }
 
 // SetVisitPolicyTx locks the permanent world and changes its entry policy.

@@ -28,6 +28,12 @@ func (p WorldPolicy) EndsWhenVacant() bool { return p.Lifetime == WorldTemporary
 func (start PlayerStart) WithWorldPolicies(policies map[string]WorldPolicy, layouts map[string]*exploration.Layout,
 	knownModes map[string]bool) (PlayerStart, error) {
 	start.worldPolicies = maps.Clone(policies)
+	start.homeParents = make(map[string]string)
+	for key, layout := range layouts {
+		if layout.Home {
+			start.homeParents[key] = layout.Parent
+		}
+	}
 	if start.worldPolicies == nil {
 		start.worldPolicies = make(map[string]WorldPolicy)
 	}

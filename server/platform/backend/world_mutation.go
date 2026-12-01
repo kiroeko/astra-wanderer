@@ -55,7 +55,7 @@ func (r *Rooms) UpdateEditableMemberWorld(ctx context.Context, room string, call
 			if err := r.requirePersonalMemberTx(ctx, tx, member, caller, character); err != nil {
 				return nil, err
 			}
-			allowed, err := canEditWorldTx(ctx, tx, world.ID, caller.ID)
+			allowed, err := canEditWorldTx(ctx, tx, world.ID, caller.ID, r.modes[member.Room.Mode].visitScope())
 			if err != nil {
 				return nil, err
 			}

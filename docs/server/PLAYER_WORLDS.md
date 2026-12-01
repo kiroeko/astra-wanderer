@@ -26,6 +26,12 @@ Godot 的「进入我的世界」按存档继续到自己的主地图或永久�
 
 战斗组队和开放地图来访各自授权。Astra 玩家进入其他玩家的开放地图，要通过该世界的当次申请和批准。
 
+## 家园准入
+
+开启 `home: true` 的永久副地图有独立来访权限。默认林地家园的地图键为 `forest-home`，配置默认禁止来访。可改为好友可直接进入（`friends_open`）或允许好友申请（`friends_request`）。直接来访可在房主离线时发票。房主可以已经进入主线，家园新旧访客继续按本地图的档位入场与重连。
+
+家园和开放地图属于同一个 `world_id`。访客凭据绑定到获准的地图范围，跨范围要结束旧来访并在目的地入场。解除好友关系会作废该家园的批准、席位和编辑权。编辑权可由房主独立开启或收回，具有当次来访资格的好友获准后可以在房主离线时修改本地图的状态。[真实房间验收](../../server/game/native/world_lifecycle_windows_test.go)
+
 ## 关键遭遇和个人掉落
 
 远征地图可在 `critical_encounters` 里指定一次性遭遇。`key` 是存档使用的稳定标识。`guard` 从 1 开始对应地图里的守卫顺序。`reward` 可专门配置物品，省略时取地图的 `drop`。`delivery` 默认是 `inventory`，非重要奖励可以用 `ground`。`drop_audience` 省略时采用地图的分配方式。默认林地的遗迹守卫 `ruins-warden` 使用直接入背包。发布后应保留已使用的遭遇键。
@@ -68,9 +74,15 @@ Godot 的「进入我的世界」按存档继续到自己的主地图或永久�
 | --- | --- |
 | `GET /v1/personal-worlds` | 列出自己拥有及受邀访问的世界。 |
 | `GET /v1/player-save/world-visits` | 查询本账号发出与收到的待处理申请。 |
+| `GET /v1/personal-worlds/maps` | 当前启用的独立来访地图和父世界模式。 |
 | `POST /v1/player-save/world-visits/{owner}` | 申请访问目标账号存档当前的主世界。 |
+| `POST /v1/player-save/world-visits/{owner}/maps/{map}` | 向目标账号申请来访指定家园。 |
+| `POST /v1/player-save/world-visits/{owner}/maps/{map}/enter` | 领取家园入场票。主人填自己的账号 ID。好友是否需要先申请取决于该地图的档位。 |
+| `GET/PUT /v1/personal-worlds/{world}/maps/{map}/visit-policy` | 房主读取或提交家园档位。设置时提交 `policy`。 |
+| `PUT /v1/personal-worlds/{world}/maps/{map}/editors/{account}` | 房主提交 `can_edit` 修改好友对该地图的编辑权。 |
 | `PUT /v1/personal-worlds/{world}/visit-requests/{account}` | 房主提交 `allow` 表示同意或拒绝当次来访。 |
 | `DELETE /v1/personal-worlds/{world}/visit-requests` | 申请人撤回自己的申请。 |
+| `PUT /v1/personal-worlds/{world}/maps/{map}/visit-requests/{account}` 或 `DELETE /v1/personal-worlds/{world}/maps/{map}/visit-requests` | 房主同意或拒绝当次家园申请，申请人可撤回自己的家园申请。列表中的 `map_key` 指定上述地图。 |
 | `PUT /v1/personal-worlds/{world}/visit-policy` | 房主提交 `policy` 保存来访偏好。列表返回 `visit_policy` 和实际准入 `visits_open`。 |
 | `POST /v1/personal-worlds/{mode}/open` | 提交 `character_id`，打开自己的世界并取票。 |
 | `POST /v1/player-save/continue` | 由服务端按复活、剧情及存档地图标记提供续玩席位。 |

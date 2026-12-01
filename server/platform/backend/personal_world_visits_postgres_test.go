@@ -30,10 +30,10 @@ func TestPostgresWorldVisitApprovalIsConsumedByOneAdmission(t *testing.T) {
 	approve := func() {
 		t.Helper()
 		_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
-			if err := admission.RequestVisitTx(ctx, tx, world.ID, guest.ID); err != nil {
+			if err := admission.RequestVisitTx(ctx, tx, world.ID, guest.ID, ""); err != nil {
 				return struct{}{}, err
 			}
-			return struct{}{}, admission.ResolveVisitTx(ctx, tx, world.ID, owner.ID, guest.ID, true)
+			return struct{}{}, admission.ResolveVisitTx(ctx, tx, world.ID, owner.ID, guest.ID, "", true)
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -48,7 +48,7 @@ func TestPostgresWorldVisitApprovalIsConsumedByOneAdmission(t *testing.T) {
 	joined := make(chan result, 2)
 	for _, character := range []string{first.ID, second.ID} {
 		go func() {
-			membership, err := store.beginPersonalVisit(ctx, world.ID, guest.Identity, character)
+			membership, err := store.beginPersonalVisit(ctx, world.ID, guest.Identity, character, "")
 			joined <- result{character: character, membership: membership, err: err}
 		}()
 	}
@@ -67,7 +67,7 @@ func TestPostgresWorldVisitApprovalIsConsumedByOneAdmission(t *testing.T) {
 	if admitted.membership.Token == "" {
 		t.Fatal("neither admission could consume the approval")
 	}
-	retry, err := store.beginPersonalVisit(ctx, world.ID, guest.Identity, admitted.character)
+	retry, err := store.beginPersonalVisit(ctx, world.ID, guest.Identity, admitted.character, "")
 	if err != nil || retry != admitted.membership {
 		t.Fatalf("the same in-progress visit could not resume reservation: %+v (%v)", retry, err)
 	}
@@ -75,11 +75,11 @@ func TestPostgresWorldVisitApprovalIsConsumedByOneAdmission(t *testing.T) {
 		WHERE character_id=$1`, admitted.character); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.beginPersonalVisit(ctx, world.ID, guest.Identity, admitted.character); !errors.Is(err, ErrForbidden) {
+	if _, err := store.beginPersonalVisit(ctx, world.ID, guest.Identity, admitted.character, ""); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("an expired, unseated membership could still reserve: %v", err)
 	}
 	approve()
-	if next, err := store.beginPersonalVisit(ctx, world.ID, guest.Identity, admitted.character); err != nil || next.Token == admitted.membership.Token {
+	if next, err := store.beginPersonalVisit(ctx, world.ID, guest.Identity, admitted.character, ""); err != nil || next.Token == admitted.membership.Token {
 		t.Fatalf("fresh approval did not issue a fresh visit: %+v (%v)", next, err)
 	}
 

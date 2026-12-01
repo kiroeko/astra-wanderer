@@ -3,12 +3,17 @@ namespace Astra.Network;
 public sealed record BackendPersonalWorld(string WorldId, string OwnerId, string Mode, bool CanEdit,
     string VisitPolicy, bool VisitsOpen, bool Temporary, string? Name = null);
 public sealed record BackendWorldVisitRequest(string WorldId, string OwnerId, string OwnerName, string ApplicantId,
-    string Applicant, DateTimeOffset RequestedAt, bool VisitsOpen);
+    string Applicant, DateTimeOffset RequestedAt, bool VisitsOpen, string? MapKey = null);
+public sealed record BackendPersonalMap(string Key, string Name, string WorldMode);
+public sealed record BackendMapVisitPolicy(string WorldId, string MapKey, string Policy);
 
 public sealed partial class BackendClient
 {
     public Task<BackendPersonalWorld[]> PersonalWorldsAsync(CancellationToken stop = default) =>
         AuthorizedAsync<BackendPersonalWorld[]>(HttpMethod.Get, "v1/personal-worlds", null, stop);
+
+    public Task<BackendPersonalMap[]> PersonalMapsAsync(CancellationToken stop = default) =>
+        AuthorizedAsync<BackendPersonalMap[]>(HttpMethod.Get, "v1/personal-worlds/maps", null, stop);
 
     public Task<BackendWorldVisitRequest[]> WorldVisitRequestsAsync(CancellationToken stop = default) =>
         AuthorizedAsync<BackendWorldVisitRequest[]>(HttpMethod.Get, "v1/player-save/world-visits", null, stop);
@@ -16,17 +21,39 @@ public sealed partial class BackendClient
     public Task RequestWorldVisitAsync(string owner, CancellationToken stop = default) =>
         AuthorizedAsync<object?>(HttpMethod.Post, $"v1/player-save/world-visits/{Uri.EscapeDataString(owner)}", null, stop);
 
-    public Task ResolveWorldVisitAsync(string world, string applicant, bool allow, CancellationToken stop = default) =>
+    public Task RequestWorldMapVisitAsync(string owner, string map, CancellationToken stop = default) =>
+        AuthorizedAsync<object?>(HttpMethod.Post, WorldMapAdmissionPath(owner, map), null, stop);
+
+    public Task<BackendGrant> EnterWorldMapAsync(string owner, string map, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendGrant>(HttpMethod.Post, WorldMapAdmissionPath(owner, map) + "/enter", null, stop);
+
+    public Task ResolveWorldVisitAsync(string world, string applicant, bool allow, CancellationToken stop = default, string? map = null) =>
         AuthorizedAsync<object?>(HttpMethod.Put,
-            $"v1/personal-worlds/{Uri.EscapeDataString(world)}/visit-requests/{Uri.EscapeDataString(applicant)}",
+            $"{WorldScopePath(world, map)}/visit-requests/{Uri.EscapeDataString(applicant)}",
             new { Allow = allow }, stop);
 
-    public Task CancelWorldVisitRequestAsync(string world, CancellationToken stop = default) =>
-        AuthorizedAsync<object?>(HttpMethod.Delete, $"v1/personal-worlds/{Uri.EscapeDataString(world)}/visit-requests", null, stop);
+    public Task CancelWorldVisitRequestAsync(string world, CancellationToken stop = default, string? map = null) =>
+        AuthorizedAsync<object?>(HttpMethod.Delete, WorldScopePath(world, map) + "/visit-requests", null, stop);
+
+    public Task<BackendMapVisitPolicy> MapVisitPolicyAsync(string world, string map, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendMapVisitPolicy>(HttpMethod.Get, WorldScopePath(world, map) + "/visit-policy", null, stop);
+
+    public Task<BackendMapVisitPolicy> SetMapVisitPolicyAsync(string world, string map, string policy, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendMapVisitPolicy>(HttpMethod.Put, WorldScopePath(world, map) + "/visit-policy", new { Policy = policy }, stop);
+
+    public Task SetMapEditorAsync(string world, string map, string account, bool canEdit, CancellationToken stop = default) =>
+        AuthorizedAsync<object?>(HttpMethod.Put,
+            $"{WorldScopePath(world, map)}/editors/{Uri.EscapeDataString(account)}", new { CanEdit = canEdit }, stop);
 
     public Task<BackendPersonalWorld> SetWorldVisitPolicyAsync(string world, string policy, CancellationToken stop = default) =>
         AuthorizedAsync<BackendPersonalWorld>(HttpMethod.Put, $"v1/personal-worlds/{Uri.EscapeDataString(world)}/visit-policy",
             new { Policy = policy }, stop);
+
+    private static string WorldScopePath(string world, string? map) =>
+        $"v1/personal-worlds/{Uri.EscapeDataString(world)}" + (map is null ? "" : $"/maps/{Uri.EscapeDataString(map)}");
+
+    private static string WorldMapAdmissionPath(string owner, string map) =>
+        $"v1/player-save/world-visits/{Uri.EscapeDataString(owner)}/maps/{Uri.EscapeDataString(map)}";
 
     public Task<BackendGrant> OpenPersonalWorldAsync(string mode, string character, CancellationToken stop = default) =>
         AuthorizedAsync<BackendGrant>(HttpMethod.Post, $"v1/personal-worlds/{Uri.EscapeDataString(mode)}/open",

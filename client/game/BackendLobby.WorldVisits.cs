@@ -61,6 +61,7 @@ public partial class BackendLobby
         var outgoing = AddRow(_personalWorldPanel);
         _outgoingVisit = AddPicker(outgoing, "OutgoingWorldVisits");
         AddControlButton(outgoing, "撤回申请", () => Run(CancelWorldVisitAsync));
+        InitializeHomeVisits();
     }
 
     private void ResetWorldVisits()
@@ -70,6 +71,7 @@ public partial class BackendLobby
         _outgoingVisits = [];
         _visitPolicyChange = null;
         _visitOwner.Clear();
+        _homeMaps = [];
     }
 
     private async Task RefreshWorldVisitsAsync(CancellationToken stop)
@@ -83,15 +85,24 @@ public partial class BackendLobby
         _incomingVisits = requests.Where(request => request.OwnerId == account).ToArray();
         _outgoingVisits = requests.Where(request => request.ApplicantId == account).ToArray();
         SetOptions(_visitFriend, new[] { "选择好友" }.Concat(friends.Select(friend => friend.DisplayName)), 0, "选择好友");
-        SetOptions(_incomingVisit, _incomingVisits.Select(request => $"{request.Applicant} 申请来访"), 0, "暂无待处理申请");
-        SetOptions(_outgoingVisit, _outgoingVisits.Select(request => $"等待 {request.OwnerName} 确认"), 0, "暂无已发申请");
+        await RefreshHomeVisitsAsync(stop);
+        SetOptions(_incomingVisit, _incomingVisits.Select(request => $"{request.Applicant} 申请访问 {VisitMapName(request.MapKey)}"), 0, "暂无待处理申请");
+        SetOptions(_outgoingVisit, _outgoingVisits.Select(request => $"{request.OwnerName} · {VisitMapName(request.MapKey)}"), 0, "暂无已发申请");
     }
 
-    private async Task RequestWorldVisitAsync(CancellationToken stop)
+    private string VisitMapName(string? key) => key is null ? "开放地图" : _homeMaps.FirstOrDefault(map => map.Key == key)?.Name ?? key;
+
+    private string VisitOwner()
     {
         var owner = _visitOwner.Text.Trim();
         if (owner.Length == 0 && _visitFriend.Selected > 0 && _visitFriend.Selected <= _visitFriends.Length)
             owner = _visitFriends[_visitFriend.Selected - 1].Id;
+        return owner;
+    }
+
+    private async Task RequestWorldVisitAsync(CancellationToken stop)
+    {
+        var owner = VisitOwner();
         if (owner.Length == 0)
         {
             _message.Text = "请选择好友，或填写主人账号 ID。";
@@ -107,7 +118,7 @@ public partial class BackendLobby
     {
         if (Picked(_incomingVisit, _incomingVisits) is not { } request)
             return;
-        await _backend!.ResolveWorldVisitAsync(request.WorldId, request.ApplicantId, allow, stop: stop);
+        await _backend!.ResolveWorldVisitAsync(request.WorldId, request.ApplicantId, allow, stop: stop, map: request.MapKey);
         await RefreshPersonalWorldsAsync(stop);
         _message.Text = allow ? "已允许来访。" : "已拒绝来访申请。";
     }
@@ -116,7 +127,7 @@ public partial class BackendLobby
     {
         if (Picked(_outgoingVisit, _outgoingVisits) is not { } request)
             return;
-        await _backend!.CancelWorldVisitRequestAsync(request.WorldId, stop);
+        await _backend!.CancelWorldVisitRequestAsync(request.WorldId, stop, map: request.MapKey);
         await RefreshPersonalWorldsAsync(stop);
         _message.Text = "已撤回来访申请。";
     }

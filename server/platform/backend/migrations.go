@@ -135,6 +135,9 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 			FROM world_states w LEFT JOIN personal_world_visitors v ON v.world_id = w.id
 			LEFT JOIN personal_world_visit_requests g ON g.world_id = w.id
 			LEFT JOIN personal_world_memberships m ON m.world_id = w.id LEFT JOIN personal_world_positions p ON p.world_id = w.id LIMIT 0`},
+		{"personal world map access", `SELECT p.map_key, p.visit_policy, e.account_id, g.map_key, m.visit_map
+			FROM personal_world_map_visits p CROSS JOIN personal_world_map_editors e
+			CROSS JOIN personal_world_visit_requests g CROSS JOIN authorized_personal_world_memberships m LIMIT 0`},
 		{"room directory labels and name", `SELECT labels, room_name FROM hosted_rooms LIMIT 0`},
 		{"room authority checkpoints", `SELECT r.checkpoint_enabled, r.checkpoint_min_tick, r.match_room, r.recovery_ready, r.recovery_claim, r.recovery_claim_until, s.access_generation,
 			s.access_session_id, cp.holder_incarnation, cp.mode_fingerprint, cp.room_epoch, cp.tick, cp.world_revision, cp.principals, cp.digest, cp.checkpoint, cp.recover_until FROM hosted_rooms r
