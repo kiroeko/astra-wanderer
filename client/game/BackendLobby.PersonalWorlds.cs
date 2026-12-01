@@ -131,15 +131,8 @@ public partial class BackendLobby
 
     internal bool ShouldPlayArrival(BackendGrant grant) => StartingQuest(grant)?.Current?.Scene == "arrival";
 
-    internal async Task<BackendGrant?> ReviveAsync(BackendGrant grant)
-    {
-        var backend = _backend!;
-        var save = await backend.ReviveAsync(grant, _lifetime.Token);
-        _playerSave = save;
-        if (save.RevivalRoom == grant.Room.Id)
-            return null;
-        return (await backend.ContinuePlayerAsync(_lifetime.Token)).Grant;
-    }
+    internal Task<BackendGrant?> ReviveAsync(BackendGrant grant, string request) =>
+        _backend!.ReviveAsync(grant, request, _lifetime.Token);
 
     internal async Task<bool> UpdateStartingQuestAsync(BackendGrant grant, bool beginDialogue)
     {
@@ -182,4 +175,10 @@ public partial class BackendLobby
 
     internal Task<BackendWorldObjectReceipt> ActivateWorldObjectAsync(BackendGrant grant, string key, string request) =>
         _backend!.ActivateWorldObjectAsync(grant.Room.Id, grant.CharacterId, key, request, _lifetime.Token);
+
+    internal bool OwnsRoomWorld(BackendGrant grant) =>
+        grant.Room.Personal && _backend?.Session is { } session && grant.Room.Owner == session.Id;
+
+    internal Task ActivateRevivalPointAsync(BackendGrant grant, string point) =>
+        _backend!.ActivateRevivalPointAsync(grant, point, _lifetime.Token);
 }

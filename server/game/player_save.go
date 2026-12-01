@@ -30,15 +30,12 @@ type PlayerSave struct {
 	SafePosition      worlds.PersonalPosition `json:"safe_position"`
 	Away              bool                    `json:"away"`
 	Health            *int32                  `json:"health,omitempty"`
+	RevivalMap        string                  `json:"revival_map,omitempty"`
 	RevivalPoint      string                  `json:"revival_point,omitempty"`
-	Reviving          bool                    `json:"reviving,omitempty"`
-	RevivalRoom       string                  `json:"revival_room,omitempty"`
-	revivalActor      uint32
-	revivalRevision   uint32
-	RequiredQuest     *QuestView     `json:"required_quest,omitempty"`
-	MainQuest         *QuestView     `json:"main_quest,omitempty"`
-	ActiveQuests      []QuestView    `json:"active_quests,omitempty"`
-	Dialogue          *QuestDialogue `json:"dialogue,omitempty"`
+	RequiredQuest     *QuestView              `json:"required_quest,omitempty"`
+	MainQuest         *QuestView              `json:"main_quest,omitempty"`
+	ActiveQuests      []QuestView             `json:"active_quests,omitempty"`
+	Dialogue          *QuestDialogue          `json:"dialogue,omitempty"`
 }
 
 type QuestDialogue struct {
@@ -152,20 +149,19 @@ func readPlayerSave(ctx context.Context, db interface {
 	var save PlayerSave
 	err := db.QueryRowContext(ctx, `SELECT s.protagonist_id,s.world_id,w.mode_key,s.resume_map_key,s.world_level,
 		s.player_experience,s.unlocked_world_level,s.world_change_after,
-		COALESCE(s.resume_character_id,s.protagonist_id),s.away,home.safe_x,home.safe_y,home.safe_z,home.revival_point,v.health,r.account_id IS NOT NULL,
-		COALESCE(r.room_id,''),COALESCE(r.actor_id,0),COALESCE(r.motion_revision,0),
-		COALESCE(r.x,CASE WHEN s.away THEN home.safe_x ELSE COALESCE(p.x,home.safe_x) END),
-		COALESCE(r.y,CASE WHEN s.away THEN home.safe_y ELSE COALESCE(p.y,home.safe_y) END),
-		COALESCE(r.z,CASE WHEN s.away THEN home.safe_z ELSE COALESCE(p.z,home.safe_z) END)
+		COALESCE(s.resume_character_id,s.protagonist_id),s.away,home.safe_x,home.safe_y,home.safe_z,
+		COALESCE(beacon.map_key,''),COALESCE(beacon.point_key,''),v.health,
+		CASE WHEN s.away THEN home.safe_x ELSE COALESCE(p.x,home.safe_x) END,
+		CASE WHEN s.away THEN home.safe_y ELSE COALESCE(p.y,home.safe_y) END,
+		CASE WHEN s.away THEN home.safe_z ELSE COALESCE(p.z,home.safe_z) END
 		FROM player_saves s JOIN world_states w ON w.id=s.world_id
 		JOIN player_main_worlds home ON home.world_id=w.id
 		LEFT JOIN personal_world_positions p ON p.world_id=w.id AND p.mode_key=s.resume_map_key AND p.character_id=COALESCE(s.resume_character_id,s.protagonist_id)
-		LEFT JOIN player_character_vitals v ON v.character_id=COALESCE(s.resume_character_id,s.protagonist_id)
-		LEFT JOIN player_revival_resume r ON r.account_id=s.account_id
+		LEFT JOIN player_character_vitals v ON v.character_id=COALESCE(s.resume_character_id,s.protagonist_id)`+latestBeaconJoin+`
 		WHERE s.account_id=$1`, account).Scan(&save.ProtagonistID, &save.WorldID, &save.WorldMode, &save.ResumeMap,
 		&save.WorldLevel, &save.PlayerExperience, &save.UnlockedWorldLevel, &save.WorldChangeAfter,
 		&save.ResumeCharacterID, &save.Away, &save.SafePosition.X, &save.SafePosition.Y,
-		&save.SafePosition.Z, &save.RevivalPoint, &save.Health, &save.Reviving, &save.RevivalRoom, &save.revivalActor, &save.revivalRevision,
+		&save.SafePosition.Z, &save.RevivalMap, &save.RevivalPoint, &save.Health,
 		&save.Position.X, &save.Position.Y, &save.Position.Z)
 	return save, err
 }
@@ -193,7 +189,7 @@ func (s *Service) continuePlayer(w http.ResponseWriter, r *http.Request, user id
 		return err
 	}
 	enter, mode := s.OpenOwnedWorld, save.WorldMode
-	if save.RequiredQuest == nil && !save.Reviving {
+	if save.RequiredQuest == nil {
 		if layout := s.layouts[save.ResumeMap]; !save.Away && layout != nil && layout.Parent == save.WorldMode {
 			mode = save.ResumeMap
 		}

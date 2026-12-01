@@ -21,16 +21,17 @@ var errPassageReentry = &HTTPError{
 }
 
 type passageReceipt struct {
-	intent    admission.Passage
-	grant     admission.Grant
-	target    *netcode.Room
-	progress  *characterProgress
-	ticket    netcode.SeatReservation
-	prepare   func(netcode.ActorState, []byte) ([]byte, error)
-	departure *netcode.SeatDeparture
-	rejected  error
-	prepared  bool
-	committed bool
+	intent     admission.Passage
+	sourceSeat netcode.ActorID
+	grant      admission.Grant
+	target     *netcode.Room
+	progress   *characterProgress
+	ticket     netcode.SeatReservation
+	prepare    func(netcode.ActorState, []byte) ([]byte, error)
+	departure  *netcode.SeatDeparture
+	rejected   error
+	prepared   bool
+	committed  bool
 }
 
 // PassageRoute resolves an existing request before routing to its room host.
@@ -199,7 +200,8 @@ func (r *Rooms) LocalRoomActive(id string) bool {
 	return ok && !room.Closed()
 }
 
-// LinkedTransfer selects a registered child mode or the current room's parent.
+// LinkedTransfer selects a registered child, the current room's parent, or a
+// sibling map within the same saved world.
 // PrepareAdmission adjusts the destination admission using the final source
 // actor and opaque world transfer state. It runs on the source room loop,
 // so it can use live validation and must avoid I/O.
@@ -268,16 +270,22 @@ func (r *Rooms) Transfer(ctx context.Context, from string, caller Identity, char
 	if err != nil {
 		return admission.Grant{}, err
 	}
-	return r.beginPassage(ctx, placed, destination, caller, character, key, request, member.Actor.ID, target)
+	return r.beginPassage(ctx, placed, destination, caller, character, key, request, member, target)
 }
 
 func (r *Rooms) linkedRoom(ctx context.Context, source roomdirectory.RoomView, modeKey string) (roomdirectory.RoomView, error) {
+	if source.Mode == modeKey {
+		return roomdirectory.RoomView{}, ErrInvalid
+	}
 	if source.ParentRoom != "" {
 		parent, err := r.Get(source.ParentRoom)
-		if err == nil && parent.Mode != modeKey {
+		if err != nil || parent.Mode == modeKey {
+			return parent, err
+		}
+		if !source.Personal || !parent.Personal || parent.WorldID != source.WorldID {
 			return roomdirectory.RoomView{}, ErrConflict
 		}
-		return parent, err
+		source = parent
 	}
 	mode, found := r.modes[modeKey]
 	if !found || mode.Parent != source.Mode {
@@ -297,7 +305,7 @@ func (r *Rooms) linkedRoom(ctx context.Context, source roomdirectory.RoomView, m
 }
 
 func (r *Rooms) beginPassage(ctx context.Context, source placement, destination roomdirectory.RoomView, caller Identity, character, key, request string,
-	actor netcode.ActorID, transfer LinkedTransfer) (admission.Grant, error) {
+	member MemberRoom, transfer LinkedTransfer) (admission.Grant, error) {
 	target, found := r.localRoom(destination.ID)
 	if !found {
 		return admission.Grant{}, ErrNotFound
@@ -361,7 +369,7 @@ func (r *Rooms) beginPassage(ctx context.Context, source placement, destination 
 	intent := admission.Passage{
 		Account: source.account, Session: caller.SessionID, Generation: source.access.Generation,
 		Character: character, Request: request, Portal: key, Source: source.room.Name(), Target: target.Name(),
-		SourceEpoch: fmt.Sprintf("%016x", source.room.Epoch()), SourceActor: uint32(actor),
+		SourceEpoch: fmt.Sprintf("%016x", source.room.Epoch()), SourceActor: uint32(member.Actor.ID),
 		TargetEpoch: fmt.Sprintf("%016x", target.Epoch()), ReservationEnd: grant.ExpiresAt.Truncate(time.Microsecond),
 	}
 	if destination.Personal {
@@ -370,7 +378,7 @@ func (r *Rooms) beginPassage(ctx context.Context, source placement, destination 
 	if r.directory != nil {
 		intent.Authority = r.directory.seatAuthority()
 	}
-	passage := &passageReceipt{intent: intent, grant: grant, target: target, progress: progress, ticket: reserved[0]}
+	passage := &passageReceipt{intent: intent, sourceSeat: member.seat.Actor, grant: grant, target: target, progress: progress, ticket: reserved[0]}
 	if transfer.PrepareAdmission != nil {
 		passage.prepare = func(actor netcode.ActorState, state []byte) ([]byte, error) {
 			return transfer.PrepareAdmission(actor, state, data)
@@ -422,7 +430,7 @@ func (r *Rooms) finishPassage(ctx context.Context, character string, passage *pa
 			return roomdirectory.ErrUnavailable
 		}
 		if slices.ContainsFunc(placed.room.Members(), func(member netcode.RoomMember) bool {
-			return member.Principal == character && uint32(member.Actor) != passage.intent.SourceActor
+			return member.Principal == character && member.Actor != passage.sourceSeat
 		}) {
 			return errors.Join(ErrConflict, r.cancelPassage(ctx, character, placed))
 		}

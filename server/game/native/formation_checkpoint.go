@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
@@ -36,7 +37,8 @@ func (w *formationExpedition) RestoreReplayState(data []byte) error {
 	seen := make(map[netcode.ActorID]bool)
 	for seat, form := range state.Forms {
 		if seat == 0 || form == nil || form.ControlSince == 0 || len(form.Slots) == 0 ||
-			len(form.Slots) > combat.FormationSize || !slices.Contains(form.Slots, form.Active) {
+			len(form.Slots) > combat.FormationSize || !slices.Contains(form.Slots, form.Active) ||
+			form.BeaconPrincipal != "" && !keys.Valid(form.BeaconPrincipal, 64) {
 			return errors.New("invalid formation in checkpoint")
 		}
 		for _, slot := range form.Slots {

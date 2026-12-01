@@ -101,6 +101,8 @@ public partial class ArenaClient
             return node.Kind == "chest" ? $"打开{node.Name}" : $"采集{node.Name}";
         if (NearbyWorldObject(position) is { } target)
             return $"启动{target.Name}";
+        if (_managedGrant is { } grant && NearbyRevivalPoint(grant, position) is not null)
+            return "使用重生信标";
         var portal = NearbyPortal(position);
         return portal is null ? null : portal.Name;
     }
@@ -152,6 +154,11 @@ public partial class ArenaClient
             CanReachInteraction(position, item.Position))
         .MinBy(item => DistanceSquared(item.Position, position));
 
+    private BackendRevivalPoint? NearbyRevivalPoint(BackendGrant grant, Position position) => !_lobby.OwnsRoomWorld(grant) ? null :
+        grant.Map?.RevivalPoints?
+            .Where(point => !point.Automatic && DistanceSquared(point.Position, position) <= (long)point.Radius * point.Radius)
+            .MinBy(point => DistanceSquared(point.Position, position));
+
     private bool CanReachInteraction(Position from, Position to) => _client?.MapCollision is { } terrain &&
         terrain.TryReadSegment(from, to, out var blockers) && CombatPreview.TerrainFraction(from, to, blockers) >= 1;
 
@@ -178,6 +185,7 @@ public partial class ArenaClient
         BackendLoot? loot = null;
         BackendCollectionNode? collection = null;
         BackendWorldObject? target = null;
+        BackendRevivalPoint? beacon = null;
         if (pending is null && InteractionPosition(out var position))
         {
             loot = NearbyLoot(position);
@@ -193,11 +201,15 @@ public partial class ArenaClient
                 {
                     target = NearbyWorldObject(position);
                     if (target is null)
-                        pending = NearbyPortal(position)?.Key;
+                    {
+                        beacon = NearbyRevivalPoint(grant, position);
+                        if (beacon is null)
+                            pending = NearbyPortal(position)?.Key;
+                    }
                 }
             }
         }
-        if (loot is null && pending is null && target is null && collection is null)
+        if (loot is null && pending is null && target is null && collection is null && beacon is null)
             return;
         if (loot is not null)
         {
@@ -216,6 +228,13 @@ public partial class ArenaClient
             if (target is not null)
             {
                 await ActivateWorldObjectAsync(grant, target);
+                return;
+            }
+            if (beacon is not null)
+            {
+                await _lobby.ActivateRevivalPointAsync(grant, beacon.Key);
+                if (!_exiting && ReferenceEquals(grant, _managedGrant))
+                    _hud.ShowFeedback("已记录重生信标");
                 return;
             }
             await TraverseAsync(grant, pending!);

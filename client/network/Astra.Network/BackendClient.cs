@@ -32,6 +32,7 @@ public sealed record BackendNode(string Id, string Api, string Udp, bool DirectI
 public sealed record BackendRoom(string Id, string Name, string Mode, BackendNode Node, int Capacity,
     int Connected, int Reconnecting, int Reserved, bool Accepting)
 {
+    public string? Owner { get; init; }
     public string? WorldId { get; init; }
     public bool Personal { get; init; }
     public bool Unlisted { get; init; }

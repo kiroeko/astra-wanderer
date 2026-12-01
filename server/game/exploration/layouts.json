@@ -15,7 +15,7 @@
         { "min": { "x": 4800, "z": -2500 }, "max": { "x": 7300, "z": -700 } }
       ],
       "revival_points": [
-        { "key": "camp", "position": { "x": 0, "z": 0 }, "radius": 700 },
+        { "key": "camp", "position": { "x": 0, "z": 0 }, "radius": 700, "automatic": true },
         { "key": "southern-lookout", "position": { "x": 1100, "z": -8800 }, "radius": 650 }
       ],
       "world_objects": [

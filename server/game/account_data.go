@@ -65,8 +65,7 @@ func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.Ra
 		for _, key := range slices.Sorted(maps.Keys(cursors)) {
 			quests = append(quests, cursors[key])
 		}
-		player.Health = nil     // The archive preserves vitals for the entire roster below.
-		player.RevivalRoom = "" // A live seat belongs to the original host, not the archive.
+		player.Health = nil // The archive preserves vitals for the entire roster below.
 		archive.PlayerSave = &accountPlayerSaveExport{PlayerSave: player, Worlds: savedWorlds, Quests: quests}
 		archive.PlayerSave.Formations, err = readFormations(ctx, tx, account)
 		if err != nil {

@@ -38,13 +38,12 @@ func CheckSchema(ctx context.Context, store GameplayPersistence) error {
 		return fmt.Errorf("game schema version %v, expected 1", version)
 	}
 	for _, table := range []struct{ name, columns string }{
-		{"player_main_worlds", "world_id, safe_x, safe_y, safe_z, revival_point"},
+		{"player_main_worlds", "world_id, safe_x, safe_y, safe_z"},
 		{"player_saves", "account_id, protagonist_id, world_id, world_level, world_level_revision, unlocked_world_level, player_experience, world_change_after, resume_character_id, resume_map_key, away, quest_revision"},
 		{"player_formations", "id, account_id, name, first_character_id, second_character_id, third_character_id, active, equipment_presets"},
 		{"player_character_vitals", "character_id, health"},
 		{"player_character_bonds", "character_id, control_micros, room_id, seat_actor, control_start, sample_micros"},
-		{"player_revival_unlocks", "world_id, point_key"},
-		{"player_revival_resume", "account_id, x, y, z, room_id, actor_id, motion_revision"},
+		{"player_revival_unlocks", "world_id, map_key, point_key, unlocked_at, visited_at"},
 		{"player_quests", "account_id, quest_key, step_key, world_id, entered, entry_authorized, completed, playing, objective_count, step_since"},
 		{"player_main_quest_runs", "account_id, quest_key, world_id, started_at, ended_at"},
 		{"player_quest_defeats", "account_id, quest_key, step_key, event_key"},

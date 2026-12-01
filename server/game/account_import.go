@@ -53,7 +53,7 @@ func prepareAccountImportData(raw json.RawMessage, sourceCharacters []string, st
 	if player != nil {
 		if !keys.Valid(player.WorldID, 64) || !keys.Valid(player.WorldMode, 64) || !keys.Valid(player.ResumeMap, 64) ||
 			!slices.Contains(sourceCharacters, player.ProtagonistID) || !slices.Contains(sourceCharacters, player.ResumeCharacterID) ||
-			!validArchivedPlayerRank(player.WorldProgress) || player.Health != nil || player.RevivalRoom != "" ||
+			!validArchivedPlayerRank(player.WorldProgress) || player.Health != nil ||
 			player.RequiredQuest != nil || player.MainQuest != nil || len(player.ActiveQuests) != 0 || player.Dialogue != nil ||
 			!validImportedQuests(start.quests, player.Quests) ||
 			!validImportedContinuity(*player, sourceCharacters) || !validImportedWorlds(start, *player, sourceCharacters) {
@@ -218,7 +218,6 @@ func restoreAccountContinuity(ctx context.Context, tx *sql.Tx, account string, a
 	for _, query := range []string{
 		`DELETE FROM player_character_vitals v USING characters c WHERE v.character_id=c.id AND c.account_id=$1`,
 		`DELETE FROM player_character_bonds b USING characters c WHERE b.character_id=c.id AND c.account_id=$1`,
-		`DELETE FROM player_revival_resume WHERE account_id=$1`,
 		`DELETE FROM player_objective_progress WHERE account_id=$1`,
 	} {
 		if _, err := tx.ExecContext(ctx, query, account); err != nil {
@@ -241,11 +240,6 @@ func restoreAccountContinuity(ctx context.Context, tx *sql.Tx, account string, a
 			VALUES ($1,$2,$3,$4)`, account, tally.Key, tally.Count, tally.CompletedAt); err != nil {
 			return err
 		}
-	}
-	if archive.Reviving {
-		_, err := tx.ExecContext(ctx, `INSERT INTO player_revival_resume (account_id,x,y,z) VALUES ($1,$2,$3,$4)`,
-			account, archive.Position.X, archive.Position.Y, archive.Position.Z)
-		return err
 	}
 	return nil
 }

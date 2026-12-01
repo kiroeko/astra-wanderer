@@ -97,15 +97,18 @@ Godot 的地面拾取、开箱和采集可在交互时立即显示取得效果�
 
 技能等级由角色模板绑定动作及升级材料。升级只影响配置的近战动作或单个投射物动作。正式入场将已保存的技能等级解析为战斗属性，房间检查点保留本次入场的投射物加成。客户端直接用快照里的有效伤害预测命中效果。[技能事务回归](../../server/game/growth_skills_postgres_test.go) · [战斗恢复回归](../../server/game/native/expedition_projectiles_test.go)
 
-## 信标安全区和队伍恢复
+## 信标安全区、存档和队伍复活
 
 地图信标的圆形范围同时用于守卫避让、守卫命中裁决和队伍恢复。守卫也不能在一步中跨过安全区。队伍当前身体在范围内停留满一秒模拟时间后，按房主当前世界等级恢复整支出战编队。恢复覆盖已倒下和退回后台的角色，血量上限按各角色自身属性计算。离开或断线后结束本次恢复计时，宿主检查点保存仍在进行的计时。房间通过原有角色检查点保存生命值。[数值配置](CONFIGURATION.md#重生信标) · [模拟复验](../../server/game/native/formation_revival_test.go) · [PostgreSQL 与 GNS 联测](../../server/game/native/world_beacon_windows_test.go)
+
+自动解锁信标在房主进入安全区时记录。手动解锁要求房主到场并交互，随后再次进入时也会更新到访时间。记录按世界、地图和点位独立保存。用权威模拟记录的发生时间排列先后，迟到的旧事件不会覆盖较新的落点。房间 tick 产出到访记录，由现有持久结果流程写入数据库。访客可在安全区恢复自己的编队，房主的信标记录由房主更新。[存档顺序和档案恢复回归](../../server/game/world_beacons_postgres_test.go)
+
+团灭后传回信标需要玩家明确确认。离线和继续游玩保留已存的阵亡状态。永久世界按当前房主的记录选择仍配置、且该席允许前往的最近信标。在同一张地图直接移动并恢复该队伍，跨地图由现有过图交接保留身份、准备满血编队并发放目标地图席位。新手教程、限制传送的任务和没有可用信标的情况原地复活。[复活接口](PLAYER_WORLDS.md#客户端接口) · [跨地图和新手教程联测](../../server/game/native/world_revival_windows_test.go)
 
 ## 后续接入
 
 | 用例 | 接线和验收 |
 | --- | --- |
-| 信标解锁与复活落点 | 补齐自动解锁、再次到访时间，以及确认团灭复活时使用当前世界主人的最近信标。 |
 | 秘境入场、返回和再战 | 用例入场时确定单人、本世界组队或公开匹配，以及每席返回锚点。副本结束后按许可和主人在线状态决定落点。死亡后先完成模拟 tick 的技能与延迟复活，再判失败或进入再战确认。再战消耗回执和开局状态的恢复用同一个决定。 |
 | 秘境奖励点 | 资格与消耗按玩家的持久回执防重，在通关或通过奖励点交互后发放。 |
 
@@ -118,7 +121,7 @@ Godot 的地面拾取、开箱和采集可在交互时立即显示取得效果�
 服务端和平台常规 Go 测试以及 Godot C# 编译已通过。Windows 可以使用临时 PostgreSQL 和签名 GNS 重跑首轮联测。
 
 ```powershell
-python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --native server/out/spatial-bridge/Release/astra_native.dll --client -- ./game ./game/native -run '^(TestPostgres(WorldCollectionClaimsHaveOneOwnerAndGeneration|PlayerSafeReturnHealthAndRosterRevival|PersistentWorldScopesRoundTrip|PersonalWorldSharedDoorAndResourceRefresh|ProductionWorldLifecycles|OrdinaryGuardRefreshCommitsWithDrops)|TestExpeditionInheritedCooldownSurvivesCheckpoint)$' -v
+python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --native server/out/spatial-bridge/Release/astra_native.dll --client -- ./game ./game/native -run '^(TestPostgres(WorldCollectionClaimsHaveOneOwnerAndGeneration|PlayerSafeReturnPersistsDefeatedFormation|WorldBeaconsUseAuthoritativeVisitOrder|PersistentWorldScopesRoundTrip|PersonalWorldSharedDoorAndResourceRefresh|ProductionWorldLifecycles|OrdinaryGuardRefreshCommitsWithDrops)|TestExpeditionInheritedCooldownSurvivesCheckpoint)$' -v
 ```
 
 ## 主线和拾取验收

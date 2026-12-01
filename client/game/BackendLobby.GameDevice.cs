@@ -77,7 +77,7 @@ public partial class BackendLobby
             _message.Text = "原席位已结束，正在从存档继续。";
         }
         if (replace is not null ||
-            _playerSave is { } save && (save.RequiredQuest is not null || save.MainQuest is not null || save.Reviving))
+            _playerSave is { } save && (save.RequiredQuest is not null || save.MainQuest is not null || save.Health is 0))
         {
             var entry = await backend.ContinuePlayerAsync(stop);
             if (_characterList.FirstOrDefault(character => character.Id == entry.Grant.CharacterId) is { } character)

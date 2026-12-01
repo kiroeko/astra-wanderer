@@ -700,17 +700,24 @@ public partial class ArenaClient : Node2D
         }
     }
 
+    private (BackendGrant Grant, string Request)? _pendingRevival;
+
     private async void ReviveCampaign(BackendGrant grant)
     {
+        if (_pendingRevival is not { } request || !ReferenceEquals(request.Grant, grant))
+            _pendingRevival = request = (grant, Guid.NewGuid().ToString("N"));
         _restartPending = true;
         try
         {
-            var newGrant = await _lobby.ReviveAsync(grant);
+            var newGrant = await _lobby.ReviveAsync(grant, request.Request);
+            _pendingRevival = null;
             if (newGrant is not null && !_exiting && ReferenceEquals(grant, _managedGrant))
                 await JoinManagedAsync(newGrant, _managedCharacterName);
         }
         catch (BackendException error)
         {
+            if (!RetryPassage(error))
+                _pendingRevival = null;
             _hud.ShowFeedback(error.Code == "roster_still_alive" ? "正在切换到存活角色" : "复活请求未完成，请重试");
         }
         catch (HttpRequestException)

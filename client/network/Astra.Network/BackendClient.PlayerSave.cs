@@ -4,16 +4,18 @@ public sealed record BackendPlayerPosition(int X, int Y, int Z);
 
 public sealed record BackendPlayerSave(string ProtagonistId, string WorldId, string WorldMode, string ResumeMap,
     int WorldLevel, string ResumeCharacterId, BackendPlayerPosition Position, BackendPlayerPosition SafePosition,
-    bool Away, int? Health, string? RevivalPoint, bool Reviving, string? RevivalRoom, BackendQuest? RequiredQuest,
+    bool Away, int? Health, string? RevivalPoint, BackendQuest? RequiredQuest,
     BackendQuest[]? ActiveQuests, BackendQuestDialogue? Dialogue, BackendQuest? MainQuest = null,
-    long PlayerExperience = 0, int PlayerLevel = 1, int UnlockedWorldLevel = 1, DateTimeOffset? WorldChangeAfter = null);
+    long PlayerExperience = 0, int PlayerLevel = 1, int UnlockedWorldLevel = 1, DateTimeOffset? WorldChangeAfter = null,
+    string? RevivalMap = null);
 
 public sealed record BackendWorldProgress(long PlayerExperience, int PlayerLevel, int WorldLevel,
     int UnlockedWorldLevel, DateTimeOffset? WorldChangeAfter);
 
 public sealed record BackendQuestDialogue(string Quest, string Step, string Mode, string Scene, string Node);
 public sealed record BackendSaveEntry(BackendGrant Grant, BackendQuestDialogue? Dialogue);
-public sealed record BackendMainWorld(string WorldId, string Mode, BackendPlayerPosition SafePosition, string? RevivalPoint);
+public sealed record BackendMainWorld(string WorldId, string Mode, BackendPlayerPosition SafePosition, string? RevivalPoint,
+    string? RevivalMap = null);
 
 public sealed record BackendQuest(string Key, string Name, string Kind, string Status, BackendQuestStep? Current,
     bool Playing, bool Required, bool Abandonable, bool CanReplay, string? RoomVariant, string? Appearance,
@@ -102,8 +104,15 @@ public sealed partial class BackendClient
         AuthorizedAsync<BackendQuest>(HttpMethod.Put, $"{RoomQuestPath(grant, quest)}/steps/{Uri.EscapeDataString(step)}/complete",
             new { character_id = grant.CharacterId }, stop);
 
-    public Task<BackendPlayerSave> ReviveAsync(BackendGrant grant, CancellationToken stop = default) =>
-        AuthorizedAsync<BackendPlayerSave>(HttpMethod.Put, $"v1/rooms/{Uri.EscapeDataString(grant.Room.Id)}/revive",
+    private sealed record RevivalReply(BackendGrant? Grant);
+
+    public async Task<BackendGrant?> ReviveAsync(BackendGrant grant, string request, CancellationToken stop = default) =>
+        (await AuthorizedAsync<RevivalReply>(HttpMethod.Put, $"v1/rooms/{Uri.EscapeDataString(grant.Room.Id)}/revive",
+            new { character_id = grant.CharacterId }, stop, request)).Grant;
+
+    public async Task ActivateRevivalPointAsync(BackendGrant grant, string point, CancellationToken stop = default) =>
+        await AuthorizedAsync<object>(HttpMethod.Put,
+            $"v1/rooms/{Uri.EscapeDataString(grant.Room.Id)}/revival-points/{Uri.EscapeDataString(point)}",
             new { character_id = grant.CharacterId }, stop);
 
     private static string RoomQuestPath(BackendGrant grant, string quest) =>

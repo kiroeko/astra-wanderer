@@ -4,8 +4,7 @@ CREATE TABLE player_main_worlds (
     world_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES world_states(id) ON DELETE CASCADE,
     safe_x INTEGER NOT NULL,
     safe_y INTEGER NOT NULL,
-    safe_z INTEGER NOT NULL,
-    revival_point VARCHAR(64) COLLATE "C" NOT NULL DEFAULT ''
+    safe_z INTEGER NOT NULL
 );
 
 CREATE TABLE player_saves (
@@ -61,19 +60,14 @@ CREATE TABLE player_character_bonds (
 
 CREATE TABLE player_revival_unlocks (
     world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_main_worlds(world_id) ON DELETE CASCADE,
-    point_key VARCHAR(64) COLLATE "C" NOT NULL,
-    PRIMARY KEY (world_id, point_key)
+    map_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (map_key <> ''),
+    point_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (point_key <> ''),
+    unlocked_at TIMESTAMPTZ(6) NOT NULL,
+    visited_at TIMESTAMPTZ(6) NOT NULL CHECK (visited_at >= unlocked_at),
+    PRIMARY KEY (world_id, map_key, point_key)
 );
 
-CREATE TABLE player_revival_resume (
-    account_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES player_saves(account_id) ON DELETE CASCADE,
-    x INTEGER NOT NULL,
-    y INTEGER NOT NULL,
-    z INTEGER NOT NULL,
-    room_id VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
-    actor_id BIGINT NOT NULL DEFAULT 0,
-    motion_revision BIGINT NOT NULL DEFAULT 0
-);
+CREATE INDEX player_revival_unlocks_latest ON player_revival_unlocks (world_id, visited_at DESC, map_key, point_key);
 
 CREATE TABLE player_quests (
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,

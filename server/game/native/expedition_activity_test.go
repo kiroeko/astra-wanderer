@@ -15,8 +15,9 @@ func TestExpeditionActivityBoundsAndHealthSurviveCheckpoint(t *testing.T) {
 	lib := expeditionLibrary(t)
 	layout := residencyLayout(0)
 	layout.Blockers = nil
-	world := residencyWorld(t, lib, layout)
 	camp := layout.Camp
+	layout.RevivalPoints = []exploration.RevivalPoint{{Key: "camp", Position: camp, Radius: 30}}
+	world := residencyWorld(t, lib, layout)
 	const actorID netcode.ActorID = 7
 	health := int32(63)
 	policy := &combat.ActivityPolicy{Revision: 1, Bounds: &combat.ActivityBounds{
@@ -71,6 +72,23 @@ func TestExpeditionActivityBoundsAndHealthSurviveCheckpoint(t *testing.T) {
 	}), actorID)
 	if state.X != dead.X || state.Z != dead.Z || state.MotionRevision == dead.MotionRevision || combat.ReadView(state).GetHealth() == 0 {
 		t.Fatalf("in-place revival did not restore the actor at the defeated position: %+v", state)
+	}
+
+	if lib.restoreExpeditionPlayer(recovered.handle, 0, 0, 0) != 0 {
+		t.Fatal("could not restore a second defeat")
+	}
+	dead = residencyActor(t, residencyStep(t, recovered, netcode.TickInput{}), actorID)
+	revive, err = json.Marshal(combat.ReviveInPlace{Actor: actorID, Revision: dead.MotionRevision, Beacon: "camp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := residencyStep(t, recovered, netcode.TickInput{
+		Signals: []netcode.RoomSignal{{Name: combat.ReviveInPlaceSignal, Payload: revive}},
+	})
+	state = residencyActor(t, frame, actorID)
+	view := combat.ReadView(state)
+	if state.X != camp.X || state.Z != camp.Z || state.MotionRevision == dead.MotionRevision || view.GetHealth() != view.GetMaxHealth() {
+		t.Fatalf("a named beacon did not move and heal the actor: %+v", state)
 	}
 }
 

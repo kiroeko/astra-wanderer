@@ -206,7 +206,8 @@ func lockPassageAuthority(ctx context.Context, tx *sql.Tx, p Passage, committing
 	}
 	err = tx.QueryRowContext(ctx, `SELECT dest.mode_key FROM hosted_rooms src JOIN hosted_rooms dest ON dest.id = $3
 		WHERE src.host_id = $1 AND dest.host_id = $1 AND src.id = $2 AND src.recovery_ready AND dest.recovery_ready
-		AND (src.parent_room_id = dest.id OR dest.parent_room_id = src.id)
+		AND (src.parent_room_id = dest.id OR dest.parent_room_id = src.id
+			OR $4 <> '' AND src.id <> dest.id AND src.parent_room_id = dest.parent_room_id)
 		AND (NOT EXISTS (SELECT 1 FROM world_states w WHERE w.id IN (src.world_id, dest.world_id) AND w.personal)
 			AND $4 = '' OR $4 <> '' AND src.world_id = $4 AND dest.world_id = $4
 			AND EXISTS (SELECT 1 FROM world_states w WHERE w.id = $4 AND w.personal))`+roomLock, host, p.Source, p.Target, p.WorldID).Scan(&mode)

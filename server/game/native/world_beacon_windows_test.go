@@ -129,4 +129,8 @@ func TestPostgresBeaconRecoversWholeFormation(t *testing.T) {
 			JOIN player_character_vitals b ON b.character_id=$2 WHERE a.character_id=$1`, pilot.ID, parked.ID).Scan(&first, &second)
 		return err == nil && first >= 74 && second >= 24
 	})
+	call("/v1/player-save", session.AccessToken, nil, &save, http.StatusOK)
+	if save.RevivalMap != "expedition" || save.RevivalPoint != "camp" {
+		t.Fatalf("the server did not record the active owner's first automatic beacon visit: %+v", save)
+	}
 }

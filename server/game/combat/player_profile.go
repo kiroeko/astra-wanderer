@@ -1,7 +1,11 @@
 // Package combat describes the game data consumed by the native combat worlds.
 package combat
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
+)
 
 const (
 	MeleeAction          = 1
@@ -12,13 +16,14 @@ const (
 // PlayerProfile carries the attributes understood by the current native
 // combat worlds. An absent value uses the world's authored default.
 type PlayerProfile struct {
-	Spawn      *SpawnPosition    `json:"spawn,omitempty"`
-	SpawnY     int32             `json:"spawn_y,omitempty"`
-	Attributes FighterAttributes `json:"attributes,omitzero"`
-	Passage    *PassageCombat    `json:"passage,omitempty"`
-	Activity   *ActivityPolicy   `json:"activity,omitempty"`
-	Health     *int32            `json:"health,omitempty"`
-	Campaign   bool              `json:"campaign,omitempty"`
+	Spawn           *SpawnPosition    `json:"spawn,omitempty"`
+	SpawnY          int32             `json:"spawn_y,omitempty"`
+	Attributes      FighterAttributes `json:"attributes,omitzero"`
+	Passage         *PassageCombat    `json:"passage,omitempty"`
+	Activity        *ActivityPolicy   `json:"activity,omitempty"`
+	Health          *int32            `json:"health,omitempty"`
+	Campaign        bool              `json:"campaign,omitempty"`
+	BeaconPrincipal string            `json:"beacon_principal,omitempty"`
 	// ProjectileActions comes from the admitted character's authored template.
 	ProjectileActions     []uint32            `json:"projectile_actions,omitempty"`
 	RangedDamageBonus     int32               `json:"ranged_damage_bonus,omitempty"`
@@ -88,6 +93,9 @@ func (a FighterAttributes) Effective() FighterAttributes {
 }
 
 func (p PlayerProfile) Validate() error {
+	if p.BeaconPrincipal != "" && (!p.Campaign || !keys.Valid(p.BeaconPrincipal, 64)) {
+		return errors.New("invalid beacon visit principal")
+	}
 	if p.Formation != nil {
 		if err := p.Formation.Validate(); err != nil {
 			return err

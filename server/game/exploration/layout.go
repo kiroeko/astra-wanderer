@@ -97,6 +97,7 @@ type MapView struct {
 	Indoor                bool              `json:"indoor"`
 	Home                  bool              `json:"home,omitempty"`
 	FurnitureItems        []FurnitureType   `json:"furniture_items,omitempty"`
+	RevivalPoints         []RevivalPoint    `json:"revival_points,omitempty"`
 	CellSize              int32             `json:"cell_size"`
 	PuzzleDoors           bool              `json:"puzzle_doors,omitempty"`
 	PreviewGuardDrop      *GuardDropPreview `json:"preview_guard_drop,omitempty"`
@@ -154,7 +155,7 @@ func (m *Layout) View() (MapView, error) {
 	}
 	view := MapView{Key: m.Key, Revision: catalog.groundRevision, Name: m.Name, Bounds: m.Bounds,
 		Camp: m.Camp, Indoor: m.Parent != "", Home: m.Home, CellSize: m.InterestGrid().CellSize, PuzzleDoors: catalog.HasPuzzleDoors(),
-		RangedSkills: m.ProjectileSkills(), ForbidCharacterSwitch: m.ForbidCharacterSwitch}
+		RangedSkills: m.ProjectileSkills(), ForbidCharacterSwitch: m.ForbidCharacterSwitch, RevivalPoints: slices.Clone(m.RevivalPoints)}
 	if m.Furnishing != nil {
 		view.FurnitureItems = slices.Clone(m.Furnishing.Items)
 	}

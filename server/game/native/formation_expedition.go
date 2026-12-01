@@ -24,14 +24,15 @@ type formationFighter struct {
 }
 
 type formationSeat struct {
-	ID           string
-	Active       string
-	Slots        []string
-	Fighters     map[string]*formationFighter
-	LastCombat   netcode.Tick
-	Activity     *combat.ActivityPolicy
-	ControlSince netcode.Tick
-	Recovery     *formationBeacon `json:",omitempty"`
+	ID              string
+	Active          string
+	Slots           []string
+	Fighters        map[string]*formationFighter
+	LastCombat      netcode.Tick
+	Activity        *combat.ActivityPolicy
+	ControlSince    netcode.Tick
+	Recovery        *formationBeacon `json:",omitempty"`
+	BeaconPrincipal string           `json:",omitempty"`
 }
 
 type formationExpedition struct {
@@ -129,7 +130,7 @@ func (w *formationExpedition) stageSeats(input netcode.TickInput, translated *ne
 			return err
 		}
 		f := profile.Formation
-		form := &formationSeat{ID: f.ID, Active: f.Active, Activity: profile.Activity, ControlSince: input.Tick,
+		form := &formationSeat{ID: f.ID, Active: f.Active, Activity: profile.Activity, ControlSince: input.Tick, BeaconPrincipal: profile.BeaconPrincipal,
 			Fighters: make(map[string]*formationFighter, len(f.Members))}
 		for _, character := range f.Members {
 			form.Slots = append(form.Slots, character.ID)

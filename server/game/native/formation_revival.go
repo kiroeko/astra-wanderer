@@ -3,6 +3,7 @@
 package native
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 
@@ -19,6 +20,7 @@ type nativeSafeZone struct {
 type formationBeacon struct {
 	Point     string
 	NextPulse netcode.Tick
+	Observed  bool `json:",omitempty"`
 }
 
 func (w *formationExpedition) recoverAtBeacons(players []netcode.PlayerInput, frame *netcode.Frame) error {
@@ -44,6 +46,12 @@ func (w *formationExpedition) recoverAtBeacons(players []netcode.PlayerInput, fr
 		}
 		if form.Recovery == nil || form.Recovery.Point != beacon.Key {
 			form.Recovery = &formationBeacon{Point: beacon.Key, NextPulse: w.tick + netcode.Tick(w.rate)}
+		}
+		if state.health > 0 && !form.Recovery.Observed && form.BeaconPrincipal != "" {
+			payload, _ := json.Marshal(combat.BeaconVisit{Principal: form.BeaconPrincipal, Point: beacon.Key})
+			frame.Events = append(frame.Events, netcode.WorldEvent{Kind: combat.BeaconEnteredEvent, Source: form.Fighters[form.Active].Actor,
+				ServerData: payload, Recipients: &netcode.EventRecipients{Only: []netcode.ActorID{}}})
+			form.Recovery.Observed = true
 		}
 		if w.tick < form.Recovery.NextPulse {
 			continue

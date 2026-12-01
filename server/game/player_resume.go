@@ -56,7 +56,7 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 		return err
 	}
 	if home.ID != "" {
-		save.WorldID, save.WorldMode, save.SafePosition, save.RevivalPoint = home.ID, home.Mode, home.SafePosition, home.RevivalPoint
+		save.WorldID, save.WorldMode, save.SafePosition = home.ID, home.Mode, home.SafePosition
 	}
 	layout := s.layouts[room.Mode]
 	ownPermanent := room.Personal && layout != nil && home.ID != "" && (room.Mode == home.Mode || layout.Parent == home.Mode)
@@ -69,9 +69,6 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 	fighter := combat.ReadView(actor)
 	active := save.ResumeCharacterID
 	if s.hasCampaignVitals(room) && fighter.GetMaxHealth() > 0 {
-		if save.RevivalRoom == room.ID && save.revivalActor == uint32(actor.ID) && save.revivalRevision == actor.MotionRevision {
-			return nil
-		}
 		active = profile.ID
 		if len(actor.SeatData) != 0 {
 			var formation combat.FormationProgress
@@ -105,17 +102,6 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 		if ownMain && fighter.GetHealth() > 0 && layout.SafeToReturn(point) {
 			if _, err := tx.ExecContext(ctx, `UPDATE player_main_worlds SET safe_x=$2,safe_y=$3,safe_z=$4
 				WHERE world_id=$1 AND (safe_x,safe_y,safe_z) IS DISTINCT FROM ($2,$3,$4)`, home.ID, actor.X, actor.Y, actor.Z); err != nil {
-				return err
-			}
-		}
-		if departing && fighter.GetHealth() == 0 && !save.Reviving {
-			if err := s.saveRevival(ctx, tx, profile.AccountID, active, save, ownMain,
-				worlds.PersonalPosition{X: actor.X, Y: actor.Y, Z: actor.Z}); err != nil {
-				return err
-			}
-		}
-		if save.Reviving && fighter.GetHealth() > 0 && (ownMain || save.RevivalRoom == room.ID) {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM player_revival_resume WHERE account_id=$1`, profile.AccountID); err != nil {
 				return err
 			}
 		}
@@ -172,15 +158,12 @@ func (s *Service) restorePlayerActor(ctx context.Context, room directory.RoomVie
 				return nil, err
 			}
 		}
-		returning := home.ID == save.WorldID && (save.Away || save.Reviving)
+		returning := home.ID == save.WorldID && save.Away
 		validSpawn := restore.Spawn != nil && catalog.WalkableWithDoors(0, *restore.Spawn, opened)
 		if home.Mode == room.Mode && returning || !validSpawn {
 			fallback := layout.Camp
 			if home.Mode == room.Mode {
 				candidate := exploration.Point{X: home.SafePosition.X, Z: home.SafePosition.Z}
-				if returning && save.Reviving {
-					candidate = exploration.Point{X: save.Position.X, Z: save.Position.Z}
-				}
 				if catalog.WalkableWithDoors(0, candidate, opened) {
 					fallback = candidate
 				}

@@ -2,11 +2,14 @@ package exploration
 
 import "fmt"
 
+const RevivalPassageKey = ".revive"
+
 type RevivalPoint struct {
-	Key      string           `json:"key"`
-	Position Point            `json:"position"`
-	Radius   int32            `json:"radius"`
-	Recovery *RevivalRecovery `json:"recovery,omitempty"`
+	Key       string           `json:"key"`
+	Position  Point            `json:"position"`
+	Radius    int32            `json:"radius"`
+	Automatic bool             `json:"automatic,omitempty"`
+	Recovery  *RevivalRecovery `json:"recovery,omitempty"`
 }
 
 type RevivalRecovery struct {
@@ -40,12 +43,17 @@ func (m *Layout) Revival(key string) (RevivalPoint, bool) {
 }
 
 func (m *Layout) RevivalAt(position Point) (RevivalPoint, bool) {
+	var nearest RevivalPoint
+	var distance int64
 	for _, point := range m.RevivalPoints {
 		if point.Nearby(position) {
-			return point, true
+			x, z := int64(point.Position.X)-int64(position.X), int64(point.Position.Z)-int64(position.Z)
+			if d := x*x + z*z; nearest.Key == "" || d < distance {
+				nearest, distance = point, d
+			}
 		}
 	}
-	return RevivalPoint{}, false
+	return nearest, nearest.Key != ""
 }
 
 func (m *Layout) UsesWorldRank() bool {

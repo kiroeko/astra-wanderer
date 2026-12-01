@@ -344,7 +344,7 @@ public partial class ArenaHud : Control
         _restart.Visible = canRestart;
         _restart.Disabled = restarting;
         _restart.Text = _expedition
-            ? (restarting ? "正在重生…" : "返回营地  [R]")
+            ? (restarting ? "正在重生…" : "重生  [R]")
             : (restarting ? "正在重开…" : "再来一场  [R]");
     }
 

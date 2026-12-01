@@ -38,18 +38,36 @@ func (e *expedition) reviveInPlace(payload []byte) (bool, error) {
 	if err := json.Unmarshal(payload, &command); err != nil || command.Actor == 0 {
 		return false, nil
 	}
-	seat := slices.Index(e.players, command.Actor)
-	if seat < 0 || !e.campaign[seat] || e.revisions[seat] != command.Revision || e.fighters[seat].health != 0 {
+	seat, position, valid := e.revivalPosition(command)
+	if !valid {
 		return false, nil
 	}
 	profile := e.profiles[seat]
 	profile.fields |= nativeProfilePosition
-	profile.x, profile.z = e.fighters[seat].x, e.fighters[seat].z
+	profile.x, profile.z = position.X, position.Z
 	if e.lib.setExpeditionPlayer(e.handle, seat, nil) != 0 {
 		return false, errors.New("cannot clear the defeated expedition actor")
 	}
 	e.projectiles.clearSeat(seat)
 	return true, e.spawn(seat, profile)
+}
+
+func (e *expedition) revivalPosition(command combat.ReviveInPlace) (int, combat.SpawnPosition, bool) {
+	seat := slices.Index(e.players, command.Actor)
+	if seat < 0 || !e.campaign[seat] || e.revisions[seat] != command.Revision || e.fighters[seat].health != 0 {
+		return 0, combat.SpawnPosition{}, false
+	}
+	if command.Beacon == "" {
+		return seat, combat.SpawnPosition{X: e.fighters[seat].x, Z: e.fighters[seat].z}, true
+	}
+	point, found := e.layout.Revival(command.Beacon)
+	if !found || !e.catalog.Walkable(0, point.Position) {
+		return 0, combat.SpawnPosition{}, false
+	}
+	if bounds := e.activities[seat].Bounds; bounds != nil && !bounds.Contains(point.Position.X, point.Position.Z) {
+		return 0, combat.SpawnPosition{}, false
+	}
+	return seat, point.Position, true
 }
 
 func (e *expedition) activityMovement(seat int, move netcode.Direction) netcode.Direction {

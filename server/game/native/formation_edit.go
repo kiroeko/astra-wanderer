@@ -83,11 +83,18 @@ func (w *formationExpedition) formationRevival(form *formationSeat, revive comba
 			continue
 		}
 		index := slices.Index(w.players, body.Actor)
-		if index < 0 || w.fighters[index].health > 0 || id == form.Active && w.revisions[index] != revive.Revision {
+		if index < 0 {
+			return false, nil
+		}
+		command := combat.ReviveInPlace{Actor: body.Actor, Revision: w.revisions[index], Beacon: revive.Beacon}
+		if id == form.Active {
+			command = revive
+		}
+		if _, _, valid := w.revivalPosition(command); !valid {
 			return false, nil
 		}
 		if id != form.Active {
-			also = append(also, combat.ReviveInPlace{Actor: body.Actor, Revision: w.revisions[index]})
+			also = append(also, command)
 		}
 	}
 	for _, id := range form.Slots {
@@ -96,6 +103,7 @@ func (w *formationExpedition) formationRevival(form *formationSeat, revive comba
 			body.Profile.Health, body.Profile.Passage = nil, nil
 		}
 	}
+	form.Recovery = nil
 	return true, also
 }
 

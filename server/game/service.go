@@ -77,34 +77,33 @@ type settlementSignal func(context.Context, directory.PersonalResultSource, uint
 
 // Service wires this game's persistent operations to its host and content catalog.
 type Service struct {
-	Store               GameplayPersistence
-	Configs             GameplayConfigs
-	Exploration         ExplorationAccess
-	FarmWorld           FarmWorld
-	EditableWorld       EditableWorld
-	PersonalWorld       PersonalMemberWorld
-	Passages            Passages
-	layouts             map[string]*exploration.Layout
-	growth              GrowthRules
-	templates           TemplateCatalog
-	quests              questCatalog
-	objectives          objectiveCatalog
-	progression         PlayerProgressRules
-	worldPolicies       map[string]WorldPolicy
-	startingWorld       string
-	activities          []Activity
-	SignalRoom          func(context.Context, string, string, []byte) ([]byte, error)
-	OwnedPersonalRooms  func(context.Context, string) ([]directory.RoomView, error)
-	HasFormationSeat    func(context.Context, *sql.Tx, string) (bool, error)
-	HasWorldGuests      func(context.Context, *sql.Tx, string, string) (bool, error)
-	CloseQuestRoom      func(context.Context, string, string) error
-	ReleaseDefeatedSeat func(context.Context, string, identity.Identity, string, netcode.ActorID, uint32) error
-	OpenOwnedWorld      func(context.Context, identity.Identity, string, string) (admission.Grant, error)
-	OpenOwnedWorldMap   func(context.Context, identity.Identity, string, string) (admission.Grant, error)
-	VisitPersonalMap    func(context.Context, identity.Identity, string, string, string) (admission.Grant, error)
-	OpenActivityRoom    func(context.Context, identity.Identity, string, string) (admission.Grant, error)
-	MatchActivity       func(context.Context, identity.Identity, matchmaking.Request) (matchmaking.Status, error)
-	settlementSignal    atomic.Pointer[settlementSignal]
+	Store              GameplayPersistence
+	Configs            GameplayConfigs
+	Exploration        ExplorationAccess
+	FarmWorld          FarmWorld
+	EditableWorld      EditableWorld
+	PersonalWorld      PersonalMemberWorld
+	Passages           Passages
+	layouts            map[string]*exploration.Layout
+	growth             GrowthRules
+	templates          TemplateCatalog
+	quests             questCatalog
+	objectives         objectiveCatalog
+	progression        PlayerProgressRules
+	worldPolicies      map[string]WorldPolicy
+	startingWorld      string
+	activities         []Activity
+	SignalRoom         func(context.Context, string, string, []byte) ([]byte, error)
+	OwnedPersonalRooms func(context.Context, string) ([]directory.RoomView, error)
+	HasFormationSeat   func(context.Context, *sql.Tx, string) (bool, error)
+	HasWorldGuests     func(context.Context, *sql.Tx, string, string) (bool, error)
+	CloseQuestRoom     func(context.Context, string, string) error
+	OpenOwnedWorld     func(context.Context, identity.Identity, string, string) (admission.Grant, error)
+	OpenOwnedWorldMap  func(context.Context, identity.Identity, string, string) (admission.Grant, error)
+	VisitPersonalMap   func(context.Context, identity.Identity, string, string, string) (admission.Grant, error)
+	OpenActivityRoom   func(context.Context, identity.Identity, string, string) (admission.Grant, error)
+	MatchActivity      func(context.Context, identity.Identity, matchmaking.Request) (matchmaking.Status, error)
+	settlementSignal   atomic.Pointer[settlementSignal]
 }
 
 // NewService receives validated authored layouts from the release catalog.

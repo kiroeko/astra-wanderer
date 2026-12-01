@@ -96,7 +96,9 @@ Godot 试玩在林地家园的宝箱提供两个花盆。选择家具后可以�
 | `PUT /v1/personal-worlds/{world}/visit-policy` | 房主提交 `policy` 保存来访偏好。列表返回 `visit_policy` 和实际准入 `visits_open`。 |
 | `POST /v1/rooms/{room}/home-furniture` | 发送 `Idempotency-Key` 和 `character_id`。摆放用 `operation: "place"`、`item`、`position: {"x":0,"z":0}` 和可选整数角度 `heading`。收回用 `operation: "reclaim"` 和 `furniture_id`。探索状态查询返回家园编辑权限、可见家具和逐件收回权限。 |
 | `POST /v1/personal-worlds/{mode}/open` | 提交 `character_id`，打开自己的世界并取票。 |
-| `POST /v1/player-save/continue` | 由服务端按复活、剧情及存档地图标记提供续玩席位。 |
+| `POST /v1/player-save/continue` | 由服务端按剧情及存档地图标记提供续玩席位，并保留已存的阵亡状态。 |
+| `PUT /v1/rooms/{room}/revival-points/{point}` | 请求体为 `{"character_id":"…"}`。房主本人在信标范围内交互，成功返回 204。 |
+| `PUT /v1/rooms/{room}/revive` | 请求体为 `{"character_id":"…"}`，并发送 `Idempotency-Key`。全队阵亡后确认复活，同图由快照更新，跨图返回 `{"grant":…}` 供客户端接入目标地图。同一过图请求的重试使用原键取回入场票。 |
 | `POST /v1/personal-worlds/{world}/visit` | 提交 `character_id`，访问已授权世界并取票。 |
 | `POST /v1/personal-worlds/{world}/recover` | 提交原 `character_id` 及 `room_id`，取得替换票。等待旧权威退出时返回 `409 world_recovering`。因房主离线结束的访客席位返回 `409 world_owner_offline`，访客由存档返回自己的世界。 |
 | `DELETE /v1/personal-worlds/{world}/presence/{character}` | 本次离开世界，作废恢复资格并释放当前席位。 |

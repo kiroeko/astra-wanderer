@@ -50,4 +50,5 @@ type ActivityUpdate struct {
 type ReviveInPlace struct {
 	Actor    netcode.ActorID `json:"actor"`
 	Revision uint32          `json:"revision"`
+	Beacon   string          `json:"beacon,omitempty"`
 }

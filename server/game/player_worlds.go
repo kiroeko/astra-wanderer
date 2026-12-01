@@ -18,15 +18,17 @@ type MainWorld struct {
 	ID           string                  `json:"world_id"`
 	Mode         string                  `json:"mode"`
 	SafePosition worlds.PersonalPosition `json:"safe_position"`
+	RevivalMap   string                  `json:"revival_map,omitempty"`
 	RevivalPoint string                  `json:"revival_point,omitempty"`
 }
 
-const mainWorlds = `SELECT w.id,w.mode_key,home.safe_x,home.safe_y,home.safe_z,home.revival_point
-	FROM player_main_worlds home JOIN world_states w ON w.id=home.world_id WHERE w.owner_id=$1`
+const mainWorlds = `SELECT w.id,w.mode_key,home.safe_x,home.safe_y,home.safe_z,
+	COALESCE(beacon.map_key,''),COALESCE(beacon.point_key,'')
+	FROM player_main_worlds home JOIN world_states w ON w.id=home.world_id` + latestBeaconJoin + ` WHERE w.owner_id=$1`
 
 func scanMainWorld(row interface{ Scan(...any) error }) (MainWorld, error) {
 	var world MainWorld
-	err := row.Scan(&world.ID, &world.Mode, &world.SafePosition.X, &world.SafePosition.Y, &world.SafePosition.Z, &world.RevivalPoint)
+	err := row.Scan(&world.ID, &world.Mode, &world.SafePosition.X, &world.SafePosition.Y, &world.SafePosition.Z, &world.RevivalMap, &world.RevivalPoint)
 	return world, err
 }
 

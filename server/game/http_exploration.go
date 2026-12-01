@@ -13,6 +13,10 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
+type passagePlayer struct {
+	Character string `json:"character_id"`
+}
+
 func (s *Service) RegisterExplorationRoutes(a GameplayRoutes) {
 	a.Public("GET /v1/exploration/maps/{map}/{revision}/collision/{x}/{z}/{offset}", s.groundCollision)
 	a.Public("GET /v1/exploration/maps/{map}/{revision}/scenes", s.sceneIndex)
@@ -66,30 +70,37 @@ func (s *Service) RegisterExplorationRoutes(a GameplayRoutes) {
 	})
 	a.Protect("POST /v1/rooms/{room}/portals/{portal}", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
 		room, portal, request := r.PathValue("room"), r.PathValue("portal"), r.Header.Get("Idempotency-Key")
-		var input struct {
-			Character string `json:"character_id"`
-		}
+		var input passagePlayer
 		if err := httpjson.Read(w, r, &input); err != nil {
 			return err
 		}
-		hostRoom, err := s.Passages.PassageRoute(r.Context(), room, user, input.Character, portal, request)
-		if err != nil {
-			return err
-		}
-		// Forward the validated body to the authoritative host. Keep the
-		// original source room in the URL for request identity and replay.
-		body, err := json.Marshal(input)
-		if err != nil {
-			return err
-		}
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		r.ContentLength = int64(len(body))
-		if forwarded, err := a.RouteRoom(w, r, hostRoom); forwarded || err != nil {
+		if _, forwarded, err := s.routePassage(w, r, a, user, portal, input); forwarded || err != nil {
 			return err
 		}
 		grant, err := s.traverse(r.Context(), room, user, input.Character, portal, request)
 		return httpjson.OK(w, grant, err)
 	})
+}
+
+func (s *Service) routePassage(w http.ResponseWriter, r *http.Request, routes GameplayRoutes, user identity.Identity,
+	key string, input passagePlayer) (string, bool, error) {
+	if s.Passages == nil {
+		return "", false, postgres.ErrNotFound
+	}
+	host, err := s.Passages.PassageRoute(r.Context(), r.PathValue("room"), user, input.Character, key, r.Header.Get("Idempotency-Key"))
+	if err != nil {
+		return "", false, err
+	}
+	// Keep the original source room in the forwarded URL so a repeated
+	// request can resolve the original transition receipt.
+	body, err := json.Marshal(input)
+	if err != nil {
+		return "", false, err
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	r.ContentLength = int64(len(body))
+	forwarded, err := routes.RouteRoom(w, r, host)
+	return host, forwarded, err
 }
 
 func (s *Service) sceneIndex(w http.ResponseWriter, r *http.Request) error {

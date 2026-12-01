@@ -4,13 +4,14 @@ namespace Astra.Network;
 
 public sealed record BackendMapRect(Position Min, Position Max);
 public sealed record BackendPortal(string Key, string Name, Position Position, int Radius);
+public sealed record BackendRevivalPoint(string Key, Position Position, int Radius, bool Automatic = false);
 public sealed record BackendWorldObject(string Key, string Name, Position Position, int Radius, bool Active);
 public sealed record BackendWorldObjectReceipt(string Id, string WorldId, string MapKey, string ObjectKey, bool Active, ulong Revision);
 public sealed record BackendMap(string Key, string Name, BackendMapRect Bounds, Position Camp, bool Indoor,
     int CellSize, string Revision, BackendItem? PreviewGuardDrop = null, bool PuzzleDoors = false,
     Dictionary<uint, BackendProjectileSkill>? RangedSkills = null, BackendSpatialMap? Spatial = null,
     bool ForbidCharacterSwitch = false, uint[]? NoGuardLootPreview = null, bool Home = false,
-    BackendFurnitureType[]? FurnitureItems = null);
+    BackendFurnitureType[]? FurnitureItems = null, BackendRevivalPoint[]? RevivalPoints = null);
 public readonly record struct BackendMapCell(int X, int Z);
 public sealed record BackendMapBlocker(uint Id, BackendMapRect Bounds, string? Mechanism = null);
 internal sealed record BackendCollisionPage(string Map, string Revision, int X, int Z, int Offset, int NextOffset,

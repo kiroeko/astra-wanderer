@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
@@ -37,7 +38,7 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 	kind uint32, firstGuard netcode.ActorID, layout *exploration.Layout, recordChanges bool) func(context.Context, netcode.RoomEvents) error {
 	persistRefreshes := recordChanges && layout.OrdinaryGuardRespawnSeconds != 0
 	ordinary := guardDropCommitter(submit, kind, layout, source.World)
-	if len(layout.CriticalEncounters) == 0 && !persistRefreshes && !source.Recoverable {
+	if len(layout.CriticalEncounters) == 0 && len(layout.RevivalPoints) == 0 && !persistRefreshes && !source.Recoverable {
 		return ordinary
 	}
 	critical := make(map[netcode.ActorID]exploration.CriticalEncounter, len(layout.CriticalEncounters))
@@ -48,14 +49,28 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 		if batch.Room != source.Room {
 			return postgres.ErrConflict
 		}
-		if !slices.ContainsFunc(batch.Events, func(event netcode.WorldEvent) bool { return event.Kind == kind }) {
+		if !slices.ContainsFunc(batch.Events, func(event netcode.WorldEvent) bool {
+			return event.Kind == kind || event.Kind == combat.BeaconEnteredEvent
+		}) {
 			return nil
 		}
 		normalBatch := batch
 		normalBatch.Events = make([]netcode.WorldEvent, 0, len(batch.Events))
 		var completed []encounterResult
 		var refreshes []guardRefresh
+		var beacon *combat.BeaconVisit
 		for i, event := range batch.Events {
+			if event.Kind == combat.BeaconEnteredEvent {
+				if beacon != nil {
+					return postgres.ErrConflict
+				}
+				var visit combat.BeaconVisit
+				if err := json.Unmarshal(event.ServerData, &visit); err != nil {
+					return err
+				}
+				beacon = &visit
+				continue
+			}
 			encounter, isCritical := critical[event.Target]
 			if event.Kind != kind || !isCritical {
 				normalBatch.Events = append(normalBatch.Events, event)
@@ -80,10 +95,10 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 			}
 			completed = append(completed, result)
 		}
-		if !source.Recoverable && len(completed) == 0 && len(refreshes) == 0 {
+		if !source.Recoverable && len(completed) == 0 && len(refreshes) == 0 && beacon == nil {
 			return ordinary(ctx, normalBatch)
 		}
-		return stagePersonalResult(ctx, submit, source, layout, kind, normalBatch, completed, refreshes)
+		return stagePersonalResult(ctx, submit, source, layout, kind, normalBatch, completed, refreshes, beacon)
 	}
 }
 

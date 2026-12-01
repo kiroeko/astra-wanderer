@@ -3,8 +3,6 @@ package backend
 import (
 	"context"
 	"database/sql"
-
-	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 // LockPersonalMemberCharacter checks the placement, world access and seat,
@@ -63,26 +61,6 @@ func (r *Rooms) CheckPersonalMember(ctx context.Context, member MemberRoom, call
 		return err
 	}
 	return member.checkSeat()
-}
-
-// LeavePersonalMember releases the live visit owned by this game session.
-func (r *Rooms) LeavePersonalMember(ctx context.Context, room string, caller Identity, character string, actor netcode.ActorID, revision uint32) error {
-	release, err := r.lockCharacterTransitions(ctx, true, character)
-	if err != nil {
-		return err
-	}
-	defer release()
-	member, err := r.memberRoom(room, caller.ID, character)
-	if err != nil {
-		return err
-	}
-	if !member.HasActor || member.Actor.ID != actor || member.Actor.MotionRevision != revision {
-		return ErrConflict
-	}
-	if err := r.CheckPersonalMember(ctx, member, caller, character); err != nil {
-		return err
-	}
-	return r.leaveSeat(ctx, room, character, true)
 }
 
 // ActiveContributors resolves current combat participation after the caller

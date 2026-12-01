@@ -63,6 +63,9 @@ func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.
 	if err := json.Unmarshal(raw, &profile); err != nil {
 		return nil, err
 	}
+	if room.Personal && room.Owner == anchor.AccountID && len(s.layouts[room.Mode].RevivalPoints) != 0 {
+		profile.BeaconPrincipal = anchor.ID
+	}
 	active := save.ResumeCharacterID
 	if !slices.Contains(selected.Characters, active) {
 		active = selected.Characters[0]

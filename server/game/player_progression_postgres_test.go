@@ -213,7 +213,7 @@ func TestPostgresQuestNodesAndDefeatsSurviveReentry(t *testing.T) {
 	}
 }
 
-func TestPostgresPlayerSafeReturnHealthAndRosterRevival(t *testing.T) {
+func TestPostgresPlayerSafeReturnPersistsDefeatedFormation(t *testing.T) {
 	store := testStore(t)
 	s, profile, initial := progressionFixture(t, store)
 	ctx := t.Context()
@@ -307,8 +307,8 @@ func TestPostgresPlayerSafeReturnHealthAndRosterRevival(t *testing.T) {
 		t.Fatalf("restore safe point and HP without passage effects: %s, %v", data, err)
 	}
 	checkpoint(home, profile, last, 0)
-	if save := read(); !save.Reviving || save.Position != last || save.Health != nil {
-		t.Fatalf("no waypoint should revive in place: %+v", save)
+	if save := read(); save.Position != last || save.Health == nil || *save.Health != 0 {
+		t.Fatalf("leaving defeated must preserve the position and zero health: %+v", save)
 	}
 	checkpoint(home, profile, last, 200)
 	if _, err := store.DB().ExecContext(ctx, `UPDATE player_formations SET second_character_id=$2 WHERE account_id=$1 AND active`,
@@ -316,15 +316,18 @@ func TestPostgresPlayerSafeReturnHealthAndRosterRevival(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkpoint(home, profile, last, 0)
-	if save := read(); save.Reviving || save.Health == nil || *save.Health != 0 {
-		t.Fatalf("a living roster member should prevent full revival: %+v", save)
+	if save := read(); save.Health == nil || *save.Health != 0 {
+		t.Fatalf("the defeated character's vitals should remain independent: %+v", save)
 	}
-	if _, err := store.DB().ExecContext(ctx, `UPDATE player_main_worlds SET revival_point='southern-lookout' WHERE world_id=$1`, initial.WorldID); err != nil {
+	if _, err := store.DB().ExecContext(ctx, `INSERT INTO player_revival_unlocks (world_id,map_key,point_key,unlocked_at,visited_at)
+		VALUES ($1,$2,'southern-lookout',statement_timestamp(),statement_timestamp())`, initial.WorldID, initial.WorldMode); err != nil {
 		t.Fatal(err)
 	}
-	checkpoint(child, second.Profile, worlds.PersonalPosition{X: 100, Z: 400}, 0)
-	if save := read(); !save.Reviving || save.ResumeCharacterID != second.ID || save.Position != (worlds.PersonalPosition{X: 1100, Z: -8800}) ||
-		save.SafePosition != safe {
-		t.Fatalf("expected the last unlocked point after full defeat: %+v", save)
+	defeatedAt := worlds.PersonalPosition{X: 100, Z: 400}
+	checkpoint(child, second.Profile, defeatedAt, 0)
+	if save := read(); save.ResumeCharacterID != second.ID || save.Position != defeatedAt ||
+		save.ResumeMap != child.Mode || save.Health == nil || *save.Health != 0 ||
+		save.SafePosition != safe || save.RevivalMap != home.Mode || save.RevivalPoint != "southern-lookout" {
+		t.Fatalf("a defeated player must keep the original map and beacon until confirming: %+v", save)
 	}
 }

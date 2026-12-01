@@ -23,7 +23,7 @@ type accountWorldExport struct {
 	VisitPolicy    worlds.VisitPolicy            `json:"visit_policy"`
 	MapVisits      map[string]worlds.VisitPolicy `json:"map_visits,omitempty"`
 	Furniture      []archivedHomeFurniture       `json:"furniture,omitempty"`
-	RevivalUnlocks []string                      `json:"revival_unlocks"`
+	RevivalUnlocks []worldBeaconVisit            `json:"revival_unlocks"`
 	Positions      []accountWorldPosition        `json:"positions"`
 	Collections    []accountCollectionState      `json:"collections"`
 	GuardRefreshes []guardRefresh                `json:"guard_refreshes"`
@@ -44,14 +44,16 @@ type accountCollectionState struct {
 
 func exportAccountWorlds(ctx context.Context, tx *sql.Tx, account string, rows, bytesLeft *int) ([]accountWorldExport, error) {
 	payload, err := exportGameRows(ctx, tx, account, rows, bytesLeft, `SELECT w.id AS world_id, w.mode_key AS mode,
-		COALESCE(q.quest_key,'') AS quest,w.state_data AS state,w.visit_policy,COALESCE(h.revival_point,'') AS revival_point,
+		COALESCE(q.quest_key,'') AS quest,w.state_data AS state,w.visit_policy,
+		COALESCE(beacon.map_key,'') AS revival_map,COALESCE(beacon.point_key,'') AS revival_point,
 		COALESCE((SELECT json_object_agg(v.map_key,v.visit_policy) FROM personal_world_map_visits v
 			WHERE v.world_id=w.id),'{}') AS map_visits,
 		COALESCE((SELECT json_agg(json_build_object('map',f.map_key,'id',f.id,'item',f.item_key,
 			'position',json_build_object('x',f.x,'z',f.z),'heading',f.heading) ORDER BY f.map_key,f.id)
 			FROM home_furniture f WHERE f.world_id=w.id AND f.visit_handle IS NULL),'[]') AS furniture,
 		json_build_object('x',COALESCE(h.safe_x,0),'y',COALESCE(h.safe_y,0),'z',COALESCE(h.safe_z,0)) AS safe_position,
-		COALESCE((SELECT json_agg(r.point_key ORDER BY r.point_key) FROM player_revival_unlocks r WHERE r.world_id=w.id),'[]') AS revival_unlocks,
+		COALESCE((SELECT json_agg(json_build_object('map',r.map_key,'point',r.point_key,'unlocked_at',r.unlocked_at,
+			'visited_at',r.visited_at) ORDER BY r.map_key,r.point_key) FROM player_revival_unlocks r WHERE r.world_id=w.id),'[]') AS revival_unlocks,
 		COALESCE((SELECT json_agg(json_build_object('character',p.character_id,'map',p.mode_key,
 			'position',json_build_object('x',p.x,'y',p.y,'z',p.z)) ORDER BY p.character_id,p.mode_key)
 			FROM personal_world_positions p JOIN characters c ON c.id=p.character_id
@@ -62,7 +64,7 @@ func exportAccountWorlds(ctx context.Context, tx *sql.Tx, account string, rows, 
 		COALESCE((SELECT json_agg(json_build_object('map',g.map_key,'spawn',g.spawn_key,
 			'defeated_at',g.defeated_at,'ready_at',g.ready_at) ORDER BY g.map_key,g.spawn_key)
 			FROM exploration_guard_refreshes g WHERE g.world_id=w.id AND g.ready_at > statement_timestamp()),'[]') AS guard_refreshes
-		FROM world_states w LEFT JOIN player_main_worlds h ON h.world_id=w.id
+		FROM world_states w LEFT JOIN player_main_worlds h ON h.world_id=w.id`+latestBeaconJoin+`
 		LEFT JOIN player_quests q ON q.world_id=w.id AND q.account_id=$1
 		WHERE w.owner_id=$1 AND w.retired_at IS NULL AND (h.world_id IS NOT NULL OR q.world_id IS NOT NULL)
 		ORDER BY w.mode_key`)
@@ -95,13 +97,13 @@ func validImportedWorlds(start PlayerStart, archive accountPlayerSaveExport, cha
 			}
 			firstWorld = firstWorld || world.Mode == start.mode
 			active = active || world.ID == archive.WorldID && world.Mode == archive.WorldMode &&
-				world.SafePosition == archive.SafePosition && world.RevivalPoint == archive.RevivalPoint
+				world.SafePosition == archive.SafePosition && world.RevivalMap == archive.RevivalMap && world.RevivalPoint == archive.RevivalPoint
 		} else {
 			quest, known := start.quests.find(world.Quest)
 			policy := start.worldPolicies[world.Mode]
 			cursor, accepted := cursors[world.Quest]
 			if !known || !accepted || cursor.Completed || quest.RoomVariant != world.Mode ||
-				!policy.RecordChanges || policy.Lifetime != WorldTemporary || len(world.RevivalUnlocks) != 0 || world.RevivalPoint != "" {
+				!policy.RecordChanges || policy.Lifetime != WorldTemporary || len(world.RevivalUnlocks) != 0 {
 				return false
 			}
 		}
@@ -121,15 +123,24 @@ func validImportedWorlds(start PlayerStart, archive accountPlayerSaveExport, cha
 }
 
 func validArchivedWorldProgress(world accountWorldExport, characters []string) bool {
-	if len(world.RevivalUnlocks) > 128 || world.RevivalPoint != "" && !slices.Contains(world.RevivalUnlocks, world.RevivalPoint) {
-		return false
-	}
-	points := make(map[string]bool, len(world.RevivalUnlocks))
+	points := make(map[[2]string]bool, len(world.RevivalUnlocks))
+	mapCounts := make(map[string]int)
+	var last worldBeaconVisit
 	for _, point := range world.RevivalUnlocks {
-		if !keys.Valid(point, 64) || points[point] {
+		key := [2]string{point.Map, point.Point}
+		mapCounts[point.Map]++
+		if !keys.Valid(point.Map, 64) || !keys.Valid(point.Point, 64) || points[key] || mapCounts[point.Map] > 128 ||
+			point.UnlockedAt.IsZero() || point.VisitedAt.Before(point.UnlockedAt) {
 			return false
 		}
-		points[point] = true
+		points[key] = true
+		if point.VisitedAt.After(last.VisitedAt) || point.VisitedAt.Equal(last.VisitedAt) &&
+			(point.Map < last.Map || point.Map == last.Map && point.Point < last.Point) {
+			last = point
+		}
+	}
+	if last.Map != world.RevivalMap || last.Point != world.RevivalPoint {
+		return false
 	}
 	positions := make(map[[2]string]bool, len(world.Positions))
 	for _, position := range world.Positions {
@@ -211,12 +222,12 @@ func restoreArchivedWorldProgress(ctx context.Context, tx *sql.Tx, account, worl
 		if err := restoreHomeFurniture(ctx, tx, world, previous.Furniture); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE player_main_worlds SET safe_x=$2,safe_y=$3,safe_z=$4,revival_point=$5 WHERE world_id=$1`,
-			world, previous.SafePosition.X, previous.SafePosition.Y, previous.SafePosition.Z, previous.RevivalPoint); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE player_main_worlds SET safe_x=$2,safe_y=$3,safe_z=$4 WHERE world_id=$1`,
+			world, previous.SafePosition.X, previous.SafePosition.Y, previous.SafePosition.Z); err != nil {
 			return err
 		}
 		for _, point := range previous.RevivalUnlocks {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO player_revival_unlocks (world_id,point_key) VALUES ($1,$2) ON CONFLICT DO NOTHING`, world, point); err != nil {
+			if err := upsertWorldBeacon(ctx, tx, world, point); err != nil {
 				return err
 			}
 		}
