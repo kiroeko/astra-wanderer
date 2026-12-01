@@ -17,7 +17,7 @@ public partial class ArenaClient : Node2D
     private const int UdpIdentityMismatch = 2002;
 
     private enum ArenaAction : uint { Melee = 1, AttackBuff = 2, Restart = 3 }
-    private enum ArenaEvent : uint { Windup = 1, Hit = 2, Miss = 3, Defeated = 4 }
+    private enum ArenaEvent : uint { Windup = 1, Hit = 2, Miss = 3, Defeated = 4, DungeonCleared = 65 }
 
     private ArenaHud _hud = null!;
     private BackendLobby _lobby = null!;
@@ -79,6 +79,7 @@ public partial class ArenaClient : Node2D
         _hud.PlaceFurnitureRequested += ToggleFurniturePlacement;
         _hud.ReclaimFurnitureRequested += ReclaimNearbyFurniture;
         InitializeExpeditionBow();
+        InitializeDungeonRewards();
         RegisterInput();
         ReadLaunchArguments();
     }
@@ -863,6 +864,11 @@ public partial class ArenaClient : Node2D
         {
             if (notice.Kind == (uint)ArenaEvent.Defeated && notice.Tick >= _roundSnapshotTick)
                 ObserveDefeatedGuard(notice);
+            if (notice.Kind == (uint)ArenaEvent.DungeonCleared && notice.Tick >= _roundSnapshotTick)
+            {
+                _hud.ShowFeedback("挑战完成");
+                _explorationPollDue = 0;
+            }
             if (notice.Kind == (uint)ArenaEvent.Windup && notice.Tick >= _roundSnapshotTick &&
                 notice.Origin is { Stream: PredictionStream.Action, Ordinal: 0 } origin &&
                 (origin.ActorId == notice.Source || origin.ActorId == _client.SeatActorId))

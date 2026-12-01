@@ -162,7 +162,7 @@ func TestPostgresDungeonPartyAdmissionAndReturn(t *testing.T) {
 		return party, a, b
 	}
 	party, a, b := start("first-visit-trial")
-	peer, first := joinCampaignFixture(t, ctx, client, b, nil)
+	peer, _, first := joinCampaignFixture(t, ctx, client, b, nil)
 
 	var public struct{ Match *matchmaking.Status }
 	request(http.MethodPost, "/v1/activities/trial/enter", outsider.AccessToken, "", map[string]string{"play": "multiplayer"}, &public, http.StatusOK)
@@ -202,7 +202,7 @@ func TestPostgresDungeonPartyAdmissionAndReturn(t *testing.T) {
 		t.Fatalf("an active dungeon lost its linked source or root map: %d (%v)", held, err)
 	}
 	peer.Close()
-	_, resumed := joinCampaignFixture(t, ctx, client, b, first.ResumeToken)
+	_, _, resumed := joinCampaignFixture(t, ctx, client, b, first.ResumeToken)
 	if resumed.ActorId != first.ActorId || resumed.Baseline.Epoch != first.Baseline.Epoch {
 		t.Fatal("the guest did not resume the same dungeon seat")
 	}
@@ -213,7 +213,7 @@ func TestPostgresDungeonPartyAdmissionAndReturn(t *testing.T) {
 	if backB.Room.ID != hall.Room.ID || backB.Room.WorldID != ownerSave.WorldID || replayB.Ticket != backB.Ticket {
 		t.Fatalf("the visitor did not receive an idempotent return to the original map: %+v", backB.Room)
 	}
-	_, welcome := joinCampaignFixture(t, ctx, client, backB, nil)
+	_, _, welcome := joinCampaignFixture(t, ctx, client, backB, nil)
 	returned := controlledFixtureActor(welcome.Baseline)
 	if returned.GetX() != 200 || combat.ReadView(netcode.ActorState{Data: returned.GetData()}).GetHealth() != 137 {
 		t.Fatalf("the visitor did not return at the entrance with their existing health: %+v", returned)

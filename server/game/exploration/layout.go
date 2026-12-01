@@ -68,6 +68,7 @@ type Layout struct {
 	Blockers                    []Rect                `json:"blockers"`
 	Guards                      []Point               `json:"guards"`
 	GuardSpawnKeys              []string              `json:"guard_spawn_keys,omitempty"`
+	DungeonTargets              []uint32              `json:"dungeon_targets,omitempty"` // compiled from the activity definition
 	CriticalEncounters          []CriticalEncounter   `json:"critical_encounters,omitempty"`
 	OrdinaryGuardRespawnSeconds uint32                `json:"ordinary_guard_respawn_seconds,omitempty"`
 	EncounterScaling            *EncounterScaling     `json:"encounter_scaling,omitempty"`
@@ -375,6 +376,9 @@ func Load(path string) ([]Layout, error) {
 	skillKeys := make(map[uint32]string)
 	for i := range catalog.Maps {
 		m := &catalog.Maps[i]
+		if len(m.DungeonTargets) != 0 {
+			return nil, fmt.Errorf("map %q: dungeon targets belong in the activity definition", m.Key)
+		}
 		grid := m.InterestGrid()
 		m.RecordGrid = &grid
 		if m.Spatial != nil {

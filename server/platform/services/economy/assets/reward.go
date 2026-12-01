@@ -10,7 +10,7 @@ import (
 // CreditReward grants currencies and an optional item together with one
 // ledger entry. The same source, receipt and award replay without crediting.
 func (w Writer) CreditReward(ctx context.Context, primaryCurrency, source, receipt string, credits WalletAmounts, item ItemStack) error {
-	if w.tx == nil || !validReceipt(source, receipt) || !validBundle(credits, item) {
+	if w.tx == nil || !validReceipt(source, receipt) || !ValidBundle(credits, item) {
 		return ErrInvalid
 	}
 	if previous, err := w.replayed(ctx, source, receipt, credits, item); err != nil || previous {
@@ -40,7 +40,7 @@ func (w Writer) ReverseReward(ctx context.Context, primaryCurrency, source, rece
 }
 
 func (w Writer) spend(ctx context.Context, primaryCurrency, source, receipt string, costs WalletAmounts, item ItemStack, clearEmptyStack bool) (bool, error) {
-	if w.tx == nil || !validReceipt(source, receipt) || !validBundle(costs, item) {
+	if w.tx == nil || !validReceipt(source, receipt) || !ValidBundle(costs, item) {
 		return false, ErrInvalid
 	}
 	deltas := make(WalletAmounts, len(costs))
@@ -73,7 +73,8 @@ func (w Writer) spend(ctx context.Context, primaryCurrency, source, receipt stri
 	return err == nil, err
 }
 
-func validBundle(amounts WalletAmounts, item ItemStack) bool {
+// ValidBundle checks a positive currency and item bundle before authoring or applying a grant.
+func ValidBundle(amounts WalletAmounts, item ItemStack) bool {
 	if len(amounts) > MaxWalletCurrencies || item.Quantity < 0 || item.Quantity > MaxWalletBalance ||
 		item.Quantity == 0 && (item.Key != "" || len(amounts) == 0) || item.Quantity > 0 && !keys.Valid(item.Key, 64) {
 		return false

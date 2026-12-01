@@ -13,9 +13,10 @@ import (
 )
 
 type expeditionFormationCheckpoint struct {
-	Combat []byte
-	Forms  map[netcode.ActorID]*formationSeat
-	Next   netcode.ActorID
+	Combat  []byte
+	Forms   map[netcode.ActorID]*formationSeat
+	Next    netcode.ActorID
+	Dungeon *dungeonCombatState `json:",omitempty"`
 }
 
 func (w *formationExpedition) SaveReplayState() ([]byte, error) {
@@ -23,7 +24,7 @@ func (w *formationExpedition) SaveReplayState() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(expeditionFormationCheckpoint{Combat: combatState, Forms: w.forms, Next: w.next})
+	return json.Marshal(expeditionFormationCheckpoint{Combat: combatState, Forms: w.forms, Next: w.next, Dungeon: w.dungeon})
 }
 
 func (w *formationExpedition) RestoreReplayState(data []byte) error {
@@ -62,6 +63,10 @@ func (w *formationExpedition) RestoreReplayState(data []byte) error {
 	if err := w.expedition.RestoreReplayState(state.Combat); err != nil {
 		return err
 	}
+	if !state.Dungeon.valid(w.layout.DungeonTargets, w.tick) {
+		return errors.New("invalid dungeon progress in the formation checkpoint")
+	}
+	w.dungeon = state.Dungeon
 	for _, form := range w.forms {
 		if beacon := form.Recovery; beacon != nil {
 			if _, found := w.layout.Revival(beacon.Point); !found || beacon.NextPulse <= w.tick ||

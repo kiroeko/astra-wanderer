@@ -147,14 +147,18 @@ public partial class BackendLobby
         if (!_pendingItems.Remove(key, out var pending) || _lifetime.IsCancellationRequested)
             return;
         ShowPendingInventory();
-        if (confirmed && Visible && _showCommunity && _community.CurrentTab == ItemsTab &&
-            CommunityCharacter()?.Id == pending.Character)
-        {
-            if (_busy)
-                _communityNeedsRefresh = true;
-            else
-                Run(RefreshItemsAsync);
-        }
+        if (confirmed)
+            NotifyInventoryChanged(pending.Character);
+    }
+
+    internal void NotifyInventoryChanged(string character)
+    {
+        if (!Visible || !_showCommunity || _community.CurrentTab != ItemsTab || CommunityCharacter()?.Id != character)
+            return;
+        if (_busy)
+            _communityNeedsRefresh = true;
+        else
+            Run(RefreshItemsAsync);
     }
 
     private void ShowPendingInventory()

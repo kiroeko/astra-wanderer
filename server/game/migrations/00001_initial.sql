@@ -58,6 +58,25 @@ CREATE TABLE player_character_bonds (
     sample_micros BIGINT NOT NULL DEFAULT 0 CHECK (sample_micros BETWEEN 0 AND control_micros)
 );
 
+CREATE TABLE dungeon_completions (
+    room_id VARCHAR(64) COLLATE "C" PRIMARY KEY,
+    room_epoch CHAR(16) COLLATE "C" NOT NULL CHECK (room_epoch ~ '^[0-9a-f]{16}$'),
+    mode_key VARCHAR(64) COLLATE "C" NOT NULL,
+    clear_tick BIGINT NOT NULL CHECK (clear_tick BETWEEN 1 AND 4503599627370495),
+    cleared_at TIMESTAMPTZ(6) NOT NULL,
+    reward_policy JSONB NOT NULL CHECK (reward_policy = 'null'::jsonb OR jsonb_typeof(reward_policy) = 'object'),
+    delivery_digest BYTEA NOT NULL CHECK (octet_length(delivery_digest) = 32)
+);
+
+CREATE TABLE dungeon_reward_claims (
+    room_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES dungeon_completions(room_id) ON DELETE CASCADE,
+    character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    claimed_at TIMESTAMPTZ(6),
+    PRIMARY KEY (room_id, character_id)
+);
+
+CREATE INDEX dungeon_reward_character ON dungeon_reward_claims (character_id, room_id);
+
 CREATE TABLE dungeon_parties (
     id VARCHAR(64) COLLATE "C" PRIMARY KEY,
     owner_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,

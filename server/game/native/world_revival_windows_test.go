@@ -133,7 +133,7 @@ func TestPostgresVisitorRevivesAtOwnersBeaconAcrossMaps(t *testing.T) {
 	joinCampaignFixture(t, ctx, client, visit, nil)
 	request(http.MethodPut, "/v1/rooms/"+visit.Room.ID+"/revive", visitor.AccessToken, "still-alive", visitorInput, nil, http.StatusConflict)
 	request(http.MethodPost, "/v1/rooms/"+visit.Room.ID+"/portals/to-den", visitor.AccessToken, "visitor-to-den", visitorInput, &den, http.StatusOK)
-	link, welcome := joinCampaignFixture(t, ctx, client, den, nil)
+	link, _, welcome := joinCampaignFixture(t, ctx, client, den, nil)
 	dead := waitForUDP(t, ctx, link, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message },
 		func(p *wire.Packet) bool {
 			actor := controlledFixtureActor(p.GetSnapshot())
@@ -151,7 +151,7 @@ func TestPostgresVisitorRevivesAtOwnersBeaconAcrossMaps(t *testing.T) {
 		first.Grant.Ticket == "" || first.Grant.Ticket != repeated.Grant.Ticket {
 		t.Fatalf("revival did not preserve the original world and exact destination ticket: %+v / %+v", first.Grant.Room, repeated.Grant.Room)
 	}
-	_, arrived := joinCampaignFixture(t, ctx, client, first.Grant, nil)
+	_, _, arrived := joinCampaignFixture(t, ctx, client, first.Grant, nil)
 	actor := controlledFixtureActor(arrived.Baseline)
 	view := combat.ReadView(netcode.ActorState{Data: actor.GetData()})
 	if actor.GetX() != 700 || actor.GetZ() != 0 || view.GetHealth() != view.GetMaxHealth() || view.GetHealth() == 0 {
@@ -214,7 +214,7 @@ func TestPostgresGodotTutorialRevivesInPlace(t *testing.T) {
 	}
 }
 
-func joinCampaignFixture(t *testing.T, ctx context.Context, lib *gns.Library, grant admission.Grant, resume []byte) (*gns.Endpoint, *wire.Welcome) {
+func joinCampaignFixture(t *testing.T, ctx context.Context, lib *gns.Library, grant admission.Grant, resume []byte) (*gns.Endpoint, netcode.Connection, *wire.Welcome) {
 	t.Helper()
 	endpoint, connection, err := lib.Dial(grant.Room.Node.UDP, true)
 	if err != nil {
@@ -241,7 +241,7 @@ func joinCampaignFixture(t *testing.T, ctx context.Context, lib *gns.Library, gr
 		t.Fatalf("the authority refused the campaign fixture: %v", packet.GetFailure())
 	}
 	acknowledgeProductionWelcome(t, endpoint, connection, welcome)
-	return endpoint, welcome
+	return endpoint, connection, welcome
 }
 
 func controlledFixtureActor(snapshot *wire.Snapshot) *wire.Actor {

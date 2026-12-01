@@ -8,6 +8,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
 func activityRules(settings Settings) (map[string]game.ActivityRule, bool) {
@@ -19,6 +20,9 @@ func activityRules(settings Settings) (map[string]game.ActivityRule, bool) {
 		"skyway": {Solo: true, Multiplayer: true, Players: 2},
 		"forest-trial": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{
 			Entrances: []game.DungeonEntrance{{Key: "camp", Map: "expedition", Position: exploration.Point{}, Radius: 1_000}},
+			Reward: &game.DungeonReward{Delivery: game.DungeonRewardStation,
+				Point: &game.DungeonRewardPoint{Position: exploration.Point{X: 3_400}, Radius: 850},
+				Grant: game.DungeonAssets{Item: assets.ItemStack{Key: "forest-trial-token", Quantity: 1}}},
 		}},
 	}, true
 }
@@ -67,9 +71,6 @@ func (c *Catalog) configurePlayerEntry(settings Settings, activities map[string]
 		}
 		worldPartyCapacity := 0
 		if rule.Dungeon != nil {
-			if err := rule.Dungeon.Validate(c.layouts[mode.Key], c.start, c.layouts); err != nil {
-				return fmt.Errorf("gameplay.activities.%s.dungeon: %w", mode.Key, err)
-			}
 			for _, entrance := range rule.Dungeon.Entrances {
 				if _, enabled := c.configs[entrance.Map]; !enabled {
 					return fmt.Errorf("gameplay.activities.%s uses disabled entrance map %q", mode.Key, entrance.Map)

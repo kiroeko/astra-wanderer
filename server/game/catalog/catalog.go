@@ -110,6 +110,18 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	if err := scaling.Validate(); err != nil {
 		return nil, fmt.Errorf("gameplay.world_combat: %w", err)
 	}
+	for i := range declarations {
+		declaration := &declarations[i]
+		if activity := activities[declaration.key]; activity.Dungeon != nil {
+			rule := activity.CloneDefinition().Dungeon
+			compiled, err := rule.Compile(declaration.layout, start, questLayouts)
+			if err != nil {
+				return nil, fmt.Errorf("gameplay.activities.%s.dungeon: %w", declaration.key, err)
+			}
+			declaration.layout, declaration.dungeon = compiled, rule
+			questLayouts[declaration.key] = compiled
+		}
+	}
 	configs, err := settings.roomConfigs(declarations, defaults, overrides, properties, stringProperties, confirmationSeconds, waitStages)
 	if err != nil {
 		return nil, err

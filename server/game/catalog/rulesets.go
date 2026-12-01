@@ -29,6 +29,7 @@ type modeDeclaration struct {
 	rules           *rulesetDeclaration
 	personalSignals []string
 	payout          *backend.Payout
+	dungeon         *game.DungeonRule
 	recordChanges   bool
 	temporary       bool
 }
@@ -253,7 +254,17 @@ func bindExpeditionEffects(mode *backend.Mode, declaration modeDeclaration, _ *b
 		}
 		return options, nil
 	}
-	mode.Options.CommitEvents = game.GuardDropCommitter(effects.Submit, native.ArenaDefeatedEvent, layout)
+	commitDefeats := game.GuardDropCommitter(effects.Submit, native.ArenaDefeatedEvent, layout)
+	mode.Options.CommitEvents = commitDefeats
+	if declaration.dungeon != nil {
+		commitClear := game.DungeonClearCommitter(effects.Submit, mode.Key, declaration.dungeon.Reward)
+		mode.Options.CommitEvents = func(ctx context.Context, events netcode.RoomEvents) error {
+			if err := commitDefeats(ctx, events); err != nil {
+				return err
+			}
+			return commitClear(ctx, events)
+		}
+	}
 }
 
 func describeSpatialExpedition(c *Catalog, _ Settings, declaration modeDeclaration, config netcode.RoomConfig) (backend.Mode, error) {

@@ -55,6 +55,16 @@ func (s *Service) explorationStatus(ctx context.Context, room string, caller ide
 	if err != nil {
 		return ExplorationStatus{}, err
 	}
+	if place.worldID == "" {
+		if activity, ok := s.activity(place.mapKey); ok && activity.Dungeon != nil {
+			progress, err := readProgress(profile)
+			if err != nil {
+				return ExplorationStatus{}, err
+			}
+			completion, err := readDungeonCompletion(ctx, s.Store.DB(), place.room, place.mapKey, place.epoch, profile.ID)
+			return ExplorationStatus{Progress: progress, Drops: []Loot{}, Nodes: []CollectionNodeView{}, Dungeon: completion}, err
+		}
+	}
 	status, err := s.nearbyLoot(ctx, place, profile, place.member.Actor, grid)
 	if err == nil && place.worldID != "" {
 		status.Nodes, err = s.nearbyCollections(ctx, place, profile)

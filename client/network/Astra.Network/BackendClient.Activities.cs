@@ -2,7 +2,14 @@ namespace Astra.Network;
 
 public sealed record BackendActivity(string Key, string Name, int Players, bool Solo, bool Multiplayer,
     BackendDungeon? Dungeon = null, int WorldPartyCapacity = 0);
-public sealed record BackendDungeon(BackendDungeonEntrance[]? Entrances);
+public sealed record BackendDungeon(BackendDungeonEntrance[]? Entrances, string[]? Guards = null, BackendDungeonRewardRule? Reward = null);
+public sealed record BackendDungeonRewardPoint(Position Position, int Radius);
+public sealed record BackendDungeonAssets(Dictionary<string, long>? Currencies, BackendItem? Item);
+public sealed record BackendDungeonRewardRule(string Delivery, BackendDungeonAssets Grant, BackendDungeonAssets? Cost,
+    BackendDungeonRewardPoint? Point);
+public sealed record BackendDungeonRewardReceipt(string Id, BackendDungeonAssets Grant, BackendDungeonAssets? Cost, DateTimeOffset ClaimedAt);
+public sealed record BackendDungeonReward(BackendDungeonRewardRule Rule, BackendDungeonRewardReceipt? Receipt);
+public sealed record BackendDungeonCompletion(DateTimeOffset ClearedAt, BackendDungeonReward? Reward);
 public sealed record BackendDungeonEntrance(string Key, string Map, Position Position, int Radius);
 public sealed record BackendDungeonPartyMember(string AccountId, string? CharacterId);
 public sealed record BackendDungeonParty(string Id, string OwnerId, string WorldId, string SourceRoom, string SourceMap,
@@ -44,6 +51,10 @@ public sealed partial class BackendClient
     public Task<BackendGrant> ExitActivityAsync(BackendGrant current, CancellationToken stop = default) =>
         AuthorizedAsync<BackendGrant>(HttpMethod.Put, $"v1/rooms/{Uri.EscapeDataString(current.Room.Id)}/activity-exit",
             new { current.CharacterId }, stop);
+
+    public Task<BackendDungeonRewardReceipt> ClaimDungeonRewardAsync(BackendGrant current, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendDungeonRewardReceipt>(HttpMethod.Put,
+            $"v1/rooms/{Uri.EscapeDataString(current.Room.Id)}/dungeon-reward", new { current.CharacterId }, stop);
 
     private static string DungeonPartyPath(string room, string? party = null, string action = "")
     {

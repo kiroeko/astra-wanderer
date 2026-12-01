@@ -124,12 +124,19 @@ Godot 的地面拾取、开箱和采集可在交互时立即显示取得效果�
 | `PUT /v1/rooms/{room}/dungeon-parties/{party}/enter` | 已确认的玩家各自提交 `character_id`，取得同一个秘境的个人入场票。 |
 | `PUT /v1/rooms/{room}/activity-exit` | 提交 `character_id` 离开场内活动。响应为选定回程地图的个人入场票。 |
 
+## 秘境通关与个人奖励
+
+秘境的 `guards` 可选填地图定义的出生键，省略时需要击败全部配置守卫。权威模拟消费实际战斗的击杀结果，记录已完成的目标，并只在最后一个目标完成时发出通关事件。同一趟的模拟回放保存这份进度。通关记录和个人资格由原有持久效果队列提交。[模拟和回放回归](../../server/game/native/dungeon_combat_test.go)
+
+`on_clear` 向通关当拍在线的玩家发奖。每人的发奖分开重试，通关与资格先保存，因此某个玩家的钱包已满时，其他玩家仍可入账。`station` 为通关当拍已接入或正等待原席重连的玩家保留资格。晚到的玩家和还没用票进场的预约席位无法补领。奖励点在本趟实例内有效。[资格与重试回归](../../server/game/dungeon_rewards_postgres_test.go) · [双人 GNS 联测](../../server/game/native/dungeon_rewards_windows_test.go)
+
+场内通过 `GET /v1/rooms/{room}/exploration` 的 `dungeon` 查看已提交的通关结果和个人奖励。有资格时靠近奖励点交互，调用 `PUT /v1/rooms/{room}/dungeon-reward` 并提交 `character_id`。服务端核对原席、生命状态、交互范围和遮挡。在同一事务扣除可选的资源、发奖和确认领取。重复请求返回同一份个人回执。Godot 有价兑换先显示消耗，再单独确认。本地立即显示待确认物品，服务端入账后才能使用。[Godot 兑换验收](../../server/game/native/testdata/godot-dungeon-reward.gd)
+
 ## 后续接入
 
 | 用例 | 接线和验收 |
 | --- | --- |
 | 秘境团灭和再战 | 死亡后先完成模拟 tick 的技能与延迟复活，再判失败或进入再战确认。再战消耗回执和开局状态的恢复用同一个决定。 |
-| 秘境奖励点 | 资格与消耗按玩家的持久回执防重，在通关或通过奖励点交互后发放。 |
 
 ## 首轮验收
 

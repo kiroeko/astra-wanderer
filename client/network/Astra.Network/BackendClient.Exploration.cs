@@ -20,7 +20,7 @@ public sealed record BackendLoot(string Id, Position Position, BackendItem Item,
     string SourceRoom = "", ulong RoomEpoch = 0, ulong DefeatTick = 0, uint GuardActor = 0);
 public sealed record BackendProgress(int Level, long Experience);
 public sealed record BackendExploration(BackendProgress Progress, BackendLoot[] Drops, BackendCollectionNode[] Nodes,
-    BackendHomeDecorations? Home = null);
+    BackendHomeDecorations? Home = null, BackendDungeonCompletion? Dungeon = null);
 public sealed record BackendPickup(string Id, BackendItem Item, BackendProgress Progress);
 public sealed record BackendPickupIntent(BackendPickup? Receipt);
 

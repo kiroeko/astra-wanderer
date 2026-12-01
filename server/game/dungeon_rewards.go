@@ -1,0 +1,176 @@
+package game
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+)
+
+var errDungeonRewardPending = &httpapi.HTTPError{Status: http.StatusConflict, Code: "dungeon_reward_pending",
+	Message: "the dungeon has no committed completion yet"}
+var errDungeonRewardCost = &httpapi.HTTPError{Status: http.StatusConflict, Code: "dungeon_reward_cost_missing",
+	Message: "the character lacks the required dungeon reward resources"}
+
+var errDungeonRewardCapacity = &httpapi.HTTPError{Status: http.StatusConflict, Code: "dungeon_reward_capacity",
+	Message: "the backpack cannot hold this dungeon reward"}
+
+type DungeonCompletionView struct {
+	ClearedAt time.Time          `json:"cleared_at"`
+	Reward    *DungeonRewardView `json:"reward,omitempty"`
+}
+
+type DungeonRewardView struct {
+	Rule    DungeonReward         `json:"rule"`
+	Receipt *DungeonRewardReceipt `json:"receipt,omitempty"`
+}
+
+type DungeonRewardReceipt struct {
+	ID        string         `json:"id"`
+	Grant     DungeonAssets  `json:"grant"`
+	Cost      *DungeonAssets `json:"cost,omitempty"`
+	ClaimedAt time.Time      `json:"claimed_at"`
+}
+
+func dungeonRewardReceipt(room string, epoch uint64, character string, rule DungeonReward, at time.Time) DungeonRewardReceipt {
+	key := fmt.Sprintf("%s/%016x/%s", room, epoch, character)
+	digest := sha256.Sum256([]byte(key))
+	return DungeonRewardReceipt{ID: hex.EncodeToString(digest[:]), Grant: rule.Grant, Cost: rule.Cost, ClaimedAt: at.UTC()}
+}
+
+func readDungeonCompletion(ctx context.Context, db worldStateReader, room, mode string, epoch uint64,
+	character string) (*DungeonCompletionView, error) {
+	var view DungeonCompletionView
+	var ruleJSON []byte
+	var eligible bool
+	var claimed sql.NullTime
+	err := db.QueryRowContext(ctx, `SELECT c.cleared_at,c.reward_policy,r.character_id IS NOT NULL,r.claimed_at
+		FROM dungeon_completions c LEFT JOIN dungeon_reward_claims r ON r.room_id=c.room_id AND r.character_id=$4
+		WHERE c.room_id=$1 AND c.mode_key=$2 AND c.room_epoch=$3`, room, mode, epochKey(epoch), character).
+		Scan(&view.ClearedAt, &ruleJSON, &eligible, &claimed)
+	if postgres.IsMissing(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if eligible {
+		var rule DungeonReward
+		if err := json.Unmarshal(ruleJSON, &rule); err != nil {
+			return nil, err
+		}
+		if err := rule.validate(); err != nil {
+			return nil, err
+		}
+		view.Reward = &DungeonRewardView{Rule: rule}
+		if claimed.Valid {
+			receipt := dungeonRewardReceipt(room, epoch, character, rule, claimed.Time)
+			view.Reward.Receipt = &receipt
+		}
+	}
+	return &view, nil
+}
+
+func (s *Service) registerDungeonRewards(routes RoomRoutes) {
+	routes.ProtectRoom("PUT /v1/rooms/{room}/dungeon-reward", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
+		var input passagePlayer
+		if err := httpjson.Read(w, r, &input); err != nil || !keys.Valid(input.Character, 64) {
+			return postgres.ErrInvalid
+		}
+		receipt, err := s.claimDungeonReward(r.Context(), r.PathValue("room"), user, input.Character)
+		if errors.Is(err, assets.ErrBalanceLimit) {
+			return errDungeonRewardCapacity
+		}
+		return httpjson.OK(w, receipt, err)
+	})
+}
+
+func (s *Service) claimDungeonReward(ctx context.Context, room string, user identity.Identity, character string) (DungeonRewardReceipt, error) {
+	if s.Exploration == nil {
+		return DungeonRewardReceipt{}, postgres.ErrNotFound
+	}
+	var receipt DungeonRewardReceipt
+	err := s.Exploration.WithMember(room, user, character, func(seat ExplorationSeat) error {
+		member := seat.Observation()
+		activity, exists := s.activity(member.Mode)
+		if !exists || activity.Dungeon == nil || !member.HasActor || member.Personal {
+			return postgres.ErrNotFound
+		}
+		layout := s.layouts[member.Mode]
+		reachable, err := s.interactionReachability(ctx, layout, member)
+		if err != nil {
+			return err
+		}
+		actor := member.Actor
+		receipt, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (DungeonRewardReceipt, error) {
+			if _, err := seat.LockCharacter(ctx, tx); err != nil {
+				return DungeonRewardReceipt{}, err
+			}
+			writer, err := assets.LockCharacterTx(ctx, tx, character)
+			if err != nil {
+				return DungeonRewardReceipt{}, err
+			}
+			return claimDungeonRewardTx(ctx, tx, writer, room, member.Mode, seat.AuthorityEpoch(), character, DungeonRewardStation,
+				func(point *DungeonRewardPoint) bool {
+					return actor.Space == 0 && combat.ReadView(actor).GetHealth() > 0 &&
+						exploration.WithinRadius(point.Position, actor, point.Radius) && reachable(actor, point.Position)
+				})
+		})
+		return err
+	})
+	return receipt, err
+}
+
+func claimDungeonRewardTx(ctx context.Context, tx *sql.Tx, writer assets.Writer, room, mode string, epoch uint64,
+	character, delivery string, canUsePoint func(*DungeonRewardPoint) bool) (DungeonRewardReceipt, error) {
+	view, err := readDungeonCompletion(ctx, tx, room, mode, epoch, character)
+	if err != nil {
+		return DungeonRewardReceipt{}, err
+	}
+	if view == nil {
+		return DungeonRewardReceipt{}, errDungeonRewardPending
+	}
+	if view.Reward == nil || view.Reward.Rule.Delivery != delivery {
+		return DungeonRewardReceipt{}, identity.ErrForbidden
+	}
+	if view.Reward.Receipt != nil {
+		return *view.Reward.Receipt, nil
+	}
+	rule := view.Reward.Rule
+	if canUsePoint != nil && !canUsePoint(rule.Point) {
+		return DungeonRewardReceipt{}, errInteractionOutOfRange
+	}
+	receipt := dungeonRewardReceipt(room, epoch, character, rule, time.Time{})
+	if price := rule.Cost; price != nil {
+		spent, err := writer.Spend(ctx, assets.GoldCurrency, "dungeon-exchange", receipt.ID, price.Currencies, price.Item)
+		if err != nil {
+			return DungeonRewardReceipt{}, err
+		}
+		if !spent {
+			return DungeonRewardReceipt{}, errDungeonRewardCost
+		}
+	}
+	if err := writer.CreditReward(ctx, assets.GoldCurrency, "dungeon-reward", receipt.ID, rule.Grant.Currencies, rule.Grant.Item); err != nil {
+		return DungeonRewardReceipt{}, err
+	}
+	err = tx.QueryRowContext(ctx, `UPDATE dungeon_reward_claims SET claimed_at=statement_timestamp()
+		WHERE room_id=$1 AND character_id=$2 AND claimed_at IS NULL RETURNING claimed_at`, room, character).Scan(&receipt.ClaimedAt)
+	if err == nil {
+		receipt.ClaimedAt = receipt.ClaimedAt.UTC()
+	}
+	return receipt, err
+}

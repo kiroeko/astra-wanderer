@@ -33,6 +33,7 @@ public partial class ArenaClient
         _visibleWorldObjects = [];
         SetCollectionNodes([]);
         ResetHomeFurniture();
+        ResetDungeonReward();
         _worldObjectView?.Dispose();
         _worldObjectView = _client is { } client && _managedGrant?.Map is { Spatial: null } ? WorldObjectsGraph.Bind(client) : null;
         if (_worldObjectView is { } view)
@@ -94,6 +95,8 @@ public partial class ArenaClient
             return "重试传送";
         if (!InteractionPosition(out var position))
             return null;
+        if (NearbyDungeonReward(position) is { } reward)
+            return reward.Rule.Cost is null ? "领取秘境奖励" : "兑换秘境奖励";
         var loot = NearbyLoot(position);
         if (loot is not null || NearbyLootPreview(position) is not null)
             return "拾取";
@@ -122,6 +125,7 @@ public partial class ArenaClient
             SetCollectionNodes(status.Nodes);
             _homeDecorations = status.Home;
             _ground.SetFurniture(status.Home?.Furniture ?? []);
+            SetDungeonCompletion(grant, status.Dungeon);
             _hud.UpdateExplorationProgress(status.Progress);
         }
         catch (Exception error) when (BackendLobby.IsBackendError(error))
@@ -188,6 +192,11 @@ public partial class ArenaClient
         BackendRevivalPoint? beacon = null;
         if (pending is null && InteractionPosition(out var position))
         {
+            if (NearbyDungeonReward(position) is { } reward)
+            {
+                OfferDungeonReward(grant, reward);
+                return;
+            }
             loot = NearbyLoot(position);
             if (loot is null)
             {

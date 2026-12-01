@@ -37,18 +37,26 @@ type formationSeat struct {
 
 type formationExpedition struct {
 	*expedition
-	forms map[netcode.ActorID]*formationSeat
-	next  netcode.ActorID
+	forms   map[netcode.ActorID]*formationSeat
+	next    netcode.ActorID
+	dungeon *dungeonCombatState
 }
 
 // NewFormationExpedition keeps the transport seat and each physical combatant
 // separate. The native world still steps each present combatant normally.
 func (lib *Library) NewFormationExpedition(layout *exploration.Layout) (netcode.World, error) {
+	if !validDungeonTargets(layout) {
+		return nil, errors.New("invalid dungeon guard targets")
+	}
 	world, err := lib.NewExpeditionLayout(layout)
 	if err != nil {
 		return nil, err
 	}
-	return &formationExpedition{expedition: world.(*expedition), forms: make(map[netcode.ActorID]*formationSeat), next: firstFormationActor}, nil
+	formations := &formationExpedition{expedition: world.(*expedition), forms: make(map[netcode.ActorID]*formationSeat), next: firstFormationActor}
+	if len(layout.DungeonTargets) != 0 {
+		formations.dungeon = &dungeonCombatState{Defeated: make(map[uint32]struct{})}
+	}
+	return formations, nil
 }
 
 func (w *formationExpedition) ConfigureRoom(cfg netcode.RoomConfig) error {
@@ -337,6 +345,7 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 		return netcode.Frame{}, err
 	}
 	w.sampleControl(input.Players)
+	w.progressDungeon(input.Tick, &frame)
 	w.projectFormation(&frame)
 	return frame, nil
 }

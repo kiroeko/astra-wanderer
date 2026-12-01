@@ -31,6 +31,9 @@ func ExpeditionEventBudget(seats, maxActors int, layout *exploration.Layout) (in
 		}
 	}
 	immediate := 2*activeActors + 3*flights + charged*seats
+	if len(layout.DungeonTargets) > 0 {
+		immediate++ // the dungeon's one clear notification
+	}
 	defeatPayload := 0
 	if layout.Drop != nil {
 		defeatPayload = 8 * (activeActors - seats)

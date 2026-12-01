@@ -17,6 +17,7 @@ public partial class ArenaGround : Node2D
     private BackendLoot[] _loot = [];
     private Position[] _lootPreviews = [];
     private BackendQuestReach? _questGoal;
+    private BackendDungeonRewardPoint? _rewardStation;
 
     internal void SetExpedition(bool active, BackendMap? map)
     {
@@ -31,6 +32,15 @@ public partial class ArenaGround : Node2D
         _loot = [];
         _lootPreviews = [];
         _questGoal = null;
+        _rewardStation = null;
+        QueueRedraw();
+    }
+
+    internal void SetDungeonRewardPoint(BackendDungeonRewardPoint? station)
+    {
+        if (_rewardStation == station)
+            return;
+        _rewardStation = station;
         QueueRedraw();
     }
 
@@ -108,6 +118,14 @@ public partial class ArenaGround : Node2D
                 DrawMap(map);
             else
                 DrawExpedition();
+            if (_rewardStation is { } station)
+            {
+                var center = Project(station.Position);
+                var gold = new Color("#ffe29f");
+                DrawCircle(center, 18, new Color("#674b41"));
+                DrawRect(new Rect2(center - new Vector2(9, 6), new Vector2(18, 12)), gold);
+                DrawLine(center - new Vector2(0, 6), center + new Vector2(0, 6), new Color("#80563c"), 2);
+            }
             if (_questGoal is { } goal)
             {
                 var center = ArenaClient.Project(goal.Position.X, goal.Position.Z);
