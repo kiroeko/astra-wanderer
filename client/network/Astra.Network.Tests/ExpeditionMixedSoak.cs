@@ -158,7 +158,7 @@ internal static partial class ExplorationChecks
 
         var drops = await WhilePlaying(Task.WhenAll(seats.Select(WaitForDrop)));
         Require(drops[0].Id != drops[1].Id && drops.All(drop => drop.Item == new BackendItem("seam-mark", 1) &&
-            drop.Experience == 100 && drop.Position == defeats[0][0]), "Missing unique, correctly located personal drops.");
+            drop.Experience == 0 && drop.Position == defeats[0][0]), "Missing unique, correctly located personal drops without experience.");
         for (var index = 0; index < clients.Length; index++)
         {
             var i = index;
@@ -177,8 +177,8 @@ internal static partial class ExplorationChecks
         await WhilePlaying(RejectForeignDrop());
         var taken = await WhilePlaying(Task.WhenAll(seats.Select((seat, i) => seat.Api.PickUpAsync(forest.Id, seat.Character, drops[i].Id, stop))));
         var repeated = await WhilePlaying(Task.WhenAll(seats.Select((seat, i) => seat.Api.PickUpAsync(forest.Id, seat.Character, drops[i].Id, stop))));
-        Require(taken.SequenceEqual(repeated) && taken.All(receipt => receipt.Progress.Experience == round * 100L),
-            "Repeated pickups changed the receipt or granted duplicate experience.");
+        Require(taken.SequenceEqual(repeated) && taken.All(receipt => receipt.Progress.Experience == 0),
+            "Repeated pickups changed the receipt or granted character experience.");
 
         // Leave the durable characters west so the next round can start fresh without new accounts.
         for (var i = 0; i < clients.Length; i++)
@@ -199,7 +199,7 @@ internal static partial class ExplorationChecks
             ElapsedMs = elapsed.Elapsed.TotalMilliseconds,
             SignedUdp = !forest.Node.DirectIp, Room = forest.Id, CharacterIds = seats.Select(seat => seat.Character).ToArray(),
             DropIds = drops.Select(drop => drop.Id).ToArray(), Crossings = eastTicks, Snapshots = snapshots, HotspotUpdates = hotspotUpdates,
-            HotspotRecords = hotspotRecordCounts[0], HotspotDuringCombat = hotspotDuringCombat, ActionCount = applied.Sum(), ExperienceEach = round * 100L });
+            HotspotRecords = hotspotRecordCounts[0], HotspotDuringCombat = hotspotDuringCombat, ActionCount = applied.Sum(), ExperienceEach = 0 });
 
         ActorState Self(int index) => Actor(clients[index], clients[index].ActorId)!.Value;
         bool SeesMarker(int index, string key) => clients[index].ReadVisiblePortals() is [{ Key: var actual }] && actual == key;
@@ -440,7 +440,7 @@ internal static partial class ExplorationChecks
             var bag = await _reader.InventoryAsync(Character, stop);
             var data = profile.Save!.Data;
             var point = data.GetProperty("positions").GetProperty("expedition");
-            Require(profile.Id == Character && data.GetProperty("experience").GetInt64() == round * 100L &&
+            Require(profile.Id == Character && (!data.TryGetProperty("experience", out var experience) || experience.GetInt64() == 0) &&
                 point.GetProperty("x").GetInt32() < SeamX &&
                 bag.Items is [{ Key: "seam-mark", Quantity: var quantity }] && quantity == round,
                 $"Seat {index} durable readback disagrees with the expected single reward per round.");

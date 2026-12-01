@@ -40,6 +40,7 @@ func CheckSchema(ctx context.Context, store GameplayPersistence) error {
 	for _, table := range []struct{ name, columns string }{
 		{"player_main_worlds", "world_id, safe_x, safe_y, safe_z, revival_point"},
 		{"player_saves", "account_id, protagonist_id, world_id, world_level, resume_character_id, away, quest_revision"},
+		{"player_formations", "id, account_id, name, first_character_id, second_character_id, third_character_id, active"},
 		{"player_character_vitals", "character_id, health"},
 		{"player_revival_unlocks", "world_id, point_key"},
 		{"player_revival_resume", "account_id, x, y, z, room_id, actor_id, motion_revision"},

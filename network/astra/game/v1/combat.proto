@@ -16,6 +16,9 @@ message View {
   // Room projectile actions available to this character.
   repeated ProjectileSkillView projectile_skills = 9;
   sint32 ranged_damage_bonus = 12;
+  string character_id = 13;
+  string character_template = 14;
+  bool withdrawing = 15;
 }
 
 message ProjectileSkillView {

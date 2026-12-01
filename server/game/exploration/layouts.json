@@ -52,7 +52,7 @@
           "arrival": { "x": 0, "z": 0 }, "radius": 1200, "destination": "forest-chamber"
         }
       ],
-      "drop": { "item": "forest-mark", "quantity": 1, "experience": 100 }
+      "drop": { "item": "forest-mark", "quantity": 1 }
     },
     {
       "key": "forest-chamber",

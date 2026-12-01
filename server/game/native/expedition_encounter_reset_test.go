@@ -15,7 +15,7 @@ import (
 
 func TestExpeditionResetMatchesOnlyTheRejectedCriticalDefeat(t *testing.T) {
 	layout := residencyLayout(0)
-	layout.Drop = &exploration.Drop{Item: "ore", Quantity: 1, Experience: 1}
+	layout.Drop = &exploration.Drop{Item: "ore", Quantity: 1}
 	layout.CriticalEncounters = []exploration.CriticalEncounter{{Key: "warden", Guard: 1}}
 	layout.OrdinaryGuardRespawnSeconds = 1
 	lib := expeditionLibrary(t)

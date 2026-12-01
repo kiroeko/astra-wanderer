@@ -26,7 +26,7 @@ public partial class ArenaClient
         StartLocalMelee(sequence, target, fighter, actor, client.TickRate);
         if (_combatTrace is { } trace)
         {
-            var key = new ArenaCombatTrace.Key(client.TraceRoom, client.ActorId, sequence);
+            var key = new ArenaCombatTrace.Key(client.TraceRoom, client.SeatActorId, sequence);
             trace.Record(key, "windup_requested", ArenaCombatTrace.Now(), client.LatestTick, target: target);
             trace.TrackDraw(_player, key, target: target);
         }
@@ -98,7 +98,7 @@ public partial class ArenaClient
         if (_localMelee is not { } swing || swing.Target != notice.Target || swing.AuthorityImpact != notice.Tick)
             return false;
         if (_combatTrace is { } trace && _client is { } client)
-            trace.Record(new(client.TraceRoom, client.ActorId, swing.Sequence), "impact_authority_received", ArenaCombatTrace.Now(),
+            trace.Record(new(client.TraceRoom, client.SeatActorId, swing.Sequence), "impact_authority_received", ArenaCombatTrace.Now(),
                 notice.Tick, target: swing.Target);
         if (Fighter(notice.Target) is { } fighter)
         {
@@ -118,7 +118,7 @@ public partial class ArenaClient
         swing.Released = true;
         _player.PredictStrikeAt(swing.Sequence, fighter.Position);
         if (_combatTrace is { } trace && _client is { } client)
-            trace.Record(new(client.TraceRoom, client.ActorId, swing.Sequence), "strike_presented", ArenaCombatTrace.Now(),
+            trace.Record(new(client.TraceRoom, client.SeatActorId, swing.Sequence), "strike_presented", ArenaCombatTrace.Now(),
                 client.LatestTick, target: swing.Target, source: predicted ? "prediction" : "authority");
     }
 

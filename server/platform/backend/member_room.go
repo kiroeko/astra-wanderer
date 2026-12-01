@@ -65,6 +65,25 @@ type MemberRoom struct {
 	seat     netcode.RoomMember
 }
 
+// HasAccountSeat includes held reservations and reconnect windows. A change to
+// an account's admission data can use the same transaction that locked it.
+func (r *Rooms) HasAccountSeat(ctx context.Context, tx *sql.Tx, account string) (bool, error) {
+	if r.directory != nil {
+		var held bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM characters c JOIN hosted_seats s ON s.character_id=c.id
+			JOIN hosted_rooms r ON r.id=s.room_id JOIN room_hosts h ON h.id=r.host_id
+			WHERE c.account_id=$1 AND h.lease_until>statement_timestamp())`, account).Scan(&held)
+		return held, err
+	}
+	for _, placed := range r.placementSnapshot() {
+		if placed.account == account {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // Read the locally indexed placement and the last completed room checkpoint.
 func (r *Rooms) memberRoom(room, account, character string) (MemberRoom, error) {
 	placed := r.placementOf(character)
@@ -88,7 +107,7 @@ func (r *Rooms) memberRoom(room, account, character string) (MemberRoom, error) 
 	member := MemberRoom{Room: view, room: placed.room, seat: members[index]}
 	if placed.progress != nil {
 		member.Actor, member.HasActor = placed.progress.actor.Latest()
-		member.HasActor = member.HasActor && member.Actor.ID == member.seat.Actor
+		member.HasActor = member.HasActor && (member.Actor.ID == member.seat.Actor || member.Actor.ControlledBy == member.seat.Actor)
 	}
 	return member, nil
 }

@@ -46,6 +46,8 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/game", "TestPostgresPersistentWorldScopesRoundTrip"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestEntryUsesCommittedRoomPosition"),
     (f"{SERVER_MODULE}/game/native", "TestBackendHTTPAndManagedUDP"),
+    (f"{SERVER_MODULE}/game/native", "TestExpeditionFormationHandsOffControlWithoutHandingOffCombat/switch_allowed"),
+    (f"{SERVER_MODULE}/game/native", "TestExpeditionFormationHandsOffControlWithoutHandingOffCombat/dungeon_locks_switch"),
     (f"{SERVER_MODULE}/platform/core", "TestDomainWriteOwnership"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresPlatformIdentityAndExactlyOnceRedemption"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresUnfulfilledReversalFencesDelayedPaidProof"),

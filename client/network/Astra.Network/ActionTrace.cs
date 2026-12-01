@@ -21,6 +21,6 @@ public sealed partial class GameClient
     public event System.Action<ActionTracePoint>? ActionTraced;
 
     private void TraceAction(ActionTraceStage stage, PendingAction action, ulong tick, ResultCode? code = null) =>
-        ActionTraced?.Invoke(new(TraceRoom, ActorId, action.Sequence, action.Kind, stage,
+        ActionTraced?.Invoke(new(TraceRoom, SeatActorId, action.Sequence, action.Kind, stage,
             Stopwatch.GetTimestamp(), action.IssuedTick, tick, code));
 }

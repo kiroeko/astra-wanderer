@@ -94,7 +94,7 @@ func (s *Service) PreparePlayerAdmission(ctx context.Context, room directory.Roo
 	if err := json.Unmarshal(raw, &restore); err != nil {
 		return nil, err
 	}
-	policy := &combat.ActivityPolicy{Bounds: quest.Area.motionBounds()}
+	policy := &combat.ActivityPolicy{Bounds: quest.Area.motionBounds(), LockCharacterSwitch: quest.Required}
 	if err := s.Store.DB().QueryRowContext(ctx, `SELECT quest_revision FROM player_saves WHERE account_id=$1`, profile.AccountID).Scan(&policy.Revision); err != nil {
 		return nil, err
 	}

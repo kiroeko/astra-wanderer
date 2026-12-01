@@ -1,0 +1,407 @@
+//go:build (windows && amd64) || (linux && cgo && (amd64 || arm64))
+
+package native
+
+import (
+	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
+
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+)
+
+const firstFormationActor netcode.ActorID = 1 << 30
+
+type formationFighter struct {
+	combat.FormationMember
+	Actor     netcode.ActorID
+	ExitAfter netcode.Tick
+	ParkedAt  netcode.Tick
+}
+
+type formationSeat struct {
+	ID         string
+	Active     string
+	Slots      []string
+	Fighters   map[string]*formationFighter
+	LastCombat netcode.Tick
+	Activity   *combat.ActivityPolicy
+}
+
+type formationExpedition struct {
+	*expedition
+	forms map[netcode.ActorID]*formationSeat
+	next  netcode.ActorID
+}
+
+// NewFormationExpedition keeps the transport seat and each physical combatant
+// separate. The native world still steps each present combatant normally.
+func (lib *Library) NewFormationExpedition(layout *exploration.Layout) (netcode.World, error) {
+	world, err := lib.NewExpeditionLayout(layout)
+	if err != nil {
+		return nil, err
+	}
+	return &formationExpedition{expedition: world.(*expedition), forms: make(map[netcode.ActorID]*formationSeat), next: firstFormationActor}, nil
+}
+
+func (w *formationExpedition) ConfigureRoom(cfg netcode.RoomConfig) error {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	bodies := ExpeditionFormationBodies(cfg.MaxPlayers, w.layout)
+	budget, err := ExpeditionEventBudget(bodies, cfg.MaxActors, w.layout)
+	if err != nil {
+		return err
+	}
+	return w.configureRuntime(bodies, cfg.MaxActors-bodies, max(cfg.MaxEventsPerTick, budget), cfg.TicksPerSecond)
+}
+
+func ExpeditionFormationBodies(seats int, layout *exploration.Layout) int {
+	if layout.ForbidCharacterSwitch {
+		return seats
+	}
+	return seats * combat.FormationSize
+}
+
+func (w *formationExpedition) joinBody(input *netcode.TickInput, body *formationFighter, spawn *combat.SpawnPosition, policy *combat.ActivityPolicy) error {
+	if w.next >= ArenaNPC {
+		return errors.New("formation actor IDs exhausted")
+	}
+	profile := body.Profile
+	profile.Spawn, profile.Activity = spawn, policy
+	if profile.Passage != nil && body.ParkedAt != 0 {
+		state := *profile.Passage
+		elapsed := uint32(min(input.Tick-body.ParkedAt, netcode.Tick(^uint32(0))))
+		state.MeleeWait -= min(elapsed, state.MeleeWait)
+		state.ProjectileWait = maps.Clone(state.ProjectileWait)
+		for action, remaining := range state.ProjectileWait {
+			if remaining <= elapsed {
+				delete(state.ProjectileWait, action)
+			} else {
+				state.ProjectileWait[action] = remaining - elapsed
+			}
+		}
+		profile.Passage = &state
+	}
+	encoded, err := json.Marshal(profile)
+	if err != nil {
+		return err
+	}
+	body.Actor = w.next
+	w.next++
+	input.Seats = append(input.Seats, netcode.SeatChange{Actor: body.Actor, Join: true, Initial: encoded})
+	return nil
+}
+
+func (w *formationExpedition) stageSeats(input netcode.TickInput, translated *netcode.TickInput) error {
+	for _, change := range input.Seats {
+		if !change.Join {
+			if form := w.forms[change.Actor]; form != nil {
+				for _, id := range slices.Sorted(maps.Keys(form.Fighters)) {
+					body := form.Fighters[id]
+					if body.Actor != 0 {
+						translated.Seats = append(translated.Seats, netcode.SeatChange{Actor: body.Actor})
+					}
+				}
+				for _, participants := range w.hits {
+					delete(participants, change.Actor)
+				}
+				delete(w.forms, change.Actor)
+			} else {
+				translated.Seats = append(translated.Seats, change)
+			}
+			continue
+		}
+		var profile combat.PlayerProfile
+		if len(change.Initial) != 0 {
+			if err := json.Unmarshal(change.Initial, &profile); err != nil {
+				return err
+			}
+		}
+		if profile.Formation == nil {
+			translated.Seats = append(translated.Seats, change)
+			continue
+		}
+		if err := profile.Validate(); err != nil {
+			return err
+		}
+		f := profile.Formation
+		form := &formationSeat{ID: f.ID, Active: f.Active, Activity: profile.Activity,
+			Fighters: make(map[string]*formationFighter, len(f.Members))}
+		for _, character := range f.Members {
+			form.Slots = append(form.Slots, character.ID)
+			form.Fighters[character.ID] = &formationFighter{FormationMember: character}
+		}
+		body := form.Fighters[form.Active]
+		body.Profile.Passage = profile.Passage
+		if err := w.joinBody(translated, body, profile.Spawn, form.Activity); err != nil {
+			return err
+		}
+		w.forms[change.Actor] = form
+	}
+	return nil
+}
+
+func (w *formationExpedition) parkBodies(input *netcode.TickInput) error {
+	for _, seat := range slices.Sorted(maps.Keys(w.forms)) {
+		form := w.forms[seat]
+		for _, id := range slices.Sorted(maps.Keys(form.Fighters)) {
+			body := form.Fighters[id]
+			if body.Actor == 0 || body.ExitAfter == 0 || input.Tick < body.ExitAfter || w.hasPendingEffects(body.Actor) {
+				continue
+			}
+			if err := w.parkBody(input, body); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (w *formationExpedition) parkBody(input *netcode.TickInput, body *formationFighter) error {
+	state, err := w.expedition.CaptureSeatTransfer(body.Actor)
+	if err != nil {
+		return err
+	}
+	var passage combat.PassageCombat
+	if err := json.Unmarshal(state, &passage); err != nil {
+		return err
+	}
+	body.Profile.Health = &passage.Health
+	body.Profile.Passage = nil
+	if passage.Health > 0 {
+		body.Profile.Passage = &passage
+	}
+	input.Seats = append(input.Seats, netcode.SeatChange{Actor: body.Actor})
+	body.Actor, body.ExitAfter, body.ParkedAt = 0, 0, w.tick
+	return nil
+}
+
+func (w *formationExpedition) hasPendingEffects(actor netcode.ActorID) bool {
+	index := slices.Index(w.players, actor)
+	if index < 0 {
+		return false
+	}
+	if w.fighters[index].impactTick > w.tick {
+		return true
+	}
+	for _, states := range w.projectiles.states {
+		if states[index].charge.releaseTick != 0 {
+			return true
+		}
+	}
+	return slices.ContainsFunc(w.projectiles.flights, func(f expeditionProjectile) bool { return f.Owner == actor })
+}
+
+func (w *formationExpedition) switchBody(input *netcode.TickInput, form *formationSeat, id string) (bool, error) {
+	if id == form.Active || !slices.Contains(form.Slots, id) {
+		return false, nil
+	}
+	old, next := form.Fighters[form.Active], form.Fighters[id]
+	previous := slices.Index(w.players, old.Actor)
+	if previous < 0 || form.Activity != nil && form.Activity.LockCharacterSwitch {
+		return false, nil
+	}
+	if next.Actor != 0 {
+		index := slices.Index(w.players, next.Actor)
+		if index < 0 || w.fighters[index].health <= 0 {
+			return false, nil
+		}
+		if form.Activity != nil {
+			if bounds := form.Activity.Bounds; bounds != nil && !bounds.Contains(w.fighters[index].x, w.fighters[index].z) {
+				return false, nil
+			}
+			w.activities[index] = *form.Activity
+		}
+	} else {
+		if next.Profile.Health != nil && *next.Profile.Health <= 0 {
+			return false, nil
+		}
+		point := &combat.SpawnPosition{X: w.fighters[previous].x, Z: w.fighters[previous].z}
+		if err := w.joinBody(input, next, point, form.Activity); err != nil {
+			return false, err
+		}
+	}
+	old.ExitAfter = input.Tick + netcode.Tick((w.rate+1)/2)
+	next.ExitAfter, form.Active = 0, id
+	return true, nil
+}
+
+func (w *formationExpedition) Step(input netcode.TickInput, history netcode.History) (netcode.Frame, error) {
+	translated := input
+	translated.Seats, translated.Commands, translated.Players, translated.Signals = nil, nil, nil, nil
+	if err := w.stageSeats(input, &translated); err != nil {
+		return netcode.Frame{}, err
+	}
+	if err := w.parkBodies(&translated); err != nil {
+		return netcode.Frame{}, err
+	}
+	signalIndices, results, err := w.stageFormationSignals(input, &translated)
+	if err != nil {
+		return netcode.Frame{}, err
+	}
+	applied := make([]bool, len(input.Commands))
+	commandIndices := make([]int, 0, len(input.Commands))
+	for i, command := range input.Commands {
+		form := w.forms[command.Actor]
+		if form != nil {
+			body := form.Fighters[form.Active]
+			if command.ControlledActor != body.Actor {
+				continue
+			}
+			if command.Kind == combat.SwitchFighterAction {
+				if !w.layout.ForbidCharacterSwitch && len(command.Payload) == 1 && int(command.Payload[0]) < len(form.Slots) {
+					applied[i], err = w.switchBody(&translated, form, form.Slots[command.Payload[0]])
+					if err != nil {
+						return netcode.Frame{}, err
+					}
+				}
+				continue
+			}
+			command.Actor = body.Actor
+		}
+		commandIndices = append(commandIndices, i)
+		translated.Commands = append(translated.Commands, command)
+	}
+	for _, player := range input.Players {
+		if form := w.forms[player.Actor]; form != nil {
+			player.Actor = form.Fighters[form.Active].Actor
+		}
+		translated.Players = append(translated.Players, player)
+	}
+	slices.SortStableFunc(translated.Seats, func(a, b netcode.SeatChange) int {
+		if a.Join == b.Join {
+			return 0
+		}
+		if a.Join {
+			return 1
+		}
+		return -1
+	})
+	w.indexRewardSeats()
+	frame, err := w.expedition.Step(translated, history)
+	if err != nil {
+		return netcode.Frame{}, err
+	}
+	for i, index := range commandIndices {
+		applied[index] = frame.CommandApplied[i]
+	}
+	frame.CommandApplied = applied
+	if len(frame.CommandDeferredUntil) != 0 {
+		deferred := make([]netcode.Tick, len(input.Commands))
+		for i, index := range commandIndices {
+			deferred[index] = frame.CommandDeferredUntil[i]
+		}
+		frame.CommandDeferredUntil = deferred
+	}
+	for i, index := range signalIndices {
+		if index >= 0 {
+			results[index] = frame.SignalResults[i]
+		}
+	}
+	frame.SignalResults = results
+	w.projectFormation(&frame)
+	return frame, nil
+}
+
+func (w *formationExpedition) indexRewardSeats() {
+	w.rewardSeats = make(map[netcode.ActorID]netcode.ActorID)
+	for seat, form := range w.forms {
+		for _, fighter := range form.Fighters {
+			if fighter.Actor != 0 {
+				w.rewardSeats[fighter.Actor] = seat
+			}
+		}
+	}
+}
+
+func (w *formationExpedition) projectFormation(frame *netcode.Frame) {
+	indices := make(map[netcode.ActorID]int, len(frame.Actors))
+	for i, actor := range frame.Actors {
+		indices[actor.ID] = i
+	}
+	for seat, form := range w.forms {
+		progress := combat.FormationProgress{ID: form.ID, Active: form.Active, Slots: form.Slots,
+			Health: make(map[string]int32, len(form.Fighters))}
+		for id, fighter := range form.Fighters {
+			if index, found := indices[fighter.Actor]; found {
+				actor := &frame.Actors[index]
+				view := combat.ReadView(*actor)
+				view.CharacterId, view.CharacterTemplate, view.Withdrawing = id, fighter.Template, fighter.ExitAfter != 0
+				*actor = combat.WithView(*actor, view)
+				progress.Health[id] = view.Health
+			} else if fighter.Profile.Health != nil {
+				progress.Health[id] = *fighter.Profile.Health
+			}
+		}
+		if index, found := indices[form.Fighters[form.Active].Actor]; found {
+			actor := &frame.Actors[index]
+			actor.ControlledBy = seat
+			actor.SeatData, _ = json.Marshal(progress)
+		}
+	}
+	for i := range frame.Events {
+		event := &frame.Events[i]
+		for _, actor := range []netcode.ActorID{event.Source, event.Target} {
+			if form := w.forms[w.rewardSeats[actor]]; form != nil && event.Kind <= ArenaDefeatedEvent && event.Kind != 0 {
+				form.LastCombat = w.tick
+			}
+		}
+		if event.Origin != nil {
+			event.Origin.Actor = w.addressSeat(event.Origin.Actor)
+		}
+		if event.Recipients != nil {
+			for j, actor := range event.Recipients.Only {
+				event.Recipients.Only[j] = w.addressSeat(actor)
+			}
+			for j, actor := range event.Recipients.Except {
+				event.Recipients.Except[j] = w.addressSeat(actor)
+			}
+		}
+	}
+}
+
+func (w *formationExpedition) addressSeat(actor netcode.ActorID) netcode.ActorID {
+	if seat := w.rewardSeats[actor]; seat != 0 {
+		return seat
+	}
+	return actor
+}
+
+func (w *formationExpedition) InitialFrame() (netcode.Frame, error) {
+	frame, err := w.expedition.InitialFrame()
+	if err == nil && len(w.forms) != 0 {
+		w.projectFormation(&frame)
+	}
+	return frame, err
+}
+
+func (w *formationExpedition) CaptureSeatTransfer(actor netcode.ActorID) ([]byte, error) {
+	form := w.forms[actor]
+	if form == nil {
+		return w.expedition.CaptureSeatTransfer(actor)
+	}
+	raw, err := w.expedition.CaptureSeatTransfer(form.Fighters[form.Active].Actor)
+	if err != nil {
+		return nil, err
+	}
+	memberStates := &combat.FormationAdmission{ID: form.ID, Active: form.Active, Members: make([]combat.FormationMember, 0, len(form.Slots))}
+	for _, id := range form.Slots {
+		body := form.Fighters[id]
+		member := body.FormationMember
+		if index := slices.Index(w.players, body.Actor); body.Actor != 0 && index >= 0 {
+			health := w.fighters[index].health
+			member.Profile.Health = &health
+		}
+		member.Profile.Passage = nil
+		memberStates.Members = append(memberStates.Members, member)
+	}
+	transferred := combat.FormationPassage{Formation: memberStates}
+	if err := json.Unmarshal(raw, &transferred.PassageCombat); err != nil {
+		return nil, err
+	}
+	return json.Marshal(transferred)
+}

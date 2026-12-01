@@ -21,8 +21,9 @@ func (b ActivityBounds) Contains(x, z int32) bool {
 }
 
 type ActivityPolicy struct {
-	Revision uint64          `json:"revision"`
-	Bounds   *ActivityBounds `json:"bounds,omitempty"`
+	Revision            uint64          `json:"revision"`
+	Bounds              *ActivityBounds `json:"bounds,omitempty"`
+	LockCharacterSwitch bool            `json:"lock_character_switch,omitempty"`
 }
 
 type ActivityUpdate struct {

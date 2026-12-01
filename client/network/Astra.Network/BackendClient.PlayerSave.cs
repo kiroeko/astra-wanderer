@@ -22,8 +22,29 @@ public sealed record BackendQuestStep(string Key, string Text, string Mode, stri
 
 public sealed record BackendQuestReach(BackendPlayerPosition Position, int Radius);
 
+public sealed record BackendFormation(string Id, string Name, string[] CharacterIds, bool Active);
+
 public sealed partial class BackendClient
 {
+    public Task<BackendFormation[]> FormationsAsync(CancellationToken stop = default) =>
+        AuthorizedAsync<BackendFormation[]>(HttpMethod.Get, "v1/player-save/formations", null, stop);
+
+    public Task<BackendFormation> SaveFormationAsync(string? id, string name, IReadOnlyList<string> characters,
+        CancellationToken stop = default) =>
+        AuthorizedAsync<BackendFormation>(id is null ? HttpMethod.Post : HttpMethod.Put,
+            id is null ? "v1/player-save/formations" : $"v1/player-save/formations/{Uri.EscapeDataString(id)}",
+            new { name, character_ids = characters }, stop);
+
+    public async Task DeleteFormationAsync(string id, CancellationToken stop = default) =>
+        await AuthorizedAsync<object?>(HttpMethod.Delete, $"v1/player-save/formations/{Uri.EscapeDataString(id)}", null, stop);
+
+    public Task<BackendFormation> SelectFormationAsync(string id, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendFormation>(HttpMethod.Put, $"v1/player-save/formations/{Uri.EscapeDataString(id)}/active", null, stop);
+
+    public Task<BackendFormation> ApplyRoomFormationAsync(BackendGrant grant, string id, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendFormation>(HttpMethod.Put, $"v1/rooms/{Uri.EscapeDataString(grant.Room.Id)}/formation",
+            new { character_id = grant.CharacterId, formation_id = id }, stop);
+
     public Task<BackendPlayerSave> PlayerSaveAsync(CancellationToken stop = default) =>
         AuthorizedAsync<BackendPlayerSave>(HttpMethod.Get, "v1/player-save", null, stop);
 

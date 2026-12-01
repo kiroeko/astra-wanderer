@@ -10,6 +10,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
@@ -90,7 +91,15 @@ func (s *Service) registerMainWorlds(routes PlayerRoutes) {
 		if err != nil {
 			return err
 		}
-		grant, err := s.OpenOwnedWorld(r.Context(), user, input.Character, world.Mode)
+		owned, err := characters.ReadOwned(r.Context(), s.Store.DB(), user.ID, input.Character)
+		if err != nil {
+			return err
+		}
+		principal, err := s.formationPrincipal(r.Context(), user.ID, owned.ID, world.Mode, true)
+		if err != nil {
+			return err
+		}
+		grant, err := s.OpenOwnedWorld(r.Context(), user, principal, world.Mode)
 		return httpjson.OK(w, grant, err)
 	})
 }

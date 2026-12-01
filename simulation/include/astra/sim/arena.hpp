@@ -51,8 +51,8 @@ struct ArenaBounds {
 [[nodiscard]] Position clip_movement(Position from, Position to, const ArenaBounds* bounds,
     std::span<const ArenaBounds> blockers) noexcept;
 
-inline constexpr std::size_t arena_player_slot_limit = 64;
-inline constexpr std::uint32_t arena_first_extra_npc_code = 65;
+inline constexpr std::size_t arena_player_slot_limit = 192;
+inline constexpr std::uint32_t arena_first_extra_npc_code = arena_player_slot_limit + 1;
 inline constexpr std::size_t arena_max_npcs = 12;
 inline constexpr BuffType arena_attack_buff_type = 1;
 

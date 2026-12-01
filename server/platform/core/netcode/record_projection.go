@@ -264,7 +264,7 @@ func (r *Room) buildRecordProjection(s *seat, frame Frame, start regionRecordKey
 	if len(anchors) == 0 {
 		return nil, regionRecordKey{}
 	}
-	observer, found := findActor(frame.Actors, s.id)
+	observer, found := findControlledActor(frame.Actors, s.id)
 	if !found {
 		return nil, start
 	}

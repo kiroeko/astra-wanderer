@@ -26,9 +26,10 @@ type accountGameExport struct {
 
 type accountPlayerSaveExport struct {
 	PlayerSave
-	Worlds []accountWorldExport `json:"worlds"`
-	Quests []questCursor        `json:"quests"`
-	Vitals map[string]int32     `json:"vitals"`
+	Worlds     []accountWorldExport `json:"worlds"`
+	Quests     []questCursor        `json:"quests"`
+	Vitals     map[string]int32     `json:"vitals"`
+	Formations []Formation          `json:"formations"`
 }
 
 type accountFarmExport struct {
@@ -65,6 +66,10 @@ func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.Ra
 		player.Health = nil     // The archive preserves vitals for the entire roster below.
 		player.RevivalRoom = "" // A live seat belongs to the original host, not the archive.
 		archive.PlayerSave = &accountPlayerSaveExport{PlayerSave: player, Worlds: savedWorlds, Quests: quests}
+		archive.PlayerSave.Formations, err = readFormations(ctx, tx, account)
+		if err != nil {
+			return nil, fmt.Errorf("export formations: %w", err)
+		}
 		if err := readAccountContinuity(ctx, tx, account, archive.PlayerSave); err != nil {
 			return nil, err
 		}

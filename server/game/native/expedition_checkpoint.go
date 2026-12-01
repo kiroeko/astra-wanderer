@@ -142,7 +142,7 @@ func (e *expedition) RestoreReplayState(data []byte) error {
 	if saved.Map != e.layout.Key || saved.Rate != e.rate || len(saved.Seats) != len(e.players) {
 		return errors.New("expedition checkpoint belongs to a different map or runtime")
 	}
-	next := expedition{lib: e.lib, layout: e.layout, catalog: e.catalog}
+	next := expedition{lib: e.lib, layout: e.layout, catalog: e.catalog, rewardSeats: e.rewardSeats}
 	if err := next.configureRuntime(len(e.players), len(e.npcs), len(e.events), e.rate); err != nil {
 		return err
 	}
@@ -222,6 +222,9 @@ func (e *expedition) restoreExpeditionActors(saved expeditionCheckpoint) error {
 			return errors.New("invalid completed guard in expedition checkpoint")
 		}
 		e.completedGuards[guard] = true
+	}
+	for _, seat := range e.rewardSeats {
+		players[seat] = true
 	}
 	for _, item := range saved.Hits {
 		if !e.checkpointGuard(item.Guard) || e.hits[item.Guard] != nil {

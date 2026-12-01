@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Text.Json;
 using Astra.Network;
 
 internal static partial class ExplorationChecks
@@ -12,9 +13,10 @@ internal static partial class ExplorationChecks
         using var first = new BackendClient(host);
         using var second = new BackendClient(entrance);
         using var visitor = new BackendClient(entrance);
-        var (a, username, password) = await Create(first, "探险者甲", stop);
-        var (b, _, _) = await Create(second, "探险者乙", stop);
-        var (c, _, _) = await Create(visitor, "探险者丙", stop);
+        var players = JsonSerializer.Deserialize<SeamPlayer[]>(Console.ReadLine()!, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        var a = await LoginExplorer(first, players[0], stop);
+        var b = await LoginExplorer(second, players[1], stop);
+        var c = await LoginExplorer(visitor, players[2], stop);
         var forest = await first.CreateRoomAsync("林地协作验收", "expedition", false, stop);
         Require(forest.Node.Api == host, "The test forest did not start on the other HTTP host.");
 
@@ -57,6 +59,9 @@ internal static partial class ExplorationChecks
         await ExpectCode("interaction_out_of_range", () =>
             second.TraverseAsync(forest.Id, b.Id, door.Key, "far-portal", stop));
 
+        var trail = forestMap.Camp with { X = forestMap.Camp.X + 1200 };
+        await DriveUntil(() => At(playerA, trail, 120) && At(playerB, trail, 120),
+            () => { MoveTo(playerA, trail, 120); MoveTo(playerB, trail, 120); }, stop);
         await DriveUntil(() => Actor(playerA, playerA.ActorId) is { } left && Actor(playerB, playerB.ActorId) is { } right &&
             (left.Health < left.MaxHealth || right.Health < right.MaxHealth), () => Update(playerA, playerB), stop);
         await DriveUntil(() => Actor(playerA, Guard) is { Health: 0 },
@@ -69,8 +74,8 @@ internal static partial class ExplorationChecks
         var picked = await first.PickUpAsync(forest.Id, a.Id, lootA.Id, stop);
         var retried = await first.PickUpAsync(forest.Id, a.Id, lootA.Id, stop);
         var pickedB = await second.PickUpAsync(forest.Id, b.Id, lootB.Id, stop);
-        Require(picked == retried && picked.Progress is { Level: 2, Experience: 100 } &&
-            pickedB.Progress == picked.Progress, "Both players should advance once, including after a retry.");
+        Require(picked == retried && picked.Progress is { Level: 1, Experience: 0 } &&
+            pickedB.Progress == picked.Progress, "Both players should receive loot once without character experience.");
         foreach (var (backend, id) in new[] { (first, a.Id), (second, b.Id) })
         {
             var bag = await backend.InventoryAsync(id, stop);
@@ -135,11 +140,11 @@ internal static partial class ExplorationChecks
         await first.LogoutAsync(stop);
 
         using var resumed = new BackendClient(entrance);
-        await resumed.LoginAsync(username, password, stop);
+        await resumed.LoginAsync(players[0].Username, players[0].Password, stop);
         var character = (await resumed.CharactersAsync(stop)).Single();
         var data = character.Save!.Data;
         var position = data.GetProperty("positions").GetProperty("expedition");
-        Require(data.GetProperty("level").GetInt32() == 2 && data.GetProperty("experience").GetInt64() == 100 &&
+        Require(data.GetProperty("level").GetInt32() == 1 && (!data.TryGetProperty("experience", out var experience) || experience.GetInt64() == 0) &&
             returned == new Position(position.GetProperty("x").GetInt32(), position.GetProperty("z").GetInt32()),
             "The saved profile lost experience, level, or the authoritative return position.");
         Require((await resumed.InventoryAsync(a.Id, stop)).Items is [{ Key: "forest-mark", Quantity: 1 }],
@@ -164,14 +169,10 @@ internal static partial class ExplorationChecks
         return client;
     }
 
-    private static async Task<(BackendCharacter Character, string Username, string Password)> Create(
-        BackendClient backend, string name, CancellationToken stop)
+    private static async Task<BackendCharacter> LoginExplorer(BackendClient backend, SeamPlayer player, CancellationToken stop)
     {
-        var username = Guid.NewGuid().ToString("N");
-        var password = Guid.NewGuid().ToString("N");
-        await backend.RegisterAsync(username, name, password, stop: stop);
-        await backend.LoginAsync(username, password, stop);
-        return ((await backend.CharactersAsync(stop)).Single(), username, password);
+        await backend.LoginAsync(player.Username, player.Password, stop);
+        return (await backend.CharactersAsync(stop)).Single();
     }
 
     private static ActorState? Actor(GameClient client, uint id)

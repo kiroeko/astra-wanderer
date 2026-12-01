@@ -54,6 +54,7 @@ type Drop struct {
 }
 
 type Layout struct {
+	ForbidCharacterSwitch       bool                  `json:"forbid_character_switch,omitempty"`
 	Key                         string                `json:"key"`
 	Name                        string                `json:"name"`
 	Parent                      string                `json:"parent,omitempty"`
@@ -84,17 +85,18 @@ type Layout struct {
 }
 
 type MapView struct {
-	Key              string            `json:"key"`
-	Revision         string            `json:"revision"`
-	Name             string            `json:"name"`
-	Bounds           Rect              `json:"bounds"`
-	Camp             Point             `json:"camp"`
-	Indoor           bool              `json:"indoor"`
-	CellSize         int32             `json:"cell_size"`
-	PuzzleDoors      bool              `json:"puzzle_doors,omitempty"`
-	PreviewGuardDrop *GuardDropPreview `json:"preview_guard_drop,omitempty"`
-	RangedSkills     RangedSkills      `json:"ranged_skills"`
-	Spatial          *spatial.View     `json:"spatial,omitempty"`
+	Key                   string            `json:"key"`
+	Revision              string            `json:"revision"`
+	Name                  string            `json:"name"`
+	Bounds                Rect              `json:"bounds"`
+	Camp                  Point             `json:"camp"`
+	Indoor                bool              `json:"indoor"`
+	CellSize              int32             `json:"cell_size"`
+	PuzzleDoors           bool              `json:"puzzle_doors,omitempty"`
+	PreviewGuardDrop      *GuardDropPreview `json:"preview_guard_drop,omitempty"`
+	RangedSkills          RangedSkills      `json:"ranged_skills"`
+	Spatial               *spatial.View     `json:"spatial,omitempty"`
+	ForbidCharacterSwitch bool              `json:"forbid_character_switch,omitempty"`
 }
 
 type GuardDropPreview struct {
@@ -145,7 +147,7 @@ func (m *Layout) View() (MapView, error) {
 	}
 	view := MapView{Key: m.Key, Revision: catalog.groundRevision, Name: m.Name, Bounds: m.Bounds,
 		Camp: m.Camp, Indoor: m.Parent != "", CellSize: m.InterestGrid().CellSize, PuzzleDoors: catalog.HasPuzzleDoors(),
-		RangedSkills: m.ProjectileSkills()}
+		RangedSkills: m.ProjectileSkills(), ForbidCharacterSwitch: m.ForbidCharacterSwitch}
 	if m.Drop != nil {
 		view.PreviewGuardDrop = &GuardDropPreview{Key: m.Drop.Item, Quantity: m.Drop.Quantity}
 	}
@@ -300,7 +302,7 @@ func (m Layout) compileCollision() (*CollisionCatalog, error) {
 		keys[p.Key] = true
 	}
 	if d := m.Drop; d != nil && (!validKey(d.Item) || d.Quantity < 1 || d.Quantity > 10_000 ||
-		d.Experience < 1 || d.Experience > 10_000) {
+		d.Experience != 0) {
 		return nil, fmt.Errorf("invalid drop in %q", m.Key)
 	}
 	if err := m.validateCriticalEncounters(); err != nil {

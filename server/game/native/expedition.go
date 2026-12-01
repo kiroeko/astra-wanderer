@@ -17,9 +17,8 @@ import (
 
 const (
 	ExpeditionRuleset = "expedition/v1"
-	// The native player codes occupy 0 and 2 through 64. The first guard
-	// keeps code 1, and every additional guard uses a code larger than 64.
-	expeditionGuardCodeBase = netcode.MaxRoomPlayers
+	// Native combat slots also contain outgoing formation characters.
+	expeditionGuardCodeBase = netcode.MaxRoomPlayers * combat.FormationSize
 )
 
 type expeditionCommand struct {
@@ -61,6 +60,7 @@ type expedition struct {
 	npcs                      []expeditionNPC
 	events                    []arenaEvent
 	hits                      map[netcode.ActorID]map[netcode.ActorID]struct{}
+	rewardSeats               map[netcode.ActorID]netcode.ActorID
 	criticalGuards            map[uint32]struct{}
 	guardInstances            map[netcode.ActorID]guardInstance
 	guardRespawns             map[netcode.Tick][]netcode.ActorID
@@ -482,12 +482,16 @@ func (e *expedition) frameActors() []netcode.ActorState {
 
 func (e *expedition) trackDefeat(event *netcode.WorldEvent) {
 	switch event.Kind {
-	case 2: // A positive native hit contributes to this guard's eventual defeat.
+	case ArenaHitEvent:
 		if event.Value > 0 {
 			if e.hits[event.Target] == nil {
 				e.hits[event.Target] = make(map[netcode.ActorID]struct{})
 			}
-			e.hits[event.Target][event.Source] = struct{}{}
+			source := event.Source
+			if seat := e.rewardSeats[source]; seat != 0 {
+				source = seat
+			}
+			e.hits[event.Target][source] = struct{}{}
 		}
 	case ArenaDefeatedEvent:
 		for _, npc := range e.npcs[:e.last.npcCount] {

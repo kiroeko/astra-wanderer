@@ -3,6 +3,7 @@
 package native
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 )
 
 func TestPostgresExpeditionStreamsDenseMapAcrossHosts(t *testing.T) {
@@ -64,7 +66,14 @@ func TestPostgresExpeditionStreamsDenseMapAcrossHosts(t *testing.T) {
 	}
 	entry, _ := startProductionRecoveryHost(t, ctx, binary, config, work, rand.Text())
 	worker, _ := startProductionRecoveryHost(t, ctx, binary, config, work, rand.Text())
-	output, err := exec.CommandContext(ctx, "dotnet", managed, "exploration", entry, worker, "dense-map").CombinedOutput()
+	store, err := backend.OpenStore(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	command := exec.CommandContext(ctx, "dotnet", managed, "exploration", entry, worker, "dense-map")
+	command.Stdin = bytes.NewReader(fixtureCampaignCredentials(t, ctx, store, entry, "探险者甲", "探险者乙", "探险者丙"))
+	output, err := command.CombinedOutput()
 	t.Logf("%s", output)
 	if err != nil {
 		t.Fatalf("dense cross-host exploration: %v", err)

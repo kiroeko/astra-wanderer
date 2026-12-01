@@ -977,7 +977,11 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 	frame.Records = r.latest.append(r.tick, frame)
 	for index := range frame.Actors {
 		actor := &frame.Actors[index]
-		if seat := r.seats[actor.ID]; seat != nil && seat.checkpoint != nil {
+		owner := actor.ControlledBy
+		if owner == 0 {
+			owner = actor.ID
+		}
+		if seat := r.seats[owner]; seat != nil && seat.checkpoint != nil {
 			seat.checkpoint.state.Store(actor)
 		}
 	}
@@ -1137,7 +1141,7 @@ func (r *Room) acceptAction(s *seat, action *wire.Action, input *TickInput, hook
 		}
 		input.Commands = append(input.Commands, Command{
 			Actor: s.id, Sequence: seq, Kind: action.Kind,
-			ViewTick: viewTick, View: view, Payload: payload, BufferUntil: bufferUntil,
+			ViewTick: viewTick, View: view, Payload: payload, BufferUntil: bufferUntil, ControlledActor: ActorID(action.ControlledActorId),
 		})
 	}
 }
@@ -1235,11 +1239,13 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 		pendingEvents := len(s.recordEvents.batches) != 0
 		var actors []*wire.Actor
 		var events eventProjection
+		controlled, _ := findControlledActor(frame.Actors, id)
+		controlID := uint32(0)
+		if controlled.ID != id {
+			controlID = uint32(controlled.ID)
+		}
 		if sendSnapshot || sendEvents || pendingEvents {
-			var receiver ActorState
-			if filterActors || areaEvents || pendingEvents {
-				receiver, _ = findActor(frame.Actors, id)
-			}
+			receiver := controlled
 			view := &full
 			if filterActors {
 				view = r.neighborhoodFor(&full, spatial, receiver)
@@ -1269,7 +1275,7 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 		if !s.welcomed {
 			records, inline := inlineRecordBaseline(recordsView)
 			snapshot := &wire.Snapshot{Epoch: r.epoch, Tick: uint64(r.tick), LastMoveSequence: s.moveSequence,
-				LastInputSequence: s.stepInputs.consumed, Actors: actors}
+				LastInputSequence: s.stepInputs.consumed, Actors: actors, ControlledActorId: controlID}
 			welcome := &wire.Welcome{
 				Version: ProtocolVersion, Room: r.name, ActorId: uint32(s.id), ResumeToken: s.token[:],
 				TicksPerSecond: r.config.TicksPerSecond, MoveIntervalTicks: r.config.MoveIntervalTicks,
@@ -1320,7 +1326,7 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 		if sendSnapshot {
 			s.peer.snapshot.Store(encodeSnapshotBatch(&wire.Snapshot{
 				Epoch: r.epoch, Tick: uint64(r.tick), LastMoveSequence: s.moveSequence, Actors: actors,
-				LastInputSequence: s.stepInputs.consumed,
+				LastInputSequence: s.stepInputs.consumed, ControlledActorId: controlID,
 			}))
 		}
 		if events.immediate != nil {

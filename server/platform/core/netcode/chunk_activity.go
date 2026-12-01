@@ -84,7 +84,7 @@ func (a *chunkActivity) updateAt(catalog ChunkWorld, grid RecordGrid, tick Tick,
 		})
 	}
 	for _, id := range ids {
-		actor, found := findActor(actors, id)
+		actor, found := findControlledActor(actors, id)
 		old, tracked := a.centers[id]
 		if !found || !observes(id) {
 			if tracked {

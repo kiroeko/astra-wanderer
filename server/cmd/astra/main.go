@@ -292,7 +292,11 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	}
 	for i := range modes {
 		modes[i].PrepareAdmission = func(ctx context.Context, room roomdirectory.RoomView, character backend.Character, data []byte) ([]byte, error) {
-			return gameService.PreparePlayerAdmission(ctx, room, character.Profile, data)
+			prepared, err := gameService.PreparePlayerAdmission(ctx, room, character.Profile, data)
+			if err != nil {
+				return nil, err
+			}
+			return gameService.PrepareFormationAdmission(ctx, room, character.Profile, prepared)
 		}
 		modes[i].SaveActor = func(ctx context.Context, tx *sql.Tx, room roomdirectory.RoomView, character backend.Character, actor netcode.ActorState, departing bool) error {
 			return gameService.SavePlayerActor(ctx, tx, room, character.Profile, actor, departing)
@@ -370,6 +374,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	gameService.EditableWorld = gameplayHost
 	gameService.Passages = gameplayHost
 	gameService.SignalRoom = rooms.Signal
+	gameService.HasFormationSeat = rooms.HasAccountSeat
 	gameService.ReleaseDefeatedSeat = rooms.LeavePersonalMember
 	gameService.OpenOwnedWorld = rooms.OpenOwnedWorld
 	gameService.OpenOwnedWorldMap = rooms.OpenOwnedWorldMap

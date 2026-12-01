@@ -12,11 +12,12 @@ import (
 )
 
 type TemplateSpec struct {
-	Key               string            `json:"key"`
-	Name              string            `json:"name"`
-	Initial           json.RawMessage   `json:"initial"`
-	ProjectileActions []uint32          `json:"projectile_actions,omitempty"`
-	UnlockCost        *assets.ItemStack `json:"unlock_cost,omitempty"`
+	Key                 string            `json:"key"`
+	Name                string            `json:"name"`
+	Initial             json.RawMessage   `json:"initial"`
+	ProjectileActions   []uint32          `json:"projectile_actions,omitempty"`
+	UnlockCost          *assets.ItemStack `json:"unlock_cost,omitempty"`
+	RequiresAcquisition bool              `json:"requires_acquisition,omitempty"`
 }
 
 // TemplateCatalog owns the validated startup definitions and never exposes its
@@ -36,8 +37,12 @@ func NewTemplateCatalog(specs []TemplateSpec) (TemplateCatalog, error) {
 		if err := spec.public().Validate(); err != nil {
 			return TemplateCatalog{}, fmt.Errorf("[%d]: %w", i, err)
 		}
-		if _, err := parseCharacterSave(spec.Initial); err != nil {
+		initial, err := parseCharacterSave(spec.Initial)
+		if err != nil {
 			return TemplateCatalog{}, fmt.Errorf("[%d].initial: %w", i, err)
+		}
+		if initial.level() != 1 || initial.Experience != 0 {
+			return TemplateCatalog{}, fmt.Errorf("[%d].initial: a newly acquired character starts at level 1 with no experience", i)
 		}
 		if _, found := result.byKey[spec.Key]; found {
 			return TemplateCatalog{}, fmt.Errorf("[%d]: duplicate key", i)
@@ -50,7 +55,7 @@ func NewTemplateCatalog(specs []TemplateSpec) (TemplateCatalog, error) {
 		if spec.UnlockCost != nil && !validGrowthCost(*spec.UnlockCost) {
 			return TemplateCatalog{}, fmt.Errorf("[%d].unlock_cost: invalid material cost", i)
 		}
-		starter = starter || spec.UnlockCost == nil
+		starter = starter || !spec.public().RequiresAcquisition
 		result.byKey[spec.Key] = len(result.entries)
 		result.entries = append(result.entries, spec)
 	}
@@ -71,7 +76,7 @@ func (s TemplateSpec) clone() TemplateSpec {
 }
 
 func (s TemplateSpec) public() characters.Template {
-	return characters.Template{Key: s.Key, Name: s.Name, Initial: s.Initial, RequiresAcquisition: s.UnlockCost != nil}
+	return characters.Template{Key: s.Key, Name: s.Name, Initial: s.Initial, RequiresAcquisition: s.RequiresAcquisition || s.UnlockCost != nil}
 }
 
 func (c TemplateCatalog) Public() []characters.Template {

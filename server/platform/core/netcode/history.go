@@ -72,6 +72,14 @@ func (h *historyBuffer) ActorAt(tick Tick, actor ActorID) (ActorState, Tick, boo
 	return state.clone(), sampled, found
 }
 
+func (h *historyBuffer) controlledAt(tick Tick, seat ActorID) (ActorState, bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	sampled := h.clamp(tick)
+	state, found := findControlledActor(h.frames[sampled%Tick(len(h.frames))].actors, seat)
+	return state.clone(), found
+}
+
 func (h *historyBuffer) actorAtBuffered(tick Tick, id ActorID) (ActorState, Tick, bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()

@@ -42,6 +42,9 @@ public readonly record struct ActorState(
     public uint AttackWindupTicks { get; init; }
     public int RangedDamageBonus { get; init; }
     public ReadOnlyMemory<ProjectileSkillState> ProjectileSkills { get; init; }
+    public string? CharacterId { get; init; }
+    public string? CharacterTemplate { get; init; }
+    public bool Withdrawing { get; init; }
     /// <summary>The input responsible for this actor, when the room supplies a prediction origin.</summary>
     public PredictionOrigin? Origin { get; init; }
 
@@ -214,6 +217,9 @@ internal sealed class SnapshotFrame(ulong tick, ActorState[] actors)
                 AttackRange = fighter.AttackRange, AttackWindupTicks = fighter.AttackWindupTicks,
                 RangedDamageBonus = fighter.RangedDamageBonus,
                 ProjectileSkills = ReadProjectileSkills(fighter),
+                CharacterId = fighter.CharacterId.Length == 0 ? null : fighter.CharacterId,
+                CharacterTemplate = fighter.CharacterTemplate.Length == 0 ? null : fighter.CharacterTemplate,
+                Withdrawing = fighter.Withdrawing,
             };
         }
         return new SnapshotFrame(snapshot.Tick, actors);

@@ -225,6 +225,7 @@ func (s *Service) changeRoomQuest(w http.ResponseWriter, r *http.Request, user i
 				}
 				if updated.Entered {
 					policy.Bounds = quest.Area.motionBounds()
+					policy.LockCharacterSwitch = quest.Required
 				}
 			}
 			return quest.view(updated)

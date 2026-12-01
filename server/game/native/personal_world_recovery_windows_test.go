@@ -384,6 +384,6 @@ const personalRecoveryMap = `{
     "collection_nodes":[{"key":"rally-supply","name":"Rally supplies","kind":"chest","position":{"x":0,"z":-2000},"radius":500,
       "reward":{"item":"rally-supply","quantity":1,"experience":0}}],
     "critical_encounters":[{"key":"rally-warden","guard":1}],
-    "drop":{"item":"rally-mark","quantity":1,"experience":100}
+    "drop":{"item":"rally-mark","quantity":1}
   }]
 }`

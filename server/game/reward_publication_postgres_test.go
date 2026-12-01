@@ -185,7 +185,7 @@ func TestPostgresPublishedGuardDropsSurviveProcessLoss(t *testing.T) {
 		var count int
 		if err := store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM exploration_drops
 			WHERE room_id = $1 AND character_id = $2 AND item_key = 'ore' AND quantity = 2
-			  AND experience = 4 AND position_x = 5 AND claimed_at IS NULL`, room, id).Scan(&count); err != nil || count != 1 {
+			  AND experience = 0 AND position_x = 5 AND claimed_at IS NULL`, room, id).Scan(&count); err != nil || count != 1 {
 			t.Fatalf("durable drops for %s after first published defeat: %d, want 1 (%v)", id, count, err)
 		}
 	}

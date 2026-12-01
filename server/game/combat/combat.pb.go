@@ -34,6 +34,9 @@ type View struct {
 	// Room projectile actions available to this character.
 	ProjectileSkills  []*ProjectileSkillView `protobuf:"bytes,9,rep,name=projectile_skills,json=projectileSkills,proto3" json:"projectile_skills,omitempty"`
 	RangedDamageBonus int32                  `protobuf:"zigzag32,12,opt,name=ranged_damage_bonus,json=rangedDamageBonus,proto3" json:"ranged_damage_bonus,omitempty"`
+	CharacterId       string                 `protobuf:"bytes,13,opt,name=character_id,json=characterId,proto3" json:"character_id,omitempty"`
+	CharacterTemplate string                 `protobuf:"bytes,14,opt,name=character_template,json=characterTemplate,proto3" json:"character_template,omitempty"`
+	Withdrawing       bool                   `protobuf:"varint,15,opt,name=withdrawing,proto3" json:"withdrawing,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -138,6 +141,27 @@ func (x *View) GetRangedDamageBonus() int32 {
 	return 0
 }
 
+func (x *View) GetCharacterId() string {
+	if x != nil {
+		return x.CharacterId
+	}
+	return ""
+}
+
+func (x *View) GetCharacterTemplate() string {
+	if x != nil {
+		return x.CharacterTemplate
+	}
+	return ""
+}
+
+func (x *View) GetWithdrawing() bool {
+	if x != nil {
+		return x.Withdrawing
+	}
+	return false
+}
+
 type ProjectileSkillView struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Action    uint32                 `protobuf:"varint,1,opt,name=action,proto3" json:"action,omitempty"`
@@ -203,7 +227,7 @@ var File_astra_game_v1_combat_proto protoreflect.FileDescriptor
 
 const file_astra_game_v1_combat_proto_rawDesc = "" +
 	"\n" +
-	"\x1aastra/game/v1/combat.proto\x12\rastra.game.v1\"\xaf\x03\n" +
+	"\x1aastra/game/v1/combat.proto\x12\rastra.game.v1\"\xa3\x04\n" +
 	"\x04View\x12\x16\n" +
 	"\x06health\x18\x01 \x01(\x11R\x06health\x12\x1d\n" +
 	"\n" +
@@ -216,7 +240,10 @@ const file_astra_game_v1_combat_proto_rawDesc = "" +
 	"\fattack_range\x18\a \x01(\rR\vattackRange\x12.\n" +
 	"\x13attack_windup_ticks\x18\b \x01(\rR\x11attackWindupTicks\x12O\n" +
 	"\x11projectile_skills\x18\t \x03(\v2\".astra.game.v1.ProjectileSkillViewR\x10projectileSkills\x12.\n" +
-	"\x13ranged_damage_bonus\x18\f \x01(\x11R\x11rangedDamageBonus\"o\n" +
+	"\x13ranged_damage_bonus\x18\f \x01(\x11R\x11rangedDamageBonus\x12!\n" +
+	"\fcharacter_id\x18\r \x01(\tR\vcharacterId\x12-\n" +
+	"\x12character_template\x18\x0e \x01(\tR\x11characterTemplate\x12 \n" +
+	"\vwithdrawing\x18\x0f \x01(\bR\vwithdrawing\"o\n" +
 	"\x13ProjectileSkillView\x12\x16\n" +
 	"\x06action\x18\x01 \x01(\rR\x06action\x12\x1d\n" +
 	"\n" +

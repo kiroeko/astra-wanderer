@@ -170,7 +170,7 @@ internal static partial class ExplorationChecks
             var retry = await apis[i].PickUpAsync(forest.Id, characters[i].Id, drops[i].Id, stop);
             var bag = await apis[i].InventoryAsync(characters[i].Id, stop);
             var rest = await apis[i].ExplorationAsync(forest.Id, characters[i].Id, stop);
-            Require(take == retry && take.Progress == new BackendProgress(2, 100) &&
+            Require(take == retry && take.Progress == new BackendProgress(1, 0) &&
                 bag.Items is [{ Key: "seam-mark", Quantity: 1 }] && rest.Drops.Length == 0,
                 $"Seat {i} did not settle one personal drop exactly once.");
         }

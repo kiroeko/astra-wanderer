@@ -76,7 +76,7 @@ internal static class ExpeditionSoak
             var receipts = await WhilePlaying(Task.WhenAll(seats.Select((s, i) => s.Api.PickUpAsync(room.Id, s.Character, drops[i].Id, stop))));
             var repeated = await WhilePlaying(Task.WhenAll(seats.Select((s, i) => s.Api.PickUpAsync(room.Id, s.Character, drops[i].Id, stop))));
             Require(receipts.SequenceEqual(repeated) && receipts.All(r => r.Item == new BackendItem("forest-mark", 1) &&
-                r.Progress == new BackendProgress(2, 100)), "The eight pickup receipts did not settle exactly once.");
+                r.Progress == new BackendProgress(1, 0)), "The eight pickup receipts did not settle exactly once.");
             foreach (var s in seats)
             {
                 s.Waypoint = null;
@@ -303,7 +303,7 @@ internal static class ExpeditionSoak
             var character = (await reader.CharactersAsync(stop)).Single();
             var inventory = await reader.InventoryAsync(Character, stop);
             Require(character.Id == Character && PositionFrom(character) == expected &&
-                character.Save!.Data.GetProperty("experience").GetInt64() == 100 &&
+                (!character.Save!.Data.TryGetProperty("experience", out var experience) || experience.GetInt64() == 0) &&
                 inventory.Items is [{ Key: "forest-mark", Quantity: 1 }], $"Character {index} lost the final position, XP or reward.");
         }
 

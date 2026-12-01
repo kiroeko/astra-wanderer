@@ -74,7 +74,7 @@ public partial class BackendLobby : Control
             if (!enabled)
                 _contactEmail.Clear();
         };
-        enterWorld.Pressed += () => Run(stop => OpenStartingWorldAsync(SelectedCharacter(), stop));
+        enterWorld.Pressed += () => Run(OpenStartingWorldAsync);
         createRoom.Pressed += () => Run(CreateRoomAsync);
         refresh.Pressed += () => Run(stop => RefreshAsync(stop));
         join.Pressed += () => Run(JoinAsync);

@@ -165,7 +165,7 @@ func (r *Room) recordView(receiver ActorID, frame Frame) (*recordSelection, bool
 	if index == nil && len(frame.Records) == 0 {
 		return emptySelection, true
 	}
-	actor, found := findActor(frame.Actors, receiver)
+	actor, found := findControlledActor(frame.Actors, receiver)
 	if !found {
 		return emptySelection, true
 	}

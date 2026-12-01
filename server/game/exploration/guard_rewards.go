@@ -37,6 +37,7 @@ type GuardRewards struct {
 }
 
 func ResolveGuardRewards(batch netcode.RoomEvents, defeated uint32, reward Drop, mapKey string) (GuardRewards, error) {
+	reward.Experience = 0
 	result := GuardRewards{Room: batch.Room, MapKey: mapKey, Epoch: batch.Epoch, Tick: batch.Tick, OccurredAt: batch.OccurredAt.UTC(),
 		ExpiresAt: batch.OccurredAt.UTC().Add(LootLifetime)}
 	var seen map[string]PersonalDrop

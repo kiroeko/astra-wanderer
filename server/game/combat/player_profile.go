@@ -19,8 +19,9 @@ type PlayerProfile struct {
 	Health     *int32            `json:"health,omitempty"`
 	Campaign   bool              `json:"campaign,omitempty"`
 	// ProjectileActions comes from the admitted character's authored template.
-	ProjectileActions []uint32 `json:"projectile_actions,omitempty"`
-	RangedDamageBonus int32    `json:"ranged_damage_bonus,omitempty"`
+	ProjectileActions []uint32            `json:"projectile_actions,omitempty"`
+	RangedDamageBonus int32               `json:"ranged_damage_bonus,omitempty"`
+	Formation         *FormationAdmission `json:"formation,omitempty"`
 }
 
 // PassageCombat is generated solely by the expedition authority at a source
@@ -85,6 +86,11 @@ func (a FighterAttributes) Effective() FighterAttributes {
 }
 
 func (p PlayerProfile) Validate() error {
+	if p.Formation != nil {
+		if err := p.Formation.Validate(); err != nil {
+			return err
+		}
+	}
 	if p.Health != nil && (*p.Health < 0 || *p.Health > 1_000_000) {
 		return errors.New("invalid saved health")
 	}

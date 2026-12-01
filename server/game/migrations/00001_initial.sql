@@ -21,6 +21,23 @@ CREATE INDEX player_saves_protagonist_fk ON player_saves (protagonist_id);
 CREATE INDEX player_saves_world_fk ON player_saves (world_id);
 CREATE INDEX player_saves_resume_character_fk ON player_saves (resume_character_id);
 
+CREATE TABLE player_formations (
+    id VARCHAR(64) COLLATE "C" PRIMARY KEY,
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,
+    name VARCHAR(64) NOT NULL CHECK (length(name) > 0),
+    first_character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    second_character_id VARCHAR(64) COLLATE "C" REFERENCES characters(id) ON DELETE CASCADE,
+    third_character_id VARCHAR(64) COLLATE "C" REFERENCES characters(id) ON DELETE CASCADE,
+    active BOOLEAN NOT NULL DEFAULT FALSE,
+    CHECK (third_character_id IS NULL OR second_character_id IS NOT NULL),
+    CHECK (first_character_id <> second_character_id AND first_character_id <> third_character_id AND second_character_id <> third_character_id)
+);
+CREATE INDEX player_formations_account ON player_formations (account_id,id);
+CREATE UNIQUE INDEX player_formations_active ON player_formations (account_id) WHERE active;
+CREATE INDEX player_formations_first_character ON player_formations (first_character_id);
+CREATE INDEX player_formations_second_character ON player_formations (second_character_id) WHERE second_character_id IS NOT NULL;
+CREATE INDEX player_formations_third_character ON player_formations (third_character_id) WHERE third_character_id IS NOT NULL;
+
 CREATE TABLE player_character_vitals (
     character_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
     health INTEGER NOT NULL CHECK (health BETWEEN 0 AND 1000000)

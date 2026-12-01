@@ -82,6 +82,7 @@ public sealed partial class GameClient : IDisposable
     public int TransportReason { get; private set; }
     public string? Error { get; private set; }
     public uint ActorId { get; private set; }
+    private uint _seatId;
     public MapCollisionStream? MapCollision => _options.MapCollision;
     public uint TickRate => _rate;
     public ulong Epoch => _epoch;
@@ -169,6 +170,7 @@ public sealed partial class GameClient : IDisposable
         _resumeInvalidated = false;
         _epoch = _actionSequence = 0;
         ActorId = 0;
+        _seatId = 0;
         _latest = null;
         Disconnect();
         AbandonPredictions();
@@ -256,6 +258,16 @@ public sealed partial class GameClient : IDisposable
     public bool TryQueueAction(uint kind, ReadOnlySpan<byte> payload, out ulong sequence) =>
         TryQueueAction(kind, payload, predicted: false, reply: null, out sequence);
 
+    public uint SeatActorId => _seatId;
+
+    public bool TrySwitchCharacter(int slot, out ulong sequence)
+    {
+        sequence = 0;
+        if (slot is < 1 or > 3 || ActorId == 0 || ActorId == SeatActorId)
+            return false;
+        return TryQueueAction(7, [(byte)(slot - 1)], out sequence);
+    }
+
     /// <summary>Queue a room action and wait independently for its authoritative receipt.</summary>
     /// <remarks>Keep driving Update. Timeout or cancellation ends the wait; the queued action can still execute.</remarks>
     public Task<ActionReceipt> RequestAsync(uint kind, ReadOnlyMemory<byte> payload, TimeSpan timeout,
@@ -297,6 +309,7 @@ public sealed partial class GameClient : IDisposable
             IssuedTick = NextActionTick,
             Payload = ByteString.CopyFrom(payload),
             View = _remote.CaptureView(),
+            ControlledActorId = ActorId == SeatActorId ? 0 : ActorId,
         };
         var pending = new PendingAction(sequence, kind, action.IssuedTick, new Packet { Action = action }.ToByteArray(), predicted, reply);
         RecordActionForRecovery(pending);
@@ -504,8 +517,11 @@ public sealed partial class GameClient : IDisposable
         _remote.Insert(frame);
         if (frame.Tick <= LatestTick)
             return;
-        if (!frame.TryActor(ActorId, out var local))
+        var actorId = snapshot.ControlledActorId == 0 ? _seatId : snapshot.ControlledActorId;
+        if (!frame.TryActor(actorId, out var local))
             throw new InvalidDataException("Local actor missing from snapshot.");
+        var changedActor = ActorId != actorId;
+        ActorId = actorId;
         _latest = frame;
         _lastRoomActivity = now;
         LastMoveAcknowledged = snapshot.LastMoveSequence;
@@ -518,7 +534,14 @@ public sealed partial class GameClient : IDisposable
         _stepInputs.Confirm(snapshot.LastInputSequence);
         _clock!.Observe(frame.Tick, now);
         _snapshotTiming.Observe(frame.Tick, now);
-        _movement.Reconcile(frame.Tick, local);
+        if (changedActor)
+        {
+            _sentPoses.Clear();
+            _poseCorrection = null;
+            _movement.Reset(frame.Tick, local);
+        }
+        else
+            _movement.Reconcile(frame.Tick, local);
         _outputs.ObserveActors(frame.Actors, frame.Tick);
         PublishOutputChanges();
         if (State != ClientState.Active || _latest != frame)
@@ -538,7 +561,8 @@ public sealed partial class GameClient : IDisposable
             welcome.InputQueueSize > 128)
             throw new InvalidDataException("Invalid Astra welcome.");
         var frame = SnapshotFrame.FromWire(baseline);
-        if (!frame.TryActor(welcome.ActorId, out var local) || ActorId != 0 && ActorId != welcome.ActorId ||
+        var actorId = baseline.ControlledActorId == 0 ? welcome.ActorId : baseline.ControlledActorId;
+        if (!frame.TryActor(actorId, out var local) || _seatId != 0 && _seatId != welcome.ActorId ||
             !_token.IsEmpty && !_token.Equals(welcome.ResumeToken))
             throw new InvalidDataException("Invalid local seat.");
 
@@ -567,7 +591,8 @@ public sealed partial class GameClient : IDisposable
         MapCollision?.ApplyDoorRecords(_records.Records);
         _latest = frame;
         _token = welcome.ResumeToken;
-        ActorId = welcome.ActorId;
+        _seatId = welcome.ActorId;
+        ActorId = actorId;
         _epoch = baseline.Epoch;
         _baselineTick = frame.Tick;
         _welcomeAck = welcome.StateLaneRequiresAck
@@ -602,7 +627,7 @@ public sealed partial class GameClient : IDisposable
         }
         StopReconnect();
         State = ClientState.Active;
-        _outputs.Begin(_epoch, ActorId);
+        _outputs.Begin(_epoch, _seatId);
         _outputs.ObserveActors(frame.Actors, frame.Tick);
         PublishOutputChanges();
         if (State != ClientState.Active || _latest != frame)

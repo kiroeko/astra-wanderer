@@ -85,6 +85,7 @@ type Service struct {
 	worldPolicies       map[string]WorldPolicy
 	startingWorld       string
 	SignalRoom          func(context.Context, string, string, []byte) ([]byte, error)
+	HasFormationSeat    func(context.Context, *sql.Tx, string) (bool, error)
 	CloseQuestRoom      func(context.Context, string, string) error
 	ReleaseDefeatedSeat func(context.Context, string, identity.Identity, string, netcode.ActorID, uint32) error
 	OpenOwnedWorld      func(context.Context, identity.Identity, string, string) (admission.Grant, error)

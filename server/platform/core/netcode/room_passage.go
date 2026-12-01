@@ -27,15 +27,15 @@ func (r *Room) DepartSeat(ctx context.Context, principal string, actor ActorID,
 	}
 	return callRoom(ctx, r, func(input *TickInput) (SeatDeparture, error) {
 		seat := r.identities[principal]
-		if seat == nil || seat.id != actor || r.termination.Load() != nil || r.waitingForResume {
+		if seat == nil || r.termination.Load() != nil || r.waitingForResume {
 			return SeatDeparture{}, ErrInvalidAdmission
 		}
-		last, _, found := r.latest.ActorAt(r.tick, actor)
+		last, found := r.latest.controlledAt(r.tick, seat.id)
 		world, transferable := r.world.(SeatTransferWorld)
-		if !found || !transferable {
+		if !found || last.ID != actor || !transferable {
 			return SeatDeparture{}, ErrInvalidAdmission
 		}
-		state, err := world.CaptureSeatTransfer(actor)
+		state, err := world.CaptureSeatTransfer(seat.id)
 		if err != nil {
 			return SeatDeparture{}, err
 		}

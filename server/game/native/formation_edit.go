@@ -1,0 +1,150 @@
+//go:build (windows && amd64) || (linux && cgo && (amd64 || arm64))
+
+package native
+
+import (
+	"encoding/json"
+	"slices"
+
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+)
+
+func (w *formationExpedition) stageFormationSignals(input netcode.TickInput, translated *netcode.TickInput) ([]int, []netcode.RoomSignalResult, error) {
+	indices := make([]int, 0, len(input.Signals))
+	results := make([]netcode.RoomSignalResult, len(input.Signals))
+	for index, signal := range input.Signals {
+		switch signal.Name {
+		case combat.EditFormationSignal:
+			var edit combat.FormationEdit
+			if err := json.Unmarshal(signal.Payload, &edit); err != nil || edit.Formation.Validate() != nil {
+				results[index].Rejected = true
+				continue
+			}
+			changed, err := w.editFormation(translated, edit)
+			if err != nil {
+				return nil, nil, err
+			}
+			results[index].Rejected = !changed
+		case combat.ReviveInPlaceSignal:
+			var revive combat.ReviveInPlace
+			if json.Unmarshal(signal.Payload, &revive) == nil {
+				for _, form := range w.forms {
+					if form.Fighters[form.Active].Actor == revive.Actor {
+						valid, also := w.formationRevival(form, revive)
+						if !valid {
+							results[index].Rejected = true
+							break
+						}
+						for _, member := range also {
+							raw, err := json.Marshal(member)
+							if err != nil {
+								return nil, nil, err
+							}
+							indices = append(indices, -1)
+							translated.Signals = append(translated.Signals, netcode.RoomSignal{Name: signal.Name, Payload: raw})
+						}
+						break
+					}
+				}
+			}
+			if !results[index].Rejected {
+				indices = append(indices, index)
+				translated.Signals = append(translated.Signals, signal)
+			}
+		default:
+			if signal.Name == combat.ActivitySignal {
+				var update combat.ActivityUpdate
+				if json.Unmarshal(signal.Payload, &update) == nil {
+					for _, form := range w.forms {
+						if form.Fighters[form.Active].Actor == update.Actor &&
+							(form.Activity == nil || update.Policy.Revision >= form.Activity.Revision) {
+							form.Activity = &update.Policy
+							break
+						}
+					}
+				}
+			}
+			indices = append(indices, index)
+			translated.Signals = append(translated.Signals, signal)
+		}
+	}
+	return indices, results, nil
+}
+
+func (w *formationExpedition) formationRevival(form *formationSeat, revive combat.ReviveInPlace) (bool, []combat.ReviveInPlace) {
+	var also []combat.ReviveInPlace
+	for _, id := range form.Slots {
+		body := form.Fighters[id]
+		if body.Actor == 0 {
+			if body.Profile.Health == nil || *body.Profile.Health > 0 {
+				return false, nil
+			}
+			continue
+		}
+		index := slices.Index(w.players, body.Actor)
+		if index < 0 || w.fighters[index].health > 0 || id == form.Active && w.revisions[index] != revive.Revision {
+			return false, nil
+		}
+		if id != form.Active {
+			also = append(also, combat.ReviveInPlace{Actor: body.Actor, Revision: w.revisions[index]})
+		}
+	}
+	for _, id := range form.Slots {
+		body := form.Fighters[id]
+		if body.Actor == 0 {
+			body.Profile.Health, body.Profile.Passage = nil, nil
+		}
+	}
+	return true, also
+}
+
+func (w *formationExpedition) editFormation(input *netcode.TickInput, edit combat.FormationEdit) (bool, error) {
+	form := w.forms[edit.Seat]
+	if form == nil || w.layout.ForbidCharacterSwitch || form.Activity != nil && form.Activity.LockCharacterSwitch ||
+		form.LastCombat != 0 && input.Tick-form.LastCombat <= netcode.Tick(w.rate)*5 {
+		return false, nil
+	}
+	for _, body := range form.Fighters {
+		if body.Actor != 0 && (body.ExitAfter != 0 || w.hasPendingEffects(body.Actor)) {
+			return false, nil
+		}
+	}
+	current := form.Fighters[form.Active]
+	if index := slices.Index(w.players, current.Actor); index < 0 || w.fighters[index].health <= 0 {
+		return false, nil
+	}
+	newSlots := make([]string, 0, len(edit.Formation.Members))
+	for _, member := range edit.Formation.Members {
+		newSlots = append(newSlots, member.ID)
+		if form.Fighters[member.ID] == nil {
+			form.Fighters[member.ID] = &formationFighter{FormationMember: member}
+		}
+	}
+	oldSlots := form.Slots
+	form.Slots = newSlots
+	if !slices.Contains(newSlots, form.Active) {
+		var changed bool
+		for _, id := range newSlots {
+			var err error
+			changed, err = w.switchBody(input, form, id)
+			if err != nil {
+				return false, err
+			}
+			if changed {
+				break
+			}
+		}
+		if !changed {
+			form.Slots = oldSlots
+			return false, nil
+		}
+		// Leaving the lineup happens only after combat and withdrawal end.
+		// Free the removed body before the new lineup starts switching.
+		if err := w.parkBody(input, current); err != nil {
+			return false, err
+		}
+	}
+	form.ID = edit.Formation.ID
+	return true, nil
+}

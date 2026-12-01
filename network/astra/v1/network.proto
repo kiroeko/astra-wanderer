@@ -34,6 +34,7 @@ message Join {
 message Welcome {
   uint32 version = 1;
   string room = 2;
+  // Stable seat identity, used for reconnect and prediction origins.
   uint32 actor_id = 3;
   bytes resume_token = 4;
   uint32 ticks_per_second = 5;
@@ -143,6 +144,8 @@ message Action {
   uint64 issued_tick = 4;
   bytes payload = 6;
   RenderView view = 7;
+  // The body this input was intended for in a mode with controllable bodies.
+  uint32 controlled_actor_id = 8;
 }
 
 // The authoritative snapshot endpoints of the render sample. A held frame
@@ -194,6 +197,8 @@ message Snapshot {
   uint64 last_move_sequence = 3;
   repeated Actor actors = 4;
   uint64 last_input_sequence = 5;
+  // The local body. An unset value uses the seat's own actor.
+  uint32 controlled_actor_id = 6;
 }
 
 // Slice of an encoded Packet.Snapshot. All parts have the same room epoch,

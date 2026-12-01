@@ -103,7 +103,7 @@ func (s *Service) traverse(ctx context.Context, from string, caller identity.Ide
 			if !layout.CanEnter(portal, actor) || !reachable(actor, portal.Position) {
 				return nil, errInteractionOutOfRange
 			}
-			var vitals combat.PassageCombat
+			var vitals combat.FormationPassage
 			if err := json.Unmarshal(transfer, &vitals); err != nil {
 				return nil, err
 			}
@@ -115,7 +115,13 @@ func (s *Service) traverse(ctx context.Context, from string, caller identity.Ide
 				return nil, err
 			}
 			profile.Spawn = &portal.Arrival
-			profile.Passage = &vitals
+			profile.Passage = &vitals.PassageCombat
+			if vitals.Formation != nil {
+				if err := vitals.Formation.Validate(); err != nil || vitals.Formation.Active != combat.ReadView(actor).GetCharacterId() {
+					return nil, postgres.ErrConflict
+				}
+				profile.Formation = vitals.Formation
+			}
 			return json.Marshal(profile)
 		}}, nil
 	})

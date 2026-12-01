@@ -81,12 +81,17 @@ var rulesets = []rulesetDeclaration{
 		capacity: func(layout *exploration.Layout) modeCapacity {
 			return modeCapacity{layout.Capacity, netcode.MaxRoomPlayers, layout.MinimumGuardSlots()}
 		},
-		eventBudget: native.ExpeditionEventBudget, describe: describeExpedition,
+		eventBudget: func(seats, actors int, layout *exploration.Layout) (int, error) {
+			return native.ExpeditionEventBudget(native.ExpeditionFormationBodies(seats, layout), actors, layout)
+		}, describe: describeExpedition,
 		newWorld: func(lib *native.Library, layout *exploration.Layout, initial []byte) (netcode.World, error) {
-			if layout != nil {
-				return lib.NewExpeditionLayout(layout)
+			if layout == nil {
+				layout = new(exploration.Layout)
+				if err := json.Unmarshal(initial, layout); err != nil {
+					return nil, err
+				}
 			}
-			return lib.NewExpedition(initial)
+			return lib.NewFormationExpedition(layout)
 		},
 		bind: bindExpeditionEffects, recoverySetting: "expedition_recovery",
 		requestRecovery: func(s Settings) bool { return s.ExpeditionRecovery }, defaultProperties: []string{"pace", "rating"},
@@ -206,13 +211,15 @@ func describeExpedition(c *Catalog, _ Settings, declaration modeDeclaration, con
 	}
 	admit, checkpoint := roomProgress(layout.Key, c.templates, c.growth)
 	personalAdmission := game.PersonalPositionAdmission(c.templates, c.growth)
+	actions := append(native.ExpeditionActions(layout.ProjectileSkills()), netcode.ActionRegistration{
+		Kind: combat.SwitchFighterAction, Name: "switch-character", PayloadBytes: []int{1}})
 	return backend.Mode{Name: layout.Name, Parent: layout.Parent, PublicMap: public,
 		AdmissionData: admit, Checkpoint: checkpoint,
 		PersonalWorld: true, PersonalAdmission: func(character backend.Character, point *backend.PersonalPosition) ([]byte, error) {
 			return personalAdmission(character.Profile, point)
 		},
-		Options: netcode.RoomOptions{Initial: initial, Actions: native.ExpeditionActions(layout.ProjectileSkills()),
-			SignalNames: []string{combat.ActivitySignal, combat.ReviveInPlaceSignal},
+		Options: netcode.RoomOptions{Initial: initial, Actions: actions,
+			SignalNames: []string{combat.ActivitySignal, combat.ReviveInPlaceSignal, combat.EditFormationSignal},
 			StateGraphs: []*netcode.StateGraph{exploration.WorldObjectsGraphSchema()}}}, nil
 }
 

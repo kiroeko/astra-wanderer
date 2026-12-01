@@ -90,7 +90,7 @@ func (s RangedSkills) ProjectileChanges(seats int) int {
 // CheckProjectileCapacity runs when the layout is built and again when the
 // effective seat count is known. A viable room never rejects a shot for load.
 func (c *CollisionCatalog) CheckProjectileCapacity(skills RangedSkills, seats int) error {
-	if seats < 1 || seats > netcode.MaxRoomPlayers {
+	if seats < 1 || seats > netcode.MaxRoomPlayers*combat.FormationSize {
 		return fmt.Errorf("invalid seat count %d for projectile projection", seats)
 	}
 	if err := skills.validate(); err != nil {

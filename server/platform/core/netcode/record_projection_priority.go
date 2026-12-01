@@ -36,7 +36,7 @@ func (r *Room) buildPrioritizedRecordProjection(s *seat, frame Frame, start, ran
 	if len(anchors) == 0 {
 		return nil, regionRecordKey{}, regionRecordKey{}
 	}
-	observer, found := findActor(frame.Actors, s.id)
+	observer, found := findControlledActor(frame.Actors, s.id)
 	if !found {
 		return nil, start, rankStart
 	}

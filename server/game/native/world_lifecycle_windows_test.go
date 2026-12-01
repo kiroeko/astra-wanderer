@@ -6,15 +6,18 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
@@ -66,8 +69,8 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	if err := os.WriteFile(config, payload, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	binary := buildProductionRecoveryHost(t, ctx, work)
-	origin, _ := startProductionRecoveryHost(t, ctx, binary, config, work, rand.Text())
+	hostProgram := buildProductionRecoveryHost(t, ctx, work)
+	origin, _ := startProductionRecoveryHost(t, ctx, hostProgram, config, work, rand.Text())
 	call := func(path, token string, input, output any, expected int) {
 		t.Helper()
 		status, err := nativeRecoveryHTTP(ctx, origin+path, token, input, output)
@@ -103,7 +106,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		return grant
 	}
 	sockets := testSockets(t)
-	connect := func(grant admission.Grant, resume []byte) (*gns.Endpoint, *wire.Packet) {
+	connect := func(grant admission.Grant, resume []byte) (*gns.Endpoint, netcode.Connection, *wire.Packet) {
 		t.Helper()
 		endpoint, connection, err := sockets.Dial(grant.Room.Node.UDP, true)
 		if err != nil {
@@ -123,11 +126,16 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 			}
 			return event.Kind == netcode.Message
 		}, func(p *wire.Packet) bool { return p.GetWelcome() != nil || p.GetFailure() != nil })
-		return endpoint, reply
+		if welcome := reply.GetWelcome(); welcome != nil && welcome.StateLaneRequiresAck {
+			sendUDP(t, endpoint, connection, &wire.Packet{Body: &wire.Packet_WelcomeAck{WelcomeAck: &wire.WelcomeAck{
+				Epoch: welcome.Baseline.Epoch, BaselineTick: welcome.Baseline.Tick,
+			}}})
+		}
+		return endpoint, connection, reply
 	}
 	aGrant, bGrant := reserve(a, aSave), reserve(b, bSave)
-	linkA, packetA := connect(aGrant, nil)
-	linkB, packetB := connect(bGrant, nil)
+	linkA, _, packetA := connect(aGrant, nil)
+	linkB, _, packetB := connect(bGrant, nil)
 	first, second := packetA.GetWelcome(), packetB.GetWelcome()
 	if first == nil || second == nil || first.ActorId == second.ActorId {
 		t.Fatalf("could not join the same dungeon: %v / %v", packetA, packetB)
@@ -138,7 +146,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		code, _ := nativeRecoveryHTTP(ctx, origin+"/v1/rooms/"+room.ID, b.AccessToken, nil, &active)
 		return code == http.StatusOK && active.Connected == 1 && active.Reconnecting == 1
 	})
-	linkA, resumed := connect(aGrant, first.ResumeToken)
+	linkA, _, resumed := connect(aGrant, first.ResumeToken)
 	if resumed.GetWelcome().GetActorId() != first.GetActorId() {
 		t.Fatalf("the remaining live teammate did not keep the original seat open: %v", resumed)
 	}
@@ -150,20 +158,52 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 			(SELECT count(*) FROM hosted_seats WHERE room_id=$1)`, room.ID).Scan(&rooms, &seats)
 		return err == nil && rooms == 0 && seats == 0
 	})
-	_, stale := connect(aGrant, first.ResumeToken)
+	_, _, stale := connect(aGrant, first.ResumeToken)
 	if stale.GetFailure() == nil {
 		t.Fatalf("the disposed dungeon accepted a reconnect: %v", stale)
 	}
+	otherCharacter, err := store.CreateCharacter(ctx, a.ID, "Second explorer", "vanguard", []byte(`{"level":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call("/v1/player-save/formations", a.AccessToken, map[string]any{"name": "Empty", "character_ids": []string{}}, nil, http.StatusBadRequest)
+	call("/v1/player-save/formations", a.AccessToken, map[string]any{"name": "Duplicate", "character_ids": []string{aSave.ProtagonistID, aSave.ProtagonistID}}, nil, http.StatusBadRequest)
+	call("/v1/player-save/formations", a.AccessToken, map[string]any{"name": "Borrowed", "character_ids": []string{bSave.ProtagonistID}}, nil, http.StatusConflict)
+	var selected game.Formation
+	call("/v1/player-save/formations", a.AccessToken, map[string]any{"name": "Explorers", "character_ids": []string{aSave.ProtagonistID, otherCharacter.ID}}, &selected, http.StatusOK)
+	var presets []game.Formation
+	call("/v1/player-save/formations", a.AccessToken, nil, &presets, http.StatusOK)
+	if len(presets) != 2 || !presets[0].Active || len(presets[0].Characters) != 1 || presets[1].ID != selected.ID {
+		t.Fatalf("expected one selected solo formation and an additional preset: %+v", presets)
+	}
+	put := func(path, token, body string, status int) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPut, origin+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		reply, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reply.Body.Close()
+		if reply.StatusCode != status {
+			t.Fatalf("%s returned %d, wanted %d", path, reply.StatusCode, status)
+		}
+	}
+	put("/v1/player-save/formations/"+selected.ID+"/active", a.AccessToken, "", http.StatusOK)
 	var continued struct{ Grant admission.Grant }
 	call("/v1/player-save/continue", a.AccessToken, struct{}{}, &continued, http.StatusOK)
 	if continued.Grant.Room.WorldID != aSave.WorldID || continued.Grant.Room.Mode != aSave.WorldMode {
 		t.Fatalf("continuing entered a new dungeon or another world's save: %+v", continued.Grant.Room)
 	}
-	_, home := connect(continued.Grant, nil)
+	homeLink, homeConnection, home := connect(continued.Grant, nil)
 	welcome := home.GetWelcome()
 	returned := false
 	for _, actor := range welcome.GetBaseline().GetActors() {
-		if actor.Id == welcome.GetActorId() && actor.X == aSave.SafePosition.X && actor.Z == aSave.SafePosition.Z {
+		if actor.Id == welcome.GetBaseline().GetControlledActorId() && actor.X == aSave.SafePosition.X && actor.Z == aSave.SafePosition.Z {
 			returned = true
 			break
 		}
@@ -171,18 +211,61 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	if !returned {
 		t.Fatalf("continued actor did not return to the main world's safe point: %v", home)
 	}
-	otherCharacter, err := store.CreateCharacter(ctx, b.ID, "Second explorer", "vanguard", []byte(`{"level":1}`))
+	actorA := welcome.Baseline.ControlledActorId
+	sendUDP(t, homeLink, homeConnection, &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
+		Epoch: welcome.Baseline.Epoch, Sequence: 1, Kind: combat.SwitchFighterAction, IssuedTick: welcome.Baseline.Tick + 1,
+		ControlledActorId: actorA, Payload: []byte{1},
+	}}})
+	snapshot := waitForUDP(t, ctx, homeLink, func(event netcode.TransportEvent) bool {
+		return event.Kind == netcode.Message
+	}, func(p *wire.Packet) bool {
+		id := p.GetSnapshot().GetControlledActorId()
+		return id != 0 && id != actorA
+	}).GetSnapshot()
+	actorB := snapshot.ControlledActorId
+	if !slices.ContainsFunc(snapshot.Actors, func(actor *wire.Actor) bool { return actor.Id == actorA }) {
+		t.Fatal("original body immediately disappeared after switching")
+	}
+	// An action prepared for A must never execute against B.
+	sendUDP(t, homeLink, homeConnection, &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
+		Epoch: snapshot.Epoch, Sequence: 2, Kind: ArenaAttackBuff, IssuedTick: snapshot.Tick + 1,
+		ControlledActorId: actorA, Payload: binary.LittleEndian.AppendUint32(nil, 1),
+	}}})
+	staleAction := waitForUDP(t, ctx, homeLink, func(event netcode.TransportEvent) bool {
+		return event.Kind == netcode.Message
+	}, func(p *wire.Packet) bool { return p.GetResult().GetSequence() == 2 })
+	if staleAction.GetResult().GetCode() != wire.ResultCode_RESULT_CODE_REJECTED {
+		t.Fatalf("stale A action was applied to B: %v", staleAction)
+	}
+	homeLink.Close()
+	rejoinedLink, _, rejoined := connect(continued.Grant, welcome.ResumeToken)
+	if rejoined.GetWelcome().GetActorId() != welcome.GetActorId() ||
+		rejoined.GetWelcome().GetBaseline().GetControlledActorId() != actorB {
+		t.Fatalf("reconnect did not preserve the seat and the active body: %v", rejoined)
+	}
+	put("/v1/player-save/formations/"+presets[0].ID+"/active", a.AccessToken, "", http.StatusConflict)
+	waitForUDP(t, ctx, rejoinedLink, func(event netcode.TransportEvent) bool {
+		return event.Kind == netcode.Message
+	}, func(p *wire.Packet) bool {
+		frame := p.GetSnapshot()
+		return frame != nil && !slices.ContainsFunc(frame.Actors, func(actor *wire.Actor) bool { return actor.Id == actorA })
+	})
+	draft, err := json.Marshal(map[string]string{"character_id": aSave.ProtagonistID, "formation_id": presets[0].ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var bootstrap admission.Grant
-	call("/v1/personal-worlds/"+bSave.WorldMode+"/open", b.AccessToken, map[string]string{"character_id": otherCharacter.ID}, &bootstrap, http.StatusOK)
-	root := bootstrap.Room
+	put("/v1/rooms/"+continued.Grant.Room.ID+"/formation", a.AccessToken, string(draft), http.StatusOK)
+	waitForUDP(t, ctx, rejoinedLink, func(event netcode.TransportEvent) bool {
+		return event.Kind == netcode.Message
+	}, func(p *wire.Packet) bool {
+		frame := p.GetSnapshot()
+		return frame != nil && frame.ControlledActorId != actorB
+	})
 	if _, err := store.DB().ExecContext(ctx, `INSERT INTO player_quests (account_id,quest_key,step_key,entered,entry_authorized,playing)
 		VALUES ($1,'stone-story','return',TRUE,TRUE,TRUE)`, b.ID); err != nil {
 		t.Fatal(err)
 	}
-	secondEntry, _ := startProductionRecoveryHost(t, ctx, binary, config, work, rand.Text())
+	secondEntry, _ := startProductionRecoveryHost(t, ctx, hostProgram, config, work, rand.Text())
 	var story struct {
 		Grant    admission.Grant
 		Dialogue game.QuestDialogue
@@ -190,10 +273,15 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	code, err := nativeRecoveryHTTP(ctx, secondEntry+"/v1/player-save/continue", b.AccessToken, struct{}{}, &story)
 	otherMap := story.Grant.Room
 	if err != nil || code != http.StatusOK || story.Dialogue.Node != "second" || otherMap.Mode != "forest-chamber" ||
-		otherMap.ParentRoom != root.ID || otherMap.Node.ID != root.Node.ID || otherMap.WorldID != bSave.WorldID {
+		otherMap.ParentRoom == "" || otherMap.WorldID != bSave.WorldID {
 		t.Fatalf("could not restore dialogue on the same world's secondary map from another HTTP entry: %+v, HTTP %d, %v", story, code, err)
 	}
-	_, joined := connect(story.Grant, nil)
+	var root directory.RoomView
+	call("/v1/rooms/"+otherMap.ParentRoom, b.AccessToken, nil, &root, http.StatusOK)
+	if root.Mode != bSave.WorldMode || root.WorldID != otherMap.WorldID || root.Node.ID != otherMap.Node.ID {
+		t.Fatalf("dialogue resumed outside the original world or its room host: %+v / %+v", root, otherMap)
+	}
+	_, _, joined := connect(story.Grant, nil)
 	if joined.GetWelcome().GetRoom() != otherMap.ID {
 		t.Fatalf("the secondary-map resume grant did not admit the original character: %v", joined)
 	}

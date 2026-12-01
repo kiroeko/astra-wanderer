@@ -32,7 +32,7 @@ def write_fixture(path: Path) -> list[dict]:
                 {"key": "east-marker", "name": "East marker", "position": point(17000),
                  "arrival": point(0), "radius": 250, "destination": "forest-chamber"},
             ],
-            "drop": {"item": "seam-mark", "quantity": 1, "experience": 100},
+            "drop": {"item": "seam-mark", "quantity": 1},
         },
         {
             "key": "forest-chamber", "name": "Marker chamber", "parent": "expedition", "capacity": 2,
@@ -134,7 +134,7 @@ SELECT json_build_object(
         SELECT e.drop_id FROM expected e LEFT JOIN actual_drops d ON d.id = e.drop_id
         WHERE d.id IS NULL OR d.room_id <> e.room_id OR d.character_id <> e.character_id
            OR d.map_key <> 'expedition' OR d.position_x < 8000 OR d.claimed_at IS NULL
-           OR d.item_key <> 'seam-mark' OR d.quantity <> 1 OR d.experience <> 100
+           OR d.item_key <> 'seam-mark' OR d.quantity <> 1 OR d.experience <> 0
         ORDER BY e.drop_id
     ),
     'incorrect_ledger', ARRAY(
@@ -147,7 +147,7 @@ SELECT json_build_object(
         SELECT p.character_id FROM participants p LEFT JOIN characters c ON c.id = p.character_id
           LEFT JOIN item_stacks i ON i.character_id = p.character_id AND i.item_key = 'seam-mark'
         WHERE i.quantity IS DISTINCT FROM p.rounds
-           OR c.save_data#>>'{{data,experience}}' IS DISTINCT FROM (p.rounds * 100)::text
+           OR COALESCE(c.save_data#>>'{{data,experience}}', '0') <> '0'
         ORDER BY p.character_id
     )
 );

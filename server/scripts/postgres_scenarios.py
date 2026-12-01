@@ -137,7 +137,9 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
                 time.sleep(0.15)
             else:
                 raise RuntimeError("both hosts must return to an idle placement sample before the expedition")
-            subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "exploration", lobby, worker], check=True, timeout=45)
+            explorers = provision_explorers(lobby, postgres, ["探险者甲", "探险者乙", "探险者丙"])
+            subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "exploration", lobby, worker],
+                           input=json.dumps(explorers).encode("utf-8"), check=True, timeout=45)
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "live", lobby, worker], check=True, timeout=28)
             check_storage(lobby, worker)
             if godot is not None and not certified:
@@ -410,6 +412,19 @@ def create_player(origin, name, *, username=None):
     request(origin, "/v1/accounts", {"username": username, "password": password, "display_name": name})
     session = request(origin, "/v1/sessions", {"username": username, "password": password})["access_token"]
     return session, protagonist(origin, session)
+
+
+def provision_explorers(origin, postgres, names):
+    explorers = []
+    for name in names:
+        username, password = secrets.token_hex(12), secrets.token_hex(24)
+        account = request(origin, "/v1/accounts", {"username": username, "password": password, "display_name": name})
+        postgres.exec("--set", f"account={account['id']}", input="""
+            UPDATE player_quests SET step_key='waypoint', completed=TRUE, entered=FALSE, playing=FALSE
+            WHERE account_id=:'account' AND quest_key='first-steps';
+        """, text=True)
+        explorers.append({"username": username, "password": password, "name": name})
+    return explorers
 
 
 def protagonist(origin, session):

@@ -120,6 +120,18 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 	if err := writePlayerSave(ctx, tx, account, save); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM player_formations WHERE account_id=$1`, account); err != nil {
+		return err
+	}
+	for _, saved := range archive.Formations {
+		formation := Formation{Name: saved.Name, Active: saved.Active, Characters: make([]string, len(saved.Characters))}
+		for i, character := range saved.Characters {
+			formation.Characters[i] = mapping[character]
+		}
+		if _, err := writeFormation(ctx, tx, account, formation); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM player_quests WHERE account_id=$1`, account); err != nil {
 		return err
 	}
@@ -142,7 +154,26 @@ func validImportedContinuity(archive accountPlayerSaveExport, sourceCharacters [
 			return false
 		}
 	}
-	return true
+	active := false
+	ids := make(map[string]bool, len(archive.Formations))
+	for _, formation := range archive.Formations {
+		if !keys.Valid(formation.ID, 64) || ids[formation.ID] || validateFormation(formation) != nil {
+			return false
+		}
+		ids[formation.ID] = true
+		for _, character := range formation.Characters {
+			if !slices.Contains(sourceCharacters, character) {
+				return false
+			}
+		}
+		if formation.Active {
+			if active || !slices.Contains(formation.Characters, archive.ResumeCharacterID) {
+				return false
+			}
+			active = true
+		}
+	}
+	return active
 }
 
 func restoreAccountContinuity(ctx context.Context, tx *sql.Tx, account string, archive accountPlayerSaveExport, mapping map[string]string) error {

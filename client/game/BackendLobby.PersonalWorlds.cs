@@ -7,7 +7,6 @@ public partial class BackendLobby
 {
     private VBoxContainer _personalWorldPanel = null!;
     private OptionButton _personalWorldList = null!;
-    private OptionButton _personalWorldCharacters = null!;
     private HBoxContainer _personalWorldPermissions = null!;
     private LineEdit _personalWorldVisitor = null!;
     private CheckButton _personalWorldEdit = null!;
@@ -19,7 +18,6 @@ public partial class BackendLobby
         AddControlButton((Container)_worlds, "个人世界", () => Run(async stop =>
         {
             _showPersonalWorlds = true;
-            SetOptions(_personalWorldCharacters, _characterList.Select(item => item.Name), _characters.Selected, "暂无角色");
             UpdatePanels();
             await RefreshPersonalWorldsAsync(stop);
         }), "PersonalWorldsMenu");
@@ -29,7 +27,6 @@ public partial class BackendLobby
         content.AddChild(_personalWorldPanel);
         content.MoveChild(_personalWorldPanel, _message.GetIndex());
         var characters = AddRow(_personalWorldPanel);
-        _personalWorldCharacters = AddPicker(characters, "PersonalWorldCharacter");
         AddControlButton(characters, "进入我的世界", () => Run(stop => JoinPersonalWorldAsync(null, stop)), "OpenPersonalWorld");
 
         var worlds = AddRow(_personalWorldPanel);
@@ -86,21 +83,24 @@ public partial class BackendLobby
 
     private async Task JoinPersonalWorldAsync(BackendPersonalWorld? world, CancellationToken stop)
     {
-        var index = _personalWorldCharacters.Selected;
-        if (index < 0 || index >= _characterList.Length)
+        var character = CampaignSeatCharacter;
+        if (character is null)
         {
             _message.Text = "请选择已拥有的角色。";
             return;
         }
-        var character = _characterList[index];
         if (world is null)
-            await OpenStartingWorldAsync(character, stop);
+            await OpenStartingWorldAsync(stop);
         else
             EnterPersonalWorld(await _backend!.VisitPersonalWorldAsync(world.WorldId, character.Id, stop), character, stop);
     }
 
-    private async Task OpenStartingWorldAsync(BackendCharacter? character, CancellationToken stop)
+    private BackendCharacter? CampaignSeatCharacter =>
+        _characterList.FirstOrDefault(character => character.Id == _playerSave?.ProtagonistId);
+
+    private async Task OpenStartingWorldAsync(CancellationToken stop)
     {
+        var character = CampaignSeatCharacter;
         if (_playerSave is null || character is null)
         {
             _message.Text = "正在等待玩家存档，请刷新后重试。";
@@ -150,7 +150,7 @@ public partial class BackendLobby
     {
         if (!HasParty(out var party) || PartyWorldMode is not { } mode)
             return;
-        if (SelectedPartyCharacter is not { } character)
+        if (CampaignSeatCharacter is not { } character)
         {
             _message.Text = "请先选择角色。";
             return;
@@ -171,7 +171,7 @@ public partial class BackendLobby
     {
         if (!HasParty(out var party) || PartyWorldMode is not { } mode)
             return;
-        if (SelectedPartyCharacter is not { } character)
+        if (CampaignSeatCharacter is not { } character)
         {
             _message.Text = "请先选择角色。";
             return;

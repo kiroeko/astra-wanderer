@@ -13,6 +13,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/native"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
@@ -186,8 +187,12 @@ func (g Settings) roomConfigs(declarations []modeDeclaration, defaults RoomSetti
 		if cfg.MaxPlayers < 1 || cfg.MaxPlayers > limit.maxPlayers {
 			return nil, fmt.Errorf("modes.%s.max_players must be in [1, %d]", key, limit.maxPlayers)
 		}
-		if cfg.MaxActors < cfg.MaxPlayers+limit.npcReserve {
-			return nil, fmt.Errorf("modes.%s.max_actors must cover %d player seats and %d NPC slots", key, cfg.MaxPlayers, limit.npcReserve)
+		bodies := cfg.MaxPlayers
+		if mode.rules.id == native.ExpeditionRuleset {
+			bodies = native.ExpeditionFormationBodies(cfg.MaxPlayers, mode.layout)
+		}
+		if cfg.MaxActors < bodies+limit.npcReserve {
+			return nil, fmt.Errorf("modes.%s.max_actors must cover %d player bodies and %d NPC slots", key, bodies, limit.npcReserve)
 		}
 		if mode.rules.eventBudget != nil && cfg.MaxEventsPerTick > 0 {
 			budget, err := mode.rules.eventBudget(cfg.MaxPlayers, cfg.MaxActors, mode.layout)

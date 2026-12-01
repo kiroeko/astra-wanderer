@@ -229,6 +229,10 @@ func TestPostgresPlayerSafeReturnHealthAndRosterRevival(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := store.DB().ExecContext(ctx, `UPDATE player_formations SET second_character_id=$2 WHERE account_id=$1 AND active`,
+		profile.AccountID, second.ID); err != nil {
+		t.Fatal(err)
+	}
 	checkpoint(home, profile, last, 0)
 	if save := read(); save.Reviving || save.Health == nil || *save.Health != 0 {
 		t.Fatalf("a living roster member should prevent full revival: %+v", save)

@@ -125,6 +125,14 @@ public partial class ArenaClient : Node2D
         ApplyNotices();
         UpdateExpeditionBow(_client, movement, delta);
         AdvanceLocalCombat(_client, delta);
+        if (gameInput && IsExpedition && _managedGrant?.Map?.ForbidCharacterSwitch != true)
+        {
+            for (var slot = 1; slot <= 3; ++slot)
+            {
+                if (Input.IsActionJustPressed($"formation_{slot}"))
+                    _client.TrySwitchCharacter(slot, out _);
+            }
+        }
         if (gameInput && Input.IsActionJustPressed("arena_attack"))
             QueueAction(ArenaAction.Melee, "keyboard");
         if (gameInput && Input.IsActionJustPressed("arena_buff"))
@@ -529,18 +537,23 @@ public partial class ArenaClient : Node2D
         _ => "连接失败。请检查服务端是否已启动。",
     };
 
+    private uint _renderedLocalActor;
+
     private void UpdateFighters(Vector2 movement)
     {
         var client = _client!;
         if (!client.TryRenderLocal(out var local))
             return;
 
-        var roundChanged = _roundRevision is uint previous && previous != local.State.MotionRevision;
+        var switched = _renderedLocalActor != 0 && _renderedLocalActor != local.State.Id;
+        var roundChanged = !switched && _roundRevision is uint previous && previous != local.State.MotionRevision;
+        _renderedLocalActor = local.State.Id;
         _roundRevision = local.State.MotionRevision;
         var playerPosition = Project(local.X, local.Z);
-        if (roundChanged)
+        if (roundChanged || switched)
         {
-            _roundSnapshotTick = client.LatestTick;
+            if (roundChanged)
+                _roundSnapshotTick = client.LatestTick;
             _restartPending = false;
             _pending.Clear();
             ClearBowPresentation();
@@ -553,7 +566,7 @@ public partial class ArenaClient : Node2D
         _hud.UpdatePlayer(local.State);
         if (IsExpedition)
         {
-            UpdateExpedition(client, local, roundChanged);
+            UpdateExpedition(client, local, roundChanged || switched);
             return;
         }
 
@@ -697,7 +710,7 @@ public partial class ArenaClient : Node2D
         if (action == ArenaAction.Melee)
         {
             if (_combatTrace is { } inputTrace && pressed is { } input)
-                inputTrace.Record(new(_client.TraceRoom, _client.ActorId, sequence), "input", input, _client.LatestTick, source: inputSource);
+                inputTrace.Record(new(_client.TraceRoom, _client.SeatActorId, sequence), "input", input, _client.LatestTick, source: inputSource);
             _pendingMelee = sequence;
             _meleeQueuedAtTick = _client.LatestTick;
             _hud.SetMeleeEnabled(false);
@@ -777,7 +790,8 @@ public partial class ArenaClient : Node2D
             if (notice.Kind == (uint)ArenaEvent.Defeated && notice.Tick >= _roundSnapshotTick)
                 ObserveDefeatedGuard(notice);
             if (notice.Kind == (uint)ArenaEvent.Windup && notice.Tick >= _roundSnapshotTick &&
-                notice.Origin is { Stream: PredictionStream.Action, Ordinal: 0 } origin && origin.ActorId == notice.Source)
+                notice.Origin is { Stream: PredictionStream.Action, Ordinal: 0 } origin &&
+                (origin.ActorId == notice.Source || origin.ActorId == _client.SeatActorId))
             {
                 if (notice.Source == _client.ActorId)
                     ConfirmLocalMelee(origin.Sequence, notice.Tick, Fighter(notice.Target)?.Position);
@@ -808,7 +822,7 @@ public partial class ArenaClient : Node2D
                     {
                         source.WindupAt(target.Position);
                         if (_combatTrace is { } trace && notice.Origin is { Stream: PredictionStream.Action, Ordinal: 0 } origin &&
-                            origin.ActorId == notice.Source)
+                            (origin.ActorId == notice.Source || origin.ActorId == _client.SeatActorId))
                             trace.TrackDraw(source, new(_client.TraceRoom, origin.ActorId, origin.Sequence), notice.Tick, notice.Target);
                     }
                     break;
@@ -930,6 +944,9 @@ public partial class ArenaClient : Node2D
         AddKeys("arena_interact", Key.F);
         AddKeys("expedition_bow", Key.E);
         AddKeys("expedition_charged_bow", Key.T);
+        AddKeys("formation_1", Key.Key1);
+        AddKeys("formation_2", Key.Key2);
+        AddKeys("formation_3", Key.Key3);
         AddKeys("spatial_attack", Key.J);
         AddKeys("spatial_interact", Key.E);
         AddKeys("spatial_rise", Key.Space);

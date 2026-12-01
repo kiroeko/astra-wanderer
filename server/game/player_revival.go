@@ -22,9 +22,10 @@ var errRosterStillAlive = &httpapi.HTTPError{Status: http.StatusConflict, Code: 
 
 func otherCharacterAlive(ctx context.Context, tx *sql.Tx, account, except string) (bool, error) {
 	var alive bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM characters c
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM player_formations f
+		JOIN characters c ON c.id IN (f.first_character_id,f.second_character_id,f.third_character_id)
 		LEFT JOIN player_character_vitals v ON v.character_id=c.id
-		WHERE c.account_id=$1 AND c.id<>$2 AND COALESCE(v.health,1)>0)`, account, except).Scan(&alive)
+		WHERE f.account_id=$1 AND f.active AND c.account_id=f.account_id AND c.id<>$2 AND COALESCE(v.health,1)>0)`, account, except).Scan(&alive)
 	return alive, err
 }
 
@@ -52,8 +53,8 @@ func recordRevival(ctx context.Context, tx *sql.Tx, account, character string, p
 	if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET resume_character_id=$2 WHERE account_id=$1`, account, character); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM player_character_vitals v USING characters c
-		WHERE v.character_id=c.id AND c.account_id=$1`, account)
+	_, err := tx.ExecContext(ctx, `DELETE FROM player_character_vitals v USING player_formations f
+		WHERE f.account_id=$1 AND f.active AND v.character_id IN (f.first_character_id,f.second_character_id,f.third_character_id)`, account)
 	return err
 }
 
@@ -113,6 +114,7 @@ func (s *Service) revivePlayer(w http.ResponseWriter, r *http.Request, user iden
 	}
 	ctx, room := r.Context(), r.PathValue("room")
 	var defeated netcode.ActorState
+	active := input.Character
 	inPlace := false
 	err := s.Exploration.WithMember(room, user, input.Character, func(seat ExplorationSeat) error {
 		member := seat.Observation()
@@ -143,9 +145,23 @@ func (s *Service) revivePlayer(w http.ResponseWriter, r *http.Request, user iden
 			if fighter.GetHealth() > 0 || save.Reviving {
 				return struct{}{}, identity.ErrForbidden
 			}
-			alive, err := otherCharacterAlive(ctx, tx, user.ID, input.Character)
-			if err != nil {
-				return struct{}{}, err
+			var alive bool
+			if len(defeated.SeatData) != 0 {
+				var formation combat.FormationProgress
+				if err := json.Unmarshal(defeated.SeatData, &formation); err != nil {
+					return struct{}{}, err
+				}
+				active, alive = formation.Active, !formation.AllDefeated()
+				if !alive {
+					if err := selectFormation(ctx, tx, user.ID, formation.ID, active); err != nil {
+						return struct{}{}, err
+					}
+				}
+			} else {
+				alive, err = otherCharacterAlive(ctx, tx, user.ID, active)
+				if err != nil {
+					return struct{}{}, err
+				}
 			}
 			if alive {
 				return struct{}{}, errRosterStillAlive
@@ -171,7 +187,7 @@ func (s *Service) revivePlayer(w http.ResponseWriter, r *http.Request, user iden
 					if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET world_id=$2 WHERE account_id=$1 AND world_id<>$2`, user.ID, save.WorldID); err != nil {
 						return struct{}{}, err
 					}
-					return struct{}{}, recordRevival(ctx, tx, user.ID, input.Character, position, room, defeated)
+					return struct{}{}, recordRevival(ctx, tx, user.ID, active, position, room, defeated)
 				}
 			}
 			return struct{}{}, nil

@@ -48,6 +48,7 @@ type ActorStatus struct {
 
 type ActorState struct {
 	ID               ActorID
+	ControlledBy     ActorID `json:",omitempty"`
 	X, Z             int32
 	Y                int32 `json:",omitempty"`
 	Space            uint32
@@ -56,12 +57,15 @@ type ActorState struct {
 	Data             []byte            `json:",omitempty"`
 	Statuses         []ActorStatus     `json:",omitempty"`
 	Origin           *PredictionOrigin `json:",omitempty"`
+	// SeatData is a mode-defined server checkpoint carried by the controlled actor.
+	SeatData []byte `json:",omitempty"`
 }
 
 func (a ActorState) clone() ActorState {
 	a.Data = slices.Clone(a.Data)
 	a.Statuses = slices.Clone(a.Statuses)
 	a.Origin = a.Origin.clone()
+	a.SeatData = slices.Clone(a.SeatData)
 	return a
 }
 
@@ -145,12 +149,13 @@ type StepInput struct {
 }
 
 type Command struct {
-	Actor    ActorID
-	Sequence uint64
-	Kind     uint32
-	ViewTick Tick
-	Payload  []byte
-	View     *RenderView `json:",omitempty"`
+	Actor           ActorID
+	ControlledActor ActorID `json:",omitempty"`
+	Sequence        uint64
+	Kind            uint32
+	ViewTick        Tick
+	Payload         []byte
+	View            *RenderView `json:",omitempty"`
 	// BufferUntil is the last server tick on which this command may execute
 	// after a deferral. The room derives it from arrival, never the client tick.
 	BufferUntil Tick `json:",omitempty"`
@@ -407,12 +412,26 @@ func normalizeFrame(frame Frame, input TickInput, config RoomConfig) (Frame, err
 	remainingBytes := MaxPacketBytes - maxStateContractsBytes - 512 - len(frame.Actors)*80
 	var actorOrigins predictionOrigins
 	var lastID ActorID
+	var controllers map[ActorID]bool
 	for i := range frame.Actors {
 		actor := &frame.Actors[i]
 		if actor.ID <= lastID || actor.MoveUnitsPerTick < 0 {
 			return Frame{}, fmt.Errorf("invalid actor %d at tick %d", actor.ID, input.Tick)
 		}
 		lastID = actor.ID
+		if actor.ControlledBy != 0 {
+			if controllers == nil {
+				controllers = make(map[ActorID]bool)
+			}
+			if _, shadows := findActor(frame.Actors, actor.ControlledBy); shadows || controllers[actor.ControlledBy] {
+				return Frame{}, fmt.Errorf("more than one actor identifies seat %d at tick %d", actor.ControlledBy, input.Tick)
+			}
+			controllers[actor.ControlledBy] = true
+		}
+		if len(actor.SeatData) > MaxSeatDataBytes {
+			return Frame{}, fmt.Errorf("actor %d checkpoint data exceeds budget at tick %d", actor.ID, input.Tick)
+		}
+		actor.SeatData = slices.Clone(actor.SeatData)
 		if actor.Origin != nil {
 			if err := actorOrigins.add(actor.Origin); err != nil {
 				return Frame{}, fmt.Errorf("actor %d at tick %d: %w", actor.ID, input.Tick, err)
@@ -456,7 +475,7 @@ func normalizeFrame(frame Frame, input TickInput, config RoomConfig) (Frame, err
 		}
 	}
 	for _, player := range input.Players {
-		if _, ok := findActor(frame.Actors, player.Actor); !ok {
+		if _, ok := findControlledActor(frame.Actors, player.Actor); !ok {
 			return Frame{}, fmt.Errorf("actor %d missing at tick %d", player.Actor, input.Tick)
 		}
 	}
@@ -547,6 +566,21 @@ func normalizeFrame(frame Frame, input TickInput, config RoomConfig) (Frame, err
 		return Frame{}, fmt.Errorf("invalid regional records at tick %d: %w", input.Tick, err)
 	}
 	return frame, nil
+}
+
+func findControlledActor(actors []ActorState, seat ActorID) (ActorState, bool) {
+	if seat == 0 {
+		return ActorState{}, false
+	}
+	if actor, found := findActor(actors, seat); found && actor.ControlledBy == 0 {
+		return actor, true
+	}
+	for _, actor := range actors {
+		if actor.ControlledBy == seat {
+			return actor, true
+		}
+	}
+	return ActorState{}, false
 }
 
 func findActor(actors []ActorState, id ActorID) (ActorState, bool) {

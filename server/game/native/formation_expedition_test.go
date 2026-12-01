@@ -1,0 +1,135 @@
+//go:build (windows && amd64) || (linux && cgo && (amd64 || arm64))
+
+package native
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"slices"
+	"testing"
+
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+)
+
+func TestExpeditionFormationHandsOffControlWithoutHandingOffCombat(t *testing.T) {
+	lib := expeditionLibrary(t)
+	layout := residencyLayout(0)
+	layout.Guards[0] = exploration.Point{X: 1220, Z: 500}
+	layout.DetectionRange = 1000
+	layout.Blockers = nil
+	const seat netcode.ActorID = 1
+	for _, forbid := range []bool{false, true} {
+		name := "switch_allowed"
+		if forbid {
+			name = "dungeon_locks_switch"
+		}
+		t.Run(name, func(t *testing.T) {
+			layout := layout
+			layout.ForbidCharacterSwitch = forbid
+			world, err := lib.NewFormationExpedition(&layout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := world.(*formationExpedition)
+			defer w.Close()
+			cfg := netcode.DefaultRoomConfig()
+			cfg.MaxPlayers = 1
+			if err := w.ConfigureRoom(cfg); err != nil {
+				t.Fatal(err)
+			}
+			healthA, healthB, damage := int32(160), int32(87), int32(12)
+			initial, err := json.Marshal(combat.PlayerProfile{
+				Spawn: &combat.SpawnPosition{X: 900, Z: 500},
+				Formation: &combat.FormationAdmission{ID: "party", Active: "alpha", Members: []combat.FormationMember{
+					{ID: "alpha", Template: "vanguard", Profile: combat.PlayerProfile{Campaign: true, Health: &healthA,
+						Attributes: combat.FighterAttributes{Damage: &damage}}},
+					{ID: "bravo", Template: "farshot", Profile: combat.PlayerProfile{Campaign: true, Health: &healthB}},
+				}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			history := make(expeditionHistory)
+			step := func(input netcode.TickInput) netcode.Frame {
+				t.Helper()
+				input.Tick = w.tick + 1
+				input.Players = []netcode.PlayerInput{{Actor: seat, Observing: true}}
+				frame, err := w.Step(input, history)
+				if err != nil {
+					t.Fatal(err)
+				}
+				clear(history)
+				for _, actor := range frame.Actors {
+					history[actor.ID] = actor
+				}
+				return frame
+			}
+			first := step(netcode.TickInput{Seats: []netcode.SeatChange{{Actor: seat, Join: true, Initial: initial}}})
+			idx := slices.IndexFunc(first.Actors, func(a netcode.ActorState) bool { return a.ControlledBy == seat })
+			if idx < 0 {
+				t.Fatal("no controllable formation body")
+			}
+			alpha := first.Actors[idx]
+			payload := binary.LittleEndian.AppendUint32(nil, alpha.MotionRevision)
+			payload = binary.LittleEndian.AppendUint32(payload, uint32(ArenaNPC))
+			fight := step(netcode.TickInput{Commands: []netcode.Command{{Actor: seat, ControlledActor: alpha.ID,
+				Sequence: 1, Kind: ArenaMelee, Payload: payload, ViewTick: 1}}})
+			if !fight.CommandApplied[0] {
+				t.Fatal("could not start the first character's attack")
+			}
+			switchCommand := netcode.Command{Actor: seat, ControlledActor: alpha.ID, Sequence: 2, Kind: combat.SwitchFighterAction, Payload: []byte{1}}
+			switched := step(netcode.TickInput{Commands: []netcode.Command{switchCommand}})
+			if forbid {
+				if switched.CommandApplied[0] || history[alpha.ID].ControlledBy != seat {
+					t.Fatal("dungeon changed control despite its switch rule")
+				}
+				return
+			}
+			if !switched.CommandApplied[0] || history[alpha.ID].ControlledBy != 0 || !combat.ReadView(history[alpha.ID]).GetWithdrawing() {
+				t.Fatal("first character should remain present after relinquishing control")
+			}
+			idx = slices.IndexFunc(switched.Actors, func(a netcode.ActorState) bool { return a.ControlledBy == seat })
+			if idx < 0 {
+				t.Fatal("no control after switching")
+			}
+			bravo := switched.Actors[idx]
+			if bravo.ID == alpha.ID || combat.ReadView(bravo).GetCharacterId() != "bravo" || combat.ReadView(bravo).GetHealth() != healthB {
+				t.Fatalf("control inherited the wrong body or health: %+v", combat.ReadView(bravo))
+			}
+			image, err := w.SaveReplayState()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := w.RestoreReplayState(image); err != nil {
+				t.Fatal(err)
+			}
+			handoff, err := w.CaptureSeatTransfer(seat)
+			var passage combat.FormationPassage
+			if err != nil || json.Unmarshal(handoff, &passage) != nil || passage.Formation == nil ||
+				passage.Formation.Active != "bravo" || passage.Health != healthB || len(passage.Formation.Members) != 2 {
+				t.Fatalf("room restored or exported the wrong formation: %s, %v", handoff, err)
+			}
+			hitByAlpha, hitOnAlpha := false, false
+			for range int(cfg.TicksPerSecond) {
+				for _, event := range step(netcode.TickInput{}).Events {
+					if event.Kind == ArenaHitEvent && event.Value > 0 {
+						hitByAlpha = hitByAlpha || event.Source == alpha.ID && event.Target == ArenaNPC
+						hitOnAlpha = hitOnAlpha || event.Source == ArenaNPC && event.Target == alpha.ID
+					}
+				}
+			}
+			if !hitByAlpha || !hitOnAlpha {
+				t.Fatalf("outgoing and incoming combat must resolve on the original body: dealt=%t received=%t", hitByAlpha, hitOnAlpha)
+			}
+			if _, present := history[alpha.ID]; present {
+				t.Fatal("first character never finished withdrawing")
+			}
+			var progress combat.FormationProgress
+			if err := json.Unmarshal(history[bravo.ID].SeatData, &progress); err != nil || progress.Health["alpha"] >= healthA {
+				t.Fatalf("withdrawn character's own damage was not retained: %+v, %v", progress, err)
+			}
+		})
+	}
+}

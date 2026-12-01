@@ -85,7 +85,7 @@ func (r *Room) BindRecoveredActor(principal string, checkpoint *ActorCheckpoint)
 	if seat == nil {
 		return ErrInvalidAdmission
 	}
-	state, _, found := r.latest.ActorAt(r.tick, seat.id)
+	state, found := r.latest.controlledAt(r.tick, seat.id)
 	if !found {
 		return ErrInvalidAdmission
 	}
@@ -407,7 +407,7 @@ func (r *Room) restoreCheckpointSeat(entry checkpointSeat, frame Frame) error {
 		len(entry.Results) > r.config.ResultHistorySize {
 		return errors.New("invalid authority checkpoint seat")
 	}
-	if _, found := findActor(frame.Actors, entry.ID); !found {
+	if _, found := findControlledActor(frame.Actors, entry.ID); !found {
 		return errors.New("authority checkpoint seat has no world actor")
 	}
 	now := time.Now()

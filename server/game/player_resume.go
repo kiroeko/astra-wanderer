@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"maps"
+	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
@@ -16,7 +18,7 @@ import (
 
 func (s *Service) hasCampaignVitals(room directory.RoomView) bool {
 	layout := s.layouts[room.Mode]
-	return room.Personal && layout != nil && layout.Spatial == nil
+	return layout != nil && layout.Spatial == nil && (room.Personal || s.worldPolicies[room.Mode].EndsWhenVacant())
 }
 
 // SavePlayerActor records only authority-approved actor data. A separate safe
@@ -60,13 +62,36 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 	ownMain := room.Personal && home.ID != "" && room.Mode == home.Mode
 	point := exploration.Point{X: actor.X, Z: actor.Z}
 	fighter := combat.ReadView(actor)
+	active := save.ResumeCharacterID
 	if s.hasCampaignVitals(room) && fighter.GetMaxHealth() > 0 {
 		if save.RevivalRoom == room.ID && save.revivalActor == uint32(actor.ID) && save.revivalRevision == actor.MotionRevision {
 			return nil
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO player_character_vitals (character_id,health) VALUES ($1,$2)
-			ON CONFLICT (character_id) DO UPDATE SET health=EXCLUDED.health WHERE player_character_vitals.health<>EXCLUDED.health`,
-			profile.ID, fighter.GetHealth()); err != nil {
+		active = profile.ID
+		if len(actor.SeatData) != 0 {
+			var formation combat.FormationProgress
+			if err := json.Unmarshal(actor.SeatData, &formation); err != nil {
+				return err
+			}
+			active = formation.Active
+			if !slices.Contains(formation.Slots, active) || fighter.GetCharacterId() != active {
+				return postgres.ErrConflict
+			}
+			if err := selectFormation(ctx, tx, profile.AccountID, formation.ID, active); err != nil {
+				return err
+			}
+			for _, character := range slices.Sorted(maps.Keys(formation.Health)) {
+				if err := saveCharacterHealth(ctx, tx, profile.AccountID, character, formation.Health[character]); err != nil {
+					return err
+				}
+			}
+			if ownMain && active != profile.ID {
+				position := worlds.PersonalPosition{X: actor.X, Y: actor.Y, Z: actor.Z}
+				if err := worlds.WritePersonalPosition(ctx, tx, home.ID, active, room.Mode, position); err != nil {
+					return err
+				}
+			}
+		} else if err := saveCharacterHealth(ctx, tx, profile.AccountID, active, fighter.GetHealth()); err != nil {
 			return err
 		}
 		if ownMain && fighter.GetHealth() > 0 && s.layouts[room.Mode].SafeToReturn(point) {
@@ -76,7 +101,7 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 			}
 		}
 		if departing && fighter.GetHealth() == 0 && !save.Reviving {
-			if err := s.saveRevival(ctx, tx, profile.AccountID, profile.ID, save, ownMain,
+			if err := s.saveRevival(ctx, tx, profile.AccountID, active, save, ownMain,
 				worlds.PersonalPosition{X: actor.X, Y: actor.Y, Z: actor.Z}); err != nil {
 				return err
 			}
@@ -89,7 +114,15 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE player_saves SET resume_character_id=$2::varchar,away=$3,world_id=$4::varchar
 		WHERE account_id=$1 AND (resume_character_id,away,world_id) IS DISTINCT FROM ($2::varchar,$3,$4::varchar)`,
-		profile.AccountID, profile.ID, !ownMain, save.WorldID)
+		profile.AccountID, active, !ownMain, save.WorldID)
+	return err
+}
+
+func saveCharacterHealth(ctx context.Context, tx *sql.Tx, account, character string, health int32) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO player_character_vitals (character_id,health)
+		SELECT id,$3 FROM characters WHERE account_id=$1 AND id=$2
+		ON CONFLICT (character_id) DO UPDATE SET health=EXCLUDED.health
+		WHERE player_character_vitals.health<>EXCLUDED.health`, account, character, health)
 	return err
 }
 

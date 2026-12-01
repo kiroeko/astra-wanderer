@@ -20,7 +20,7 @@ public sealed partial class GameClient
         handle = 0;
         if (State != ClientState.Active)
             return false;
-        var origin = new PredictionOrigin(ActorId, stream, sequence, ordinal);
+        var origin = new PredictionOrigin(_seatId, stream, sequence, ordinal);
         var created = _outputs.TrySpawn(origin, CanStartOutput(origin), out handle);
         PublishOutputChanges();
         return created;
@@ -38,7 +38,7 @@ public sealed partial class GameClient
     {
         if (State != ClientState.Active)
             return false;
-        var origin = new PredictionOrigin(ActorId, stream, sequence, ordinal);
+        var origin = new PredictionOrigin(_seatId, stream, sequence, ordinal);
         var created = _outputs.TryEffect(origin, CanStartOutput(origin));
         PublishOutputChanges();
         return created;

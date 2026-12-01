@@ -396,8 +396,8 @@ func TestPostgresCriticalEncounterCompletionAndWorldScopedRewards(t *testing.T) 
 	}
 	for range 2 {
 		receipt, err := pickUpInWorld()
-		if err != nil || receipt.ID != id || receipt.Progress.Experience != rule.Experience {
-			t.Fatalf("reward did not settle exactly once: %+v, %v", receipt, err)
+		if err != nil || receipt.ID != id || receipt.Experience != 0 || receipt.Progress.Experience != 0 {
+			t.Fatalf("defeat reward did not settle without character experience: %+v, %v", receipt, err)
 		}
 	}
 }

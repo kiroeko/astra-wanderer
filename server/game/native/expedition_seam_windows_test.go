@@ -186,7 +186,7 @@ func assertSeamPursuitPersistence(t *testing.T, ctx context.Context, store *back
 		(SELECT count(*) FROM hosted_seats WHERE room_id = $2 AND character_id IN ($3, $4)),
 		count(*),
 		count(DISTINCT d.character_id) FILTER (WHERE d.character_id IN ($3, $4) AND d.claimed_at IS NOT NULL
-			AND d.position_x >= 8000 AND d.item_key = 'seam-mark' AND d.quantity = 1 AND d.experience = 100),
+			AND d.position_x >= 8000 AND d.item_key = 'seam-mark' AND d.quantity = 1 AND d.experience = 0),
 		(SELECT count(*) FROM asset_ledger WHERE character_id IN ($3, $4) AND source = 'loot')
 		FROM exploration_drops d WHERE d.room_id = $2`,
 		node, proof[0], proof[1], proof[2]).Scan(&rooms, &seats, &drops, &claimed, &ledger)
@@ -217,7 +217,7 @@ const seamPursuitMap = `{
         {"key": "east-marker", "name": "East marker", "position": {"x": 17000, "z": 0},
          "arrival": {"x": 0, "z": 0}, "radius": 250, "destination": "forest-chamber"}
       ],
-      "drop": {"item": "seam-mark", "quantity": 1, "experience": 100}
+      "drop": {"item": "seam-mark", "quantity": 1}
     },
     {
       "key": "forest-chamber", "name": "Marker chamber", "parent": "expedition", "capacity": 2,

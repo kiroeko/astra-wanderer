@@ -569,24 +569,25 @@ func (x *Join) GetResumeToken() []byte {
 }
 
 type Welcome struct {
-	state                     protoimpl.MessageState `protogen:"open.v1"`
-	Version                   uint32                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
-	Room                      string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	ActorId                   uint32                 `protobuf:"varint,3,opt,name=actor_id,json=actorId,proto3" json:"actor_id,omitempty"`
-	ResumeToken               []byte                 `protobuf:"bytes,4,opt,name=resume_token,json=resumeToken,proto3" json:"resume_token,omitempty"`
-	TicksPerSecond            uint32                 `protobuf:"varint,5,opt,name=ticks_per_second,json=ticksPerSecond,proto3" json:"ticks_per_second,omitempty"`
-	MoveIntervalTicks         uint32                 `protobuf:"varint,6,opt,name=move_interval_ticks,json=moveIntervalTicks,proto3" json:"move_interval_ticks,omitempty"`
-	SnapshotIntervalTicks     uint32                 `protobuf:"varint,7,opt,name=snapshot_interval_ticks,json=snapshotIntervalTicks,proto3" json:"snapshot_interval_ticks,omitempty"`
-	RewindTicks               uint32                 `protobuf:"varint,8,opt,name=rewind_ticks,json=rewindTicks,proto3" json:"rewind_ticks,omitempty"`
-	ActionAgeTicks            uint32                 `protobuf:"varint,9,opt,name=action_age_ticks,json=actionAgeTicks,proto3" json:"action_age_ticks,omitempty"`
-	LastActionSequence        uint64                 `protobuf:"varint,10,opt,name=last_action_sequence,json=lastActionSequence,proto3" json:"last_action_sequence,omitempty"`
-	Baseline                  *Snapshot              `protobuf:"bytes,11,opt,name=baseline,proto3" json:"baseline,omitempty"`
-	MaxPendingActions         uint32                 `protobuf:"varint,12,opt,name=max_pending_actions,json=maxPendingActions,proto3" json:"max_pending_actions,omitempty"`
-	MaxActionLeadTicks        uint32                 `protobuf:"varint,13,opt,name=max_action_lead_ticks,json=maxActionLeadTicks,proto3" json:"max_action_lead_ticks,omitempty"`
-	Records                   []*StateRecord         `protobuf:"bytes,14,rep,name=records,proto3" json:"records,omitempty"`
-	InputQueueSize            uint32                 `protobuf:"varint,15,opt,name=input_queue_size,json=inputQueueSize,proto3" json:"input_queue_size,omitempty"`
-	MaxViewExtrapolationTicks *uint32                `protobuf:"varint,16,opt,name=max_view_extrapolation_ticks,json=maxViewExtrapolationTicks,proto3,oneof" json:"max_view_extrapolation_ticks,omitempty"`
-	StateContracts            *StateContracts        `protobuf:"bytes,17,opt,name=state_contracts,json=stateContracts,proto3" json:"state_contracts,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Version uint32                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
+	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	// Stable seat identity, used for reconnect and prediction origins.
+	ActorId                   uint32          `protobuf:"varint,3,opt,name=actor_id,json=actorId,proto3" json:"actor_id,omitempty"`
+	ResumeToken               []byte          `protobuf:"bytes,4,opt,name=resume_token,json=resumeToken,proto3" json:"resume_token,omitempty"`
+	TicksPerSecond            uint32          `protobuf:"varint,5,opt,name=ticks_per_second,json=ticksPerSecond,proto3" json:"ticks_per_second,omitempty"`
+	MoveIntervalTicks         uint32          `protobuf:"varint,6,opt,name=move_interval_ticks,json=moveIntervalTicks,proto3" json:"move_interval_ticks,omitempty"`
+	SnapshotIntervalTicks     uint32          `protobuf:"varint,7,opt,name=snapshot_interval_ticks,json=snapshotIntervalTicks,proto3" json:"snapshot_interval_ticks,omitempty"`
+	RewindTicks               uint32          `protobuf:"varint,8,opt,name=rewind_ticks,json=rewindTicks,proto3" json:"rewind_ticks,omitempty"`
+	ActionAgeTicks            uint32          `protobuf:"varint,9,opt,name=action_age_ticks,json=actionAgeTicks,proto3" json:"action_age_ticks,omitempty"`
+	LastActionSequence        uint64          `protobuf:"varint,10,opt,name=last_action_sequence,json=lastActionSequence,proto3" json:"last_action_sequence,omitempty"`
+	Baseline                  *Snapshot       `protobuf:"bytes,11,opt,name=baseline,proto3" json:"baseline,omitempty"`
+	MaxPendingActions         uint32          `protobuf:"varint,12,opt,name=max_pending_actions,json=maxPendingActions,proto3" json:"max_pending_actions,omitempty"`
+	MaxActionLeadTicks        uint32          `protobuf:"varint,13,opt,name=max_action_lead_ticks,json=maxActionLeadTicks,proto3" json:"max_action_lead_ticks,omitempty"`
+	Records                   []*StateRecord  `protobuf:"bytes,14,rep,name=records,proto3" json:"records,omitempty"`
+	InputQueueSize            uint32          `protobuf:"varint,15,opt,name=input_queue_size,json=inputQueueSize,proto3" json:"input_queue_size,omitempty"`
+	MaxViewExtrapolationTicks *uint32         `protobuf:"varint,16,opt,name=max_view_extrapolation_ticks,json=maxViewExtrapolationTicks,proto3,oneof" json:"max_view_extrapolation_ticks,omitempty"`
+	StateContracts            *StateContracts `protobuf:"bytes,17,opt,name=state_contracts,json=stateContracts,proto3" json:"state_contracts,omitempty"`
 	// This snapshot's record baseline follows in ordered RecordPatch messages.
 	// Until the final part arrives, the seat has no committed record view.
 	RecordBaselinePending bool `protobuf:"varint,18,opt,name=record_baseline_pending,json=recordBaselinePending,proto3" json:"record_baseline_pending,omitempty"`
@@ -1495,15 +1496,17 @@ func (x *SpatialPosition) GetZ() int32 {
 }
 
 type Action struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Epoch         uint64                 `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	Sequence      uint64                 `protobuf:"varint,2,opt,name=sequence,proto3" json:"sequence,omitempty"`
-	Kind          uint32                 `protobuf:"varint,3,opt,name=kind,proto3" json:"kind,omitempty"`
-	IssuedTick    uint64                 `protobuf:"varint,4,opt,name=issued_tick,json=issuedTick,proto3" json:"issued_tick,omitempty"`
-	Payload       []byte                 `protobuf:"bytes,6,opt,name=payload,proto3" json:"payload,omitempty"`
-	View          *RenderView            `protobuf:"bytes,7,opt,name=view,proto3" json:"view,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Epoch      uint64                 `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Sequence   uint64                 `protobuf:"varint,2,opt,name=sequence,proto3" json:"sequence,omitempty"`
+	Kind       uint32                 `protobuf:"varint,3,opt,name=kind,proto3" json:"kind,omitempty"`
+	IssuedTick uint64                 `protobuf:"varint,4,opt,name=issued_tick,json=issuedTick,proto3" json:"issued_tick,omitempty"`
+	Payload    []byte                 `protobuf:"bytes,6,opt,name=payload,proto3" json:"payload,omitempty"`
+	View       *RenderView            `protobuf:"bytes,7,opt,name=view,proto3" json:"view,omitempty"`
+	// The body this input was intended for in a mode with controllable bodies.
+	ControlledActorId uint32 `protobuf:"varint,8,opt,name=controlled_actor_id,json=controlledActorId,proto3" json:"controlled_actor_id,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *Action) Reset() {
@@ -1576,6 +1579,13 @@ func (x *Action) GetView() *RenderView {
 		return x.View
 	}
 	return nil
+}
+
+func (x *Action) GetControlledActorId() uint32 {
+	if x != nil {
+		return x.ControlledActorId
+	}
+	return 0
 }
 
 // The authoritative snapshot endpoints of the render sample. A held frame
@@ -1894,6 +1904,8 @@ type Snapshot struct {
 	LastMoveSequence  uint64                 `protobuf:"varint,3,opt,name=last_move_sequence,json=lastMoveSequence,proto3" json:"last_move_sequence,omitempty"`
 	Actors            []*Actor               `protobuf:"bytes,4,rep,name=actors,proto3" json:"actors,omitempty"`
 	LastInputSequence uint64                 `protobuf:"varint,5,opt,name=last_input_sequence,json=lastInputSequence,proto3" json:"last_input_sequence,omitempty"`
+	// The local body. An unset value uses the seat's own actor.
+	ControlledActorId uint32 `protobuf:"varint,6,opt,name=controlled_actor_id,json=controlledActorId,proto3" json:"controlled_actor_id,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -1959,6 +1971,13 @@ func (x *Snapshot) GetActors() []*Actor {
 func (x *Snapshot) GetLastInputSequence() uint64 {
 	if x != nil {
 		return x.LastInputSequence
+	}
+	return 0
+}
+
+func (x *Snapshot) GetControlledActorId() uint32 {
+	if x != nil {
+		return x.ControlledActorId
 	}
 	return 0
 }
@@ -2558,7 +2577,7 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"\x0fSpatialPosition\x12\f\n" +
 	"\x01x\x18\x01 \x01(\x11R\x01x\x12\f\n" +
 	"\x01y\x18\x02 \x01(\x11R\x01y\x12\f\n" +
-	"\x01z\x18\x03 \x01(\x11R\x01z\"\xbb\x01\n" +
+	"\x01z\x18\x03 \x01(\x11R\x01z\"\xeb\x01\n" +
 	"\x06Action\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12\x1a\n" +
 	"\bsequence\x18\x02 \x01(\x04R\bsequence\x12\x12\n" +
@@ -2566,7 +2585,8 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"\vissued_tick\x18\x04 \x01(\x04R\n" +
 	"issuedTick\x12\x18\n" +
 	"\apayload\x18\x06 \x01(\fR\apayload\x120\n" +
-	"\x04view\x18\a \x01(\v2\x1c.astra.network.v1.RenderViewR\x04view\"\x95\x01\n" +
+	"\x04view\x18\a \x01(\v2\x1c.astra.network.v1.RenderViewR\x04view\x12.\n" +
+	"\x13controlled_actor_id\x18\b \x01(\rR\x11controlledActorId\"\x95\x01\n" +
 	"\n" +
 	"RenderView\x12\x1b\n" +
 	"\tfrom_tick\x18\x01 \x01(\x04R\bfromTick\x12\x17\n" +
@@ -2591,13 +2611,14 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"\x04data\x18\a \x01(\fR\x04data\x129\n" +
 	"\bstatuses\x18\f \x03(\v2\x1d.astra.network.v1.ActorStatusR\bstatuses\x12O\n" +
 	"\x11prediction_origin\x18\r \x01(\v2\".astra.network.v1.PredictionOriginR\x10predictionOrigin\x12\f\n" +
-	"\x01y\x18\x0e \x01(\x11R\x01y\"\xc3\x01\n" +
+	"\x01y\x18\x0e \x01(\x11R\x01y\"\xf3\x01\n" +
 	"\bSnapshot\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12\x12\n" +
 	"\x04tick\x18\x02 \x01(\x04R\x04tick\x12,\n" +
 	"\x12last_move_sequence\x18\x03 \x01(\x04R\x10lastMoveSequence\x12/\n" +
 	"\x06actors\x18\x04 \x03(\v2\x17.astra.network.v1.ActorR\x06actors\x12.\n" +
-	"\x13last_input_sequence\x18\x05 \x01(\x04R\x11lastInputSequence\"\x83\x01\n" +
+	"\x13last_input_sequence\x18\x05 \x01(\x04R\x11lastInputSequence\x12.\n" +
+	"\x13controlled_actor_id\x18\x06 \x01(\rR\x11controlledActorId\"\x83\x01\n" +
 	"\fSnapshotPart\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12\x12\n" +
 	"\x04tick\x18\x02 \x01(\x04R\x04tick\x12\x1f\n" +

@@ -21,6 +21,7 @@ const (
 	ArenaNPC                     = combat.FirstGuardActor
 	ArenaPlayerCapacity          = 2
 	ArenaWindupEvent             = 1
+	ArenaHitEvent                = 2
 	ArenaDefeatedEvent           = 4
 	ArenaAttackBuffStatus uint32 = 1 // Public status ID from the simulation's attack buff definition.
 )

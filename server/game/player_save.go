@@ -71,7 +71,7 @@ func (start PlayerStart) Definition() PlayerStartDefinition {
 
 func NewPlayerStart(templates TemplateCatalog, templateKey string, layout exploration.Layout) (PlayerStart, error) {
 	spec, found := templates.lookup(templateKey)
-	if !found || spec.UnlockCost != nil {
+	if !found || spec.public().RequiresAcquisition {
 		return PlayerStart{}, fmt.Errorf("gameplay.starting_character %q must name an available starter template", templateKey)
 	}
 	spawn := layout.Camp
@@ -99,6 +99,9 @@ func (start PlayerStart) Initialize(ctx context.Context, tx *sql.Tx, account ide
 	}
 	if err := writePlayerSave(ctx, tx, account.ID, PlayerSave{ProtagonistID: character.ID, WorldID: world.ID, WorldLevel: 1,
 		ResumeCharacterID: character.ID}); err != nil {
+		return characters.Profile{}, err
+	}
+	if _, err := writeFormation(ctx, tx, account.ID, Formation{Name: "编队 1", Characters: []string{character.ID}, Active: true}); err != nil {
 		return characters.Profile{}, err
 	}
 	for _, quest := range start.quests {
@@ -172,10 +175,8 @@ func (s *Service) continuePlayer(w http.ResponseWriter, r *http.Request, user id
 	if err != nil {
 		return err
 	}
-	enter, mode, character := s.OpenOwnedWorld, save.WorldMode, save.ResumeCharacterID
-	if save.RequiredQuest != nil {
-		character = save.ProtagonistID
-	} else if !save.Reviving {
+	enter, mode := s.OpenOwnedWorld, save.WorldMode
+	if save.RequiredQuest == nil && !save.Reviving {
 		if save.Dialogue != nil {
 			mode = save.Dialogue.Mode
 		}
@@ -198,7 +199,7 @@ func (s *Service) continuePlayer(w http.ResponseWriter, r *http.Request, user id
 	if enter == nil {
 		return postgres.ErrNotFound
 	}
-	grant, err := enter(ctx, user, character, mode)
+	grant, err := enter(ctx, user, save.ProtagonistID, mode)
 	return httpjson.OK(w, struct {
 		Grant    admission.Grant `json:"grant"`
 		Dialogue *QuestDialogue  `json:"dialogue,omitempty"`

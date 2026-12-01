@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Text.Json;
 using Astra.Network;
 using ResultCode = Astra.Network.Wire.ResultCode;
 
@@ -13,14 +14,15 @@ internal static partial class ExplorationChecks
         GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
         using var first = new BackendClient(origin);
         using var second = new BackendClient(origin);
-        var a = await Create(first, "探险者甲", stop);
-        var b = await Create(second, "探险者乙", stop);
+        var players = JsonSerializer.Deserialize<SeamPlayer[]>(Console.ReadLine()!, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        var a = await LoginExplorer(first, players[0], stop);
+        var b = await LoginExplorer(second, players[1], stop);
         var forest = await first.CreateRoomAsync("掉落慢写", "expedition", false, stop);
-        using var player = Dial(first, await first.ReserveAsync(forest.Id, a.Character.Id, stop));
-        using var ally = Dial(second, await second.ReserveAsync(forest.Id, b.Character.Id, stop));
+        using var player = Dial(first, await first.ReserveAsync(forest.Id, a.Id, stop));
+        using var ally = Dial(second, await second.ReserveAsync(forest.Id, b.Id, stop));
         GameClient[] clients = [player, ally];
         await DriveUntil(() => Active(clients), () => Update(clients), stop);
-        Console.WriteLine($"DROP_JOURNAL_SEATS {a.Character.Id} {b.Character.Id}");
+        Console.WriteLine($"DROP_JOURNAL_SEATS {a.Id} {b.Id}");
         Require(await Console.In.ReadLineAsync(stop) == "fight", "Expected the fixture to lock the beneficiary rows.");
         var publicDeathPositions = new Position?[2];
         await DriveUntil(() => publicDeathPositions.All(value => value.HasValue) && clients.All(c => Actor(c, Guard) is { Health: 0 }), () =>
@@ -38,8 +40,8 @@ internal static partial class ExplorationChecks
             }
         }, stop);
         Require(await Console.In.ReadLineAsync(stop) == "sql-blocked", "Expected the fixture to observe the waiting PostgreSQL writer.");
-        var listings = await Task.WhenAll(first.ExplorationAsync(forest.Id, a.Character.Id, stop),
-            second.ExplorationAsync(forest.Id, b.Character.Id, stop));
+        var listings = await Task.WhenAll(first.ExplorationAsync(forest.Id, a.Id, stop),
+            second.ExplorationAsync(forest.Id, b.Id, stop));
         Require(listings.All(list => list.Drops.Length == 0), "An uncommitted drop was exposed while PostgreSQL was locked.");
 
         var snapshots = new int[2];
@@ -81,30 +83,30 @@ internal static partial class ExplorationChecks
                 localBuff.Value.IsActiveAt(client.LatestTick), "The two players did not observe the same active attack buff.");
             Console.WriteLine($"Seat {i+1}: {advances} ticks, {snapshots[i]} snapshots, {moves} acknowledged moves and a buff visible to both players in {elapsed.Elapsed.TotalSeconds:F2}s.");
         }
-        Require((await first.InventoryAsync(a.Character.Id, stop)).Items.Length == 0 &&
-            (await second.InventoryAsync(b.Character.Id, stop)).Items.Length == 0, "Unclaimed loot already entered inventory.");
+        Require((await first.InventoryAsync(a.Id, stop)).Items.Length == 0 &&
+            (await second.InventoryAsync(b.Id, stop)).Items.Length == 0, "Unclaimed loot already entered inventory.");
         Console.WriteLine("DROP_JOURNAL_CRASH " + forest.Id);
         var restarted = await Console.In.ReadLineAsync(stop) ?? throw new EndOfStreamException("Expected restarted host URI.");
         player.Disconnect();
         ally.Disconnect();
         using var readerA = new BackendClient(restarted);
         using var readerB = new BackendClient(restarted);
-        await readerA.LoginAsync(a.Username, a.Password, stop);
-        await readerB.LoginAsync(b.Username, b.Password, stop);
+        await readerA.LoginAsync(players[0].Username, players[0].Password, stop);
+        await readerB.LoginAsync(players[1].Username, players[1].Password, stop);
         var newForest = await readerA.CreateRoomAsync("重启后的林地", "expedition", false, stop);
         Require(newForest.Id != forest.Id, "Recovery reused the original runtime room.");
-        using var backA = Dial(readerA, await readerA.ReserveAsync(newForest.Id, a.Character.Id, stop));
-        using var backB = Dial(readerB, await readerB.ReserveAsync(newForest.Id, b.Character.Id, stop));
+        using var backA = Dial(readerA, await readerA.ReserveAsync(newForest.Id, a.Id, stop));
+        using var backB = Dial(readerB, await readerB.ReserveAsync(newForest.Id, b.Id, stop));
         await DriveUntil(() => Active(backA, backB), () => Update(backA, backB), stop);
-        var dropA = await FindDrop(readerA, newForest.Id, a.Character.Id, backA, backB, stop);
-        var dropB = await FindDrop(readerB, newForest.Id, b.Character.Id, backA, backB, stop);
+        var dropA = await FindDrop(readerA, newForest.Id, a.Id, backA, backB, stop);
+        var dropB = await FindDrop(readerB, newForest.Id, b.Id, backA, backB, stop);
         Require(dropA.Id != dropB.Id && dropA.Position == dropB.Position && publicDeathPositions.All(p => p == dropA.Position),
             "Recovered personal drops did not match the publicly witnessed defeat position.");
-        await ExpectCode("not_found", () => readerB.PickUpAsync(newForest.Id, b.Character.Id, dropA.Id, stop));
+        await ExpectCode("not_found", () => readerB.PickUpAsync(newForest.Id, b.Id, dropA.Id, stop));
         for (var i = 0; i < 2; i++)
         {
             var reader = i == 0 ? readerA : readerB;
-            var character = i == 0 ? a.Character.Id : b.Character.Id;
+            var character = i == 0 ? a.Id : b.Id;
             var drop = i == 0 ? dropA : dropB;
             var collector = i == 0 ? backA : backB;
             var partner = i == 0 ? backB : backA;
@@ -114,7 +116,7 @@ internal static partial class ExplorationChecks
             var receipt = await reader.PickUpAsync(newForest.Id, character, drop.Id, stop);
             var retry = await reader.PickUpAsync(newForest.Id, character, drop.Id, stop);
             var bag = await reader.InventoryAsync(character, stop);
-            Require(receipt == retry && receipt.Progress is { Level: 2, Experience: 100 } &&
+            Require(receipt == retry && receipt.Progress is { Level: 1, Experience: 0 } &&
                 bag.Items is [{ Key: "forest-mark", Quantity: 1 }], "Recovered pickup did not settle exactly once.");
         }
         Console.WriteLine("Recovered two independent personal rewards through a new forest and verified exactly-once pickup.");

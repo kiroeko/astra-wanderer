@@ -127,10 +127,10 @@ func TestExpeditionSeatsFollowStartupConfiguration(t *testing.T) {
 		report.Modes["forest-chamber"].MaxPlayers != 3 {
 		t.Fatalf("check-config did not report the configured capacity: %+v, %v", report.Modes, err)
 	}
-	boundary := read(`{"format_version":1,"modes":{"expedition":{"max_players":64,"max_actors":80},"forest-chamber":{"max_players":1}}}`)
+	boundary := read(`{"format_version":1,"modes":{"expedition":{"max_players":32,"max_actors":112},"forest-chamber":{"max_players":1}}}`)
 	forest, chamber := boundary.catalog.RoomConfigs()["expedition"], boundary.catalog.RoomConfigs()["forest-chamber"]
-	if forest.MaxPlayers != 64 || forest.MaxEventsPerTick <= 64 || chamber.MaxPlayers != 1 {
-		t.Fatalf("expected the supported capacity endpoints: %+v", boundary.catalog.RoomConfigs())
+	if forest.MaxPlayers != 32 || forest.MaxEventsPerTick <= 32 || chamber.MaxPlayers != 1 {
+		t.Fatalf("expected custom seat counts and sufficient combat budget: %+v", boundary.catalog.RoomConfigs())
 	}
 }
 

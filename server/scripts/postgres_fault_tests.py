@@ -1,6 +1,7 @@
 """Verify backup recovery and fault boundaries in the disposable PostgreSQL fixture."""
 
 from contextlib import contextmanager
+import json
 from pathlib import Path
 import secrets
 import subprocess
@@ -192,7 +193,7 @@ def postgres_application(dsn, application):
 
 
 def check_drop_journal(database, directory, native, env, *, start_host):
-    from postgres_scenarios import host_config
+    from postgres_scenarios import host_config, provision_explorers
     binary = directory / "drop-host.exe"
     subprocess.run(["go", "build", "-o", binary, "./cmd/astra"], cwd=SERVER, env=env, check=True, timeout=60)
     application = "astra-drop-writer-" + secrets.token_hex(8)
@@ -228,6 +229,7 @@ def check_drop_journal(database, directory, native, env, *, start_host):
         """) == "t", 8, "A crashed host still owns PostgreSQL sessions.")
 
     with start_host(binary, native, directory, env, "drop-recovery", cluster=False, config=config, expose_process=True) as (origin, host):
+        explorers = provision_explorers(origin, database, ["探险者甲", "探险者乙"])
         output_path = directory / "drop-sdk.log"
         with output_path.open("wb") as output, subprocess.Popen(
                 ["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "drop-journal", origin],
@@ -243,6 +245,7 @@ def check_drop_journal(database, directory, native, env, *, start_host):
                 return next((line.split()[1:] for line in log.splitlines() if line.startswith(key + " ")), None)
 
             try:
+                signal(json.dumps(explorers))
                 ids = await_value(lambda: marker("DROP_JOURNAL_SEATS"), 20, "The SDK did not establish two UDP seats.")
                 with hold_characters(database, ids) as holder:
                     signal("fight")

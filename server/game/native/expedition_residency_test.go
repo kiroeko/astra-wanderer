@@ -94,7 +94,7 @@ func TestExpeditionBlockedSeamDoesNotWakeTheFarGuard(t *testing.T) {
 func TestExpeditionReopensWithoutCompletedCriticalGuard(t *testing.T) {
 	layout := residencyLayout(0)
 	layout.Guards = append(layout.Guards, exploration.Point{X: 1_220, Z: 850})
-	layout.Drop = &exploration.Drop{Item: "ore", Quantity: 1, Experience: 1}
+	layout.Drop = &exploration.Drop{Item: "ore", Quantity: 1}
 	layout.CriticalEncounters = []exploration.CriticalEncounter{{Key: "warden", Guard: 1}}
 	lib := expeditionLibrary(t)
 	const player netcode.ActorID = 7
@@ -131,7 +131,7 @@ func TestExpeditionReopensWithoutCompletedCriticalGuard(t *testing.T) {
 func TestExpeditionGuardBudgetContinuesEightSeparatedSeats(t *testing.T) {
 	layout := residencyLayout(0)
 	layout.Guards = nil
-	layout.Drop = &exploration.Drop{Item: "ore", Quantity: 1, Experience: 1}
+	layout.Drop = &exploration.Drop{Item: "ore", Quantity: 1}
 	layout.CriticalEncounters = []exploration.CriticalEncounter{{Key: "warden", Guard: 8}}
 	seats := make([]netcode.SeatChange, 8)
 	players := make([]netcode.PlayerInput, len(seats))

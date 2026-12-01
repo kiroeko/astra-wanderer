@@ -96,7 +96,7 @@ func (m *regionTelemetry) sample(r *Room, frame Frame, seats []ActorID) {
 		if seat.peer == nil || !seat.welcomed || seat.peer.gone.Load() || seat.peer.stop.Load() {
 			continue
 		}
-		actor, found := findActor(frame.Actors, id)
+		actor, found := findControlledActor(frame.Actors, id)
 		if !found {
 			continue
 		}

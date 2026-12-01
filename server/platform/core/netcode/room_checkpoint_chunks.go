@@ -84,7 +84,7 @@ func (r *Room) restoreCheckpointChunks(saved *checkpointChunks, actors []ActorSt
 		expiring: make(map[Tick]map[regionCell]struct{})}
 	expected := make(map[regionCell]int)
 	for _, center := range saved.Centers {
-		actor, present := findActor(actors, center.Actor)
+		actor, present := findControlledActor(actors, center.Actor)
 		cell := checkpointRegionCell(center.Cell)
 		if _, duplicate := activity.centers[center.Actor]; duplicate || !present ||
 			r.seats[center.Actor] == nil || grid.cell(actor.Space, actor.X, actor.Z) != cell {

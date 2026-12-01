@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/kiroeko/astra-wanderer/server/game"
@@ -14,7 +15,7 @@ import (
 )
 
 func TestGameplayRuleSelectionAndFullCharacterSave(t *testing.T) {
-	const initial = `{"level":3,"attributes":{"max_health":427,"fishing_luck":2.5,"title":"navigator","gifted":true},"quests":["dock"]}`
+	const initial = `{"level":1,"attributes":{"max_health":427,"fishing_luck":2.5,"title":"navigator","gifted":true},"quests":["dock"]}`
 	path := writeServeConfig(t, `{"format_version":1,"gameplay":{"enabled_modes":["farm","arena"],
 		"prefer_filled_rooms":["arena"],
 		"starting_character":"pilot",
@@ -37,7 +38,8 @@ func TestGameplayRuleSelectionAndFullCharacterSave(t *testing.T) {
 		t.Fatalf("template or its extra designer fields changed: %+v", templates)
 	}
 	admit, _ := game.PositionProgress("arena", game.TemplateCatalog{}, game.DefaultGrowthRules())
-	data, err := admit(characters.Profile{Save: characters.Save{FormatVersion: 1, Data: templates[0].Initial}})
+	saved := strings.Replace(initial, `"level":1`, `"level":3`, 1)
+	data, err := admit(characters.Profile{Save: characters.Save{FormatVersion: 1, Data: []byte(saved)}})
 	var profile combat.PlayerProfile
 	if err != nil || json.Unmarshal(data, &profile) != nil || profile.Attributes.MaxHealth == nil || *profile.Attributes.MaxHealth != 437 {
 		t.Fatal("configured base health plus two levels of growth did not reach the native profile", err)
@@ -66,6 +68,7 @@ func TestGameplayInvalidRules(t *testing.T) {
 		"duplicate projectile grant": `"character_templates":[{"key":"a","name":"A","initial":{},"projectile_actions":[9,10,9]}]`,
 		"save not object":            `"character_templates":[{"key":"a","name":"A","initial":[] }]`,
 		"level range":                `"character_templates":[{"key":"a","name":"A","initial":{"level":0}}]`,
+		"new character level":        `"character_templates":[{"key":"a","name":"A","initial":{"level":2}}]`,
 		"attribute range":            `"character_templates":[{"key":"a","name":"A","initial":{"level":1,"attributes":{"move_units_per_tick":2001}}}]`,
 		"invalid saved growth":       `"character_templates":[{"key":"a","name":"A","initial":{"growth":"starter"}}]`,
 		"reward type":                `"arena_victory":{"gold":"100"}`,

@@ -41,7 +41,11 @@ func (s *Service) enterQuestWorld(w http.ResponseWriter, r *http.Request, user i
 	if _, err := s.prepareQuestVariant(ctx, user.ID, quest.Key, false); err != nil {
 		return err
 	}
-	grant, err := enter(ctx, user, input.Character, quest.RoomVariant)
+	principal, err := s.formationPrincipal(ctx, user.ID, input.Character, quest.RoomVariant, s.worldPolicies[quest.RoomVariant].RecordChanges)
+	if err != nil {
+		return err
+	}
+	grant, err := enter(ctx, user, principal, quest.RoomVariant)
 	return httpjson.OK(w, grant, err)
 }
 

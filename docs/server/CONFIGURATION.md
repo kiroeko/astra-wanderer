@@ -268,7 +268,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 `room_defaults` 定义所有模式的房间参数。`modes` 按模式键覆盖指定字段。内置模式包括 `arena` 和 `farm`，探索模式使用当前地图目录注册的键。演练最多有 2 个玩家。探索模式省略 `modes.<地图键>.max_players` 时，取地图 `capacity` 与 `room_defaults.max_players` 的较小值。内置林地默认 8 席，石室默认 2 席。
 
-在部署的启动 JSON 中为每张探索地图设置 `max_players`，例如 `"modes": {"expedition": {"max_players": 6}, "forest-chamber": {"max_players": 2}}`。项目默认读取 `server/configs/config.local.json`，用 `-config ./settings.json` 可指定另一份。个人世界的总人数使用顶层房间容量，子地图在总人数以内还有自己的容量。探索配置允许 1 至 64 席。`max_actors` 还需覆盖该地图会同时驻留的守卫。`check-config` 会显示各地图的生效值。容量参与房间族的发布指纹，集群为同一房间族发票及承载模拟的节点使用相同配置。[个人世界席位](PLAYER_WORLDS.md#访客与持久写入)
+在部署的启动 JSON 中为每张探索地图设置 `max_players`，例如 `"modes": {"expedition": {"max_players": 6}, "forest-chamber": {"max_players": 2}}`。项目默认读取 `server/configs/config.local.json`，用 `-config ./settings.json` 可指定另一份。个人世界的总人数使用顶层房间容量，子地图在总人数以内还有自己的容量。探索配置允许填 1 至 64 席，实际组合还需通过实体和网络预算校验。支持编队切换的地图每席预留最多三个同时驻留的角色，`max_actors` 还需覆盖同时驻留的守卫。地图配置 `forbid_character_switch: true` 时每席只预留一个角色。`check-config` 会显示各地图的生效值。容量参与房间族的发布指纹，集群为同一房间族发票及承载模拟的节点使用相同配置。[个人世界席位](PLAYER_WORLDS.md#访客与持久写入)
 
 | 字段 | 单位与用途 |
 | --- | --- |

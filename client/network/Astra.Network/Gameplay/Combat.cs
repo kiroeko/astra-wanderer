@@ -24,22 +24,23 @@ namespace Astra.Network.Gameplay {
     static CombatReflection() {
       byte[] descriptorData = global::System.Convert.FromBase64String(
           string.Concat(
-            "Chphc3RyYS9nYW1lL3YxL2NvbWJhdC5wcm90bxINYXN0cmEuZ2FtZS52MSKb",
+            "Chphc3RyYS9nYW1lL3YxL2NvbWJhdC5wcm90bxINYXN0cmEuZ2FtZS52MSLi",
             "AgoEVmlldxIOCgZoZWFsdGgYASABKBESEgoKbWF4X2hlYWx0aBgCIAEoERIS",
             "CgpoaXRfcmFkaXVzGAMgASgNEhoKEmF0dGFja19pbXBhY3RfdGljaxgEIAEo",
             "BBIZChFhdHRhY2tfcmVhZHlfdGljaxgFIAEoBBIVCg1hdHRhY2tfZGFtYWdl",
             "GAYgASgREhQKDGF0dGFja19yYW5nZRgHIAEoDRIbChNhdHRhY2tfd2luZHVw",
             "X3RpY2tzGAggASgNEj0KEXByb2plY3RpbGVfc2tpbGxzGAkgAygLMiIuYXN0",
             "cmEuZ2FtZS52MS5Qcm9qZWN0aWxlU2tpbGxWaWV3EhsKE3JhbmdlZF9kYW1h",
-            "Z2VfYm9udXMYDCABKBEiTwoTUHJvamVjdGlsZVNraWxsVmlldxIOCgZhY3Rp",
-            "b24YASABKA0SEgoKcmVhZHlfdGljaxgCIAEoBBIUCgxyZWxlYXNlX3RpY2sY",
-            "AyABKARCVlo7Z2l0aHViLmNvbS9raXJvZWtvL2FzdHJhLXdhbmRlcmVyL3Nl",
-            "cnZlci9nYW1lL2NvbWJhdDtjb21iYXSqAhZBc3RyYS5OZXR3b3JrLkdhbWVw",
-            "bGF5YgZwcm90bzM="));
+            "Z2VfYm9udXMYDCABKBESFAoMY2hhcmFjdGVyX2lkGA0gASgJEhoKEmNoYXJh",
+            "Y3Rlcl90ZW1wbGF0ZRgOIAEoCRITCgt3aXRoZHJhd2luZxgPIAEoCCJPChNQ",
+            "cm9qZWN0aWxlU2tpbGxWaWV3Eg4KBmFjdGlvbhgBIAEoDRISCgpyZWFkeV90",
+            "aWNrGAIgASgEEhQKDHJlbGVhc2VfdGljaxgDIAEoBEJWWjtnaXRodWIuY29t",
+            "L2tpcm9la28vYXN0cmEtd2FuZGVyZXIvc2VydmVyL2dhbWUvY29tYmF0O2Nv",
+            "bWJhdKoCFkFzdHJhLk5ldHdvcmsuR2FtZXBsYXliBnByb3RvMw=="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { },
           new pbr::GeneratedClrTypeInfo(null, null, new pbr::GeneratedClrTypeInfo[] {
-            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.View), global::Astra.Network.Gameplay.View.Parser, new[]{ "Health", "MaxHealth", "HitRadius", "AttackImpactTick", "AttackReadyTick", "AttackDamage", "AttackRange", "AttackWindupTicks", "ProjectileSkills", "RangedDamageBonus" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.View), global::Astra.Network.Gameplay.View.Parser, new[]{ "Health", "MaxHealth", "HitRadius", "AttackImpactTick", "AttackReadyTick", "AttackDamage", "AttackRange", "AttackWindupTicks", "ProjectileSkills", "RangedDamageBonus", "CharacterId", "CharacterTemplate", "Withdrawing" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.ProjectileSkillView), global::Astra.Network.Gameplay.ProjectileSkillView.Parser, new[]{ "Action", "ReadyTick", "ReleaseTick" }, null, null, null, null)
           }));
     }
@@ -92,6 +93,9 @@ namespace Astra.Network.Gameplay {
       attackWindupTicks_ = other.attackWindupTicks_;
       projectileSkills_ = other.projectileSkills_.Clone();
       rangedDamageBonus_ = other.rangedDamageBonus_;
+      characterId_ = other.characterId_;
+      characterTemplate_ = other.characterTemplate_;
+      withdrawing_ = other.withdrawing_;
       _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
     }
 
@@ -223,6 +227,42 @@ namespace Astra.Network.Gameplay {
       }
     }
 
+    /// <summary>Field number for the "character_id" field.</summary>
+    public const int CharacterIdFieldNumber = 13;
+    private string characterId_ = "";
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public string CharacterId {
+      get { return characterId_; }
+      set {
+        characterId_ = pb::ProtoPreconditions.CheckNotNull(value, "value");
+      }
+    }
+
+    /// <summary>Field number for the "character_template" field.</summary>
+    public const int CharacterTemplateFieldNumber = 14;
+    private string characterTemplate_ = "";
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public string CharacterTemplate {
+      get { return characterTemplate_; }
+      set {
+        characterTemplate_ = pb::ProtoPreconditions.CheckNotNull(value, "value");
+      }
+    }
+
+    /// <summary>Field number for the "withdrawing" field.</summary>
+    public const int WithdrawingFieldNumber = 15;
+    private bool withdrawing_;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public bool Withdrawing {
+      get { return withdrawing_; }
+      set {
+        withdrawing_ = value;
+      }
+    }
+
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public override bool Equals(object other) {
@@ -248,6 +288,9 @@ namespace Astra.Network.Gameplay {
       if (AttackWindupTicks != other.AttackWindupTicks) return false;
       if(!projectileSkills_.Equals(other.projectileSkills_)) return false;
       if (RangedDamageBonus != other.RangedDamageBonus) return false;
+      if (CharacterId != other.CharacterId) return false;
+      if (CharacterTemplate != other.CharacterTemplate) return false;
+      if (Withdrawing != other.Withdrawing) return false;
       return Equals(_unknownFields, other._unknownFields);
     }
 
@@ -265,6 +308,9 @@ namespace Astra.Network.Gameplay {
       if (AttackWindupTicks != 0) hash ^= AttackWindupTicks.GetHashCode();
       hash ^= projectileSkills_.GetHashCode();
       if (RangedDamageBonus != 0) hash ^= RangedDamageBonus.GetHashCode();
+      if (CharacterId.Length != 0) hash ^= CharacterId.GetHashCode();
+      if (CharacterTemplate.Length != 0) hash ^= CharacterTemplate.GetHashCode();
+      if (Withdrawing != false) hash ^= Withdrawing.GetHashCode();
       if (_unknownFields != null) {
         hash ^= _unknownFields.GetHashCode();
       }
@@ -320,6 +366,18 @@ namespace Astra.Network.Gameplay {
         output.WriteRawTag(96);
         output.WriteSInt32(RangedDamageBonus);
       }
+      if (CharacterId.Length != 0) {
+        output.WriteRawTag(106);
+        output.WriteString(CharacterId);
+      }
+      if (CharacterTemplate.Length != 0) {
+        output.WriteRawTag(114);
+        output.WriteString(CharacterTemplate);
+      }
+      if (Withdrawing != false) {
+        output.WriteRawTag(120);
+        output.WriteBool(Withdrawing);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(output);
       }
@@ -367,6 +425,18 @@ namespace Astra.Network.Gameplay {
         output.WriteRawTag(96);
         output.WriteSInt32(RangedDamageBonus);
       }
+      if (CharacterId.Length != 0) {
+        output.WriteRawTag(106);
+        output.WriteString(CharacterId);
+      }
+      if (CharacterTemplate.Length != 0) {
+        output.WriteRawTag(114);
+        output.WriteString(CharacterTemplate);
+      }
+      if (Withdrawing != false) {
+        output.WriteRawTag(120);
+        output.WriteBool(Withdrawing);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(ref output);
       }
@@ -404,6 +474,15 @@ namespace Astra.Network.Gameplay {
       size += projectileSkills_.CalculateSize(_repeated_projectileSkills_codec);
       if (RangedDamageBonus != 0) {
         size += 1 + pb::CodedOutputStream.ComputeSInt32Size(RangedDamageBonus);
+      }
+      if (CharacterId.Length != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeStringSize(CharacterId);
+      }
+      if (CharacterTemplate.Length != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeStringSize(CharacterTemplate);
+      }
+      if (Withdrawing != false) {
+        size += 1 + 1;
       }
       if (_unknownFields != null) {
         size += _unknownFields.CalculateSize();
@@ -444,6 +523,15 @@ namespace Astra.Network.Gameplay {
       projectileSkills_.Add(other.projectileSkills_);
       if (other.RangedDamageBonus != 0) {
         RangedDamageBonus = other.RangedDamageBonus;
+      }
+      if (other.CharacterId.Length != 0) {
+        CharacterId = other.CharacterId;
+      }
+      if (other.CharacterTemplate.Length != 0) {
+        CharacterTemplate = other.CharacterTemplate;
+      }
+      if (other.Withdrawing != false) {
+        Withdrawing = other.Withdrawing;
       }
       _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
     }
@@ -504,6 +592,18 @@ namespace Astra.Network.Gameplay {
             RangedDamageBonus = input.ReadSInt32();
             break;
           }
+          case 106: {
+            CharacterId = input.ReadString();
+            break;
+          }
+          case 114: {
+            CharacterTemplate = input.ReadString();
+            break;
+          }
+          case 120: {
+            Withdrawing = input.ReadBool();
+            break;
+          }
         }
       }
     #endif
@@ -561,6 +661,18 @@ namespace Astra.Network.Gameplay {
           }
           case 96: {
             RangedDamageBonus = input.ReadSInt32();
+            break;
+          }
+          case 106: {
+            CharacterId = input.ReadString();
+            break;
+          }
+          case 114: {
+            CharacterTemplate = input.ReadString();
+            break;
+          }
+          case 120: {
+            Withdrawing = input.ReadBool();
             break;
           }
         }

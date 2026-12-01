@@ -11,7 +11,7 @@ import (
 )
 
 func TestTemplateCatalogKeepsIndependentProjections(t *testing.T) {
-	const initial = `{"level":2,"attributes":{"attack_damage":0},"designer":{"note":"kept"}}`
+	const initial = `{"level":1,"attributes":{"attack_damage":0},"designer":{"note":"kept"}}`
 	specs := []TemplateSpec{{Key: "starter", Name: "Starter", Initial: []byte(`{}`)},
 		{Key: "scout", Name: "Scout", Initial: []byte(initial), ProjectileActions: []uint32{11, 9},
 			UnlockCost: &backend.ItemStack{Key: "mark", Quantity: 2}}}

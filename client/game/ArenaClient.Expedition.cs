@@ -52,7 +52,8 @@ public partial class ArenaClient
 
             if (!enemy)
             {
-                playerCount++;
+                if (!state.Withdrawing)
+                    playerCount++;
                 continue;
             }
             if (state.Health <= 0)
