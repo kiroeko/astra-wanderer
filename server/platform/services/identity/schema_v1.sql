@@ -48,9 +48,13 @@ CREATE TABLE auth_sessions (
     refresh_expires TIMESTAMPTZ(6) NOT NULL,
     revoked_at TIMESTAMPTZ(6) NULL,
     room_access_revoked BOOLEAN NOT NULL DEFAULT FALSE,
+    replaced_by VARCHAR(64) COLLATE "C",
+    takeover_resume_hash BYTEA CHECK (octet_length(takeover_resume_hash) = 32),
     created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     FOREIGN KEY (account_id) REFERENCES accounts(id),
-    CHECK (scope IN ('game', 'operator'))
+    CHECK (scope IN ('game', 'operator')),
+    CHECK (replaced_by IS NULL OR scope = 'game' AND revoked_at IS NOT NULL AND room_access_revoked AND replaced_by <> id),
+    CHECK (takeover_resume_hash IS NULL OR scope = 'game')
 );
 CREATE INDEX auth_sessions_expiry ON auth_sessions (refresh_expires);
 CREATE INDEX auth_sessions_account_id_fk_idx ON auth_sessions (account_id);

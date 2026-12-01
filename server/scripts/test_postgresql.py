@@ -91,6 +91,9 @@ if os.name == "nt":
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles/owner_presence_expires"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles/home_visits"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles/home_furniture"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles/device_takeover_preserves_dungeon"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles/party_matchmaking_binds_each_device"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresGameDeviceTakeoverSurvivesHostLoss"))
 EXAMPLE_ASSEMBLIES = {
     "storage": "TestPostgresAccountsAndStorageFromEmptyDatabase",
     "configs": "TestPostgresConfigurationFromEmptyDatabase",
@@ -365,6 +368,7 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, native: Path, 
         if os.name == "nt" and env.get("ASTRA_TEST_GODOT_EXE"):
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresGodotReturnsVisitorWhenWorldOwnerLogsOut"))
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles/godot_home_furniture"))
+            required.add((f"{SERVER_MODULE}/game/native", "TestPostgresGodotGameDeviceHandoff"))
         result = run_go_acceptance(SERVER, env, DEFAULT_PACKAGES, required)
     if result != 0:
         return result

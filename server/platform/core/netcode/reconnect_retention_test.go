@@ -1,11 +1,59 @@
 package netcode
 
 import (
+	"crypto/sha256"
 	"testing"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
 )
+
+func TestDeviceHandoffKeepsASuspendedSeatAndItsOriginalDeadline(t *testing.T) {
+	for _, live := range []bool{true, false} {
+		name := "existing disconnect"
+		if live {
+			name = "connected last player"
+		}
+		t.Run(name, func(t *testing.T) {
+			room, err := newRoom("device-handoff", RoomOptions{Config: DefaultRoomConfig(), NewWorld: makeTestWorld, EndWhenVacant: live})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer room.finish(nil)
+			old, welcome := joinRetentionSeat(t, room, 1, "pilot", ReconnectRetention{Duration: time.Second})
+			var before ReconnectHold
+			if !live {
+				old.gone.Store(true)
+				advanceTest(t, room, 1)
+				before = lookupReconnectHold(t, room, "pilot")
+			}
+			token := sha256.Sum256([]byte("replacement"))
+			hash := sha256.Sum256(token[:])
+			var deadline time.Time
+			advanceRecordControl(t, room, func() error {
+				var err error
+				deadline, err = room.RebindSeatResume(t.Context(), "pilot", hash)
+				return err
+			})
+			if !live && !deadline.Equal(before.Deadline) {
+				t.Fatalf("device switch extended the disconnected seat's deadline: %v / %v", before.Deadline, deadline)
+			}
+			if live && recvTest(t, old).GetFailure().GetCode() != wire.FailureCode_FAILURE_CODE_SESSION_REPLACED {
+				t.Fatal("old device did not receive the exact end-of-session reason")
+			}
+			stale := newPeer(2, room.config.ReliableQueueSize)
+			enqueue(t, room, stale, "", &wire.Packet{Body: &wire.Packet_Join{Join: &wire.Join{ResumeToken: welcome.ResumeToken}}})
+			advanceTest(t, room, 1)
+			if recvTest(t, stale).GetFailure().GetCode() != wire.FailureCode_FAILURE_CODE_RESUME_EXPIRED {
+				t.Fatal("previous resume token still controlled the same seat")
+			}
+			_, continued := joinTest(t, room, 3, "", token[:])
+			if continued.ActorId != welcome.ActorId || continued.Baseline.Epoch != welcome.Baseline.Epoch {
+				t.Fatal("the replacement credential did not continue the original actor")
+			}
+		})
+	}
+}
 
 func TestPerSeatReconnectRetentionAndExactManagedRelease(t *testing.T) {
 	events := make([]SeatLifecycleEvent, 0)

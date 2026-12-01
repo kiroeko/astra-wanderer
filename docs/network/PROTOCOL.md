@@ -27,6 +27,8 @@
 
 开放地图的房主离线导致访客席位结束时，原连接收到 `VISIT_OWNER_OFFLINE`。SDK 结束该席位的重连，Godot 使用自己的存档自动返回。没有收到通知的断线访客可通过恢复接口读到同一原因。[访客与持久写入](../server/PLAYER_WORLDS.md#访客与持久写入)
 
+玩家确认从另一台设备接管后，原连接收到 `SESSION_REPLACED`。SDK 停止使用旧续接凭据，Godot 回到登录页。新设备使用登录响应中的新凭据接回原 Actor 和 epoch，已断线的席位沿用原截止时间。[双设备登录](../server/ACCOUNTS.md#双设备接管)
+
 ### 自动重连原席位
 
 Godot 客户端会尝试从短暂断网恢复原席位。嵌入 C# SDK 的调用方可设置 `ClientOptions.Reconnect = new ReconnectPolicy()`，并继续在游戏循环调用 `GameClient.Update`。启用后，已进入的房间遇到应用层静默或 GNS 链路超时，会用原房间、原令牌和原宿主自动重试。重连成功时会收到权威基线，Actor ID 与房间 epoch 保持原值。

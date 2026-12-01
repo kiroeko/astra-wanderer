@@ -65,6 +65,7 @@ def run(godot: Path, host: str, work: Path) -> None:
         characters = request(host, "/v1/characters", token=token)
         if [character["id"] for character in characters] != [player["character"]]:
             raise RuntimeError("The provisioned account could not load its starter character")
+        request(host, "/v1/sessions/current", token=token, method="DELETE")
         participants[role] = credentials
 
     children = []

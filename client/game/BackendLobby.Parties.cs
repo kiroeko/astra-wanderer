@@ -122,14 +122,17 @@ public partial class BackendLobby
 
     private async void PollAsync(bool heartbeat, bool pollParty, bool pollCommunity)
     {
+        var polledBackend = _backend!;
         _polling = true;
         try
         {
             if (heartbeat)
             {
                 _heartbeatDue = 15;
-                await _backend!.HeartbeatAsync(_lifetime.Token);
+                await polledBackend.HeartbeatAsync(_lifetime.Token);
             }
+            if (!ReferenceEquals(polledBackend, _backend))
+                return;
             if (pollParty && !_busy && Visible)
             {
                 _partyPollDue = _liveReady && !MatchingActivity ? 6 : 1.5;
@@ -152,6 +155,12 @@ public partial class BackendLobby
         }
         catch (Exception error) when (IsBackendError(error))
         {
+            if (ReferenceEquals(polledBackend, _backend) && polledBackend.Session is null &&
+                error is BackendException { Status: System.Net.HttpStatusCode.Unauthorized } && !_lifetime.IsCancellationRequested)
+            {
+                EndGameSession("当前登录已结束，请重新登录。");
+                return;
+            }
             if (pollParty)
                 _matchChanged = true;
             _partyPollDue = 5;

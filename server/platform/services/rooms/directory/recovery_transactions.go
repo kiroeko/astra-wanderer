@@ -343,10 +343,11 @@ func lockRecoveryOwner(ctx context.Context, tx *sql.Tx, owner string) error {
 type RecoverySeatAccess struct {
 	Character, Account, Session string
 	Generation                  int64
+	TakeoverResumeHash          []byte
 }
 
 func readCheckpointSeats(ctx context.Context, tx *sql.Tx, room string, principals []string) ([]RecoverySeatAccess, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT s.character_id, a.id, COALESCE(s.access_session_id, ''), s.access_generation,
+	rows, err := tx.QueryContext(ctx, `SELECT s.character_id, a.id, COALESCE(s.access_session_id, ''), s.access_generation, s.takeover_resume_hash,
 		s.access_generation = a.room_access_generation AND a.deletion_requested_at IS NULL
 		AND (a.banned_until IS NULL OR a.banned_until <= clock_timestamp())
 		FROM hosted_seats s JOIN characters c ON c.id = s.character_id JOIN accounts a ON a.id = c.account_id
@@ -360,7 +361,7 @@ func readCheckpointSeats(ctx context.Context, tx *sql.Tx, room string, principal
 	for rows.Next() {
 		var entry RecoverySeatAccess
 		var eligible bool
-		if err := rows.Scan(&entry.Character, &entry.Account, &entry.Session, &entry.Generation, &eligible); err != nil {
+		if err := rows.Scan(&entry.Character, &entry.Account, &entry.Session, &entry.Generation, &entry.TakeoverResumeHash, &eligible); err != nil {
 			return nil, err
 		}
 		if !eligible {

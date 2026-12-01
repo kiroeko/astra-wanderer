@@ -60,7 +60,7 @@ func (r Seats) Claim(ctx context.Context, authority HostAuthority, room string, 
 	if err != nil {
 		return err
 	}
-	mode, checkpointEnabled, err := roomdirectory.LockSeatRoomTx(ctx, tx, room, authority.HostID, authority.Incarnation)
+	mode, _, err := roomdirectory.LockSeatRoomTx(ctx, tx, room, authority.HostID, authority.Incarnation)
 	if err != nil {
 		return err
 	}
@@ -78,7 +78,7 @@ func (r Seats) Claim(ctx context.Context, authority HostAuthority, room string, 
 			return ErrForbidden
 		}
 		var session string
-		if access := character.RoomAccess; checkpointEnabled && access != nil {
+		if access := character.RoomAccess; access != nil {
 			session = access.Session
 			if access.Generation != nil && *access.Generation != generation {
 				return ErrForbidden

@@ -11,12 +11,18 @@
 | 请求 | 输入 | 结果 |
 | --- | --- | --- |
 | `POST /v1/accounts` | `username`、`display_name`、`password`，可选 `email` | 在同一事务创建账号、主角和唯一的玩家存档。 |
-| `POST /v1/sessions` | `username`、`password` | 签发游戏会话。 |
+| `POST /v1/sessions` | `username`、`password`，确认接管时带 `replace_session` | 签发游戏会话，已有活跃会话时要求确认。 |
 | `POST /v1/admin/accounts` | `accounts.create`、注册字段、`reason` 和 `Idempotency-Key` 请求头 | 执行相同的初始化并写入审计，返回 `account` 与主角 `character`。 |
 | `GET /v1/player-save` | 当前游戏会话 | 返回本账号的主角 ID、世界 ID、世界等级、进度和主角在主地图的保存位置。 |
 | `GET /v1/quests` | 当前游戏会话 | 返回接取和参与状态、当前节点和完成记录。新角色创建时自动接取并进入新手教程。 |
 
 试玩时，管理员在「账号 → 开通试玩账号」填写昵称、用户名和初始密码，再把游戏服务地址和凭据交给玩家。首次登录自动进入教程。主角模板和出生点由玩法目录提供，开通重试沿用原请求键时返回原回执。[玩家存档的数据归属](DATA.md#玩家存档) · [教程和任务状态](../gameplay/PLAYER_PROGRESSION.md) · [注册与存档验收](../../server/game/player_save_postgres_test.go)
+
+## 双设备接管
+
+用户名和密码校验成功后，若有仍在线的游戏会话或可续接的原席，`POST /v1/sessions` 返回 `202` 和 `confirm_session`。客户端取消时保留原设备的会话。玩家确认后，客户端用同一个用户名和密码重新提交，并把 `confirm_session` 填入 `replace_session`。如果其间已有另一设备确认接管，服务器要求重新确认当前会话。
+
+确认成功返回 `201` 和新的访问、刷新令牌。旧令牌立即失效。存在可续接的原席时，响应额外包含 `handoff`，字段为 `room_id`、`character_id`、`resume_token`。新设备持新令牌向原席宿主查询接入地址，可用原席时以新凭据继续游戏。有效的大厅会话以在线心跳判断，有效的断线席位以房间原来的恢复期限判断。组队匹配按每位玩家的在线会话发席。[原席和恢复期限](PLAYER_WORLDS.md#断线与宿主更替)
 
 ## 按 ID 批量读取账号
 
@@ -87,7 +93,7 @@ Godot 登录后在「玩家面板 → 账号」验证邮箱。运营详情只展
 
 单次登录只暴露 `session_id`、可选的 `platform`、创建时间、访问及刷新凭据的到期时间、`sse_connections` 和 `rooms`。`rooms` 的每项含 `room_id`、`character_id` 和 `node_id`，只显示绑定到该次登录且已完成实时握手的房间连接。最多查看 64 个持有效租约的宿主，超出查询预算或有宿主未响应时，`connections_complete` 为 `false`，`unavailable_nodes` 列出已知无法响应的节点。在游戏中移动、退出或重连时，活跃连接随时可能变化。[双宿主 HTTP/SSE 回归](../../server/platform/backend/operator_game_sessions_postgres_test.go) · [Windows GNS 回归](../../server/platform/backend/realtime_disconnect_gns_windows_test.go)
 
-`POST /v1/admin/accounts/{account}/game-sessions/revoke` 使用 `accounts.sessions.revoke`，提交 `reason` 和 `Idempotency-Key`。所有旧游戏令牌、相关排队资格和房间准入代次失效。玩家可以重新登录与领票。受信队伍代领的其他成员席位属于账号级授权，由该成员的全会话撤销处理。运营登录使用独立作用域。宿主在主动通知失败时按持久修订分批完成清理。[跨宿主回归](../../server/platform/backend/operator_account_security_postgres_test.go)
+`POST /v1/admin/accounts/{account}/game-sessions/revoke` 使用 `accounts.sessions.revoke`，提交 `reason` 和 `Idempotency-Key`。所有旧游戏令牌、相关排队资格和房间准入代次失效。玩家可以重新登录与领票。通用服务支持受信队伍按账号为成员代领的席位，这类席位由该成员的全会话撤销处理。Astra 的组队匹配为每位成员绑定游戏会话。运营登录使用独立作用域。宿主在主动通知失败时按持久修订分批完成清理。[跨宿主回归](../../server/platform/backend/operator_account_security_postgres_test.go)
 
 ## 运营导出与注销
 

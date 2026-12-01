@@ -10,6 +10,8 @@ public sealed record BackendSession(string Id, string DisplayName, string Access
 {
     public bool Guest { get; init; }
     public string? Username { get; init; }
+    public string? ConfirmSession { get; init; }
+    public BackendRoomHandoff? Handoff { get; init; }
     public override string ToString() => $"Backend account {Id}";
 }
 
@@ -39,15 +41,19 @@ public sealed record BackendRoom(string Id, string Name, string Mode, BackendNod
 public sealed record BackendGrant(BackendRoom Room, string CharacterId, string Ticket, DateTimeOffset ExpiresAt, BackendMap? Map = null)
 {
     public string? AuthorityGeneration { get; init; }
+    public string? ResumeToken { get; init; }
     public override string ToString() => $"Reservation for room {Room.Id}";
 
-    public byte[] GetTicketBytes()
+    public byte[] GetTicketBytes() => DecodeSeatToken(Ticket);
+    public byte[] GetResumeTokenBytes() => ResumeToken is { } token ? DecodeSeatToken(token) : [];
+
+    private static byte[] DecodeSeatToken(string encoded)
     {
-        if (Ticket.Length != 43)
-            throw new FormatException("Invalid room ticket.");
-        var ticket = Convert.FromBase64String(Ticket.Replace('-', '+').Replace('_', '/') + "=");
+        if (encoded.Length != 43)
+            throw new FormatException("Invalid room credential.");
+        var ticket = Convert.FromBase64String(encoded.Replace('-', '+').Replace('_', '/') + "=");
         if (ticket.Length != 32)
-            throw new FormatException("Invalid room ticket.");
+            throw new FormatException("Invalid room credential.");
         return ticket;
     }
 }
@@ -104,12 +110,9 @@ public sealed partial class BackendClient : IDisposable
 
     public async Task LoginAsync(string username, string password, CancellationToken stop = default)
     {
-        await _sessionLock.WaitAsync(stop);
-        try
-        {
-            Session = await SendAsync<BackendSession>(HttpMethod.Post, "v1/sessions", new { Username = username, Password = password }, null, stop);
-        }
-        finally { _sessionLock.Release(); }
+        var result = await LoginGameDeviceAsync(username, password, null, stop);
+        if (result.ConfirmSession is not null)
+            throw new BackendException(HttpStatusCode.Conflict, "game_session_active");
     }
 
     public async Task LogoutAsync(CancellationToken stop = default) =>

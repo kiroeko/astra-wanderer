@@ -67,6 +67,7 @@ func TestPostgresGodotReturnsVisitorWhenWorldOwnerLogsOut(t *testing.T) {
 		}
 	}
 	change(http.MethodPut, "/v1/personal-worlds/"+ownerSave.WorldID+"/visit-requests/"+visitorLogin.ID, ownerLogin.AccessToken, `{"allow":true}`)
+	change(http.MethodDelete, "/v1/sessions/current", visitorLogin.AccessToken, "")
 	script, err := filepath.Abs("testdata/godot-visitor-return.gd")
 	if err != nil {
 		t.Fatal(err)

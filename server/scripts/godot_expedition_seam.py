@@ -34,6 +34,7 @@ def run(godot: Path, host: str, work: Path) -> None:
             character = request(host, "/v1/characters", token=session)[0]
         if room is None:
             room = request(host, "/v1/rooms", {"name": "Same-room Godot seam", "mode": "expedition"}, session)
+        request(host, "/v1/sessions/current", token=session, method="DELETE")
         participants.append((role, username, password, character["id"], name))
 
     players = []

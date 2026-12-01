@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/gameaccess"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
@@ -108,17 +109,18 @@ func sameMatchRequest(a, b matchmaking.Request) bool {
 }
 
 type Matchmaker struct {
-	rooms         *Rooms
-	db            *sql.DB
-	members       MatchMembers
-	settings      func(context.Context) (MatchQueueSettings, error)
-	logger        *slog.Logger
-	policyRunning sync.Map
-	queueStats    matchQueueStats
-	wake          chan struct{}
-	started       atomic.Bool
-	modeCursor    atomic.Uint64
-	modeWorkers   atomic.Int32
+	rooms                   *Rooms
+	db                      *sql.DB
+	members                 MatchMembers
+	bindPartyDeviceSessions bool
+	settings                func(context.Context) (MatchQueueSettings, error)
+	logger                  *slog.Logger
+	policyRunning           sync.Map
+	queueStats              matchQueueStats
+	wake                    chan struct{}
+	started                 atomic.Bool
+	modeCursor              atomic.Uint64
+	modeWorkers             atomic.Int32
 }
 
 type MatchMembers func(ctx context.Context, leader string, request matchmaking.Request, capacity int) ([]Character, error)
@@ -217,6 +219,15 @@ func (m *Matchmaker) Submit(ctx context.Context, user Identity, request matchmak
 			}
 			if character.AccountID == user.ID {
 				character.roomAccess = roomAccessFor(user)
+			} else if m.bindPartyDeviceSessions {
+				session, err := gameaccess.CurrentDevice(ctx, m.db, character.AccountID, "")
+				if err != nil {
+					return err
+				}
+				if session == "" {
+					return ErrConflict
+				}
+				character.roomAccess = &admission.AccessRef{Session: session}
 			}
 			data.Members = append(data.Members, admissionMember(character))
 			data.LowLevel, data.HighLevel = min(data.LowLevel, level), max(data.HighLevel, level)

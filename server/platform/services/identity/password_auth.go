@@ -10,6 +10,14 @@ import (
 )
 
 func LoginGamePassword(ctx context.Context, db *sql.DB, passwords *credentials.Passwords, username, password string) (Session, error) {
+	return WithVerifiedGamePassword(ctx, db, passwords, username, password,
+		func(tx *sql.Tx, user Identity) (Session, error) { return IssueSession(ctx, tx, user, "") })
+}
+
+// WithVerifiedGamePassword serializes game sign-in policy with the verified
+// credential, account access changes and session rotation.
+func WithVerifiedGamePassword(ctx context.Context, db *sql.DB, passwords *credentials.Passwords, username, password string,
+	issue func(*sql.Tx, Identity) (Session, error)) (Session, error) {
 	account, record, err := verifyPassword(ctx, db, passwords, username, password)
 	if err != nil {
 		return Session{}, err
@@ -28,7 +36,7 @@ func LoginGamePassword(ctx context.Context, db *sql.DB, passwords *credentials.P
 		if err != nil {
 			return Session{}, err
 		}
-		return IssueSession(ctx, tx, Identity{Account: account, SessionID: rand.Text(), Scope: "game"}, "")
+		return issue(tx, Identity{Account: account, SessionID: rand.Text(), Scope: "game"})
 	})
 }
 

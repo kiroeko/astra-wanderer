@@ -121,6 +121,12 @@ func (r *Rooms) checkRoomRevocation(ctx context.Context, account, character stri
 	if state.Generation < 0 {
 		return nil
 	}
+	if state.Revoked || placed.access.Generation != state.Generation {
+		applied, err := r.applyDeviceReplacement(ctx, character, placed)
+		if err != nil || applied {
+			return err
+		}
+	}
 	var ownerOffline bool
 	if !state.Revoked && placed.access.Generation == state.Generation {
 		if placed.personalWorld == "" {

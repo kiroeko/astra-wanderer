@@ -66,6 +66,7 @@ public partial class BackendLobby : Control
         _back.Pressed += Hide;
         _logout.Pressed += () => Run(LogoutAsync);
         InitializeActivities();
+        InitializeGameDeviceLogin();
         InitializeParties();
         InitializeCommunity();
         InitializePasswordRecovery();
@@ -207,27 +208,13 @@ public partial class BackendLobby : Control
         {
             if (register)
                 await next.RegisterAsync(username, displayName, password, _contactEmail.Text.Trim(), stop);
-            await next.LoginAsync(username, password, stop);
-            GetNode<Button>("%RegisterMode").ButtonPressed = false;
-            BindPoseReports(next);
+            await CompleteDeviceLoginAsync(next, username, password, null, stop);
         }
         finally
         {
-            if (!stop.IsCancellationRequested)
+            if (!stop.IsCancellationRequested && _deviceConfirmation is null)
                 _password.Text = "";
         }
-        await next.HeartbeatAsync(stop);
-        await RefreshAsync(stop);
-        if (_playerSave is { } save && (save.RequiredQuest is not null || save.MainQuest is not null || save.Reviving))
-        {
-            var entry = await next.ContinuePlayerAsync(stop);
-            var character = _characterList.FirstOrDefault(character => character.Id == entry.Grant.CharacterId);
-            if (character is not null)
-                EnterPersonalWorld(entry.Grant, character, stop);
-        }
-        else
-            PresentMatch(await CurrentActivityMatchAsync(next, stop));
-        UploadPoseReports();
     }
 
     private async Task RefreshAsync(CancellationToken stop)
@@ -264,6 +251,11 @@ public partial class BackendLobby : Control
     {
         CancelPoseReportUpload();
         await _backend!.LogoutAsync(stop);
+        ResetSignedInState();
+    }
+
+    private void ResetSignedInState()
+    {
         _poseReports = null;
         _characterList = [];
         _playerSave = null;

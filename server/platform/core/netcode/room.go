@@ -131,6 +131,7 @@ type seat struct {
 	reconnectDeadline time.Time // Original absolute deadline after link loss.
 	resumeBy          time.Time // Wall-clock deadline for the initial restored link.
 	resumeTogether    bool      // Linked at the authority checkpoint.
+	deviceHandoff     bool      // An authenticated replacement is joining the same seat.
 	welcomed          bool
 	baselineTick      Tick
 	move              Direction
@@ -664,9 +665,6 @@ func (r *Room) disconnectSeat(s *seat, tick Tick, departure RoomPluginDeparture)
 	if err := runPluginHooks(r.plugins.disconnect.before, event, tick); err != nil {
 		return err
 	}
-	if departure == RoomPluginLinkReplaced {
-		s.peer.gone.Store(true)
-	}
 	delete(r.byPeer, s.peer)
 	s.peer = nil
 	r.membersChanged = true
@@ -759,9 +757,11 @@ func (r *Room) join(ctx context.Context, in roomInput, join *wire.Join, input *T
 	if resuming && s.peer != nil {
 		// A valid reconnect credential takes ownership even if the old link
 		// has yet to notice a silent disconnect.
+		previous := s.peer
 		if err := r.disconnectSeat(s, input.Tick, RoomPluginLinkReplaced); err != nil {
 			return err
 		}
+		previous.gone.Store(true)
 	}
 	if err := runPluginHooks(hooks.before, event, input.Tick); err != nil {
 		return err
@@ -785,6 +785,7 @@ func (r *Room) join(ctx context.Context, in roomInput, join *wire.Join, input *T
 		}
 	}
 	s.peer = p
+	s.deviceHandoff = false
 	s.linkVersion++
 	s.resetRecords()
 	s.stepInputs.resume()

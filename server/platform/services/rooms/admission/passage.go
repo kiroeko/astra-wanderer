@@ -173,7 +173,8 @@ func (r Seats) CommitPassage(ctx context.Context, p Passage) error {
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE hosted_seats SET room_id = $1, access_session_id = $3 WHERE character_id = $2`, p.Target, p.Character, p.Session); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE hosted_seats SET room_id = $1, access_session_id = $3, takeover_resume_hash = NULL
+			WHERE character_id = $2`, p.Target, p.Character, p.Session); err != nil {
 			return err
 		}
 		if p.SourceCheckpointTick != 0 {

@@ -22,12 +22,21 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/sessions"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"google.golang.org/protobuf/proto"
 )
 
 func TestPostgresNativeArenaContinuesAfterProductionHostLoss(t *testing.T) {
+	checkProductionArenaHostLoss(t, false)
+}
+
+func TestPostgresGameDeviceTakeoverSurvivesHostLoss(t *testing.T) {
+	checkProductionArenaHostLoss(t, true)
+}
+
+func checkProductionArenaHostLoss(t *testing.T, takeOver bool) {
 	dsn, dll := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
 	if dsn == "" || dll == "" {
 		t.Skip("run with a disposable PostgreSQL fixture and the built GNS/C++ bridge")
@@ -59,6 +68,7 @@ func TestPostgresNativeArenaContinuesAfterProductionHostLoss(t *testing.T) {
 
 	players := make([]backend.Session, ArenaPlayerCapacity)
 	characters := make([]backend.Character, ArenaPlayerCapacity)
+	var pilotLogin sessions.PasswordLogin
 	for i := range players {
 		username, password := strings.ToLower(rand.Text()), rand.Text()
 		characters[i] = registerFixtureCampaignPlayer(t, ctx, store, original, username, password, "Recovery pilot",
@@ -67,6 +77,9 @@ func TestPostgresNativeArenaContinuesAfterProductionHostLoss(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if i == 0 {
+			pilotLogin = sessions.PasswordLogin{Username: username, Password: password}
+		}
 	}
 	var room roomdirectory.RoomView
 	if code, err := nativeRecoveryHTTP(ctx, original+"/v1/rooms", players[0].AccessToken,
@@ -74,7 +87,7 @@ func TestPostgresNativeArenaContinuesAfterProductionHostLoss(t *testing.T) {
 		t.Fatalf("create arena: %d %v", code, err)
 	}
 	sockets := testSockets(t)
-	join := func(node roomdirectory.Node, ticket, resume []byte) (*gns.Endpoint, netcode.Connection, *wire.Welcome) {
+	connect := func(node roomdirectory.Node, ticket, resume []byte) (*gns.Endpoint, netcode.Connection, *wire.Packet) {
 		t.Helper()
 		endpoint, connection, err := sockets.Dial(node.UDP, true)
 		if err != nil {
@@ -89,6 +102,11 @@ func TestPostgresNativeArenaContinuesAfterProductionHostLoss(t *testing.T) {
 			}
 			return event.Kind == netcode.Message
 		}, func(packet *wire.Packet) bool { return packet.GetWelcome() != nil || packet.GetFailure() != nil })
+		return endpoint, connection, reply
+	}
+	join := func(node roomdirectory.Node, ticket, resume []byte) (*gns.Endpoint, netcode.Connection, *wire.Welcome) {
+		t.Helper()
+		endpoint, connection, reply := connect(node, ticket, resume)
 		if reply.GetWelcome() == nil {
 			t.Fatalf("real host rejected join: %v", reply.GetFailure())
 		}
@@ -142,17 +160,54 @@ func TestPostgresNativeArenaContinuesAfterProductionHostLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = source.Wait()
+	resumeToken := wells[0].ResumeToken
+	var replacement sessions.PasswordLoginResult
+	if takeOver {
+		var prompt sessions.PasswordLoginResult
+		status, err := nativeRecoveryHTTP(ctx, target+"/v1/sessions", "", pilotLogin, &prompt)
+		if err != nil || status != http.StatusAccepted || prompt.ConfirmSession != players[0].SessionID || prompt.Session != nil {
+			t.Fatalf("expected replacement confirmation for a recoverable seat: HTTP %d (%v)", status, err)
+		}
+		pilotLogin.ReplaceSession = prompt.ConfirmSession
+		status, err = nativeRecoveryHTTP(ctx, target+"/v1/sessions", "", pilotLogin, &replacement)
+		if err != nil || status != http.StatusCreated || replacement.Session == nil ||
+			replacement.Handoff == nil || replacement.Handoff.Room != room.ID {
+			t.Fatalf("login after host loss did not preserve recovery of the original seat: HTTP %d (%v)", status, err)
+		}
+		players[0] = *replacement.Session
+		resumeToken, err = base64.RawURLEncoding.DecodeString(replacement.Handoff.ResumeToken)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	var recovered roomdirectory.RoomView
 	awaitRecovery(t, ctx, func() bool {
 		code, err := nativeRecoveryHTTP(ctx, target+"/v1/rooms/"+room.ID, players[0].AccessToken, nil, &recovered)
 		return err == nil && code == http.StatusOK && recovered.ID == room.ID && recovered.Node.ID != room.Node.ID
 	})
 	t.Logf("real C++ arena published a new endpoint %s after terminating the source", time.Since(crash).Round(time.Millisecond))
+	if takeOver {
+		refused, _, reply := connect(recovered.Node, nil, wells[0].ResumeToken)
+		refused.Close()
+		if reply.GetFailure().GetCode() != wire.FailureCode_FAILURE_CODE_RESUME_EXPIRED {
+			t.Fatal("the recovered checkpoint restored the superseded resume credential")
+		}
+		var grant admission.Grant
+		status, err := nativeRecoveryHTTP(ctx, target+"/v1/rooms/"+room.ID+"/session-handoff/"+characters[0].ID,
+			players[0].AccessToken, nil, &grant)
+		if err != nil || status != http.StatusOK || grant.Room.ID != room.ID || grant.Room.Node.ID != recovered.Node.ID {
+			t.Fatalf("new device could not locate the recovered original seat: HTTP %d (%v)", status, err)
+		}
+	}
 	var newPilot *gns.Endpoint
 	var newLink netcode.Connection
 	var next *wire.Welcome
 	for i, original := range wells {
-		endpoint, conn, welcome := join(recovered.Node, nil, original.ResumeToken)
+		token := original.ResumeToken
+		if i == 0 {
+			token = resumeToken
+		}
+		endpoint, conn, welcome := join(recovered.Node, nil, token)
 		if welcome.Baseline.Epoch != base.Epoch || welcome.ActorId != original.ActorId || welcome.Baseline.Tick <= saved ||
 			len(welcome.Baseline.Actors) != 3 {
 			t.Fatal("the recovered authority replaced a seat, NPC or epoch")

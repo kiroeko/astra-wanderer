@@ -43,7 +43,15 @@ var (
 )
 
 func (r *Room) vacated() bool {
-	return r.endWhenVacant && r.hadLivePlayer && len(r.byPeer) == 0
+	if !r.endWhenVacant || !r.hadLivePlayer || len(r.byPeer) != 0 {
+		return false
+	}
+	for _, seat := range r.seats {
+		if seat.deviceHandoff {
+			return false
+		}
+	}
+	return true
 }
 
 // BeginTermination schedules one planned stop for a running room. It returns

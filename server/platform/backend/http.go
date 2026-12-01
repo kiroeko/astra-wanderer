@@ -45,6 +45,7 @@ type APIOptions struct {
 	InitializePlayer        playeraccounts.Initialize
 	DisableAccountSaveSlots bool
 	DisableGuestAccounts    bool
+	GameDeviceTakeover      bool
 	Rewards                 *RewardQueue
 	EffectStats             func() outbox.Stats
 	PasswordReset           PasswordResetSender
@@ -155,6 +156,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	if err != nil {
 		return nil, err
 	}
+	matcher.bindPartyDeviceSessions = options.GameDeviceTakeover
 	api := &API{
 		store: store, rooms: rooms, mux: http.NewServeMux(), logger: options.Logger,
 		metricsKey:              newMetricsScrapeKey(options.MetricsScrapeToken),
@@ -214,7 +216,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	if err := api.registerPlatforms(options.Platforms); err != nil {
 		return nil, err
 	}
-	if err := api.registerPasswordSessions(); err != nil {
+	if err := api.registerPasswordSessions(options.GameDeviceTakeover); err != nil {
 		return nil, err
 	}
 	api.registerAccountRoutes()

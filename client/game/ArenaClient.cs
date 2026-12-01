@@ -69,6 +69,7 @@ public partial class ArenaClient : Node2D
                 _lobby.OpenCommunityInRoom(grant);
         };
         _lobby.RoomRequested += JoinManaged;
+        _lobby.GameSessionEnded += ReturnToLobby;
         _hud.LeaveRequested += Leave;
         _hud.AttackRequested += () => QueueAction(ArenaAction.Melee);
         _hud.BuffRequested += () => QueueAction(ArenaAction.AttackBuff);
@@ -205,7 +206,8 @@ public partial class ArenaClient : Node2D
     {
         try
         {
-            var ticket = grant.GetTicketBytes();
+            var resumeToken = grant.GetResumeTokenBytes();
+            var ticket = resumeToken.Length == 0 ? grant.GetTicketBytes() : [];
             _lobby.PausePoseReportUploads();
             var restoringWorld = _personalWorldRecovery is not null;
             if (!restoringWorld)
@@ -219,9 +221,9 @@ public partial class ArenaClient : Node2D
             var previous = _managedGrant;
             if (restoringWorld)
                 ShowManagedGrant(grant, character);
-            if (StartConnection(join, resume: false, grant.Ticket, ticket))
+            if (StartConnection(join, resume: false, grant.Ticket, ticket, resumeToken))
             {
-                if (_lobby.ShouldPlayArrival(grant))
+                if (resumeToken.Length == 0 && _lobby.ShouldPlayArrival(grant))
                     BeginWorldArrival();
                 return true;
             }
@@ -323,7 +325,7 @@ public partial class ArenaClient : Node2D
         or InvalidOperationException or BadImageFormatException or PlatformNotSupportedException or DllNotFoundException
         or EntryPointNotFoundException;
 
-    private bool StartConnection(JoinDetails join, bool resume, string ticket, byte[]? ticketBytes = null)
+    private bool StartConnection(JoinDetails join, bool resume, string ticket, byte[]? ticketBytes = null, byte[]? resumeToken = null)
     {
         _lobby.PausePoseReportUploads();
         try
@@ -368,7 +370,7 @@ public partial class ArenaClient : Node2D
                 ResetExpedition();
                 ResetFarm();
                 _joinedAuthorityGeneration = generation ?? "";
-                _client.Connect(join.Address, join.Room, ticketBytes ?? Encoding.UTF8.GetBytes(ticket), authorityGeneration: _joinedAuthorityGeneration);
+                _client.Connect(join.Address, join.Room, ticketBytes ?? Encoding.UTF8.GetBytes(ticket), resumeToken, _joinedAuthorityGeneration);
                 ResetSpatialView(_managedGrant?.Map);
                 _lastJoin = join;
                 _activeTicket = ticket;
@@ -420,17 +422,8 @@ public partial class ArenaClient : Node2D
             }
             if (_exiting)
                 return;
-            _managedGrant = null;
-            _personalWorldReached = _personalWorldRecoveryAttempted = _personalWorldRecoveryBlocked = null;
-            _personalWorldArrival = null;
+            ClearManagedRoom();
             _leaving = false;
-            _client?.Dispose();
-            _client = null;
-            ClearManagedUdp();
-            ResetExpedition();
-            ResetFarm();
-            ResetSpatialView(null);
-            _hud.SetManagedConnection(false);
             _hud.ShowConnection(notice, false, false);
             _lobby.ResumePoseReportUploads();
             _lobby.Open(message: notice);
@@ -502,6 +495,19 @@ public partial class ArenaClient : Node2D
                     "连接已断开。确认服务端正在运行后重试。", false, CanResume());
                 break;
             case ClientState.Failed:
+                if (client.ServerFailure == FailureCode.SessionReplaced)
+                {
+                    _lobby.EndGameSession("游戏已由另一台设备接管。");
+                    break;
+                }
+                if (_managedGrant?.ResumeToken is not null &&
+                    client.ServerFailure is FailureCode.ResumeExpired or FailureCode.RoomNotFound)
+                {
+                    const string expired = "原席位已结束，可从存档继续。";
+                    ReturnToLobby(expired);
+                    _lobby.Open(message: expired);
+                    break;
+                }
                 if (client.ServerFailure == FailureCode.VisitOwnerOffline &&
                     TryRecoverPersonalWorld(automatic: true, ownerOffline: true))
                     break;
@@ -524,6 +530,29 @@ public partial class ArenaClient : Node2D
                 _hud.ShowConnection(failure, false, CanResume());
                 break;
         }
+    }
+
+    private void ClearManagedRoom()
+    {
+        _managedGrant = null;
+        _personalWorldReached = _personalWorldRecoveryAttempted = _personalWorldRecoveryBlocked = null;
+        _personalWorldArrival = null;
+        _client?.Dispose();
+        _client = null;
+        ClearManagedUdp();
+        ResetExpedition();
+        ResetFarm();
+        ResetSpatialView(null);
+        _hud.SetManagedConnection(false);
+    }
+
+    private void ReturnToLobby(string notice)
+    {
+        _personalWorldRecovery?.Cancel();
+        ResetWorldArrival();
+        ResetLocalMelee();
+        ClearManagedRoom();
+        _hud.ShowConnection(notice, false, false);
     }
 
     private bool CanResume() => _client?.CanResume == true;

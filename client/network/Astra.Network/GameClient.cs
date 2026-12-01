@@ -440,6 +440,7 @@ public sealed partial class GameClient : IDisposable
             {
                 FailureCode.Kicked => "The room ended this seat.",
                 FailureCode.VisitOwnerOffline => "The world owner is offline.",
+                FailureCode.SessionReplaced => "The game session moved to another device.",
                 _ => $"Server refused the connection ({failure.Code}).",
             };
             if (failure.Code == FailureCode.RoomAuthorityLost || IsReconnecting && failure.Code == FailureCode.Overloaded)

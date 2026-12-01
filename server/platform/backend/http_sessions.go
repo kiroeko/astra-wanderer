@@ -9,11 +9,11 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
-func (a *API) registerPasswordSessions() error {
+func (a *API) registerPasswordSessions(deviceTakeover bool) error {
 	public := func(pattern string, handle httpapi.Endpoint) {
 		a.handle(pattern, a.rateAuth(handle))
 	}
-	return sessions.RegisterPassword(public, a.Protect, sessions.PasswordUseCases{
+	use := sessions.PasswordUseCases{
 		Create: func(ctx context.Context, input identity.PasswordRegistration) (Account, error) {
 			return runAccountREST(a, ctx, "accounts.create", OperationCaller{}, DisplayNameHookInput{input.DisplayName},
 				func(ctx context.Context, projected DisplayNameHookInput) (Account, error) {
@@ -35,5 +35,10 @@ func (a *API) registerPasswordSessions() error {
 			return runGameOperationEmpty(a, ctx, user, "sessions.logout", EmptyOperationInput{},
 				func(ctx context.Context, _ EmptyOperationInput) error { return a.store.Logout(ctx, user) })
 		},
-	}, a.requireClientRelease)
+	}
+	if deviceTakeover {
+		use.DeviceLogin = a.loginGameDevice
+		a.Protect("GET /v1/rooms/{room}/session-handoff/{character}", a.gameRoomHandoff)
+	}
+	return sessions.RegisterPassword(public, a.Protect, use, a.requireClientRelease)
 }

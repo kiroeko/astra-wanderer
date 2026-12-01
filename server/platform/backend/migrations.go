@@ -139,7 +139,7 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 			FROM personal_world_map_visits p CROSS JOIN personal_world_map_editors e
 			CROSS JOIN personal_world_visit_requests g CROSS JOIN authorized_personal_world_memberships m LIMIT 0`},
 		{"room directory labels and name", `SELECT labels, room_name FROM hosted_rooms LIMIT 0`},
-		{"room authority checkpoints", `SELECT r.checkpoint_enabled, r.checkpoint_min_tick, r.match_room, r.recovery_ready, r.recovery_claim, r.recovery_claim_until, s.access_generation,
+		{"room authority checkpoints", `SELECT r.checkpoint_enabled, r.checkpoint_min_tick, r.match_room, r.recovery_ready, r.recovery_claim, r.recovery_claim_until, s.takeover_resume_hash, s.access_generation,
 			s.access_session_id, cp.holder_incarnation, cp.mode_fingerprint, cp.room_epoch, cp.tick, cp.world_revision, cp.principals, cp.digest, cp.checkpoint, cp.recover_until FROM hosted_rooms r
 			LEFT JOIN hosted_seats s ON s.room_id = r.id LEFT JOIN hosted_room_checkpoints cp ON cp.room_id = r.id LIMIT 0`},
 		{"analytics", `SELECT e.sequence, e.event_key, e.mode_key, e.room_id, e.account_id, e.properties, e.source, e.recorded_at, e.occurred_at
@@ -157,7 +157,8 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 			LEFT JOIN operator_acl_templates t ON t.template_key = a.operator_acl_key LIMIT 0`},
 		{"account login identities", `SELECT email, username, guest, guest_key_hash, deletion_requested_at, room_access_generation FROM accounts LIMIT 0`},
 		{"platform identities", `SELECT provider_key, external_id, account_id, revision FROM platform_identities LIMIT 0`},
-		{"room access changes", `SELECT c.revision, s.room_access_revoked FROM room_access_changes c CROSS JOIN auth_sessions s LIMIT 0`},
+		{"room access changes", `SELECT c.revision, s.room_access_revoked, s.replaced_by, s.takeover_resume_hash
+			FROM room_access_changes c CROSS JOIN auth_sessions s LIMIT 0`},
 		{"account profile revision", `SELECT profile_revision FROM accounts LIMIT 0`},
 		{"account save slots", `SELECT owner_id, slot, revision, updated_at, value_data FROM account_save_slots LIMIT 0`},
 		{"wallet balances", `SELECT character_id, currency_key, balance FROM wallets LIMIT 0`},

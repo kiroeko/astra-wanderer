@@ -206,6 +206,14 @@ func (r *Rooms) prepareRecoveryPlacements(ctx context.Context, tx *sql.Tx, mode 
 		}
 		placed := placement{room: room, account: seat.Account, personalWorld: view.WorldID,
 			access: admission.AccessState{Generation: seat.Generation, Session: seat.Session, Valid: true}}
+		if len(seat.TakeoverResumeHash) != 0 {
+			var resume [32]byte
+			copy(resume[:], seat.TakeoverResumeHash)
+			if err := room.BindRecoveredSeatResume(seat.Character, resume); err != nil {
+				return err
+			}
+			placed.takeoverResumeHash = resume
+		}
 		if mode.Checkpoint != nil || mode.SaveActor != nil {
 			character, err := ReadCharacterInTx(ctx, tx, seat.Account, seat.Character)
 			if err != nil {

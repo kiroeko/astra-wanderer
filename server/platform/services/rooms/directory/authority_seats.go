@@ -27,7 +27,8 @@ func LockSeatRoomTx(ctx context.Context, tx *sql.Tx, room, host, incarnation str
 // MoveExpiredSeatTx protects a retained room from losing a seat while the
 // original host is down. lockedHosts comes from LockSeatHostsTx.
 func MoveExpiredSeatTx(ctx context.Context, tx *sql.Tx, room, character string, lockedHosts []string, generation int64, session string) (bool, error) {
-	result, err := tx.ExecContext(ctx, `UPDATE hosted_seats s SET room_id = $1, access_generation = $4, access_session_id = NULLIF($5, '')
+	result, err := tx.ExecContext(ctx, `UPDATE hosted_seats s SET room_id = $1, access_generation = $4, access_session_id = NULLIF($5, ''),
+		takeover_resume_hash = NULL
 		FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
 		WHERE s.character_id = $2 AND s.room_id = r.id AND h.id = ANY($3)
 		AND h.lease_until <= clock_timestamp() AND NOT `+roomRetainsCheckpoint, room, character, lockedHosts, generation, session)

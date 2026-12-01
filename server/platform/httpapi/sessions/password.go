@@ -12,17 +12,36 @@ import (
 )
 
 type PasswordUseCases struct {
-	Create  func(context.Context, identity.PasswordRegistration) (identity.Account, error)
-	Login   func(context.Context, string, string) (identity.Session, error)
-	Refresh func(context.Context, string) (identity.Session, error)
-	Logout  func(context.Context, identity.Identity) error
+	Create      func(context.Context, identity.PasswordRegistration) (identity.Account, error)
+	Login       func(context.Context, string, string) (identity.Session, error)
+	DeviceLogin func(context.Context, PasswordLogin) (PasswordLoginResult, error)
+	Refresh     func(context.Context, string) (identity.Session, error)
+	Logout      func(context.Context, identity.Identity) error
+}
+
+type PasswordLogin struct {
+	Username       string `json:"username"`
+	Password       string `json:"password"`
+	ReplaceSession string `json:"replace_session,omitempty"`
+}
+
+type PasswordLoginResult struct {
+	*identity.Session
+	ConfirmSession string       `json:"confirm_session,omitempty"`
+	Handoff        *RoomHandoff `json:"handoff,omitempty"`
+}
+
+type RoomHandoff struct {
+	Room        string `json:"room_id"`
+	Character   string `json:"character_id"`
+	ResumeToken string `json:"resume_token"`
 }
 
 // RegisterPassword mounts the base password session routes. The public
 // registrar may apply rate limiting. A host that gates login by its client
 // release may supply checkLogin, which runs before reading credentials.
 func RegisterPassword(public httpapi.Public, player httpapi.Player, use PasswordUseCases, checkLogin func(*http.Request) error) error {
-	if public == nil || player == nil || use.Create == nil || use.Login == nil || use.Refresh == nil || use.Logout == nil {
+	if public == nil || player == nil || use.Create == nil || use.Login == nil && use.DeviceLogin == nil || use.Refresh == nil || use.Logout == nil {
 		return errors.New("password sessions require public and player policies and all session use cases")
 	}
 	public("POST /v1/accounts", func(w http.ResponseWriter, r *http.Request) error {
@@ -43,12 +62,25 @@ func RegisterPassword(public httpapi.Public, player httpapi.Player, use Password
 				return err
 			}
 		}
-		var input struct {
-			Username string `json:"username"`
-			Password string `json:"password"`
-		}
+		var input PasswordLogin
 		if err := httpjson.Read(w, r, &input); err != nil {
 			return err
+		}
+		if use.DeviceLogin != nil {
+			login, err := use.DeviceLogin(r.Context(), input)
+			if err != nil {
+				return err
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			status := http.StatusCreated
+			if login.ConfirmSession != "" {
+				status = http.StatusAccepted
+			}
+			httpjson.Write(w, status, login)
+			return nil
+		}
+		if input.ReplaceSession != "" {
+			return httpjson.ErrInvalid
 		}
 		session, err := use.Login(r.Context(), input.Username, input.Password)
 		if err != nil {

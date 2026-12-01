@@ -24,6 +24,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/sessions"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
@@ -123,6 +124,15 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	a, aSave := player()
 	b, bSave := player()
 	c, cSave := player()
+	// Start the takeover pilot inside the dummy's melee range.
+	pilot, err := store.Character(ctx, a.ID, aSave.ProtagonistID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveCharacter(ctx, a.ID, pilot.ID, pilot.Revision,
+		json.RawMessage(`{"level":1,"positions":{"arena":{"x":2500,"z":0}},"attributes":{"max_health":10000,"attack_damage":60,"attack_range":1200}}`)); err != nil {
+		t.Fatal(err)
+	}
 	for _, mode := range []string{"arena", "expedition"} {
 		call("/v1/rooms", a.AccessToken, directory.CreateRoom{Name: "Player room", Mode: mode}, nil, http.StatusForbidden)
 	}
@@ -214,10 +224,6 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		aGrant.Character != aSave.ProtagonistID || bGrant.Character != bSave.ProtagonistID {
 		t.Fatalf("the queue did not allocate a shared transient dungeon: %+v / %+v", aGrant.Room, bGrant.Room)
 	}
-	var laterLogin backend.Session
-	call("/v1/sessions", "", logins[a.ID], &laterLogin, http.StatusCreated)
-	call("/v1/matchmaking/current", laterLogin.AccessToken, nil, nil, http.StatusForbidden)
-	call("/v1/activities/arena/enter", laterLogin.AccessToken, map[string]string{"play": "multiplayer"}, nil, http.StatusForbidden)
 	linkA, _, packetA := connect(aGrant, nil)
 	linkB, _, packetB := connect(bGrant, nil)
 	first, second := packetA.GetWelcome(), packetB.GetWelcome()
@@ -230,10 +236,100 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		code, _ := nativeRecoveryHTTP(ctx, origin+"/v1/rooms/"+room.ID, b.AccessToken, nil, &active)
 		return code == http.StatusOK && active.Connected == 1 && active.Reconnecting == 1
 	})
-	linkA, _, resumed := connect(aGrant, first.ResumeToken)
+	linkA, originalConnection, resumed := connect(aGrant, first.ResumeToken)
 	if resumed.GetWelcome().GetActorId() != first.GetActorId() {
 		t.Fatalf("the remaining live teammate did not keep the original seat open: %v", resumed)
 	}
+	secondEntry, _ := startProductionRecoveryHost(t, ctx, hostProgram, config, work, rand.Text())
+	t.Run("device takeover preserves dungeon", func(t *testing.T) {
+		current := a
+		var challenge sessions.PasswordLoginResult
+		status, err := nativeRecoveryHTTP(ctx, secondEntry+"/v1/sessions", "", logins[current.ID], &challenge)
+		if err != nil || status != http.StatusAccepted || challenge.ConfirmSession != current.SessionID ||
+			challenge.Session != nil || challenge.Handoff != nil {
+			t.Fatalf("the new device did not receive an unauthenticated confirmation: HTTP %d (%v)", status, err)
+		}
+		call("/v1/player-save", current.AccessToken, nil, nil, http.StatusOK)
+		baseline := resumed.GetWelcome().Baseline
+		sendUDP(t, linkA, originalConnection, &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
+			Epoch: baseline.Epoch, Sequence: 1, IssuedTick: baseline.Tick, Kind: ArenaAttackBuff, Payload: binary.LittleEndian.AppendUint32(nil, 0),
+		}}})
+		buff := waitForUDP(t, ctx, linkA, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message },
+			func(p *wire.Packet) bool { return p.GetResult().GetSequence() == 1 }).GetResult()
+		if buff.Code != wire.ResultCode_RESULT_CODE_APPLIED {
+			t.Fatalf("confirmation interrupted the original player's battle: %v", buff)
+		}
+		input := sessions.PasswordLogin{Username: logins[current.ID]["username"], Password: logins[current.ID]["password"],
+			ReplaceSession: challenge.ConfirmSession}
+		var issued sessions.PasswordLoginResult
+		status, err = nativeRecoveryHTTP(ctx, secondEntry+"/v1/sessions", "", input, &issued)
+		if err != nil || status != http.StatusCreated || issued.Session == nil || issued.SessionID == current.SessionID ||
+			issued.Handoff == nil || issued.Handoff.Room != room.ID || issued.Handoff.Character != aGrant.Character {
+			t.Fatalf("confirmation did not rebind the same dungeon seat: HTTP %d (%v)", status, err)
+		}
+		failure := waitForUDP(t, ctx, linkA, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message },
+			func(p *wire.Packet) bool { return p.GetFailure() != nil })
+		if failure.GetFailure().GetCode() != wire.FailureCode_FAILURE_CODE_SESSION_REPLACED {
+			t.Fatalf("the old device did not receive the explicit session replacement: %v", failure)
+		}
+		linkA.Close()
+		call("/v1/player-save", current.AccessToken, nil, nil, http.StatusUnauthorized)
+		call("/v1/sessions/refresh", "", map[string]string{"refresh_token": current.RefreshToken}, nil, http.StatusUnauthorized)
+		call("/v1/sessions", "", input, &challenge, http.StatusAccepted)
+		if challenge.ConfirmSession != issued.SessionID {
+			t.Fatal("a stale confirmation did not prompt for the new current session")
+		}
+		staleLink, _, denied := connect(aGrant, first.ResumeToken)
+		staleLink.Close()
+		if denied.GetFailure().GetCode() != wire.FailureCode_FAILURE_CODE_RESUME_EXPIRED {
+			t.Fatalf("the old UDP resume token remained usable: %v", denied)
+		}
+		var grant admission.Grant
+		status, err = nativeRecoveryHTTP(ctx, secondEntry+"/v1/rooms/"+room.ID+"/session-handoff/"+aGrant.Character,
+			issued.AccessToken, nil, &grant)
+		if err != nil || status != http.StatusOK || grant.Room.ID != room.ID || grant.Ticket != "" {
+			t.Fatalf("replacement session could not locate the existing seat: HTTP %d (%v)", status, err)
+		}
+		replacementToken, err := base64.RawURLEncoding.DecodeString(issued.Handoff.ResumeToken)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var freshConnection netcode.Connection
+		linkA, freshConnection, resumed = connect(grant, replacementToken)
+		welcome := resumed.GetWelcome()
+		if welcome == nil || welcome.ActorId != first.ActorId || welcome.Baseline.Epoch != first.Baseline.Epoch ||
+			welcome.Baseline.Tick <= buff.Tick || welcome.LastActionSequence != buff.Sequence ||
+			!slices.ContainsFunc(welcome.Baseline.Actors, func(actor *wire.Actor) bool { return actor.Id == second.ActorId }) {
+			t.Fatalf("device transfer lost original actor, battle progress or teammate: %v", resumed)
+		}
+		var fighting *wire.Actor
+		control := welcome.Baseline.ControlledActorId
+		if control == 0 {
+			control = welcome.ActorId
+		}
+		for _, actor := range welcome.Baseline.Actors {
+			if actor.Id == control {
+				fighting = actor
+				break
+			}
+		}
+		if fighting == nil || !slices.ContainsFunc(fighting.Statuses, func(effect *wire.ActorStatus) bool {
+			return effect.Id == ArenaAttackBuffStatus && effect.ExpiresAtTick > welcome.Baseline.Tick
+		}) {
+			t.Fatalf("device takeover lost the original combat buff: %v", fighting)
+		}
+		sendUDP(t, linkA, freshConnection, &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
+			Epoch: welcome.Baseline.Epoch, Sequence: 2, IssuedTick: welcome.Baseline.Tick, Kind: ArenaMelee,
+			ControlledActorId: fighting.Id, Payload: binary.LittleEndian.AppendUint32(nil, fighting.MotionRevision),
+			View: &wire.RenderView{FromTick: welcome.Baseline.Tick, ToTick: welcome.Baseline.Tick},
+		}}})
+		result := waitForUDP(t, ctx, linkA, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message },
+			func(p *wire.Packet) bool { return p.GetResult().GetSequence() == 2 }).GetResult()
+		if result.Code != wire.ResultCode_RESULT_CODE_APPLIED {
+			t.Fatalf("the replacement device could not continue fighting: %v", result)
+		}
+		a = *issued.Session
+	})
 	linkA.Close()
 	linkB.Close()
 	awaitDisposed(room.ID)
@@ -241,6 +337,33 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	if stale.GetFailure() == nil {
 		t.Fatalf("the disposed dungeon accepted a reconnect: %v", stale)
 	}
+	t.Run("party matchmaking binds each device", func(t *testing.T) {
+		var party backend.Party
+		call("/v1/parties", c.AccessToken, map[string]any{"capacity": 2, "join_policy": "open"}, &party, http.StatusCreated)
+		call("/v1/parties/"+party.ID+"/join", b.AccessToken, struct{}{}, nil, http.StatusOK)
+		if err := store.ReadyParty(ctx, c.ID, party.ID, cSave.ProtagonistID, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.ReadyParty(ctx, b.ID, party.ID, bSave.ProtagonistID, true); err != nil {
+			t.Fatal(err)
+		}
+		call("/v1/activities/arena/enter", c.AccessToken, map[string]string{"play": "multiplayer", "party_id": party.ID}, nil, http.StatusOK)
+		leader, companion := assigned(c), assigned(b)
+		var session string
+		err := store.DB().QueryRowContext(ctx, `SELECT access_session_id FROM hosted_seats WHERE room_id=$1 AND character_id=$2`,
+			companion.Room.ID, bSave.ProtagonistID).Scan(&session)
+		if err != nil || session != b.SessionID || leader.Room.ID != companion.Room.ID {
+			t.Fatalf("the companion's original seat cannot follow its login: %v", err)
+		}
+		leaderLink, _, leaderReply := connect(leader, nil)
+		companionLink, _, companionReply := connect(companion, nil)
+		if leaderReply.GetWelcome() == nil || companionReply.GetWelcome() == nil {
+			t.Fatalf("the party could not enter the allocated room: %v / %v", leaderReply, companionReply)
+		}
+		leaderLink.Close()
+		companionLink.Close()
+		awaitDisposed(leader.Room.ID)
+	})
 	otherCharacter, err := store.CreateCharacter(ctx, a.ID, "Second explorer", "vanguard", []byte(`{"level":1}`))
 	if err != nil {
 		t.Fatal(err)
@@ -478,7 +601,6 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	request(http.MethodDelete, bWorld+"/presence/"+bSave.ProtagonistID, b.AccessToken, "", http.StatusNoContent)
 	bRootLink.Close()
 
-	secondEntry, _ := startProductionRecoveryHost(t, ctx, hostProgram, config, work, rand.Text())
 	var story struct {
 		Grant    admission.Grant
 		Dialogue *game.QuestDialogue
@@ -551,6 +673,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		b.AccessToken, "", http.StatusNoContent)
 	childLink.Close()
 	awaitDisposed(otherMap.ID)
+	request(http.MethodDelete, "/v1/sessions/current", b.AccessToken, "", http.StatusNoContent)
 	var fresh backend.Session
 	call("/v1/sessions", "", logins[b.ID], &fresh, http.StatusCreated)
 	var saved game.PlayerSave
@@ -939,6 +1062,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 			t.Skip("requires the actual Godot playtest")
 		}
 		owner, save := player()
+		request(http.MethodDelete, "/v1/sessions/current", owner.AccessToken, "", http.StatusNoContent)
 		work := t.TempDir()
 		command := exec.CommandContext(ctx, "python", "-B", "../../scripts/prepare_godot_fixture.py", godot, work)
 		if output, err := command.CombinedOutput(); err != nil {
@@ -950,7 +1074,8 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		}
 		client := exec.CommandContext(ctx, godot, "--headless", "--path", filepath.Join(work, "scene"), "--script", script)
 		credentials := logins[owner.ID]
-		client.Env = append(os.Environ(), "ASTRA_HOME_ORIGIN="+origin, "ASTRA_HOME_USER="+credentials["username"],
+		// The setup node has used its localhost authentication budget by this point.
+		client.Env = append(os.Environ(), "ASTRA_HOME_ORIGIN="+secondEntry, "ASTRA_HOME_USER="+credentials["username"],
 			"ASTRA_HOME_PASSWORD="+credentials["password"])
 		if output, err := client.CombinedOutput(); err != nil {
 			t.Fatalf("playable home furnishing: %v\n%s", err, output)

@@ -340,9 +340,11 @@ def check_trial(args, profile, seed, binary, work, env, label, index, game, data
                 "effect_journal_directory": str(trial / "effects"), "record_directory": str(trial / "rooms"),
             }, gameplay={"special_room_modes": ["arena"]})
         with game_host(binary, args.native, work, env, trial.name, config=cfg, udp_bind=udp_string(upstream)) as origin:
-            observer, _ = create_trace_seat(origin, "observer", database)
+            observer, observer_session = create_trace_seat(origin, "observer", database)
             attacker, session = create_trace_seat(origin, "attacker", database)
             room = request(origin, "/v1/rooms", {"name": "Trace combat", "mode": "arena"}, session)
+            for setup_session in (observer_session, session):
+                request(origin, "/v1/sessions/current", token=setup_session, method="DELETE")
             with relay.running(), ExitStack() as clients:
                 seen = []
                 for seat, credentials in zip(SEATS, (observer, attacker), strict=True):

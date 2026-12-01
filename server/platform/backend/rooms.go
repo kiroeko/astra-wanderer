@@ -137,6 +137,7 @@ type placement struct {
 	personalWorld        string
 	visitMap             string
 	access               admission.AccessState
+	takeoverResumeHash   [32]byte
 	progress             *characterProgress
 	passage              *passageReceipt
 	reconnectReleaseTick netcode.Tick
