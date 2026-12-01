@@ -31,6 +31,7 @@ type formationSeat struct {
 	LastCombat   netcode.Tick
 	Activity     *combat.ActivityPolicy
 	ControlSince netcode.Tick
+	Recovery     *formationBeacon `json:",omitempty"`
 }
 
 type formationExpedition struct {
@@ -331,6 +332,9 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 		}
 	}
 	frame.SignalResults = results
+	if err := w.recoverAtBeacons(input.Players, &frame); err != nil {
+		return netcode.Frame{}, err
+	}
 	w.sampleControl(input.Players)
 	w.projectFormation(&frame)
 	return frame, nil

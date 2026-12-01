@@ -139,15 +139,11 @@ func (e *expedition) configureRuntime(seats, npcCapacity, eventCapacity int, rat
 	e.Close()
 	e.handle, e.rate = handle, rate
 	if len(e.layout.RevivalPoints) > 0 {
-		areas := make([]exploration.Rect, 0, len(e.layout.RevivalPoints))
+		zones := make([]nativeSafeZone, 0, len(e.layout.RevivalPoints))
 		for _, point := range e.layout.RevivalPoints {
-			x, z, radius := point.Position.X, point.Position.Z, point.Radius
-			areas = append(areas, exploration.Rect{
-				Min: exploration.Point{X: max(x-radius, e.layout.Bounds.Min.X), Z: max(z-radius, e.layout.Bounds.Min.Z)},
-				Max: exploration.Point{X: min(x+radius, e.layout.Bounds.Max.X), Z: min(z+radius, e.layout.Bounds.Max.Z)},
-			})
+			zones = append(zones, nativeSafeZone{center: point.Position, radius: point.Radius})
 		}
-		if e.lib.setExpeditionProtectedAreas(handle, areas) != 0 {
+		if e.lib.setExpeditionSafeZones(handle, zones) != 0 {
 			e.Close()
 			return errors.New("cannot configure expedition revival protection")
 		}

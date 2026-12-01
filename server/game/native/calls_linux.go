@@ -70,8 +70,11 @@ static int32_t set_expedition_player(void *fn, uintptr_t handle, uint32_t seat, 
 static int32_t restore_expedition_player(void *fn, uintptr_t handle, uint32_t seat, int32_t health, uint64_t melee_wait) {
 	return CALL(astra_expedition_restore_player, fn, (void *)handle, seat, health, melee_wait);
 }
-static int32_t set_expedition_protected_areas(void *fn, uintptr_t handle, const AstraMapRect *areas, uint32_t count) {
-	return CALL(astra_expedition_set_protected_areas, fn, (void *)handle, areas, count);
+static int32_t recover_expedition_player(void *fn, uintptr_t handle, uint32_t seat, int32_t amount) {
+	return CALL(astra_expedition_recover_player, fn, (void *)handle, seat, amount);
+}
+static int32_t set_expedition_safe_zones(void *fn, uintptr_t handle, const AstraSafeZone *zones, uint32_t count) {
+	return CALL(astra_expedition_set_safe_zones, fn, (void *)handle, zones, count);
 }
 static int32_t read_expedition(void *fn, uintptr_t handle, AstraExpeditionFrame *frame,
                                AstraFighterView *players, uint32_t *applied, uint32_t seats, AstraExpeditionNPC *npcs, uint32_t capacity,
@@ -186,9 +189,13 @@ func (lib *Library) restoreExpeditionPlayer(handle uintptr, seat int, health int
 	return int32(C.restore_expedition_player(lib.expeditionRestorePlayer, C.uintptr_t(handle), C.uint32_t(seat), C.int32_t(health), C.uint64_t(meleeWait)))
 }
 
-func (lib *Library) setExpeditionProtectedAreas(handle uintptr, areas []exploration.Rect) int32 {
-	return int32(C.set_expedition_protected_areas(lib.expeditionSetProtectedAreas, C.uintptr_t(handle),
-		(*C.AstraMapRect)(unsafe.Pointer(unsafe.SliceData(areas))), C.uint32_t(len(areas))))
+func (lib *Library) recoverExpeditionPlayer(handle uintptr, seat int, amount int32) int32 {
+	return int32(C.recover_expedition_player(lib.expeditionRecoverPlayer, C.uintptr_t(handle), C.uint32_t(seat), C.int32_t(amount)))
+}
+
+func (lib *Library) setExpeditionSafeZones(handle uintptr, zones []nativeSafeZone) int32 {
+	return int32(C.set_expedition_safe_zones(lib.expeditionSetSafeZones, C.uintptr_t(handle),
+		(*C.AstraSafeZone)(unsafe.Pointer(unsafe.SliceData(zones))), C.uint32_t(len(zones))))
 }
 
 func (lib *Library) readExpedition(handle uintptr, frame *expeditionFrame,

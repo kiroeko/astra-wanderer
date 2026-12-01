@@ -11,7 +11,7 @@ import (
 
 func (e *expedition) updateWorldRank(payload []byte) bool {
 	rank, ok := exploration.DecodeWorldRank(payload)
-	if !ok || e.layout.EncounterScaling == nil {
+	if !ok || !e.layout.UsesWorldRank() {
 		return false
 	}
 	if rank.Revision > e.worldRank.Revision {

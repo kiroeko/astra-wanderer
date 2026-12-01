@@ -148,7 +148,7 @@ func (e *expedition) RestoreReplayState(data []byte) error {
 		return err
 	}
 	if saved.Map != e.layout.Key || saved.Rate != e.rate || len(saved.Seats) != len(e.players) ||
-		!saved.WorldRank.Valid() || e.layout.EncounterScaling == nil && saved.WorldRank.Level != 1 {
+		!saved.WorldRank.Valid() || !e.layout.UsesWorldRank() && saved.WorldRank.Level != 1 {
 		return errors.New("expedition checkpoint belongs to a different map or runtime")
 	}
 	next := expedition{lib: e.lib, layout: e.layout, catalog: e.catalog, rewardSeats: e.rewardSeats}

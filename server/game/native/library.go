@@ -15,9 +15,9 @@ type Library struct {
 	arenaCreate, arenaDestroy, arenaSetPlayer, arenaState, arenaStep nativeabi.Procedure
 	arenaSpawn                                                       nativeabi.Procedure
 	expeditionSetPlayer, expeditionState, expeditionStep             nativeabi.Procedure
-	expeditionRestorePlayer                                          nativeabi.Procedure
+	expeditionRestorePlayer, expeditionRecoverPlayer                 nativeabi.Procedure
 	expeditionCreateMap, expeditionSetCollision                      nativeabi.Procedure
-	expeditionSetProtectedAreas                                      nativeabi.Procedure
+	expeditionSetSafeZones                                           nativeabi.Procedure
 	expeditionEncounterStrength                                      nativeabi.Procedure
 	expeditionWake, expeditionSleep, expeditionDamage                nativeabi.Procedure
 	expeditionReset, expeditionPark                                  nativeabi.Procedure
@@ -43,7 +43,7 @@ func Load(path string) (*Library, error) {
 		{Name: "astra_combat_read_attributes", Destination: &lib.combatAttributes},
 		{Name: "astra_expedition_create", Destination: &lib.expeditionCreateMap},
 		{Name: "astra_expedition_set_collision", Destination: &lib.expeditionSetCollision},
-		{Name: "astra_expedition_set_protected_areas", Destination: &lib.expeditionSetProtectedAreas},
+		{Name: "astra_expedition_set_safe_zones", Destination: &lib.expeditionSetSafeZones},
 		{Name: "astra_expedition_set_encounter_strength", Destination: &lib.expeditionEncounterStrength},
 		{Name: "astra_expedition_wake_npc", Destination: &lib.expeditionWake},
 		{Name: "astra_expedition_sleep_npc", Destination: &lib.expeditionSleep},
@@ -58,15 +58,16 @@ func Load(path string) (*Library, error) {
 		{Name: "astra_octree_query", Destination: &lib.octreeQuery},
 		{Name: "astra_expedition_set_player", Destination: &lib.expeditionSetPlayer},
 		{Name: "astra_expedition_restore_player", Destination: &lib.expeditionRestorePlayer},
+		{Name: "astra_expedition_recover_player", Destination: &lib.expeditionRecoverPlayer},
 		{Name: "astra_expedition_read_frame", Destination: &lib.expeditionState},
 		{Name: "astra_expedition_step_frame", Destination: &lib.expeditionStep},
 	})
 	if err != nil {
 		return nil, err
 	}
-	if version := nativeabi.ReadUint32(abi); version != 5 {
+	if version := nativeabi.ReadUint32(abi); version != 6 {
 		release()
-		return nil, fmt.Errorf("Astra simulation ABI %d, expected 5", version)
+		return nil, fmt.Errorf("Astra simulation ABI %d, expected 6", version)
 	}
 	if statusID := nativeabi.ReadUint32(attackBuffType); statusID != ArenaAttackBuffStatus {
 		release()

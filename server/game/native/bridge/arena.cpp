@@ -15,6 +15,7 @@ static_assert(sizeof(AstraArenaFrame) == 376);
 static_assert(sizeof(AstraExpeditionCommand) == 32);
 static_assert(sizeof(AstraExpeditionFrame) == 12);
 static_assert(sizeof(AstraExpeditionNPC) == 64);
+static_assert(sizeof(AstraSafeZone) == 12);
 static_assert(sizeof(AstraAttributeName) == 32);
 static_assert(sizeof(AstraAttributeValue) == 1036);
 
@@ -142,7 +143,7 @@ int32_t copy_frame(const Arena& arena, AstraExpeditionFrame& frame, std::span<As
 } // namespace
 
 uint32_t astra_sim_abi_version() {
-    return 5;
+    return 6;
 }
 
 uint32_t astra_arena_attack_buff_type() {
@@ -297,21 +298,21 @@ int32_t astra_expedition_set_collision(void* handle, const AstraMapRect* blocker
     }
 }
 
-int32_t astra_expedition_set_protected_areas(void* handle, const AstraMapRect* areas, uint32_t count) {
-    if (!handle || count > 128 || (count != 0 && !areas)) {
+int32_t astra_expedition_set_safe_zones(void* handle, const AstraSafeZone* zones, uint32_t count) {
+    if (!handle || count > 128 || (count != 0 && !zones)) {
         return -1;
     }
     try {
-        std::vector<ArenaBounds> bounds;
-        bounds.reserve(count);
+        std::vector<ArenaSafeZone> safe_zones;
+        safe_zones.reserve(count);
         for (uint32_t i = 0; i < count; ++i) {
-            const auto area = decode_rect(areas[i]);
-            if (!valid_rect(area)) {
+            const auto& zone = zones[i];
+            if (zone.radius <= 0 || zone.radius > 5'000) {
                 return -1;
             }
-            bounds.push_back(area);
+            safe_zones.push_back({decode_point(zone.center), zone.radius});
         }
-        static_cast<Arena*>(handle)->set_protected_areas(bounds);
+        static_cast<Arena*>(handle)->set_safe_zones(safe_zones);
         return 0;
     } catch (...) {
         return -1;
@@ -454,6 +455,21 @@ int32_t astra_expedition_restore_player(void* handle, uint32_t seat, int32_t hea
         }
         arena.restore_player_passage(player_combatant(seat), health, melee_wait);
         return 0;
+    } catch (...) {
+        return -1;
+    }
+}
+
+int32_t astra_expedition_recover_player(void* handle, uint32_t seat, int32_t amount) {
+    if (!handle) {
+        return -1;
+    }
+    try {
+        auto& arena = *static_cast<Arena*>(handle);
+        if (seat >= arena.player_capacity()) {
+            return -1;
+        }
+        return arena.recover_player(player_combatant(seat), amount);
     } catch (...) {
         return -1;
     }

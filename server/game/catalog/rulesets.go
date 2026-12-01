@@ -238,7 +238,7 @@ func bindExpeditionEffects(mode *backend.Mode, declaration modeDeclaration, _ *b
 	}
 	mode.PendingRoomResults = func(room string) (bool, []netcode.Tick) { return game.PendingPersonalExpeditionResults(effects, room) }
 	persistRefreshes := declaration.recordChanges && layout.OrdinaryGuardRespawnSeconds != 0
-	if persistRefreshes || layout.EncounterScaling != nil {
+	if persistRefreshes || layout.UsesWorldRank() {
 		mode.LoadPersonalRoomStart = func(ctx context.Context, tx *sql.Tx, world string, rate uint32) ([]byte, error) {
 			return game.LoadExpeditionRoomStart(ctx, tx, world, layout, rate, persistRefreshes)
 		}

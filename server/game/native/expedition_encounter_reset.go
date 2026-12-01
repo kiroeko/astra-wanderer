@@ -47,7 +47,7 @@ func (e *expedition) initializeExpeditionStart(data []byte) error {
 	if err != nil {
 		return err
 	}
-	if e.layout.EncounterScaling == nil && rank.Level != 1 {
+	if !e.layout.UsesWorldRank() && rank.Level != 1 {
 		return netcode.ErrInvalidWorldState
 	}
 	e.worldRank = rank

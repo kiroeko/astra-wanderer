@@ -48,6 +48,11 @@ struct ArenaBounds {
     Position maximum;
 };
 
+struct ArenaSafeZone {
+    Position center;
+    std::int32_t radius;
+};
+
 [[nodiscard]] Position clip_movement(Position from, Position to, const ArenaBounds* bounds,
     std::span<const ArenaBounds> blockers) noexcept;
 
@@ -195,6 +200,7 @@ public:
     void spawn_player(Combatant seat, const FighterConfig& config, std::optional<Position> position);
     // Applies live vitals to a freshly admitted player on this arena's clock.
     void restore_player_passage(Combatant seat, std::int32_t health, Tick melee_wait);
+    [[nodiscard]] std::int32_t recover_player(Combatant seat, std::int32_t health);
     // The host supplies stable NPC IDs and authored spawns as each area becomes active.
     void wake_npc(Combatant id, Position spawn);
     // A pending melee impact keeps its source and target resident until it resolves.
@@ -206,7 +212,7 @@ public:
     [[nodiscard]] std::size_t last_npc_steps() const noexcept;
     [[nodiscard]] std::size_t last_movement_blockers_tested() const noexcept;
     void set_collision_blocks(std::span<const ArenaBounds> blocks, std::int32_t cell_size = 8'000);
-    void set_protected_areas(std::span<const ArenaBounds> areas);
+    void set_safe_zones(std::span<const ArenaSafeZone> zones);
     void set_encounter_strength(EncounterStrength strength);
     [[nodiscard]] std::uint32_t encounter_level(Combatant npc) const noexcept;
     // Apply a server-resolved projectile hit after the melee step at the same tick.

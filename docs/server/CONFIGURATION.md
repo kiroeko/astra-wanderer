@@ -327,6 +327,12 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 任务、采集节点和地图机关的 `player_xp` 指定权威结果提交时增加的玩家经验。`GET /v1/player-save` 提供玩家等级、世界当前档、最高解锁档和下次允许改档的时间。房主通过 `PUT /v1/player-save/world-level` 提交 `{"level":2}` 确认调整。成功手动改档和自动解锁均重开 24 小时冷却。
 
+### 重生信标
+
+永久探索地图的 `revival_points` 定义信标。每项配置 `key`、`position` 和 `radius`。半径是圆形范围，单位与地图坐标相同，取值 1 到 5,000。守卫出生点须在范围外。
+
+队伍在范围内每满一秒模拟时间获得一次恢复。可选的 `recovery` 对象包含 `first_level_percent` 和 `per_level_percent`，分别是世界一档时每次恢复的最大生命百分比，以及世界每升一档增加的百分点。默认 10% 和 2 个百分点。每次至少恢复 1 点，至多回到该角色的生命上限。
+
 ## 房间频率和容量
 
 探索地图的 `record_grid.cell_size`、`radius` 和 `idle_grace_ticks` 随地图目录在启动时载入。内置林地使用 8,000 单位格宽、1 格订阅半径和 60 tick 的休眠宽限。地图选区与本节的网络发布频率可独立配置。[地图目录中的九宫格配置](../network/OPEN_WORLD_AOI.md#服务器何时让区块休眠)

@@ -134,9 +134,14 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 				}
 				declaration.layout = &compiled
 				questLayouts[layout.Key] = &compiled
-				declaration.personalSignals = append(declaration.personalSignals, exploration.WorldRankSignal)
 			} else if layout.EncounterScaling != nil {
 				return nil, fmt.Errorf("map %q cannot use world combat scaling outside a permanent exploration map with guards", layout.Key)
+			}
+			if len(layout.RevivalPoints) != 0 && (!defined || policy.Lifetime != game.WorldPermanent || layout.Spatial != nil) {
+				return nil, fmt.Errorf("map %q requires a permanent exploration world for revival points", layout.Key)
+			}
+			if declaration.layout.UsesWorldRank() {
+				declaration.personalSignals = append(declaration.personalSignals, exploration.WorldRankSignal)
 			}
 			if declaration.temporary {
 				for _, encounter := range layout.CriticalEncounters {

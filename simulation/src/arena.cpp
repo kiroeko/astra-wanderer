@@ -20,6 +20,8 @@ struct Health {
     std::int32_t current;
 };
 
+struct NonPlayer {};
+
 struct FighterAttributes {
     AttributeId max_health;
     AttributeId movement;
@@ -482,7 +484,7 @@ bool is_in_range(Position origin, Position target, std::int32_t radius) noexcept
 }
 
 struct Arena::State {
-    std::vector<ArenaBounds> protected_areas;
+    std::vector<ArenaSafeZone> safe_zones;
     explicit State(ArenaDescription description)
         : actors(std::move(description.attributes)), registry(actors.state_->registry),
           npc_tree(npc_behavior_tree(description.npc_behavior)),
@@ -541,6 +543,7 @@ struct Arena::State {
         });
         const auto entity = configure_fighter(fighter);
         try {
+            registry.emplace<NonPlayer>(entity);
             active_npcs.emplace(id, ActiveNpc{entity, spawn, std::move(runner), {}});
         } catch (...) {
             registry.destroy(entity);
@@ -789,9 +792,26 @@ struct Arena::State {
         }
     }
 
+    [[nodiscard]] bool in_safe_zone(Position point) const noexcept {
+        return std::ranges::any_of(safe_zones, [=](const ArenaSafeZone& zone) {
+            return is_in_range(zone.center, point, zone.radius);
+        });
+    }
+
+    [[nodiscard]] bool crosses_safe_zone(Position from, Position to) const noexcept {
+        // Movement sweeps X first and then Z. Test the same path against
+        // the circle, including steps whose endpoints are both outside.
+        return std::ranges::any_of(safe_zones, [=](const ArenaSafeZone& zone) {
+            const Position closest_x{std::clamp(zone.center.x, std::min(from.x, to.x), std::max(from.x, to.x)), from.z};
+            const Position closest_z{to.x, std::clamp(zone.center.z, std::min(from.z, to.z), std::max(from.z, to.z))};
+            return is_in_range(zone.center, closest_x, zone.radius) || is_in_range(zone.center, closest_z, zone.radius);
+        });
+    }
+
     [[nodiscard]] std::optional<Combatant> nearest_target(Combatant source,
             std::span<const Combatant> candidates, std::int32_t detection_range = 0) const {
         const auto origin = registry.get<Position>(entity_for(source));
+        const auto respect_safe_zones = is_npc(source) && !safe_zones.empty();
         auto best_distance = std::numeric_limits<std::int64_t>::max();
         std::optional<Combatant> nearest;
         for (const auto candidate : candidates) {
@@ -799,6 +819,9 @@ struct Arena::State {
                 continue;
             }
             const auto target = registry.get<Position>(entity_for(candidate));
+            if (respect_safe_zones && in_safe_zone(target)) {
+                continue;
+            }
             if (detection_range > 0 && !is_in_range(origin, target, detection_range)) {
                 continue;
             }
@@ -929,7 +952,10 @@ struct Arena::State {
             }
             const auto blockers = collision.for_path(position, next);
             last_movement_blockers_tested += blockers.size();
-            position = clip_movement(position, next, nullptr, blockers);
+            next = clip_movement(position, next, nullptr, blockers);
+            if (safe_zones.empty() || !registry.all_of<NonPlayer>(entity) || !crosses_safe_zone(position, next)) {
+                position = next;
+            }
         }
     }
 
@@ -995,15 +1021,9 @@ struct Arena::State {
 
     void resolve_hit(Combatant source, Combatant target, std::int32_t damage) {
         const auto victim = entity_for(target);
-        if (!is_npc(target)) {
-            const auto position = registry.get<Position>(victim);
-            if (std::ranges::any_of(protected_areas, [&](const ArenaBounds& area) {
-                return position.x >= area.minimum.x && position.x <= area.maximum.x &&
-                    position.z >= area.minimum.z && position.z <= area.maximum.z;
-            })) {
-                events.push_back({CombatEventKind::attack_missed, tick, source, target});
-                return;
-            }
+        if (!is_npc(target) && !safe_zones.empty() && in_safe_zone(registry.get<Position>(victim))) {
+            events.push_back({CombatEventKind::attack_missed, tick, source, target});
+            return;
         }
         auto& health = registry.get<Health>(victim);
         const bool was_alive = health.current > 0;
@@ -1309,7 +1329,7 @@ void Arena::restore_checkpoint(std::span<const std::uint8_t> bytes) {
         next->events.push_back({static_cast<CombatEventKind>(kind), next->tick, source, target, damage});
     }
     require(reader.remaining() == 0);
-    next->protected_areas = state_->protected_areas;
+    next->safe_zones = state_->safe_zones;
     state_ = std::move(next);
 }
 
@@ -1350,6 +1370,17 @@ void Arena::restore_player_passage(Combatant seat, std::int32_t health, Tick mel
     state_->registry.get<Health>(entity).current = std::min(health, state_->fighter_attribute(entity, &FighterAttributes::max_health));
 }
 
+std::int32_t Arena::recover_player(Combatant seat, std::int32_t amount) {
+    const auto entity = state_->player_entity(seat);
+    if (entity == entt::null || amount <= 0) {
+        throw std::invalid_argument("Invalid player recovery.");
+    }
+    auto& health = state_->registry.get<Health>(entity).current;
+    const auto maximum = state_->fighter_attribute(entity, &FighterAttributes::max_health);
+    health = static_cast<std::int32_t>(std::min<std::int64_t>(maximum, std::int64_t{health} + amount));
+    return health;
+}
+
 void Arena::wake_npc(Combatant id, Position spawn) {
     state_->wake_npc(id, spawn);
 }
@@ -1382,8 +1413,11 @@ void Arena::set_collision_blocks(std::span<const ArenaBounds> blocks, std::int32
     state_->collision.replace(blocks, cell_size);
 }
 
-void Arena::set_protected_areas(std::span<const ArenaBounds> areas) {
-    state_->protected_areas.assign(areas.begin(), areas.end());
+void Arena::set_safe_zones(std::span<const ArenaSafeZone> zones) {
+    if (std::ranges::any_of(zones, [](const auto& zone) { return zone.radius <= 0; })) {
+        throw std::invalid_argument("Invalid safe zone radius.");
+    }
+    state_->safe_zones.assign(zones.begin(), zones.end());
 }
 
 void Arena::set_encounter_strength(EncounterStrength strength) {

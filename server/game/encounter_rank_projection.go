@@ -15,7 +15,7 @@ import (
 func LoadExpeditionRoomStart(ctx context.Context, tx *sql.Tx, world string, layout *exploration.Layout,
 	rate uint32, persistRefreshes bool) ([]byte, error) {
 	rank := exploration.WorldRank{Revision: 1, Level: 1}
-	if layout.EncounterScaling != nil {
+	if layout.UsesWorldRank() {
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(s.world_level_revision,1),COALESCE(s.world_level,1)
 			FROM world_states w LEFT JOIN player_saves s ON s.account_id=w.owner_id WHERE w.id=$1`, world).
 			Scan(&rank.Revision, &rank.Level); err != nil {
@@ -33,9 +33,9 @@ func LoadExpeditionRoomStart(ctx context.Context, tx *sql.Tx, world string, layo
 	return exploration.EncodeRoomStart(rank, cooldowns), nil
 }
 
-func (s *Service) scaledPersonalRoom(room directory.RoomView) bool {
+func (s *Service) rankedPersonalRoom(room directory.RoomView) bool {
 	layout := s.layouts[room.Mode]
-	return room.Personal && room.WorldID != "" && layout != nil && layout.EncounterScaling != nil
+	return room.Personal && room.WorldID != "" && layout != nil && layout.UsesWorldRank()
 }
 
 // publishWorldCombatRank runs after a successful progression commit. A
@@ -47,7 +47,7 @@ func (s *Service) publishWorldCombatRank(ctx context.Context, owner string) {
 	work, finish := context.WithTimeout(ctx, 750*time.Millisecond)
 	defer finish()
 	rooms, err := s.OwnedPersonalRooms(work, owner)
-	if err != nil || !slices.ContainsFunc(rooms, s.scaledPersonalRoom) {
+	if err != nil || !slices.ContainsFunc(rooms, s.rankedPersonalRoom) {
 		return
 	}
 	var rank exploration.WorldRank
@@ -57,7 +57,7 @@ func (s *Service) publishWorldCombatRank(ctx context.Context, owner string) {
 	}
 	payload := rank.Encode()
 	for _, room := range rooms {
-		if s.scaledPersonalRoom(room) {
+		if s.rankedPersonalRoom(room) {
 			_, _ = s.SignalRoom(work, room.ID, exploration.WorldRankSignal, payload)
 		}
 	}
@@ -71,7 +71,7 @@ func (s *Service) RunWorldCombatProjection(ctx context.Context, localRooms func(
 		var rooms []directory.RoomView
 		var owners []string
 		for _, room := range localRooms() {
-			if s.scaledPersonalRoom(room) {
+			if s.rankedPersonalRoom(room) {
 				rooms = append(rooms, room)
 				owners = append(owners, room.Owner)
 			}

@@ -144,10 +144,15 @@ typedef struct AstraMapRect {
     AstraMapPoint min, max;
 } AstraMapRect;
 
+typedef struct AstraSafeZone {
+    AstraMapPoint center;
+    int32_t radius;
+} AstraSafeZone;
+
 ASTRA_SIM_API void* astra_expedition_create(const AstraMapRect* bounds, const AstraMapPoint* camp,
     int32_t detection_range, uint32_t rate, uint32_t player_count);
 ASTRA_SIM_API int32_t astra_expedition_set_collision(void* handle, const AstraMapRect* blockers, uint32_t count, int32_t cell_size);
-ASTRA_SIM_API int32_t astra_expedition_set_protected_areas(void* handle, const AstraMapRect* areas, uint32_t count);
+ASTRA_SIM_API int32_t astra_expedition_set_safe_zones(void* handle, const AstraSafeZone* zones, uint32_t count);
 ASTRA_SIM_API int32_t astra_expedition_set_encounter_strength(void* handle, uint32_t world_level, uint32_t health_percent, uint32_t damage_percent);
 ASTRA_SIM_API int32_t astra_expedition_wake_npc(void* handle, uint32_t code, int32_t x, int32_t z);
 // A return value of 1 defers sleep until an in-flight combat action finishes.
@@ -163,6 +168,7 @@ ASTRA_SIM_API int32_t astra_step_map_move(int32_t x, int32_t z, int32_t dx, int3
 // An empty profile pointer removes the player.
 ASTRA_SIM_API int32_t astra_expedition_set_player(void* handle, uint32_t seat, const AstraPlayerProfile* profile);
 ASTRA_SIM_API int32_t astra_expedition_restore_player(void* handle, uint32_t seat, int32_t health, uint64_t melee_wait);
+ASTRA_SIM_API int32_t astra_expedition_recover_player(void* handle, uint32_t seat, int32_t amount);
 // Commands, players and applied must each have the player_count used to create the room.
 ASTRA_SIM_API int32_t astra_expedition_read_frame(void* handle, AstraExpeditionFrame* frame,
     AstraFighterView* players, uint32_t* applied, uint32_t player_count, AstraExpeditionNPC* npcs, uint32_t npc_capacity,

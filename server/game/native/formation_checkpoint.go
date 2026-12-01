@@ -60,6 +60,14 @@ func (w *formationExpedition) RestoreReplayState(data []byte) error {
 	if err := w.expedition.RestoreReplayState(state.Combat); err != nil {
 		return err
 	}
+	for _, form := range w.forms {
+		if beacon := form.Recovery; beacon != nil {
+			if _, found := w.layout.Revival(beacon.Point); !found || beacon.NextPulse <= w.tick ||
+				beacon.NextPulse-w.tick > netcode.Tick(w.rate) {
+				return errors.New("invalid beacon recovery in the formation checkpoint")
+			}
+		}
+	}
 	for actor := range w.rewardSeats {
 		if !slices.Contains(w.players, actor) {
 			return errors.New("formation checkpoint actor missing from combat")

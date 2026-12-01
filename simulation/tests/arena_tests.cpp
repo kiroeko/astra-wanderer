@@ -628,6 +628,35 @@ void melee_is_occluded_and_guard_routes_around_a_local_wall() {
             "A guard should navigate around the wall and eventually land a visible strike.");
 }
 
+void safe_zones_keep_guards_out_and_allow_player_recovery() {
+    ArenaConfig config;
+    config.player.spawn = {200, 0};
+    config.npc.spawn = {-200, 0};
+    config.npc.move_units_per_tick = 600;
+    config.npc.melee.range = 0;
+    const std::array zones{ArenaSafeZone{{0, 0}, 50}};
+    Arena arena(config);
+    arena.set_safe_zones(zones);
+    arena.step();
+    require(arena.snapshot().npc.position == config.npc.spawn,
+            "A guard must not cross a safe circle even if it can traverse it in one step.");
+
+    arena.restore_player_passage(Combatant::player, 0, 12);
+    require(arena.recover_player(Combatant::player, 30) == 30,
+            "Recovery must bring a defeated fighter back without moving them.");
+    require(arena.recover_player(Combatant::player, 1'000) == config.player.max_health &&
+            arena.snapshot().player.position == config.player.spawn &&
+            arena.snapshot().player.attack_ready_tick == 13,
+            "Recovery must stop at maximum health and preserve the existing skill cooldown.");
+
+    Arena restored(config);
+    restored.set_safe_zones(zones);
+    restored.restore_checkpoint(arena.save_checkpoint());
+    restored.step();
+    require(restored.snapshot().npc.position == config.npc.spawn,
+            "An arena restored with the same map must keep its safe zones.");
+}
+
 } // namespace
 
 int main() {
@@ -649,6 +678,7 @@ int main() {
     expedition_checkpoint_continues_streamed_combat_and_collision();
     expedition_checkpoint_keeps_a_large_changed_cold_population();
     melee_is_occluded_and_guard_routes_around_a_local_wall();
+    safe_zones_keep_guards_out_and_allow_player_recovery();
     player_survives_fifteen_seconds_in_melee_range();
     std::cout << "Astra arena checks passed.\n";
 }

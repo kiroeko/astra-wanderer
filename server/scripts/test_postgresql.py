@@ -64,6 +64,7 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/game/native", "TestExpeditionFormationHandsOffControlWithoutHandingOffCombat/dungeon_locks_switch"),
     (f"{SERVER_MODULE}/game/native", "TestExpeditionFormationSelectsNextLivingBodyAfterDefeat/open"),
     (f"{SERVER_MODULE}/game/native", "TestExpeditionFormationSelectsNextLivingBodyAfterDefeat/manual_switch_locked"),
+    (f"{SERVER_MODULE}/game/native", "TestExpeditionBeaconRestoresOnlyOccupyingFormation"),
     (f"{SERVER_MODULE}/game/native", "TestExpeditionArrowKeepsGrowthDamageAfterRestore"),
     (f"{SERVER_MODULE}/game/native", "TestExpeditionQuestStagesWakeOnlySelectedNearbyGuards"),
     (f"{SERVER_MODULE}/platform/core", "TestDomainWriteOwnership"),
@@ -96,6 +97,7 @@ if os.name == "nt":
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles/party_matchmaking_binds_each_device"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresGameDeviceTakeoverSurvivesHostLoss"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresWorldCombatLocksRankAndPartyPerEncounter"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresBeaconRecoversWholeFormation"))
 EXAMPLE_ASSEMBLIES = {
     "storage": "TestPostgresAccountsAndStorageFromEmptyDatabase",
     "configs": "TestPostgresConfigurationFromEmptyDatabase",
@@ -366,6 +368,8 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, native: Path, 
     else:
         required = set(REQUIRED_SERVER_TESTS)
         if os.name == "nt" and "ASTRA_CLIENT_TEST_DLL" in env:
+            required.add((f"{SERVER_MODULE}/game/native", "TestPostgresManagedArenaRecoversAcrossSignedProductionHosts"))
+            required.add((f"{SERVER_MODULE}/game/native", "TestPostgresExpeditionStreamsDenseMapAcrossHosts"))
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresPersonalWorldSharedDoorAndResourceRefresh"))
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresExpeditionPursuitAcrossOneRoomSeam"))
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresPersonalWorldRalliesEightPlayersAcrossSignedProductionHosts"))
