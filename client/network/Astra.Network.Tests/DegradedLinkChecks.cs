@@ -17,14 +17,9 @@ internal static class DegradedLinkChecks
     {
         GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
         var options = new ClientOptions { AllowDirectIp = true, PingInterval = TimeSpan.FromMilliseconds(250) };
-        // Use the game's reconnect budget while keeping the fixture's shorter
-        // attempt deadlines. Fresh fragmented baselines can take several attempts.
-        var reconnect = new ReconnectPolicy
-        {
-            InitialDelay = TimeSpan.FromMilliseconds(350),
-            MaxDelay = TimeSpan.FromMilliseconds(700),
-            AttemptTimeout = TimeSpan.FromSeconds(2),
-        };
+        // Exercise the same connection deadlines as the playtest client,
+        // including the time to receive both replacement baselines.
+        var reconnect = new ReconnectPolicy();
         using var healthy = new GameClient(options);
         using var weak = new GameClient(options with
         {

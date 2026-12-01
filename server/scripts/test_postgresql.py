@@ -47,6 +47,7 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/game", "TestPostgresPlayerSafeReturnPersistsDefeatedFormation"),
     (f"{SERVER_MODULE}/game", "TestPostgresWorldBeaconsUseAuthoritativeVisitOrder"),
     (f"{SERVER_MODULE}/game", "TestPostgresDungeonDirectResultReplayAndIndependentCredit"),
+    (f"{SERVER_MODULE}/game", "TestPostgresDungeonRetryCommitsOrRefundsOnce"),
     (f"{SERVER_MODULE}/game", "TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration"),
     (f"{SERVER_MODULE}/game", "TestPostgresOrdinaryGuardRefreshCommitsWithDrops"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestEntryUsesCommittedRoomPosition"),
@@ -103,6 +104,9 @@ if os.name == "nt":
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresVisitorRevivesAtOwnersBeaconAcrossMaps"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresDungeonPartyAdmissionAndReturn"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestDungeonGuardProgressSurvivesReplayCheckpoint"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestDungeonWaitsForRevivalBeforeFailureAndRestartsOnlyOnce"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestDungeonAllyRevivalSurvivesCasterDefeat"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresDungeonRetryUsesSameRoomAndOnePayment"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresDungeonRewardsUseCompletionRoster/trial-direct"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresDungeonRewardsUseCompletionRoster/trial-station"))
 EXAMPLE_ASSEMBLIES = {
@@ -375,6 +379,8 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, native: Path, 
     else:
         required = set(REQUIRED_SERVER_TESTS)
         if os.name == "nt" and "ASTRA_CLIENT_TEST_DLL" in env:
+            required.add((f"{SERVER_MODULE}/game/native", "TestManagedDegradedLinkUDP"))
+            required.add((f"{SERVER_MODULE}/game/native", "TestManagedGNSLaneRecoveryWithSDK"))
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresManagedArenaRecoversAcrossSignedProductionHosts"))
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresExpeditionStreamsDenseMapAcrossHosts"))
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresPersonalWorldSharedDoorAndResourceRefresh"))
@@ -387,6 +393,7 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, native: Path, 
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresGodotFirstPlayerArrival"))
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresGodotTutorialRevivesInPlace"))
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresGodotConfirmsDungeonExchange"))
+            required.add((f"{SERVER_MODULE}/game/native", "TestPostgresGodotConfirmsDungeonRetry"))
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresSkywayGodotSceneStreaming"))
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles/godot_home_furniture"))
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresGodotGameDeviceHandoff"))

@@ -32,7 +32,8 @@ const (
 	degradedLinkMaxPackets     = 256
 	degradedLinkMaxBytes       = 1 << 20
 	degradedLinkMaxPeerChanges = 16
-	degradedLinkRebindTime     = 10 * time.Second
+	// Covers the client's idle detector plus its full reconnect budget.
+	degradedLinkRebindTime     = 16 * time.Second
 )
 
 type degradedLinkStats struct {
