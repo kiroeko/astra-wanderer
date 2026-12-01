@@ -23,6 +23,7 @@ type PlayerSave struct {
 	ProtagonistID     string                  `json:"protagonist_id"`
 	WorldID           string                  `json:"world_id"`
 	WorldMode         string                  `json:"world_mode"`
+	ResumeMap         string                  `json:"resume_map"`
 	WorldLevel        int                     `json:"world_level"`
 	ResumeCharacterID string                  `json:"resume_character_id"`
 	Position          worlds.PersonalPosition `json:"position"`
@@ -97,7 +98,7 @@ func (start PlayerStart) Initialize(ctx context.Context, tx *sql.Tx, account ide
 	if err := worlds.WritePersonalPosition(ctx, tx, world.ID, character.ID, start.mode, start.position); err != nil {
 		return characters.Profile{}, err
 	}
-	if err := writePlayerSave(ctx, tx, account.ID, PlayerSave{ProtagonistID: character.ID, WorldID: world.ID, WorldLevel: 1,
+	if err := writePlayerSave(ctx, tx, account.ID, PlayerSave{ProtagonistID: character.ID, WorldID: world.ID, WorldLevel: 1, ResumeMap: start.mode,
 		ResumeCharacterID: character.ID}); err != nil {
 		return characters.Profile{}, err
 	}
@@ -120,15 +121,15 @@ func (start PlayerStart) Initialize(ctx context.Context, tx *sql.Tx, account ide
 }
 
 func writePlayerSave(ctx context.Context, tx *sql.Tx, account string, save PlayerSave) error {
-	result, err := tx.ExecContext(ctx, `INSERT INTO player_saves (account_id,protagonist_id,world_id,world_level,resume_character_id,away)
-		SELECT c.account_id,c.id,w.id,$4,resume.id,$6 FROM characters c JOIN world_states w ON w.owner_id=c.account_id
+	result, err := tx.ExecContext(ctx, `INSERT INTO player_saves (account_id,protagonist_id,world_id,world_level,resume_character_id,away,resume_map_key)
+		SELECT c.account_id,c.id,w.id,$4,resume.id,$6,$7 FROM characters c JOIN world_states w ON w.owner_id=c.account_id
 		JOIN player_main_worlds home ON home.world_id=w.id
 		JOIN characters resume ON resume.account_id=c.account_id AND resume.id=$5
 		WHERE c.id=$2 AND c.account_id=$1 AND w.id=$3 AND w.personal
 		ON CONFLICT (account_id) DO UPDATE
 		SET protagonist_id=EXCLUDED.protagonist_id, world_id=EXCLUDED.world_id, world_level=EXCLUDED.world_level,
-		    resume_character_id=EXCLUDED.resume_character_id,away=EXCLUDED.away`,
-		account, save.ProtagonistID, save.WorldID, save.WorldLevel, save.ResumeCharacterID, save.Away)
+		    resume_character_id=EXCLUDED.resume_character_id,away=EXCLUDED.away,resume_map_key=EXCLUDED.resume_map_key`,
+		account, save.ProtagonistID, save.WorldID, save.WorldLevel, save.ResumeCharacterID, save.Away, save.ResumeMap)
 	return postgres.ChangedRevision(result, err)
 }
 
@@ -136,7 +137,7 @@ func readPlayerSave(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, account string) (PlayerSave, error) {
 	var save PlayerSave
-	err := db.QueryRowContext(ctx, `SELECT s.protagonist_id,s.world_id,w.mode_key,s.world_level,
+	err := db.QueryRowContext(ctx, `SELECT s.protagonist_id,s.world_id,w.mode_key,s.resume_map_key,s.world_level,
 		COALESCE(s.resume_character_id,s.protagonist_id),s.away,home.safe_x,home.safe_y,home.safe_z,home.revival_point,v.health,r.account_id IS NOT NULL,
 		COALESCE(r.room_id,''),COALESCE(r.actor_id,0),COALESCE(r.motion_revision,0),
 		COALESCE(r.x,CASE WHEN s.away THEN home.safe_x ELSE COALESCE(p.x,home.safe_x) END),
@@ -144,10 +145,10 @@ func readPlayerSave(ctx context.Context, db interface {
 		COALESCE(r.z,CASE WHEN s.away THEN home.safe_z ELSE COALESCE(p.z,home.safe_z) END)
 		FROM player_saves s JOIN world_states w ON w.id=s.world_id
 		JOIN player_main_worlds home ON home.world_id=w.id
-		LEFT JOIN personal_world_positions p ON p.world_id=w.id AND p.mode_key=w.mode_key AND p.character_id=COALESCE(s.resume_character_id,s.protagonist_id)
+		LEFT JOIN personal_world_positions p ON p.world_id=w.id AND p.mode_key=s.resume_map_key AND p.character_id=COALESCE(s.resume_character_id,s.protagonist_id)
 		LEFT JOIN player_character_vitals v ON v.character_id=COALESCE(s.resume_character_id,s.protagonist_id)
 		LEFT JOIN player_revival_resume r ON r.account_id=s.account_id
-		WHERE s.account_id=$1`, account).Scan(&save.ProtagonistID, &save.WorldID, &save.WorldMode,
+		WHERE s.account_id=$1`, account).Scan(&save.ProtagonistID, &save.WorldID, &save.WorldMode, &save.ResumeMap,
 		&save.WorldLevel, &save.ResumeCharacterID, &save.Away, &save.SafePosition.X, &save.SafePosition.Y,
 		&save.SafePosition.Z, &save.RevivalPoint, &save.Health, &save.Reviving, &save.RevivalRoom, &save.revivalActor, &save.revivalRevision,
 		&save.Position.X, &save.Position.Y, &save.Position.Z)
@@ -177,6 +178,9 @@ func (s *Service) continuePlayer(w http.ResponseWriter, r *http.Request, user id
 	}
 	enter, mode := s.OpenOwnedWorld, save.WorldMode
 	if save.RequiredQuest == nil && !save.Reviving {
+		if layout := s.layouts[save.ResumeMap]; !save.Away && layout != nil && layout.Parent == save.WorldMode {
+			mode = save.ResumeMap
+		}
 		if save.Dialogue != nil {
 			mode = save.Dialogue.Mode
 		}

@@ -80,7 +80,7 @@ func TestPostgresRetiredSettlementRetriesWhenDeletionStartsDuringRecipientQuery(
 	if err != nil {
 		t.Fatal(err)
 	}
-	message := outbox.Message{Kind: PersonalExpeditionCriticalResultKind, Version: 1,
+	message := outbox.Message{Kind: PersonalExpeditionOrderedResultKind, Version: 1,
 		Key: source.Room + "/2/10", Scope: source.Room, Payload: data}
 	service := &Service{Store: store}
 	firstDelivery := make(chan error, 1)

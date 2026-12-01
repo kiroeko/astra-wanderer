@@ -51,7 +51,7 @@ func prepareAccountImportData(raw json.RawMessage, sourceCharacters []string, st
 		return plan, postgres.ErrInvalid
 	}
 	if player != nil {
-		if !keys.Valid(player.WorldID, 64) || !keys.Valid(player.WorldMode, 64) ||
+		if !keys.Valid(player.WorldID, 64) || !keys.Valid(player.WorldMode, 64) || !keys.Valid(player.ResumeMap, 64) ||
 			!slices.Contains(sourceCharacters, player.ProtagonistID) || !slices.Contains(sourceCharacters, player.ResumeCharacterID) ||
 			player.WorldLevel < 1 || int64(player.WorldLevel) > 1<<31-1 || player.Health != nil || player.RevivalRoom != "" ||
 			player.RequiredQuest != nil || len(player.ActiveQuests) != 0 || player.Dialogue != nil || !validImportedQuests(start.quests, player.Quests) ||

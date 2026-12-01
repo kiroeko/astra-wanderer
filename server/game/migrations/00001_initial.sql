@@ -14,6 +14,7 @@ CREATE TABLE player_saves (
     world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_main_worlds(world_id) ON DELETE CASCADE,
     world_level INTEGER NOT NULL CHECK (world_level >= 1),
     resume_character_id VARCHAR(64) COLLATE "C" REFERENCES characters(id) ON DELETE SET NULL,
+    resume_map_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (resume_map_key <> ''),
     away BOOLEAN NOT NULL DEFAULT FALSE,
     quest_revision BIGINT NOT NULL DEFAULT 0 CHECK (quest_revision >= 0)
 );
@@ -151,19 +152,20 @@ CREATE TABLE exploration_collection_receipts (
     experience_after BIGINT NOT NULL CHECK (experience_after >= 0),
     claimed_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     available_at TIMESTAMPTZ(6),
-    PRIMARY KEY (world_id, map_key, character_id, node_key, generation),
+    PRIMARY KEY (world_id, map_key, node_key, generation),
     CHECK (available_at IS NULL OR available_at > claimed_at)
 );
 CREATE INDEX exploration_collection_character ON exploration_collection_receipts (character_id);
 
-CREATE TABLE exploration_chest_claims (
+CREATE TABLE exploration_collection_states (
     world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
-    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     map_key VARCHAR(64) COLLATE "C" NOT NULL,
     node_key VARCHAR(64) COLLATE "C" NOT NULL,
-    PRIMARY KEY (world_id,account_id,map_key,node_key)
+    generation BIGINT NOT NULL CHECK (generation > 0),
+    available_at TIMESTAMPTZ(6),
+    PRIMARY KEY (world_id,map_key,node_key),
+    CHECK (available_at IS NOT NULL OR generation = 1)
 );
-CREATE INDEX exploration_chest_claims_account ON exploration_chest_claims (account_id);
 
 CREATE TABLE exploration_encounter_completions (
     world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
@@ -174,6 +176,15 @@ CREATE TABLE exploration_encounter_completions (
     source_tick NUMERIC(20, 0) NOT NULL CHECK (source_tick BETWEEN 1 AND 18446744073709551615),
     completed_at TIMESTAMPTZ(6) NOT NULL,
     PRIMARY KEY (world_id, map_key, encounter_key)
+);
+
+CREATE TABLE exploration_guard_refreshes (
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
+    map_key VARCHAR(64) COLLATE "C" NOT NULL,
+    spawn_key VARCHAR(64) COLLATE "C" NOT NULL,
+    defeated_at TIMESTAMPTZ(6) NOT NULL,
+    ready_at TIMESTAMPTZ(6) NOT NULL CHECK (ready_at > defeated_at),
+    PRIMARY KEY (world_id,map_key,spawn_key)
 );
 
 CREATE TABLE exploration_encounter_declines (

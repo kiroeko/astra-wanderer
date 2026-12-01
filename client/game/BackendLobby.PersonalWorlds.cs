@@ -132,8 +132,8 @@ public partial class BackendLobby
             _message.Text = "正在等待玩家存档，请刷新后重试。";
             return;
         }
-        var grant = await _backend!.OpenPersonalWorldAsync(_playerSave.WorldMode, character.Id, stop);
-        EnterPersonalWorld(grant, character, stop);
+        var entry = await _backend!.ContinuePlayerAsync(stop);
+        EnterPersonalWorld(entry.Grant, character, stop);
     }
 
     internal BackendQuest? StartingQuest(BackendGrant grant) =>

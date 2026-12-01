@@ -31,6 +31,8 @@ flowchart LR
 | [docs/server/](./) | [启动和运行配置](CONFIGURATION.md)、[后端部署与运营](BACKEND.md)、[持久数据格式](DATA.md)、[回放工具](REPLAY.md)、[能力对照与验收](CAPABILITIES.md)。 |
 | `deps/` · `out/` | 本机初始化下载的第三方依赖，以及构建、测试、打包产生的文件。 |
 
+玩法规则、存档归属和首轮实现的验收记录见 [首版玩法服务端设计](GAMEPLAY_DESIGN.md)。
+
 ## 服务端和登录接口
 
 调用方通过 `NewServer` 设置验票回调。应用服务可在运行时调用 `AddRoom` 和 `RemoveRoom` 开关房间，并决定谁有权执行这些操作。每个房间取得自己的 `World`、初始数据、tick 和 epoch。验票回调返回 `Admission`，含稳定的玩家身份和可选的角色初始数据。验票使用内存数据或本地校验签名，避免阻塞处理其他连接的网络循环。

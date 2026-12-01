@@ -222,7 +222,7 @@ func (s *Service) selectCampaignFormation(ctx context.Context, tx *sql.Tx, accou
 		}
 	}
 	if !save.Away && !save.Reviving && lead != save.ResumeCharacterID {
-		if err := worlds.WritePersonalPosition(ctx, tx, save.WorldID, lead, save.WorldMode, save.Position); err != nil {
+		if err := worlds.WritePersonalPosition(ctx, tx, save.WorldID, lead, save.ResumeMap, save.Position); err != nil {
 			return err
 		}
 	}

@@ -274,6 +274,11 @@ func (e *expedition) spawn(seat int, profile nativePlayerProfile) error {
 
 func (e *expedition) Step(input netcode.TickInput, history netcode.History) (netcode.Frame, error) {
 	e.tick = input.Tick
+	if len(input.InitialWorldData) != 0 {
+		if err := e.initializeGuardCooldowns(input.InitialWorldData); err != nil {
+			return netcode.Frame{}, err
+		}
+	}
 	if input.WorldState != nil {
 		completed, err := e.layout.CompletedEncounterGuards(input.WorldState.Data)
 		if err != nil {

@@ -59,7 +59,13 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 	if home.ID != "" {
 		save.WorldID, save.WorldMode, save.SafePosition, save.RevivalPoint = home.ID, home.Mode, home.SafePosition, home.RevivalPoint
 	}
-	ownMain := room.Personal && home.ID != "" && room.Mode == home.Mode
+	layout := s.layouts[room.Mode]
+	ownPermanent := room.Personal && layout != nil && home.ID != "" && (room.Mode == home.Mode || layout.Parent == home.Mode)
+	ownMain := ownPermanent && room.Mode == home.Mode
+	resumeMap := save.WorldMode
+	if ownPermanent {
+		resumeMap = room.Mode
+	}
 	point := exploration.Point{X: actor.X, Z: actor.Z}
 	fighter := combat.ReadView(actor)
 	active := save.ResumeCharacterID
@@ -85,7 +91,7 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 					return err
 				}
 			}
-			if ownMain && active != profile.ID {
+			if ownPermanent && active != profile.ID {
 				position := worlds.PersonalPosition{X: actor.X, Y: actor.Y, Z: actor.Z}
 				if err := worlds.WritePersonalPosition(ctx, tx, home.ID, active, room.Mode, position); err != nil {
 					return err
@@ -94,7 +100,7 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 		} else if err := saveCharacterHealth(ctx, tx, profile.AccountID, active, fighter.GetHealth()); err != nil {
 			return err
 		}
-		if ownMain && fighter.GetHealth() > 0 && s.layouts[room.Mode].SafeToReturn(point) {
+		if ownMain && fighter.GetHealth() > 0 && layout.SafeToReturn(point) {
 			if _, err := tx.ExecContext(ctx, `UPDATE player_main_worlds SET safe_x=$2,safe_y=$3,safe_z=$4
 				WHERE world_id=$1 AND (safe_x,safe_y,safe_z) IS DISTINCT FROM ($2,$3,$4)`, home.ID, actor.X, actor.Y, actor.Z); err != nil {
 				return err
@@ -112,9 +118,10 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 			}
 		}
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE player_saves SET resume_character_id=$2::varchar,away=$3,world_id=$4::varchar
-		WHERE account_id=$1 AND (resume_character_id,away,world_id) IS DISTINCT FROM ($2::varchar,$3,$4::varchar)`,
-		profile.AccountID, active, !ownMain, save.WorldID)
+	_, err = tx.ExecContext(ctx, `UPDATE player_saves SET resume_character_id=$2::varchar,away=$3,world_id=$4::varchar,resume_map_key=$5::varchar
+		WHERE account_id=$1 AND (resume_character_id,away,world_id,resume_map_key)
+			IS DISTINCT FROM ($2::varchar,$3,$4::varchar,$5::varchar)`,
+		profile.AccountID, active, !ownPermanent, save.WorldID, resumeMap)
 	return err
 }
 
@@ -150,16 +157,34 @@ func (s *Service) restorePlayerActor(ctx context.Context, room directory.RoomVie
 	if err != nil && !postgres.IsMissing(err) {
 		return nil, err
 	}
-	returning := home.ID != "" && home.ID == save.WorldID && (save.Away || save.Reviving)
-	if home.ID != "" && home.Mode == room.Mode && (returning || restore.Spawn == nil || !s.layouts[room.Mode].Walkable(*restore.Spawn)) {
-		fallback := exploration.Point{X: home.SafePosition.X, Z: home.SafePosition.Z}
-		if returning && save.Reviving {
-			fallback = exploration.Point{X: save.Position.X, Z: save.Position.Z}
+	layout := s.layouts[room.Mode]
+	if home.ID != "" && (home.Mode == room.Mode || layout.Parent == home.Mode) {
+		catalog, err := layout.CollisionCatalog()
+		if err != nil {
+			return nil, err
 		}
-		if !s.layouts[room.Mode].Walkable(fallback) {
-			fallback = s.layouts[room.Mode].Camp
+		var opened map[string]bool
+		if catalog.HasPuzzleDoors() {
+			opened, err = readOpenMechanisms(ctx, s.Store.DB(), room.WorldID, room.Mode)
+			if err != nil {
+				return nil, err
+			}
 		}
-		restore.Spawn, restore.SpawnY = &fallback, 0
+		returning := home.ID == save.WorldID && (save.Away || save.Reviving)
+		validSpawn := restore.Spawn != nil && catalog.WalkableWithDoors(0, *restore.Spawn, opened)
+		if home.Mode == room.Mode && returning || !validSpawn {
+			fallback := layout.Camp
+			if home.Mode == room.Mode {
+				candidate := exploration.Point{X: home.SafePosition.X, Z: home.SafePosition.Z}
+				if returning && save.Reviving {
+					candidate = exploration.Point{X: save.Position.X, Z: save.Position.Z}
+				}
+				if catalog.WalkableWithDoors(0, candidate, opened) {
+					fallback = candidate
+				}
+			}
+			restore.Spawn, restore.SpawnY = &fallback, 0
+		}
 	}
 	return json.Marshal(restore)
 }

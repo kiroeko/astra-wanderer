@@ -14,6 +14,7 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
@@ -177,7 +178,9 @@ func (e *expedition) RestoreReplayState(data []byte) error {
 	}
 	for _, npc := range next.npcs[:next.last.npcCount] {
 		guard := next.actorID(npc.code)
-		if !next.checkpointGuard(guard) || next.guardInstances[guard].Defeat != 0 && npc.fighter.health > 0 {
+		instance := next.guardInstances[guard]
+		if !next.checkpointGuard(guard) || instance.Defeat != 0 && npc.fighter.health > 0 ||
+			instance.Defeat == 0 && instance.RespawnAt != 0 {
 			return errors.New("unknown native guard in expedition checkpoint")
 		}
 	}
@@ -244,15 +247,20 @@ func (e *expedition) restoreExpeditionActors(saved expeditionCheckpoint) error {
 			guard.Defeat > saved.Tick || netcode.Tick(guard.Revision) > saved.Tick || guard.guardInstance == (guardInstance{}) {
 			return errors.New("invalid guard incarnation in expedition checkpoint")
 		}
-		if !e.isCriticalGuard(guard.Actor) {
+		if e.isCriticalGuard(guard.Actor) {
+			if guard.RespawnAt != 0 {
+				return errors.New("unexpected critical guard respawn in expedition checkpoint")
+			}
+		} else {
 			if e.guardRespawns == nil {
 				return errors.New("unexpected ordinary guard incarnation in expedition checkpoint")
 			}
-			if guard.Defeat != 0 {
-				due := guard.Defeat + e.guardRespawnDuration()
-				if due <= saved.Tick {
-					return errors.New("expired guard respawn in expedition checkpoint")
-				}
+			if guard.Defeat != 0 && guard.RespawnAt != guard.Defeat+e.guardRespawnDuration() ||
+				guard.RespawnAt != 0 && (guard.RespawnAt <= saved.Tick ||
+					guard.RespawnAt-saved.Tick > exploration.MaxGuardRefreshSeconds*netcode.Tick(e.rate)) {
+				return errors.New("invalid guard respawn in expedition checkpoint")
+			}
+			if due := guard.RespawnAt; due != 0 {
 				e.guardRespawns[due] = append(e.guardRespawns[due], guard.Actor)
 			}
 		}

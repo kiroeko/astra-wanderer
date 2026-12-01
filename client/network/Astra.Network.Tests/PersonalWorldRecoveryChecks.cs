@@ -73,25 +73,25 @@ internal static class PersonalWorldRecoveryChecks
                 "The original world has conflicting seats or authority epochs.");
             await GatherAtCamp();
 
-            var supplies = new BackendCollectionReceipt[2];
+            const int approachCount = 2;
             await Until(() =>
             {
-                for (var i = 0; i < supplies.Length; i++)
+                for (var i = 0; i < approachCount; i++)
                 {
                     var position = Actor(seats[i], seats[i].ActorId)!.Value.Position;
                     directions[i] = new(0, Math.Abs(position.Z + 2_000) <= 120 ? 0 : -Math.Sign(position.Z + 2_000));
                 }
-                return directions.Take(supplies.Length).All(direction => direction == default);
-            }, "the owner and readonly visitor approaching the same private chest");
-            for (var i = 0; i < supplies.Length; i++)
-            {
-                seats[i].Update(default);
-                var status = await apis[i].ExplorationAsync(room, accounts[i].Character, stop);
-                Require(status.Nodes is [{ Key: Supply, Ready: true, Generation: 1 }], "The shared chest lost a player's independent claim.");
-                supplies[i] = await apis[i].ClaimCollectionAsync(room, accounts[i].Character, Supply, status.Nodes[0].Generation, stop);
-            }
-            Require(supplies[0].Id != supplies[1].Id && supplies.All(receipt => receipt.Item is { Key: Supply, Quantity: 1 }),
-                "An authorized readonly visitor could not receive their own award.");
+                return directions.Take(approachCount).All(direction => direction == default);
+            }, "the owner and readonly visitor approaching the owner chest");
+            foreach (var seat in seats.Take(approachCount))
+                seat.Update(default);
+            var ownerView = await apis[0].ExplorationAsync(room, accounts[0].Character, stop);
+            var guestView = await apis[1].ExplorationAsync(room, accounts[1].Character, stop);
+            Require(ownerView.Nodes is [{ Key: Supply, Ready: true, Generation: 1 }] && guestView.Nodes.All(node => node.Key != Supply),
+                "The chest did not appear exclusively for the owner.");
+            await ExpectDenied(() => apis[1].ClaimCollectionAsync(room, accounts[1].Character, Supply, 1, stop));
+            var supply = await apis[0].ClaimCollectionAsync(room, accounts[0].Character, Supply, 1, stop);
+            Require(supply.Item is { Key: Supply, Quantity: 1 }, "The owner did not receive the chest award.");
             await GatherAtCamp();
 
             await ExpectDenied(() => apis[1].ActivateWorldObjectAsync(room, accounts[1].Character, Beacon, "readonly", stop));
@@ -220,14 +220,14 @@ internal static class PersonalWorldRecoveryChecks
                 var pickup = await apis[i].PickUpAsync(replacement.Id, accounts[i].Character, drops[i].Id, stop);
                 var retry = await apis[i].PickUpAsync(replacement.Id, accounts[i].Character, drops[i].Id, stop);
                 var bag = await apis[i].InventoryAsync(accounts[i].Character, stop);
-                BackendItem[] expected = i < supplies.Length ? [new(Prize, 1), new(Supply, 1)] : [new(Prize, 1)];
-                Require(pickup == retry && (i != 0 || pickup == firstPickup) && bag.Items.SequenceEqual(expected),
+                BackendItem[] expected = i == 0 ? [new(Prize, 1), new(Supply, 1)] : [new(Prize, 1)];
+                Require(pickup == retry && (i != 0 || pickup == firstPickup) && bag.Items.SequenceEqual(expected) &&
+                    status.Nodes.All(node => node.Key != Supply),
                     $"Seat {i + 1} did not receive exactly one durable reward.");
-                if (i < supplies.Length)
+                if (i == 0)
                 {
                     var replay = await apis[i].ClaimCollectionAsync(replacement.Id, accounts[i].Character, Supply, 1, stop);
-                    Require(replay == supplies[i] && status.Nodes.All(node => node.Key != Supply),
-                        $"Seat {i + 1} could not retrieve its receipt or could still see the chest after takeover.");
+                    Require(replay == supply, "The owner could not retrieve the chest receipt after takeover.");
                 }
             }
 
@@ -329,7 +329,8 @@ internal static class PersonalWorldRecoveryChecks
                     {
                         seats[i].Update(directions[i]);
                         Require(allowDisconnected || seats[i].State is not (ClientState.Disconnected or ClientState.Failed),
-                            $"Seat {i + 1} lost GNS: {seats[i].Error} ({seats[i].TransportReason}).");
+                            $"Seat {i + 1} lost GNS while {phase} at tick {seats[i].LatestTick}: " +
+                            $"{seats[i].ServerFailure} {seats[i].Error} ({seats[i].TransportReason}).");
                     }
                     await Task.Delay(8, phaseTimeout.Token);
                 }

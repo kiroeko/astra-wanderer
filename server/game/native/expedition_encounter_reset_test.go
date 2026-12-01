@@ -17,6 +17,7 @@ func TestExpeditionResetMatchesOnlyTheRejectedCriticalDefeat(t *testing.T) {
 	layout := residencyLayout(0)
 	layout.Drop = &exploration.Drop{Item: "ore", Quantity: 1}
 	layout.CriticalEncounters = []exploration.CriticalEncounter{{Key: "warden", Guard: 1}}
+	layout.GuardSpawnKeys = []string{"warden"}
 	layout.OrdinaryGuardRespawnSeconds = 1
 	lib := expeditionLibrary(t)
 	const player netcode.ActorID = 7
@@ -90,6 +91,7 @@ func TestExpeditionResetMatchesOnlyTheRejectedCriticalDefeat(t *testing.T) {
 
 func TestExpeditionOrdinaryGuardKeepsRespawnDeadlineAcrossTakeover(t *testing.T) {
 	layout := residencyLayout(0)
+	layout.GuardSpawnKeys = []string{"patrol"}
 	layout.OrdinaryGuardRespawnSeconds = 1
 	lib := expeditionLibrary(t)
 	const player netcode.ActorID = 7
@@ -143,6 +145,36 @@ func TestExpeditionOrdinaryGuardKeepsRespawnDeadlineAcrossTakeover(t *testing.T)
 				t.Fatalf("guard did not respawn at its original deadline: %+v, %v", guard, view)
 			}
 		})
+	}
+}
+
+func TestExpeditionInheritedCooldownSurvivesCheckpoint(t *testing.T) {
+	layout := residencyLayout(0)
+	layout.GuardSpawnKeys = []string{"patrol"}
+	layout.OrdinaryGuardRespawnSeconds = 1
+	lib := expeditionLibrary(t)
+	original, resumed := residencyWorld(t, lib, layout), residencyWorld(t, lib, layout)
+	const player netcode.ActorID = 7
+	join := netcode.TickInput{InitialWorldData: exploration.EncodeGuardCooldowns([]exploration.GuardCooldown{{Spawn: 1, Ticks: 5}}),
+		Seats: []netcode.SeatChange{{Actor: player, Join: true}}, Players: []netcode.PlayerInput{{Actor: player, Observing: true}}}
+	before := residencyStep(t, original, join)
+	if len(before.Actors) != 1 {
+		t.Fatal("the inherited cooldown exposed a guard before its deadline")
+	}
+	image, err := original.SaveReplayState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resumed.RestoreReplayState(image); err != nil {
+		t.Fatal(err)
+	}
+	for i := 2; i <= 6; i++ {
+		input := netcode.TickInput{Players: join.Players}
+		want := residencyStep(t, original, input)
+		got := residencyStep(t, resumed, input)
+		if !reflect.DeepEqual(want, got) || (len(got.Actors) == 2) != (i == 6) {
+			t.Fatalf("inherited cooldown did not survive checkpoint at tick %d: %+v", i, got)
+		}
 	}
 }
 

@@ -66,6 +66,20 @@ func (r *Room) PublishRecordProjectionNow(ctx context.Context) error {
 	return err
 }
 
+const maxInitialWorldDataBytes = 256 << 10
+
+// StartWorld releases a deferred fresh room with one bounded first-tick input.
+func (r *Room) StartWorld(data []byte) error {
+	if r.Closed() {
+		return ErrRoomClosed
+	}
+	if r.worldStart == nil || len(data) > maxInitialWorldDataBytes || !r.worldStartSet.CompareAndSwap(false, true) {
+		return ErrInvalidWorldState
+	}
+	r.worldStart <- slices.Clone(data)
+	return nil
+}
+
 // OfferWorldState publishes a complete committed state for the next tick.
 // Publication is bounded to one revision. Slower or retried writes cannot
 // replace newer data. The room copies the caller's bytes before retaining them.

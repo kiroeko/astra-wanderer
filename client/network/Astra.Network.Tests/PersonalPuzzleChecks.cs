@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.Net;
 using System.Text.Json;
 using Astra.Network;
 
@@ -5,7 +7,9 @@ internal static class PersonalPuzzleChecks
 {
     private const string Switch = "gate-switch";
     private const string Chest = "gate-chest";
+    private const string Mint = "mint";
     private const int DoorX = 1_300;
+    private const uint Guard = 1u << 31;
 
     private sealed record Account(string Username, string Password, string Character);
     private sealed record Fixture(string Origin, Account Owner, Account Guest);
@@ -49,20 +53,47 @@ internal static class PersonalPuzzleChecks
             foreach (var seat in clients)
                 seat.Update(default);
 
-            var firstClaim = await Claim(owner, original, stop);
-            var secondClaim = await Claim(guest, visitor, stop);
-            Require(firstClaim.Id != secondClaim.Id && firstClaim.Item == new BackendItem("puzzle-token", 1) &&
-                firstClaim.Item == secondClaim.Item, "The shared mechanism did not produce independent chest receipts.");
+            var guestView = await guest.ExplorationAsync(visitor.Room.Id, visitor.CharacterId, stop);
+            Require(guestView.Nodes.All(node => node.Key != Chest), "A visitor saw the owner's chest as a collection node.");
+            await ExpectCode(() => guest.ClaimCollectionAsync(visitor.Room.Id, visitor.CharacterId, Chest, 1, stop), "forbidden");
+            var claim = await Claim(owner, original, stop);
+            var retry = await owner.ClaimCollectionAsync(original.Room.Id, original.CharacterId, Chest, claim.Generation, stop);
+            Require(claim.Id == retry.Id && claim.Item == new BackendItem("puzzle-token", 1), "The owner did not get a single durable chest award.");
+            var mint = await guest.ClaimCollectionAsync(visitor.Room.Id, visitor.CharacterId, Mint, 1, stop);
+            await ExpectCode(() => owner.ClaimCollectionAsync(original.Room.Id, original.CharacterId, Mint, 1, stop), "collection_unavailable");
+            Require(mint.Item == new BackendItem("mint", 1), "The gathering award did not go to the collector.");
+
+            await Until(clients, default, () => Actor(first, Guard) is { Health: > 0 }, "streaming the ordinary guard", stop);
+            var pilot = Actor(first, first.ActorId)!.Value;
+            var attack = new byte[8];
+            BinaryPrimitives.WriteUInt32LittleEndian(attack, pilot.MotionRevision);
+            BinaryPrimitives.WriteUInt32LittleEndian(attack.AsSpan(4), Guard);
+            Require(first.TryQueueAction(1, attack, out _), "The ordinary guard could not be targeted.");
+            await Until(clients, default, () => clients.All(seat => Actor(seat, Guard) is { Health: 0 }), "defeating the ordinary guard", stop);
+            await guest.LeavePersonalWorldAsync(world, fixture.Guest.Character, stop);
+            await owner.LeavePersonalWorldAsync(world, fixture.Owner.Character, stop);
         }
 
-        await owner.CloseRoomAsync(original.Room.Id, stop);
+        while (true)
+        {
+            try { await owner.RoomAsync(original.Room.Id, stop); }
+            catch (BackendException error) when (error.Status == HttpStatusCode.NotFound) { break; }
+            await Task.Delay(40, stop);
+        }
         var reopened = await owner.OpenPersonalWorldAsync("expedition", fixture.Owner.Character, stop);
         Require(reopened.Room.Id != original.Room.Id && reopened.Room.WorldId == world, "The puzzle world did not reopen in a new room.");
         using var restored = Dial(owner, reopened);
         await Until([restored], default, () => restored.RecordsReady && restored.Records.Keys.Any(key => key.Collection == "puzzle.open-doors"),
             "loading the open door in a fresh room baseline", stop);
+        Require(Actor(restored, Guard) is null, "Recreating the world skipped an ordinary guard's unfinished cooldown.");
         var exploration = await owner.ExplorationAsync(reopened.Room.Id, reopened.CharacterId, stop);
-        Require(exploration.Nodes.All(node => node.Key != Chest), "The fresh room displayed a consumed personal chest.");
+        Require(exploration.Nodes.All(node => node.Key != Chest), "The fresh room displayed the consumed chest.");
+        var mintState = exploration.Nodes.Single(node => node.Key == Mint);
+        Require(!mintState.Ready && mintState.Generation == 2, "The fresh room reset the world gathering cooldown.");
+        await Until([restored], default, () => Actor(restored, Guard) is { Health: > 0 }, "waiting for the durable guard cooldown", stop);
+        var revived = Actor(restored, Guard)!.Value;
+        Require(revived.Health == revived.MaxHealth && revived.Position is { X: 2150, Z: 0 },
+            "The ordinary guard did not respawn from its authored state.");
         Console.WriteLine("PERSONAL_PUZZLE_PASS");
     }
 
@@ -84,13 +115,15 @@ internal static class PersonalPuzzleChecks
         return await api.ClaimCollectionAsync(grant.Room.Id, grant.CharacterId, Chest, chest.Generation, stop);
     }
 
-    private static int LocalX(GameClient seat)
+    private static ActorState? Actor(GameClient seat, uint id)
     {
         foreach (var actor in seat.LatestActors)
-            if (actor.Id == seat.ActorId)
-                return actor.Position.X;
-        return int.MinValue;
+            if (actor.Id == id)
+                return actor;
+        return null;
     }
+
+    private static int LocalX(GameClient seat) => Actor(seat, seat.ActorId)?.Position.X ?? int.MinValue;
 
     private static async Task Until(GameClient[] seats, MoveDirection direction, Func<bool> done, string phase, CancellationToken stop)
     {

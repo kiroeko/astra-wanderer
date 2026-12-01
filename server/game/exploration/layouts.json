@@ -44,6 +44,10 @@
         { "x": -21000, "z": 8500 }, { "x": -29000, "z": 5000 }, { "x": -32000, "z": -15000 }
       ],
       "detection_range": 5200,
+      "guard_spawn_keys": [
+        "camp-trail", "east-thicket", "ridge-pass", "birch-hill", "east-track", "north-east",
+        "ruins-warden", "ruins-patrol", "south-west", "western-grove", "west-track", "west-cliffs"
+      ],
       "critical_encounters": [{ "key": "ruins-warden", "guard": 7 }],
       "ordinary_guard_respawn_seconds": 120,
       "portals": [
@@ -66,6 +70,8 @@
         { "min": { "x": 1000, "z": 900 }, "max": { "x": 2200, "z": 2600 } }
       ],
       "guards": [{ "x": 3700, "z": 0 }],
+      "guard_spawn_keys": ["chamber-patrol"],
+      "ordinary_guard_respawn_seconds": 120,
       "detection_range": 2200,
       "portals": [
         {

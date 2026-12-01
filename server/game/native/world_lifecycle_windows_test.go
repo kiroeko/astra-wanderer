@@ -231,9 +231,9 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	if len(presets) != 2 || !presets[0].Active || len(presets[0].Characters) != 1 || presets[1].ID != selected.ID {
 		t.Fatalf("expected one selected solo formation and an additional preset: %+v", presets)
 	}
-	put := func(path, token, body string, status int) {
+	request := func(method, path, token, body string, status int) {
 		t.Helper()
-		req, err := http.NewRequestWithContext(ctx, http.MethodPut, origin+path, strings.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, method, origin+path, strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -247,6 +247,10 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		if reply.StatusCode != status {
 			t.Fatalf("%s returned %d, wanted %d", path, reply.StatusCode, status)
 		}
+	}
+	put := func(path, token, body string, status int) {
+		t.Helper()
+		request(http.MethodPut, path, token, body, status)
 	}
 	put("/v1/player-save/formations/"+selected.ID+"/active", a.AccessToken, "", http.StatusOK)
 	var continued struct{ Grant admission.Grant }
@@ -367,6 +371,10 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		VALUES ($1,'stone-story','return',TRUE,TRUE,TRUE)`, b.ID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := store.DB().ExecContext(ctx, `INSERT INTO player_character_vitals (character_id,health) VALUES ($1,49)
+		ON CONFLICT (character_id) DO UPDATE SET health=EXCLUDED.health`, bSave.ProtagonistID); err != nil {
+		t.Fatal(err)
+	}
 	secondEntry, _ := startProductionRecoveryHost(t, ctx, hostProgram, config, work, rand.Text())
 	var story struct {
 		Grant    admission.Grant
@@ -383,8 +391,47 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	if root.Mode != bSave.WorldMode || root.WorldID != otherMap.WorldID || root.Node.ID != otherMap.Node.ID {
 		t.Fatalf("dialogue resumed outside the original world or its room host: %+v / %+v", root, otherMap)
 	}
-	_, _, joined := connect(story.Grant, nil)
+	childLink, childConnection, joined := connect(story.Grant, nil)
 	if joined.GetWelcome().GetRoom() != otherMap.ID {
 		t.Fatalf("the secondary-map resume grant did not admit the original character: %v", joined)
+	}
+	put("/v1/rooms/"+otherMap.ID+"/quests/stone-story/steps/return/complete", b.AccessToken,
+		`{"character_id":"`+bSave.ProtagonistID+`"}`, http.StatusOK)
+	baseline := joined.GetWelcome().GetBaseline()
+	sendUDP(t, childLink, childConnection, &wire.Packet{Body: &wire.Packet_Move{Move: &wire.Move{
+		Epoch: baseline.GetEpoch(), Sequence: 1, X: -1,
+	}}})
+	waitForUDP(t, ctx, childLink, func(event netcode.TransportEvent) bool {
+		return event.Kind == netcode.Message
+	}, func(packet *wire.Packet) bool {
+		snapshot := packet.GetSnapshot()
+		return slices.ContainsFunc(snapshot.GetActors(), func(actor *wire.Actor) bool {
+			return actor.Id == baseline.GetControlledActorId() && actor.X < -100
+		})
+	})
+	request(http.MethodDelete, "/v1/personal-worlds/"+bSave.WorldID+"/presence/"+bSave.ProtagonistID,
+		b.AccessToken, "", http.StatusNoContent)
+	childLink.Close()
+	awaitDisposed(otherMap.ID)
+	var fresh backend.Session
+	call("/v1/sessions", "", logins[b.ID], &fresh, http.StatusCreated)
+	var saved game.PlayerSave
+	call("/v1/player-save", fresh.AccessToken, nil, &saved, http.StatusOK)
+	if saved.Dialogue != nil || saved.ResumeMap != otherMap.Mode || saved.WorldID != bSave.WorldID || saved.Away ||
+		saved.Position.X >= -100 || saved.SafePosition != bSave.SafePosition || saved.Health == nil || *saved.Health != 49 {
+		t.Fatalf("the saved child bookmark lost authoritative state: %+v", saved)
+	}
+	var resume struct{ Grant admission.Grant }
+	call("/v1/player-save/continue", fresh.AccessToken, struct{}{}, &resume, http.StatusOK)
+	if room := resume.Grant.Room; room.WorldID != bSave.WorldID || room.Mode != otherMap.Mode || room.ID == otherMap.ID {
+		t.Fatalf("continuing did not recreate the same owned map: %+v", room)
+	}
+	_, _, resumedPacket := connect(resume.Grant, nil)
+	frame := resumedPacket.GetWelcome().GetBaseline()
+	if !slices.ContainsFunc(frame.GetActors(), func(actor *wire.Actor) bool {
+		return actor.Id == frame.GetControlledActorId() && actor.X == saved.Position.X && actor.Z == saved.Position.Z &&
+			combat.ReadView(netcode.ActorState{Data: actor.Data}).GetHealth() == *saved.Health
+	}) {
+		t.Fatalf("new GNS session did not resume the saved child position and health: %v", resumedPacket)
 	}
 }

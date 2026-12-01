@@ -25,6 +25,63 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
+func TestPostgresOrdinaryGuardRefreshCommitsWithDrops(t *testing.T) {
+	store := testStore(t)
+	service, owner, save := progressionFixture(t, store)
+	ctx := t.Context()
+	layout := service.layouts[save.WorldMode]
+	const defeated = 4
+	const guard = netcode.ActorID(1 << 31)
+	source := directory.PersonalResultSource{World: save.WorldID, Room: rand.Text(), Host: "testhost", Mode: layout.Key}
+	var message outbox.Message
+	commit := PersonalExpeditionResults(source, func(_ context.Context, staged outbox.Message) error {
+		message = staged
+		return nil
+	}, defeated, guard, layout, true)
+	death := time.Now().UTC().Truncate(time.Microsecond)
+	batch := netcode.RoomEvents{Room: source.Room, Epoch: 1, Tick: 10, OccurredAt: death,
+		Members: []netcode.RoomMember{{Actor: 1, Principal: owner.ID}},
+		Events: []netcode.WorldEvent{exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: defeated, Target: guard},
+			layout.Guards[0], []netcode.ActorID{1})}}
+	if err := commit(ctx, batch); err != nil || message.Kind != PersonalExpeditionOrderedResultKind {
+		t.Fatalf("the cooldown and the award must enter the ordered result path: %v, %s", err, message.Kind)
+	}
+	var result personalExpeditionResult
+	if err := json.Unmarshal(message.Payload, &result); err != nil || len(result.Ordinary.Drops) != 1 || len(result.Refreshes) != 1 {
+		t.Fatalf("unexpected combat outcome: %+v, %v", result, err)
+	}
+	rejected := message
+	result.Ordinary.Drops[0].Reward.Item = strings.Repeat("x", 65)
+	payload, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rejected.Payload = payload
+	if err := service.PersistPersonalExpeditionResult(ctx, rejected); err == nil {
+		t.Fatal("a failed drop was accepted")
+	}
+	var refreshes int
+	if err := store.DB().QueryRowContext(ctx, `SELECT count(*) FROM exploration_guard_refreshes WHERE world_id=$1`, save.WorldID).
+		Scan(&refreshes); err != nil || refreshes != 0 {
+		t.Fatalf("a failed result left a cooldown: %d, %v", refreshes, err)
+	}
+	for range 2 {
+		if err := service.PersistPersonalExpeditionResult(ctx, message); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var dropped int
+	var readyAt time.Time
+	err = store.DB().QueryRowContext(ctx, `SELECT f.ready_at,
+		(SELECT count(*) FROM exploration_drops WHERE room_id=$2 AND world_id=$1)
+		FROM exploration_guard_refreshes f WHERE f.world_id=$1 AND f.map_key=$3 AND f.spawn_key=$4`,
+		save.WorldID, source.Room, source.Mode, layout.GuardSpawnKeys[0]).Scan(&readyAt, &dropped)
+	expected := death.Add(time.Duration(layout.OrdinaryGuardRespawnSeconds) * time.Second)
+	if err != nil || !readyAt.Equal(expected) || dropped != 1 {
+		t.Fatalf("the re-delivered result changed the cooldown or the award: %v, %d, %v", readyAt, dropped, err)
+	}
+}
+
 func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *testing.T) {
 	store := testStore(t)
 	service := &Service{Store: store}
@@ -69,7 +126,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 		t.Fatal(err)
 	}
 	journal, err := outbox.Open(filepath.Join(t.TempDir(), "test-effects.db"),
-		map[string]outbox.Handler{PersonalExpeditionCriticalResultKind: service.PersistPersonalExpeditionResult}, 150*time.Millisecond, 16)
+		map[string]outbox.Handler{PersonalExpeditionOrderedResultKind: service.PersistPersonalExpeditionResult}, 150*time.Millisecond, 16)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +140,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 		t.Fatal(err)
 	}
 	stageCtx, cancel := context.WithTimeout(ctx, time.Second)
-	err = stagePersonalResult(stageCtx, journal.Submit, source, &layout, kind, batch, ordinary, []encounterResult{critical})
+	err = stagePersonalResult(stageCtx, journal.Submit, source, &layout, kind, ordinary, []encounterResult{critical}, nil)
 	cancel()
 	if err != nil || !journal.PendingScope(source.Room) {
 		t.Fatalf("combat loop must accept the result while the durable world row is locked: %v", err)

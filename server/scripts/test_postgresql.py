@@ -44,6 +44,9 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/game", "TestGameplayBuildDoesNotImportBackend"),
     (f"{SERVER_MODULE}/game", "TestPostgresRegistrationCreatesOneIndependentPlayerSave"),
     (f"{SERVER_MODULE}/game", "TestPostgresPersistentWorldScopesRoundTrip"),
+    (f"{SERVER_MODULE}/game", "TestPostgresPlayerSafeReturnHealthAndRosterRevival"),
+    (f"{SERVER_MODULE}/game", "TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration"),
+    (f"{SERVER_MODULE}/game", "TestPostgresOrdinaryGuardRefreshCommitsWithDrops"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestEntryUsesCommittedRoomPosition"),
     (f"{SERVER_MODULE}/game/native", "TestBackendHTTPAndManagedUDP"),
     (f"{SERVER_MODULE}/game/native", "TestExpeditionFormationHandsOffControlWithoutHandingOffCombat/switch_allowed"),
@@ -335,7 +338,10 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, native: Path, 
     if packages:
         result = subprocess.run(["go", "test", "-p=1", "-count=1", *packages], cwd=SERVER, env=env).returncode
     else:
-        result = run_go_acceptance(SERVER, env, DEFAULT_PACKAGES, REQUIRED_SERVER_TESTS)
+        required = set(REQUIRED_SERVER_TESTS)
+        if os.name == "nt" and "ASTRA_CLIENT_TEST_DLL" in env:
+            required.add((f"{SERVER_MODULE}/game/native", "TestPostgresPersonalWorldSharedDoorAndResourceRefresh"))
+        result = run_go_acceptance(SERVER, env, DEFAULT_PACKAGES, required)
     if result != 0:
         return result
 

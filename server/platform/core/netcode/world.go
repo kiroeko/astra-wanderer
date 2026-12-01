@@ -176,6 +176,8 @@ type TickInput struct {
 	Commands   []Command
 	Inputs     []StepInput      `json:",omitempty"`
 	WorldState *WorldStateInput `json:",omitempty"`
+	// InitialWorldData is trusted instance data recorded on the first tick.
+	InitialWorldData []byte `json:",omitempty"`
 	// Signals follow server admission order. Replay supplies the same requests.
 	Signals []RoomSignal `json:",omitempty"`
 	// Termination announces a planned close on its first authoritative tick.

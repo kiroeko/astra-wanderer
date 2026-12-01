@@ -395,6 +395,9 @@ func (r *expeditionResidency) updateGuards(e *expedition, active map[netcode.Chu
 			if _, already := live[id]; already || e.completedGuards[id] {
 				return
 			}
+			if instance := e.guardInstances[ArenaNPC+netcode.ActorID(id-1)]; instance.Defeat == 0 && instance.RespawnAt != 0 {
+				return
+			}
 			kind := e.guardKind(id)
 			if kind&available == 0 {
 				r.pendingGuards[cell] |= kind

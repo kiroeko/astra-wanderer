@@ -66,6 +66,7 @@ type Layout struct {
 	RevivalPoints               []RevivalPoint        `json:"revival_points,omitempty"`
 	Blockers                    []Rect                `json:"blockers"`
 	Guards                      []Point               `json:"guards"`
+	GuardSpawnKeys              []string              `json:"guard_spawn_keys,omitempty"`
 	CriticalEncounters          []CriticalEncounter   `json:"critical_encounters,omitempty"`
 	OrdinaryGuardRespawnSeconds uint32                `json:"ordinary_guard_respawn_seconds,omitempty"`
 	DetectionRange              int32                 `json:"detection_range"`
@@ -308,8 +309,11 @@ func (m Layout) compileCollision() (*CollisionCatalog, error) {
 	if err := m.validateCriticalEncounters(); err != nil {
 		return nil, err
 	}
-	if m.OrdinaryGuardRespawnSeconds > 86_400 {
+	if m.OrdinaryGuardRespawnSeconds > MaxGuardRefreshSeconds {
 		return nil, fmt.Errorf("exploration map %q ordinary_guard_respawn_seconds exceeds one day", m.Key)
+	}
+	if err := m.validateGuardSpawnKeys(); err != nil {
+		return nil, err
 	}
 	if err := collision.indexPortals(m.Portals); err != nil {
 		return nil, err

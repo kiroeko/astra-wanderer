@@ -13,8 +13,9 @@ import (
 )
 
 type guardInstance struct {
-	Defeat   netcode.Tick
-	Revision uint32
+	Defeat    netcode.Tick
+	RespawnAt netcode.Tick
+	Revision  uint32
 }
 
 func (e *expedition) isCriticalGuard(guard netcode.ActorID) bool {
@@ -26,16 +27,33 @@ func (e *expedition) guardRespawnDuration() netcode.Tick {
 }
 
 func (e *expedition) markGuardDefeat(guard netcode.ActorID) {
+	instance := e.guardInstances[guard]
 	if !e.isCriticalGuard(guard) {
 		if e.guardRespawns == nil {
 			return
 		}
-		due := e.tick + e.guardRespawnDuration()
-		e.guardRespawns[due] = append(e.guardRespawns[due], guard)
+		instance.RespawnAt = e.tick + e.guardRespawnDuration()
+		e.guardRespawns[instance.RespawnAt] = append(e.guardRespawns[instance.RespawnAt], guard)
 	}
-	instance := e.guardInstances[guard]
 	instance.Defeat = e.tick
 	e.guardInstances[guard] = instance
+}
+
+func (e *expedition) initializeGuardCooldowns(data []byte) error {
+	if e.tick != 1 || e.guardRespawns == nil {
+		return netcode.ErrInvalidWorldState
+	}
+	cooldowns, err := e.layout.DecodeGuardCooldowns(data, e.rate)
+	if err != nil {
+		return err
+	}
+	for _, cooldown := range cooldowns {
+		guard := ArenaNPC + netcode.ActorID(cooldown.Spawn-1)
+		due := e.tick + netcode.Tick(cooldown.Ticks)
+		e.guardInstances[guard] = guardInstance{RespawnAt: due}
+		e.guardRespawns[due] = append(e.guardRespawns[due], guard)
+	}
+	return nil
 }
 
 func (e *expedition) applyGuardResets(input []netcode.RoomSignal) ([]netcode.RoomSignalResult, error) {
@@ -97,6 +115,15 @@ func (e *expedition) resetDefeatedGuard(guard netcode.ActorID) error {
 	spawn := e.layout.Guards[id-1]
 	home := e.RecordGrid().ChunkAt(0, spawn.X, spawn.Z)
 	rest := &e.residency
+	instance := e.guardInstances[guard]
+	if instance.Defeat == 0 {
+		// A cooldown from a prior room has no corpse to remove.
+		delete(e.guardInstances, guard)
+		if _, warm := rest.simulated[home]; warm {
+			rest.pendingGuards[home] |= ordinaryGuard
+		}
+		return nil
+	}
 	var keepAwake uint32
 	if _, warm := rest.simulated[home]; warm {
 		keepAwake = 1
@@ -110,6 +137,6 @@ func (e *expedition) resetDefeatedGuard(guard netcode.ActorID) error {
 		rest.pendingGuards[home] |= e.guardKind(id)
 	}
 	delete(e.hits, guard)
-	e.guardInstances[guard] = guardInstance{Revision: e.guardInstances[guard].Revision + 1}
+	e.guardInstances[guard] = guardInstance{Revision: instance.Revision + 1}
 	return nil
 }

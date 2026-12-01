@@ -2,7 +2,7 @@ namespace Astra.Network;
 
 public sealed record BackendPlayerPosition(int X, int Y, int Z);
 
-public sealed record BackendPlayerSave(string ProtagonistId, string WorldId, string WorldMode,
+public sealed record BackendPlayerSave(string ProtagonistId, string WorldId, string WorldMode, string ResumeMap,
     int WorldLevel, string ResumeCharacterId, BackendPlayerPosition Position, BackendPlayerPosition SafePosition,
     bool Away, int? Health, string? RevivalPoint, bool Reviving, string? RevivalRoom, BackendQuest? RequiredQuest,
     BackendQuest[]? ActiveQuests, BackendQuestDialogue? Dialogue);

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"slices"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -16,12 +17,13 @@ import (
 
 type accountWorldExport struct {
 	MainWorld
-	Quest          string                 `json:"quest,omitempty"`
-	State          json.RawMessage        `json:"state"`
-	VisitsOpen     bool                   `json:"visits_open"`
-	RevivalUnlocks []string               `json:"revival_unlocks"`
-	Positions      []accountWorldPosition `json:"positions"`
-	Chests         []accountChestClaim    `json:"chests"`
+	Quest          string                   `json:"quest,omitempty"`
+	State          json.RawMessage          `json:"state"`
+	VisitsOpen     bool                     `json:"visits_open"`
+	RevivalUnlocks []string                 `json:"revival_unlocks"`
+	Positions      []accountWorldPosition   `json:"positions"`
+	Collections    []accountCollectionState `json:"collections"`
+	GuardRefreshes []guardRefresh           `json:"guard_refreshes"`
 }
 
 type accountWorldPosition struct {
@@ -30,9 +32,11 @@ type accountWorldPosition struct {
 	Position  worlds.PersonalPosition `json:"position"`
 }
 
-type accountChestClaim struct {
-	Map  string `json:"map"`
-	Node string `json:"node"`
+type accountCollectionState struct {
+	Map         string     `json:"map"`
+	Node        string     `json:"node"`
+	Generation  int64      `json:"generation"`
+	AvailableAt *time.Time `json:"available_at"`
 }
 
 func exportAccountWorlds(ctx context.Context, tx *sql.Tx, account string, rows, bytesLeft *int) ([]accountWorldExport, error) {
@@ -44,8 +48,12 @@ func exportAccountWorlds(ctx context.Context, tx *sql.Tx, account string, rows, 
 			'position',json_build_object('x',p.x,'y',p.y,'z',p.z)) ORDER BY p.character_id,p.mode_key)
 			FROM personal_world_positions p JOIN characters c ON c.id=p.character_id
 			WHERE p.world_id=w.id AND c.account_id=$1),'[]') AS positions,
-		COALESCE((SELECT json_agg(json_build_object('map',k.map_key,'node',k.node_key) ORDER BY k.map_key,k.node_key)
-			FROM exploration_chest_claims k WHERE k.world_id=w.id AND k.account_id=$1),'[]') AS chests
+		COALESCE((SELECT json_agg(json_build_object('map',k.map_key,'node',k.node_key,'generation',k.generation,
+			'available_at',k.available_at) ORDER BY k.map_key,k.node_key)
+			FROM exploration_collection_states k WHERE k.world_id=w.id),'[]') AS collections,
+		COALESCE((SELECT json_agg(json_build_object('map',g.map_key,'spawn',g.spawn_key,
+			'defeated_at',g.defeated_at,'ready_at',g.ready_at) ORDER BY g.map_key,g.spawn_key)
+			FROM exploration_guard_refreshes g WHERE g.world_id=w.id AND g.ready_at > statement_timestamp()),'[]') AS guard_refreshes
 		FROM world_states w LEFT JOIN player_main_worlds h ON h.world_id=w.id
 		LEFT JOIN player_quests q ON q.world_id=w.id AND q.account_id=$1
 		WHERE w.owner_id=$1 AND w.retired_at IS NULL AND (h.world_id IS NOT NULL OR q.world_id IS NOT NULL)
@@ -115,12 +123,16 @@ func validArchivedWorldProgress(world accountWorldExport, characters []string) b
 		}
 		positions[key] = true
 	}
-	for _, chest := range world.Chests {
-		if !keys.Valid(chest.Map, 64) || !keys.Valid(chest.Node, 64) {
+	nodes := make(map[[2]string]bool, len(world.Collections))
+	for _, node := range world.Collections {
+		key := [2]string{node.Map, node.Node}
+		if !keys.Valid(node.Map, 64) || !keys.Valid(node.Node, 64) || nodes[key] || node.Generation < 1 ||
+			node.AvailableAt == nil && node.Generation != 1 || node.AvailableAt != nil && node.AvailableAt.IsZero() {
 			return false
 		}
+		nodes[key] = true
 	}
-	return true
+	return validGuardRefreshes(world.GuardRefreshes, "", time.Time{})
 }
 
 func restoreAccountWorlds(ctx context.Context, tx *sql.Tx, account string, archive accountPlayerSaveExport, mapping map[string]string) (string, map[string]string, error) {
@@ -196,11 +208,15 @@ func restoreArchivedWorldProgress(ctx context.Context, tx *sql.Tx, account, worl
 			return err
 		}
 	}
-	for _, chest := range previous.Chests {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO exploration_chest_claims (world_id,account_id,map_key,node_key)
-			VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, world, account, chest.Map, chest.Node); err != nil {
+	for _, node := range previous.Collections {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO exploration_collection_states AS site
+			(world_id,map_key,node_key,generation,available_at) VALUES ($1,$2,$3,$4,$5)
+			ON CONFLICT (world_id,map_key,node_key) DO UPDATE SET generation=EXCLUDED.generation, available_at=EXCLUDED.available_at
+			WHERE site.available_at IS NOT NULL AND EXCLUDED.available_at IS NOT NULL
+			  AND (site.generation,site.available_at) < (EXCLUDED.generation,EXCLUDED.available_at)`,
+			world, node.Map, node.Node, node.Generation, node.AvailableAt); err != nil {
 			return err
 		}
 	}
-	return nil
+	return writeGuardRefreshes(ctx, tx, world, previous.GuardRefreshes)
 }

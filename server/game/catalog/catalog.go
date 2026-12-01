@@ -120,6 +120,14 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			mode.TemporaryPersonalWorld = mode.PersonalWorld && policy.Lifetime == game.WorldTemporary
 			mode.Options.EndWhenVacant = policy.EndsWhenVacant()
 		}
+		if declaration.layout != nil {
+			worldMode := mode.Key
+			if mode.Parent != "" {
+				worldMode = mode.Parent
+			}
+			policy, defined := start.WorldPolicy(worldMode)
+			declaration.recordChanges = !defined || policy.RecordChanges
+		}
 		if rule.requestRecovery != nil && rule.requestRecovery(settings) && mode.Parent == "" && !mode.Options.EndWhenVacant {
 			mode.Options.Recovery = &netcode.RoomRecovery{}
 			availableRecovery[rule.recoverySetting] = true

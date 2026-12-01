@@ -20,13 +20,13 @@ import (
 )
 
 const (
-	PersonalExpeditionResultKind         = "exploration.personal-result"
-	PersonalExpeditionCriticalResultKind = "exploration.personal-critical-result"
+	PersonalExpeditionResultKind        = "exploration.personal-result"
+	PersonalExpeditionOrderedResultKind = "exploration.personal-ordered-result"
 )
 
 func PendingPersonalExpeditionResults(journal *outbox.Journal, room string) (bool, []netcode.Tick) {
 	var ordered []netcode.Tick
-	for _, key := range journal.PendingKeys(PersonalExpeditionCriticalResultKind, room) {
+	for _, key := range journal.PendingKeys(PersonalExpeditionOrderedResultKind, room) {
 		if split := strings.LastIndexByte(key, '/'); split >= 0 {
 			if tick, err := strconv.ParseUint(key[split+1:], 10, 64); err == nil {
 				ordered = append(ordered, netcode.Tick(tick))
@@ -37,29 +37,47 @@ func PendingPersonalExpeditionResults(journal *outbox.Journal, room string) (boo
 }
 
 type personalExpeditionResult struct {
-	Source   directory.PersonalResultSource `json:"source"`
-	Ordinary exploration.GuardRewards       `json:"ordinary"`
-	Critical []encounterResult              `json:"critical,omitempty"`
+	Source    directory.PersonalResultSource `json:"source"`
+	Ordinary  exploration.GuardRewards       `json:"ordinary"`
+	Critical  []encounterResult              `json:"critical,omitempty"`
+	Refreshes []guardRefresh                 `json:"refreshes,omitempty"`
+}
+
+func (result personalExpeditionResult) ordered() bool {
+	return len(result.Critical) > 0 || len(result.Refreshes) > 0
 }
 
 func stagePersonalResult(ctx context.Context, submit func(context.Context, outbox.Message) error, source directory.PersonalResultSource,
-	layout *exploration.Layout, kind uint32, batch, ordinaryBatch netcode.RoomEvents, critical []encounterResult) error {
-	rewards, err := exploration.ResolveGuardRewards(ordinaryBatch, kind, *layout.Drop, layout.Key)
+	layout *exploration.Layout, kind uint32, batch netcode.RoomEvents, critical []encounterResult, refreshes []guardRefresh) error {
+	events, reward := batch, exploration.Drop{}
+	if layout.Drop != nil {
+		reward = *layout.Drop
+	} else {
+		events.Events = nil
+	}
+	rewards, err := exploration.ResolveGuardRewards(events, kind, reward, layout.Key)
 	if errors.Is(err, exploration.ErrDropConflict) {
 		return postgres.ErrConflict
 	}
-	if err != nil || len(rewards.Drops) == 0 && len(critical) == 0 {
+	if err != nil {
 		return err
 	}
 	rewards.WorldID = source.World
-	payload, err := json.Marshal(personalExpeditionResult{Source: source, Ordinary: rewards, Critical: critical})
+	result := personalExpeditionResult{Source: source, Ordinary: rewards, Critical: critical, Refreshes: refreshes}
+	if !result.ordered() && len(rewards.Drops) == 0 {
+		return nil
+	}
+	if !validGuardRefreshes(refreshes, rewards.MapKey, rewards.OccurredAt) {
+		return postgres.ErrInvalid
+	}
+	payload, err := json.Marshal(result)
 	if err != nil {
 		return err
 	}
 	key := fmt.Sprintf("%s/%d/%d", batch.Room, batch.Epoch, batch.Tick)
 	messageKind := PersonalExpeditionResultKind
-	if len(critical) > 0 {
-		messageKind = PersonalExpeditionCriticalResultKind
+	if result.ordered() {
+		messageKind = PersonalExpeditionOrderedResultKind
 	}
 	return submit(ctx, outbox.Message{Kind: messageKind, Version: 1, Key: key, Scope: source.Room, Payload: payload})
 }
@@ -68,16 +86,16 @@ func stagePersonalResult(ctx context.Context, submit func(context.Context, outbo
 // already applied its combat tick and may continue accepting input.
 func (s *Service) PersistPersonalExpeditionResult(ctx context.Context, message outbox.Message) error {
 	var result personalExpeditionResult
-	if (message.Kind != PersonalExpeditionResultKind && message.Kind != PersonalExpeditionCriticalResultKind) ||
+	if (message.Kind != PersonalExpeditionResultKind && message.Kind != PersonalExpeditionOrderedResultKind) ||
 		message.Version != 1 || json.Unmarshal(message.Payload, &result) != nil ||
 		!result.Source.Valid() || result.Source.Room != message.Scope ||
-		(message.Kind == PersonalExpeditionCriticalResultKind) != (len(result.Critical) > 0) {
+		(message.Kind == PersonalExpeditionOrderedResultKind) != result.ordered() {
 		return errors.New("invalid personal expedition delivery")
 	}
 	ordinary := result.Ordinary
 	if ordinary.Room != result.Source.Room || ordinary.WorldID != result.Source.World || ordinary.MapKey != result.Source.Mode ||
 		ordinary.Epoch == 0 || ordinary.Tick == 0 || ordinary.OccurredAt.IsZero() || ordinary.ExpiresAt.IsZero() ||
-		len(ordinary.Drops) == 0 && len(result.Critical) == 0 {
+		len(ordinary.Drops) == 0 && !result.ordered() || !validGuardRefreshes(result.Refreshes, ordinary.MapKey, ordinary.OccurredAt) {
 		return errors.New("invalid personal expedition result")
 	}
 	for _, encounter := range result.Critical {
@@ -110,7 +128,7 @@ func (result personalExpeditionResult) persist(ctx context.Context, tx *sql.Tx, 
 	}
 	ordinary := result.Ordinary
 	var denied []netcode.ActorID
-	_, err := result.Source.SettleTx(ctx, tx, ordinary.Epoch, ordinary.Tick, len(result.Critical) > 0,
+	_, err := result.Source.SettleTx(ctx, tx, ordinary.Epoch, ordinary.Tick, result.ordered(),
 		func(saved worlds.Snapshot) (bool, error) {
 			var applied bool
 			var err error
@@ -178,7 +196,10 @@ func (result personalExpeditionResult) writeOutcomes(ctx context.Context, tx *sq
 	if err := quests.recordDefeats(ctx, tx, ordinary); err != nil {
 		return nil, false, err
 	}
-	return declined, len(accepted) > 0 || len(ordinary.Drops) > 0, nil
+	if err := writeGuardRefreshes(ctx, tx, saved.ID, result.Refreshes); err != nil {
+		return nil, false, err
+	}
+	return declined, len(accepted) > 0 || len(ordinary.Drops) > 0 || len(result.Refreshes) > 0, nil
 }
 
 type encounterDelivery uint8

@@ -363,6 +363,9 @@ func (c *replayCursor) walk(allowPrefix bool, through *Tick, visit func(*replayC
 		if err := validateRecordedSignals(input.Signals); err != nil {
 			return report, fmt.Errorf("replay tick %d: %w", next, err)
 		}
+		if n := len(input.InitialWorldData); n > maxInitialWorldDataBytes || n > 0 && input.Tick != 1 {
+			return report, fmt.Errorf("replay tick %d: %w", next, ErrInvalidWorldState)
+		}
 		if err := validateRecordedPolicies(input, record.ActionPolicies, record.ActionPolicyDigest); err != nil {
 			return report, fmt.Errorf("replay tick %d: %w", next, err)
 		}

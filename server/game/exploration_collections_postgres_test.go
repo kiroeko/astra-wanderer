@@ -13,10 +13,11 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
-func TestPostgresPrivateCollectionClaimsFollowTheAccountAndWorld(t *testing.T) {
+func TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration(t *testing.T) {
 	store := testStore(t)
 	ctx, stop := context.WithTimeout(t.Context(), 15*time.Second)
 	defer stop()
@@ -71,6 +72,9 @@ func TestPostgresPrivateCollectionClaimsFollowTheAccountAndWorld(t *testing.T) {
 	if _, err := claim(firstWorld, owner, chest, 2, true); !errors.Is(err, errCollectionUnavailable) {
 		t.Fatalf("forged initial generation: %v", err)
 	}
+	if _, err := claim(firstWorld, visitor, chest, 1, true); !errors.Is(err, identity.ErrForbidden) {
+		t.Fatalf("a visitor claimed an unopened host chest: %v", err)
+	}
 	type outcome struct {
 		receipt CollectionReceipt
 		err     error
@@ -104,48 +108,85 @@ func TestPostgresPrivateCollectionClaimsFollowTheAccountAndWorld(t *testing.T) {
 	if _, err := claim(firstWorld, alternate, chest, 1, true); !errors.Is(err, errCollectionUnavailable) {
 		t.Fatalf("switching characters reset a chest claim: %v", err)
 	}
-	for _, receipt := range []CollectionReceipt{claimOK(firstWorld, visitor, chest, 1, true), claimOK(secondWorld, owner, chest, 1, true)} {
-		if receipt.ID == one.receipt.ID {
-			t.Fatal("private chest claim escaped its character or world")
-		}
+	if receipt := claimOK(secondWorld, visitor, chest, 1, true); receipt.ID == one.receipt.ID {
+		t.Fatal("independent worlds returned the same chest receipt")
 	}
-	minted := claimOK(firstWorld, owner, mint, 1, true)
+	type gathering struct {
+		character backend.Character
+		outcome
+	}
+	gatherings := make(chan gathering, 2)
+	for _, character := range []backend.Character{owner, visitor} {
+		go func() {
+			receipt, err := claim(firstWorld, character, mint, 1, true)
+			gatherings <- gathering{character, outcome{receipt, err}}
+		}()
+	}
+	winner, other := <-gatherings, <-gatherings
+	if winner.err != nil {
+		winner, other = other, winner
+	}
+	if winner.err != nil || !errors.Is(other.err, errCollectionUnavailable) {
+		t.Fatalf("gathering must have exactly one winner: %v and %v", winner.err, other.err)
+	}
+	minted := winner.receipt
 	if minted.AvailableAt == nil || !minted.AvailableAt.After(time.Now().UTC()) {
 		t.Fatalf("missing persistent gathering cooldown: %+v", minted)
+	}
+	if replay := claimOK(firstWorld, winner.character, mint, 1, false); !reflect.DeepEqual(replay, minted) {
+		t.Fatalf("gathering retry changed the original award: %+v", replay)
 	}
 	if _, err := claim(firstWorld, owner, mint, 2, true); !errors.Is(err, errCollectionUnavailable) {
 		t.Fatalf("gathering before cooldown: %v", err)
 	}
-	view, err := service.nearbyCollections(ctx, firstWorld, owner.Profile)
-	if err != nil || len(view) != 1 || view[0].Key != mint.Key || view[0].Ready || view[0].Generation != 2 {
-		t.Fatalf("owner collection projection: %v, %v", view, err)
-	}
-	if alt, err := service.nearbyCollections(ctx, firstWorld, alternate.Profile); err != nil || len(alt) != 1 || alt[0].Key != mint.Key || !alt[0].Ready {
-		t.Fatalf("alternate character refreshed a chest or inherited a resource cooldown: %v, %v", alt, err)
+	for _, character := range []backend.Character{owner, visitor, alternate} {
+		view, err := service.nearbyCollections(ctx, firstWorld, character.Profile)
+		if err != nil || len(view) != 1 || view[0].Key != mint.Key || view[0].Ready || view[0].Generation != 2 ||
+			view[0].AvailableAt == nil || !view[0].AvailableAt.Equal(*minted.AvailableAt) {
+			t.Fatalf("characters did not see the same gathering cooldown: %v, %v", view, err)
+		}
 	}
 	remote := firstWorld
 	remote.member.Actor = netcode.ActorState{X: 20_000, Z: 10_000}
 	if far, err := service.nearbyCollections(ctx, remote, owner.Profile); err != nil || len(far) != 0 {
 		t.Fatalf("distant node projection: %v, %v", far, err)
 	}
-	if visitorView, err := service.nearbyCollections(ctx, firstWorld, visitor.Profile); err != nil || len(visitorView) != 1 || !visitorView[0].Ready {
-		t.Fatalf("visitor's gathering state reused the owner's cooldown: %v, %v", visitorView, err)
+	independent := claimOK(secondWorld, visitor, mint, 1, true)
+	if independent.ID == minted.ID {
+		t.Fatal("a shared gathering cooldown leaked into a separate world")
 	}
-	if _, err := store.DB().ExecContext(ctx, `UPDATE exploration_collection_receipts SET
-		claimed_at = statement_timestamp()-interval '2 second', available_at = statement_timestamp()-interval '1 second' WHERE id=$1`, minted.ID); err != nil {
+	if _, err := store.DB().ExecContext(ctx, `UPDATE exploration_collection_states SET
+		available_at=statement_timestamp()-interval '1 second' WHERE world_id=$1 AND map_key=$2 AND node_key=$3`,
+		firstWorld.worldID, firstWorld.mapKey, mint.Key); err != nil {
 		t.Fatal(err)
 	}
-	if renewable := claimOK(firstWorld, owner, mint, 2, true); renewable.ID == minted.ID || renewable.Generation != 2 {
+	rolledBack := errors.New("after granting the collection")
+	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
+		profile, err := backend.LockCharacterInTx(ctx, tx, winner.character.AccountID, winner.character.ID)
+		if err != nil {
+			return struct{}{}, err
+		}
+		if _, err := claimCollectionTx(ctx, tx, firstWorld, profile.Profile, mint, 2, true, nil); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, rolledBack
+	}); !errors.Is(err, rolledBack) {
+		t.Fatalf("unable to exercise the rollback: %v", err)
+	}
+	if renewable := claimOK(firstWorld, other.character, mint, 2, true); renewable.ID == minted.ID || renewable.Generation != 2 {
 		t.Fatalf("fresh gathering generation reused old identity: %+v", renewable)
 	}
 	bag, err := store.Inventory(ctx, owner.AccountID, owner.ID)
-	var ledger int
-	if ledgerErr := store.DB().QueryRowContext(ctx, `SELECT count(*) FROM asset_ledger WHERE character_id=$1 AND source='collection'`, owner.ID).
-		Scan(&ledger); ledgerErr != nil {
-		t.Fatal(ledgerErr)
+	var ledger, receipts int
+	if err := store.DB().QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM asset_ledger WHERE character_id IN ($1,$2) AND source='collection'),
+		(SELECT count(*) FROM exploration_collection_receipts WHERE world_id IN ($3,$4))`,
+		owner.ID, visitor.ID, firstWorld.worldID, secondWorld.worldID).Scan(&ledger, &receipts); err != nil {
+		t.Fatal(err)
 	}
-	if err != nil || ledger != 4 || !reflect.DeepEqual(bag.Items, []backend.ItemStack{{Key: "forest-mint", Quantity: 2}, {Key: "forest-supply", Quantity: 2}}) {
-		t.Fatalf("replayed grants touched inventories or ledger: %+v, ledger %d, %v", bag, ledger, err)
+	if err != nil || ledger != 5 || receipts != 5 ||
+		!reflect.DeepEqual(bag.Items, []backend.ItemStack{{Key: "forest-mint", Quantity: 1}, {Key: "forest-supply", Quantity: 1}}) {
+		t.Fatalf("the replay or failed transaction affected inventory, ledger or receipts: %+v, ledger %d, receipts %d, %v", bag, ledger, receipts, err)
 	}
 
 	cache, ok := layout.CollectionNode("ruins-cache")
@@ -197,19 +238,18 @@ func TestPostgresPrivateCollectionClaimsFollowTheAccountAndWorld(t *testing.T) {
 	if view := cacheView(firstWorld, owner); view.Locked || !view.Ready {
 		t.Fatalf("the committed mechanism did not unlock the visible cache: %+v", view)
 	}
-	if view := cacheView(secondWorld, owner); !view.Locked || view.Ready {
+	if view := cacheView(secondWorld, visitor); !view.Locked || view.Ready {
 		t.Fatalf("shared unlock escaped its host's world: %+v", view)
 	}
 	if _, err := claimCache(firstWorld, owner, false); !errors.Is(err, errInteractionOutOfRange) {
 		t.Fatalf("unlock bypassed authoritative reachability: %v", err)
 	}
-	oneCache, err := claimCache(firstWorld, owner, true)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := claimCache(firstWorld, visitor, true); !errors.Is(err, identity.ErrForbidden) {
+		t.Fatalf("a shared door unlock allowed a visitor to take the chest: %v", err)
 	}
-	twoCache, err := claimCache(firstWorld, visitor, true)
-	if err != nil || twoCache.ID == oneCache.ID || twoCache.Item.Key != "ruins-token" {
-		t.Fatalf("each eligible account must get one distinct claim: %+v, %v", twoCache, err)
+	oneCache, err := claimCache(firstWorld, owner, true)
+	if err != nil || oneCache.Item.Key != "ruins-token" {
+		t.Fatalf("owner could not collect the guarded chest: %+v, %v", oneCache, err)
 	}
 	views, err := service.nearbyCollections(ctx, firstWorld, visitor.Profile)
 	for _, view := range views {

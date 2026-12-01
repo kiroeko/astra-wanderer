@@ -147,11 +147,15 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 		if _, err := tx.ExecContext(ctx, `UPDATE player_main_worlds SET safe_x=$2,safe_z=$3 WHERE world_id=$1`, unlocked.ID, safe.X, safe.Z); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO exploration_chest_claims (world_id,account_id,map_key,node_key)
-			VALUES ($1,$2,$3,'shore-chest')`, unlocked.ID, account, island); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO exploration_collection_states (world_id,map_key,node_key,generation,available_at)
+			VALUES ($1,$2,'shore-chest',1,NULL), ($1,$2,'shore-mint',2,statement_timestamp()+interval '5 minute')`, unlocked.ID, island); err != nil {
 			return err
 		}
-		return writePlayerSave(ctx, tx, account, PlayerSave{WorldID: unlocked.ID, WorldLevel: 1, ProtagonistID: profile.ID, ResumeCharacterID: profile.ID})
+		if _, err := tx.ExecContext(ctx, `INSERT INTO exploration_guard_refreshes (world_id,map_key,spawn_key,defeated_at,ready_at)
+			VALUES ($1,$2,'shore-guard',statement_timestamp(),statement_timestamp()+interval '5 minute')`, unlocked.ID, island); err != nil {
+			return err
+		}
+		return writePlayerSave(ctx, tx, account, PlayerSave{WorldID: unlocked.ID, WorldLevel: 1, ProtagonistID: profile.ID, ResumeCharacterID: profile.ID, ResumeMap: island})
 	})
 	archive, err = store.ExportAccount(ctx, account, ExportAccountData)
 	if err != nil {
@@ -163,12 +167,17 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 	}
 	importArchive()
 	loaded, err := readPlayerSave(ctx, store.DB(), copyAccount.ID)
-	var roots, chestClaims int
+	var roots, collections, cooldowns int
 	countErr := store.DB().QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM player_main_worlds h JOIN world_states w ON w.id=h.world_id WHERE w.owner_id=$1),
-		(SELECT count(*) FROM exploration_chest_claims WHERE account_id=$1 AND world_id=$2)`, copyAccount.ID, loaded.WorldID).Scan(&roots, &chestClaims)
-	if err != nil || countErr != nil || loaded.WorldMode != island || loaded.WorldID == unlocked.ID || loaded.Position != safe ||
-		roots != 2 || chestClaims != 1 {
-		t.Fatalf("restored save lost an independent world or its claim: %+v (%d worlds, %d claims) %v / %v", loaded, roots, chestClaims, err, countErr)
+		(SELECT count(*) FROM exploration_collection_states WHERE world_id=$2 AND
+			(node_key='shore-chest' AND generation=1 AND available_at IS NULL OR
+			node_key='shore-mint' AND generation=2 AND available_at > statement_timestamp())),
+		(SELECT count(*) FROM exploration_guard_refreshes WHERE world_id=$2 AND spawn_key='shore-guard'
+			AND ready_at > statement_timestamp())`, copyAccount.ID, loaded.WorldID).Scan(&roots, &collections, &cooldowns)
+	if err != nil || countErr != nil || loaded.WorldMode != island || loaded.ResumeMap != island ||
+		loaded.WorldID == unlocked.ID || loaded.Position != safe || roots != 2 || collections != 2 || cooldowns != 1 {
+		t.Fatalf("restored save lost a world or its resource state: %+v (%d worlds, %d collections, %d cooldowns) %v / %v",
+			loaded, roots, collections, cooldowns, err, countErr)
 	}
 }

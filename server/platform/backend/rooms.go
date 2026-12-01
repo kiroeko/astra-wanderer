@@ -72,6 +72,9 @@ type Mode struct {
 	// TemporaryPersonalWorld allows the host to clean up retired worlds of this mode.
 	TemporaryPersonalWorld bool
 	PreparePersonalRoom    func(context.Context, PersonalRoom, netcode.RoomOptions) (netcode.RoomOptions, error)
+	// LoadPersonalRoomStart reads committed first-tick data for a fresh
+	// personal instance after the previous room's ordered results settled.
+	LoadPersonalRoomStart func(context.Context, *sql.Tx, string, uint32) ([]byte, error)
 	// PendingRoomResults reports locally accepted persistent effects of this
 	// room. Closing retains their authority after removing the live route.
 	PendingRoomResults func(string) (pending bool, ordered []netcode.Tick)
@@ -347,6 +350,14 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 		options.Recovery = nil
 	}
 	var saved worlds.Snapshot
+	var initialWorldData []byte
+	deferredStart := request.Personal && mode.LoadPersonalRoomStart != nil
+	loadWorldStart := func(tx *sql.Tx) (err error) {
+		if deferredStart {
+			initialWorldData, err = mode.LoadPersonalRoomStart(ctx, tx, saved.ID, options.Config.TicksPerSecond)
+		}
+		return err
+	}
 	roomID := rand.Text()
 	if mode.Persistent {
 		if r.store == nil {
@@ -371,7 +382,10 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 		}
 		if r.directory == nil {
 			if _, err := InTx(ctx, r.store, func(tx *sql.Tx) (struct{}, error) {
-				return struct{}{}, resolveRetiredResults(ctx, tx, saved.ID, mode.Key)
+				if err := resolveRetiredResults(ctx, tx, saved.ID, mode.Key); err != nil {
+					return struct{}{}, err
+				}
+				return struct{}{}, loadWorldStart(tx)
 			}); err != nil {
 				return roomdirectory.RoomView{}, err
 			}
@@ -386,6 +400,7 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 			return roomdirectory.RoomView{}, err
 		}
 	}
+	options.DeferWorldStart = deferredStart
 	room, err := r.network.AddRoom(roomID, options)
 	if err != nil {
 		return roomdirectory.RoomView{}, err
@@ -405,7 +420,10 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 	}
 	if r.directory != nil {
 		cleanup, err := r.directory.publishCreation(ctx, view, requestID, joinFilterKey, matchRoom, func(tx *sql.Tx) error {
-			return prepareRoomPublication(ctx, tx, room, saved)
+			if err := prepareRoomPublication(ctx, tx, room, saved); err != nil {
+				return err
+			}
+			return loadWorldStart(tx)
 		})
 		if err != nil {
 			r.stopUnpublishedRoom(item, cleanup)
@@ -420,7 +438,12 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 			return roomdirectory.RoomView{}, err
 		}
 	}
-	view, err = r.createdRoomView(item, true)
+	if deferredStart {
+		err = room.StartWorld(initialWorldData)
+	}
+	if err == nil {
+		view, err = r.createdRoomView(item, true)
+	}
 	if err != nil {
 		r.stopUnpublishedRoom(item, r.directory != nil)
 		if r.directory != nil {

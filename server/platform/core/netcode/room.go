@@ -22,6 +22,9 @@ type RoomOptions struct {
 	Config   RoomConfig
 	Initial  []byte
 	NewWorld WorldFactory
+	// DeferWorldStart holds the first tick until the host supplies the
+	// committed instance data through StartWorld.
+	DeferWorldStart bool
 	// StateSchemas publishes the field contracts used by typed room records.
 	StateSchemas []*StateSchema
 	// StateGraphs publishes the contracts used by bound object graphs.
@@ -215,8 +218,11 @@ type Room struct {
 	members             atomic.Pointer[[]RoomMember]
 	membership          roomMembership
 	worldState          atomic.Pointer[WorldStateInput]
+	worldStart          chan []byte
+	worldStartSet       atomic.Bool
 
 	// The room loop owns all fields below.
+	initialWorldData    []byte
 	tick                Tick
 	nextActor           ActorID
 	seats               map[ActorID]*seat
@@ -288,6 +294,9 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 			return nil, fmt.Errorf("fingerprint room state contracts: %w", err)
 		}
 		if len(options.Recovery.Checkpoint) != 0 {
+			if options.DeferWorldStart {
+				return nil, ErrRoomRecoveryUnsupported
+			}
 			checkpoint, err = decodeRoomCheckpoint(options.Recovery.Checkpoint)
 			if err != nil {
 				return nil, err
@@ -337,6 +346,9 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 		membership:      roomMembership{changed: make(chan struct{})},
 		terminationWake: make(chan struct{}, 1),
 		recordInterval:  Tick(options.Config.RecordIntervalTicks), nextRecordPublish: Tick(options.Config.RecordIntervalTicks),
+	}
+	if options.DeferWorldStart {
+		room.worldStart = make(chan []byte, 1)
 	}
 	actorBufferTicks := retainedActionHistoryTicks(actions, options.Config.TicksPerSecond)
 	room.latest.bufferedActors = make([]bufferedActorFrame, actorBufferTicks)
@@ -450,6 +462,13 @@ func (r *Room) run(ctx context.Context) {
 	defer func() { r.finishSeats(err, seatReason) }()
 	operation := "run room"
 	defer recoverRoomPanic(&err, &operation, 0)
+	if r.worldStart != nil {
+		select {
+		case r.initialWorldData = <-r.worldStart:
+		case <-ctx.Done():
+			return
+		}
+	}
 	interval := time.Second / time.Duration(r.config.TicksPerSecond)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -781,7 +800,8 @@ func (r *Room) join(ctx context.Context, in roomInput, join *wire.Join, input *T
 }
 
 func (r *Room) advance(ctx context.Context) (advanceErr error) {
-	input := TickInput{Tick: r.tick + 1, ChunkChanges: r.nextChunks, Seats: r.nextSeats}
+	input := TickInput{Tick: r.tick + 1, ChunkChanges: r.nextChunks, Seats: r.nextSeats, InitialWorldData: r.initialWorldData}
+	r.initialWorldData = nil
 	r.nextSeats = nil
 	plan := r.termination.Load()
 	if plan != nil {

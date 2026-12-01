@@ -92,9 +92,9 @@ func (r *roomRuntime) open(settings *serveSettings, address netip.AddrPort, stor
 
 	r.rewards = backend.NewRewardQueue(store, time.Duration(host.RewardCommitTimeout))
 	r.effects, err = outbox.Open(host.effectJournalPath(), map[string]outbox.Handler{
-		game.GuardDropKind:                        service.PersistGuardDrops,
-		game.PersonalExpeditionResultKind:         service.PersistPersonalExpeditionResult,
-		game.PersonalExpeditionCriticalResultKind: service.PersistPersonalExpeditionResult,
+		game.GuardDropKind:                       service.PersistGuardDrops,
+		game.PersonalExpeditionResultKind:        service.PersistPersonalExpeditionResult,
+		game.PersonalExpeditionOrderedResultKind: service.PersistPersonalExpeditionResult,
 	}, time.Duration(host.RewardCommitTimeout), host.EffectJournalMaxPending,
 		outbox.BatchDelivery{Kind: game.GuardDropKind, Handle: service.PersistGuardDropBatch})
 	if err != nil {

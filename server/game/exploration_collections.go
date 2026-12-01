@@ -75,28 +75,27 @@ func (s *Service) nearbyCollections(ctx context.Context, place lootLocation, pro
 		views[index] = CollectionNodeView{Key: node.Key, Name: node.Name, Kind: node.Kind, Position: node.Position,
 			Radius: node.Radius, Generation: 1, Ready: !locked, Locked: locked}
 	}
-	rows, err := s.Store.DB().QueryContext(ctx, `SELECT keys.key, COALESCE(latest.generation,0), latest.available_at,
-		COALESCE(latest.available_at <= statement_timestamp(), FALSE), chest.node_key IS NOT NULL
-		FROM unnest($4::varchar[]) keys(key)
-		LEFT JOIN LATERAL (SELECT generation, available_at FROM exploration_collection_receipts
-			WHERE world_id = $1 AND map_key = $2 AND character_id = $3 AND node_key = keys.key
-			ORDER BY generation DESC LIMIT 1) latest ON TRUE
-		LEFT JOIN exploration_chest_claims chest ON chest.world_id=$1 AND chest.map_key=$2 AND chest.account_id=$5 AND chest.node_key=keys.key`,
-		place.worldID, place.mapKey, profile.ID, keys, profile.AccountID)
+	rows, err := s.Store.DB().QueryContext(ctx, `SELECT keys.key, COALESCE(state.generation,0), state.available_at,
+		COALESCE(state.available_at <= statement_timestamp(), FALSE), w.owner_id = $4
+		FROM world_states w CROSS JOIN unnest($3::varchar[]) keys(key)
+		LEFT JOIN exploration_collection_states state ON state.world_id=w.id AND state.map_key=$2 AND state.node_key=keys.key
+		WHERE w.id=$1 AND w.personal AND w.retired_at IS NULL`, place.worldID, place.mapKey, keys, profile.AccountID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	found := 0
 	for rows.Next() {
 		var key string
 		var generation int64
 		var available sql.NullTime
-		var ready, claimed bool
-		if err := rows.Scan(&key, &generation, &available, &ready, &claimed); err != nil {
+		var ready, owner bool
+		if err := rows.Scan(&key, &generation, &available, &ready, &owner); err != nil {
 			return nil, err
 		}
+		found++
 		view := &views[indices[key]]
-		if view.Kind == exploration.CollectionChest && claimed {
+		if view.Kind == exploration.CollectionChest && (!owner || generation != 0) {
 			view.Key = ""
 			continue
 		}
@@ -110,7 +109,13 @@ func (s *Service) nearbyCollections(ctx context.Context, place lootLocation, pro
 		}
 		view.AvailableAt = collectionTime(available)
 	}
-	return slices.DeleteFunc(views, func(view CollectionNodeView) bool { return view.Key == "" }), rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if found == 0 {
+		return nil, postgres.ErrNotFound
+	}
+	return slices.DeleteFunc(views, func(view CollectionNodeView) bool { return view.Key == "" }), nil
 }
 
 func collectionTime(value sql.NullTime) *time.Time {
@@ -165,6 +170,18 @@ func (s *Service) claimCollection(ctx context.Context, room string, caller ident
 
 func claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootLocation, profile characters.Profile, node exploration.CollectionNode,
 	generation int64, reachable bool, opened map[string]bool) (CollectionReceipt, error) {
+	if generation < 1 {
+		return CollectionReceipt{}, postgres.ErrInvalid
+	}
+	if node.Kind == exploration.CollectionChest {
+		var owner bool
+		if err := tx.QueryRowContext(ctx, `SELECT owner_id=$2 FROM world_states WHERE id=$1`, place.worldID, profile.AccountID).Scan(&owner); err != nil {
+			return CollectionReceipt{}, err
+		}
+		if !owner {
+			return CollectionReceipt{}, identity.ErrForbidden
+		}
+	}
 	character := profile.ID
 	const nodeReceipt = ` WHERE world_id = $1 AND map_key = $2 AND character_id = $3 AND node_key = $4`
 	args := []any{place.worldID, place.mapKey, character, node.Key}
@@ -183,29 +200,25 @@ func claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootLocation, prof
 	if !reachable {
 		return CollectionReceipt{}, errInteractionOutOfRange
 	}
-	var prior int64
-	ready := true
-	err = tx.QueryRowContext(ctx, `SELECT generation, COALESCE(available_at <= statement_timestamp(), FALSE)
-		FROM exploration_collection_receipts`+nodeReceipt+` ORDER BY generation DESC LIMIT 1`, args...).Scan(&prior, &ready)
-	if err != nil && !postgres.IsMissing(err) {
-		return CollectionReceipt{}, err
-	}
-	if !ready || prior == math.MaxInt64 || generation != prior+1 || node.Kind == exploration.CollectionChest && prior != 0 {
+	// Competing characters contend on the same site's generation. The state
+	// advances only when its award and receipt also commit.
+	var claimedAt time.Time
+	err = tx.QueryRowContext(ctx, `INSERT INTO exploration_collection_states AS site
+		(world_id,map_key,node_key,generation,available_at)
+		SELECT $1::varchar,$2::varchar,$3::varchar,$4::bigint,
+			CASE WHEN $5::integer>0 THEN statement_timestamp()+make_interval(secs => $5::integer) END
+		WHERE $4=1 OR ($5>0 AND EXISTS (SELECT 1 FROM exploration_collection_states
+			WHERE world_id=$1 AND map_key=$2 AND node_key=$3))
+		ON CONFLICT (world_id,map_key,node_key) DO UPDATE SET
+			generation=EXCLUDED.generation, available_at=EXCLUDED.available_at
+		WHERE $5>0 AND site.generation=EXCLUDED.generation-1 AND site.available_at<=statement_timestamp()
+		RETURNING statement_timestamp(), available_at`,
+		place.worldID, place.mapKey, node.Key, generation, node.RespawnSeconds).Scan(&claimedAt, &available)
+	if postgres.IsMissing(err) {
 		return CollectionReceipt{}, errCollectionUnavailable
 	}
-	if node.Kind == exploration.CollectionChest {
-		result, err := tx.ExecContext(ctx, `INSERT INTO exploration_chest_claims (world_id,account_id,map_key,node_key)
-			VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, place.worldID, profile.AccountID, place.mapKey, node.Key)
-		if err != nil {
-			return CollectionReceipt{}, err
-		}
-		claimed, err := result.RowsAffected()
-		if err != nil {
-			return CollectionReceipt{}, err
-		}
-		if claimed == 0 {
-			return CollectionReceipt{}, errCollectionUnavailable
-		}
+	if err != nil {
+		return CollectionReceipt{}, err
 	}
 	progress, err := readProgress(profile)
 	if err != nil {
@@ -222,11 +235,10 @@ func claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootLocation, prof
 	if err != nil {
 		return CollectionReceipt{}, err
 	}
-	err = tx.QueryRowContext(ctx, `INSERT INTO exploration_collection_receipts
-		(world_id, map_key, character_id, node_key, generation, id, item_key, quantity, experience, level_after, experience_after, available_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,CASE WHEN $12::integer > 0 THEN statement_timestamp()+make_interval(secs => $12::integer) END)
-		RETURNING available_at`, place.worldID, place.mapKey, character, node.Key, generation, receipt.ID, receipt.Item.Key,
-		receipt.Item.Quantity, receipt.Experience, receipt.Progress.Level, receipt.Progress.Experience, node.RespawnSeconds).Scan(&available)
+	_, err = tx.ExecContext(ctx, `INSERT INTO exploration_collection_receipts
+		(world_id, map_key, character_id, node_key, generation, id, item_key, quantity, experience, level_after, experience_after, claimed_at, available_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, place.worldID, place.mapKey, character, node.Key, generation, receipt.ID,
+		receipt.Item.Key, receipt.Item.Quantity, receipt.Experience, receipt.Progress.Level, receipt.Progress.Experience, claimedAt, available)
 	receipt.AvailableAt = collectionTime(available)
 	return receipt, err
 }

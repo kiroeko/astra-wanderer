@@ -210,12 +210,63 @@ func TestPostgresPlayerSafeReturnHealthAndRosterRevival(t *testing.T) {
 	if save := read(); save.Position != last || save.SafePosition != safe || save.Health == nil || *save.Health != 71 || save.Away {
 		t.Fatalf("normal logout: %+v", save)
 	}
-	checkpoint(child, profile, worlds.PersonalPosition{X: 800, Z: 700}, 49)
-	if save := read(); save.Position != safe || !save.Away || save.Health == nil || *save.Health != 49 {
-		t.Fatalf("away logout: %+v", save)
+	childPoint := worlds.PersonalPosition{X: 800, Z: 700}
+	checkpoint(child, profile, childPoint, 49)
+	if save := read(); save.Position != childPoint || save.ResumeMap != child.Mode || save.Away ||
+		save.SafePosition != safe || save.Health == nil || *save.Health != 49 {
+		t.Fatalf("owned child map lost the bookmark or its home safety anchor: %+v", save)
 	}
-	data, err := s.restorePlayerActor(ctx, home, profile, []byte(`{}`))
+	admissionData, err := PersonalPositionAdmission(s.templates, s.growth)(profile, &childPoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := s.restorePlayerActor(ctx, child, profile, admissionData)
 	var restored combat.PlayerProfile
+	if err != nil || json.Unmarshal(data, &restored) != nil || restored.Spawn == nil ||
+		restored.Spawn.X != childPoint.X || restored.Spawn.Z != childPoint.Z || restored.Health == nil || *restored.Health != 49 {
+		t.Fatalf("restore the child map's position and health: %s, %v", data, err)
+	}
+	second, err := store.CreateCharacter(ctx, profile.AccountID, "Other pilot", profile.Template, profile.Save.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := readFormation(ctx, store.DB(), profile.AccountID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bookmark := read()
+	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
+		// A post-tutorial player may choose a formation without the protagonist.
+		if _, err := tx.ExecContext(ctx, `UPDATE player_quests SET entered=FALSE,completed=TRUE
+			WHERE account_id=$1 AND quest_key='first-steps'`, profile.AccountID); err != nil {
+			return struct{}{}, err
+		}
+		formation, err := writeFormation(ctx, tx, profile.AccountID, Formation{Name: "Other pilot", Characters: []string{second.ID}})
+		if err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, s.selectCampaignFormation(ctx, tx, profile.AccountID, formation, bookmark)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bookmark = read()
+	if bookmark.ResumeMap != child.Mode || bookmark.Position != childPoint || bookmark.ResumeCharacterID != second.ID {
+		t.Fatalf("changing formations wrote the child position to the wrong map: %+v", bookmark)
+	}
+	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
+		return struct{}{}, s.selectCampaignFormation(ctx, tx, profile.AccountID, original, bookmark)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, visitor, foreign := progressionFixture(t, store)
+	away := child
+	away.ID, away.WorldID, away.Owner = "visitor-child", foreign.WorldID, visitor.AccountID
+	checkpoint(away, profile, childPoint, 49)
+	if save := read(); save.Position != safe || save.ResumeMap != home.Mode || !save.Away || save.Health == nil || *save.Health != 49 {
+		t.Fatalf("a visit overwrote the home return anchor: %+v", save)
+	}
+	data, err = s.restorePlayerActor(ctx, home, profile, []byte(`{}`))
+	restored = combat.PlayerProfile{}
 	if err != nil || json.Unmarshal(data, &restored) != nil || restored.Spawn == nil || restored.Spawn.X != safe.X ||
 		restored.Health == nil || *restored.Health != 49 || restored.Passage != nil {
 		t.Fatalf("restore safe point and HP without passage effects: %s, %v", data, err)
@@ -225,10 +276,6 @@ func TestPostgresPlayerSafeReturnHealthAndRosterRevival(t *testing.T) {
 		t.Fatalf("no waypoint should revive in place: %+v", save)
 	}
 	checkpoint(home, profile, last, 200)
-	second, err := store.CreateCharacter(ctx, profile.AccountID, "Other pilot", profile.Template, profile.Save.Data)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if _, err := store.DB().ExecContext(ctx, `UPDATE player_formations SET second_character_id=$2 WHERE account_id=$1 AND active`,
 		profile.AccountID, second.ID); err != nil {
 		t.Fatal(err)

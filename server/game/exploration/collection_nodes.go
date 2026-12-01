@@ -14,7 +14,7 @@ const (
 	maxNodesPerCell  = 16
 )
 
-// CollectionNode is the immutable definition of a privately claimed reward.
+// CollectionNode is the immutable definition of a shared map object and its reward.
 type CollectionNode struct {
 	Key               string `json:"key"`
 	Name              string `json:"name"`

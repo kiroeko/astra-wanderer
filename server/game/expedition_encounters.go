@@ -32,12 +32,16 @@ type encounterResult struct {
 // PersonalExpeditionResults accepts a durable delivery before publishing the
 // fight. It never waits on PostgreSQL from the room loop.
 func PersonalExpeditionResults(source directory.PersonalResultSource, submit func(context.Context, outbox.Message) error,
-	kind uint32, firstGuard netcode.ActorID, layout *exploration.Layout) func(context.Context, netcode.RoomEvents) error {
-	if layout.Drop == nil {
+	kind uint32, firstGuard netcode.ActorID, layout *exploration.Layout, recordChanges bool) func(context.Context, netcode.RoomEvents) error {
+	persistRefreshes := recordChanges && layout.OrdinaryGuardRespawnSeconds != 0
+	if layout.Drop == nil && !persistRefreshes {
 		return nil
 	}
-	ordinary := guardDropCommitter(submit, kind, *layout.Drop, layout.Key, source.World)
-	if len(layout.CriticalEncounters) == 0 && !source.Recoverable {
+	var ordinary func(context.Context, netcode.RoomEvents) error
+	if layout.Drop != nil {
+		ordinary = guardDropCommitter(submit, kind, *layout.Drop, layout.Key, source.World)
+	}
+	if len(layout.CriticalEncounters) == 0 && !persistRefreshes && !source.Recoverable {
 		return ordinary
 	}
 	critical := make(map[netcode.ActorID]string, len(layout.CriticalEncounters))
@@ -54,10 +58,19 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 		normalBatch := batch
 		normalBatch.Events = make([]netcode.WorldEvent, 0, len(batch.Events))
 		var completed []encounterResult
+		var refreshes []guardRefresh
 		for i, event := range batch.Events {
 			key := critical[event.Target]
 			if event.Kind != kind || key == "" {
 				normalBatch.Events = append(normalBatch.Events, event)
+				if persistRefreshes && event.Kind == kind && event.Target >= firstGuard {
+					spawn := int(event.Target - firstGuard)
+					if spawn < len(layout.GuardSpawnKeys) {
+						defeat := batch.OccurredAt.UTC()
+						refreshes = append(refreshes, guardRefresh{Map: layout.Key, Spawn: layout.GuardSpawnKeys[spawn],
+							DefeatedAt: defeat, ReadyAt: defeat.Add(time.Duration(layout.OrdinaryGuardRespawnSeconds) * time.Second)})
+					}
+				}
 				continue
 			}
 			defeat := batch
@@ -71,10 +84,10 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 			}
 			completed = append(completed, result)
 		}
-		if !source.Recoverable && len(completed) == 0 {
+		if !source.Recoverable && len(completed) == 0 && len(refreshes) == 0 && ordinary != nil {
 			return ordinary(ctx, normalBatch)
 		}
-		return stagePersonalResult(ctx, submit, source, layout, kind, batch, normalBatch, completed)
+		return stagePersonalResult(ctx, submit, source, layout, kind, normalBatch, completed, refreshes)
 	}
 }
 

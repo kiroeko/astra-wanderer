@@ -4,6 +4,7 @@ package catalog
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -28,6 +29,7 @@ type modeDeclaration struct {
 	rules           *rulesetDeclaration
 	personalSignals []string
 	payout          *backend.Payout
+	recordChanges   bool
 }
 
 type rulesetDeclaration struct {
@@ -226,8 +228,14 @@ func describeExpedition(c *Catalog, _ Settings, declaration modeDeclaration, con
 func bindExpeditionEffects(mode *backend.Mode, declaration modeDeclaration, _ *backend.RewardQueue, effects *outbox.Journal) {
 	layout := declaration.layout
 	mode.PendingRoomResults = func(room string) (bool, []netcode.Tick) { return game.PendingPersonalExpeditionResults(effects, room) }
+	if declaration.recordChanges && layout.OrdinaryGuardRespawnSeconds != 0 {
+		mode.LoadPersonalRoomStart = func(ctx context.Context, tx *sql.Tx, world string, rate uint32) ([]byte, error) {
+			return game.LoadGuardCooldowns(ctx, tx, world, layout, rate)
+		}
+	}
 	mode.PreparePersonalRoom = func(_ context.Context, personal backend.PersonalRoom, options netcode.RoomOptions) (netcode.RoomOptions, error) {
-		options.CommitEvents = game.PersonalExpeditionResults(personal.ResultSource(), effects.Submit, native.ArenaDefeatedEvent, native.ArenaNPC, layout)
+		options.CommitEvents = game.PersonalExpeditionResults(personal.ResultSource(), effects.Submit, native.ArenaDefeatedEvent, native.ArenaNPC,
+			layout, declaration.recordChanges)
 		options.SignalNames = append(slices.Clone(options.SignalNames), declaration.personalSignals...)
 		if options.Recovery != nil {
 			options.Recovery.RetrySignals = len(options.SignalNames) != 0
