@@ -56,6 +56,7 @@ func CheckSchema(ctx context.Context, store GameplayPersistence) error {
 		{"exploration_collection_states", "world_id, map_key, node_key, generation, available_at"},
 		{"exploration_guard_refreshes", "world_id, map_key, spawn_key, defeated_at, ready_at"},
 		{"exploration_encounter_completions", "world_id, map_key, encounter_key, source_room_id, source_epoch, source_tick, completed_at"},
+		{"exploration_encounter_awards", "id, world_id, map_key, encounter_key, character_id, item_key, quantity"},
 		{"exploration_encounter_declines", "world_id, source_room_id, source_epoch, source_tick, guard_actor"},
 		{"farm_actions", "id, world_id, character_id, request_id, operation, plot, revision"},
 		{"expedition_object_actions", "id, world_id, character_id, request_id, map_key, object_key, revision"},

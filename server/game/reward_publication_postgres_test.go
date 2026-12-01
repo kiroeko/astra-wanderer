@@ -40,7 +40,8 @@ func (world *defeatWorld) Step(input netcode.TickInput, _ netcode.History) (netc
 		world.defeated = true
 		defeat := netcode.WorldEvent{Kind: 1, Source: input.Players[0].Actor, Target: 100}
 		if world.guard {
-			defeat = exploration.GuardDefeatEvent(defeat, exploration.Point{X: 5}, []netcode.ActorID{input.Players[0].Actor, input.Players[1].Actor})
+			defeat = exploration.GuardDefeatEvent(defeat, exploration.Point{X: 5}, input.Players[0].Actor,
+				[]netcode.ActorID{input.Players[0].Actor, input.Players[1].Actor})
 			frame.Events = []netcode.WorldEvent{defeat}
 		} else {
 			frame.Events = []netcode.WorldEvent{defeat, defeat}
@@ -265,8 +266,8 @@ func TestPostgresGuardDropsCommitAsOneBatch(t *testing.T) {
 	batch := netcode.RoomEvents{Room: "loot-" + rand.Text(), Epoch: 2, Tick: 3, OccurredAt: time.Now().UTC(),
 		Members: []netcode.RoomMember{{Actor: 1, Principal: character.ID}, {Actor: 2, Principal: "absent-" + rand.Text()}},
 		Events: []netcode.WorldEvent{
-			exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: 1, Target: 100}, exploration.Point{X: 5}, []netcode.ActorID{1}),
-			exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: 1, Target: 101}, exploration.Point{Z: 5}, []netcode.ActorID{1, 2})}}
+			exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: 1, Target: 100}, exploration.Point{X: 5}, 1, []netcode.ActorID{1}),
+			exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: 1, Target: 101}, exploration.Point{Z: 5}, 2, []netcode.ActorID{1, 2})}}
 	check := func(want int) {
 		t.Helper()
 		var count int
@@ -296,7 +297,7 @@ func TestPostgresGuardDropsCommitAsOneBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	defeat := func(target netcode.ActorID, x int32) netcode.WorldEvent {
-		return exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: 1, Target: target}, exploration.Point{X: x}, []netcode.ActorID{1})
+		return exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: 1, Target: target}, exploration.Point{X: x}, 1, []netcode.ActorID{1})
 	}
 	batch.Events = append(batch.Events, batch.Events[0], defeat(102, 6))
 	if err := commit(ctx, batch); err != nil {

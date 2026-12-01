@@ -64,7 +64,7 @@ func (start PlayerStart) WithObjectives(definitions []ObjectiveDefinition, layou
 func (rule ObjectiveDefinition) validSource(layout *exploration.Layout, quests questCatalog) bool {
 	switch rule.Event {
 	case objectiveGuardDefeat:
-		if layout != nil && (layout.Spatial != nil || layout.Drop == nil && len(layout.GuardSpawnKeys) == 0) {
+		if layout != nil && (layout.Spatial != nil || len(layout.Guards) == 0) {
 			return false
 		}
 		return rule.Source == "" || layout != nil && slices.Contains(layout.GuardSpawnKeys, rule.Source)

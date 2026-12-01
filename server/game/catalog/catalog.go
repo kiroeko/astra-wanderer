@@ -105,6 +105,22 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 		if !enabled {
 			continue
 		}
+		if layout := declaration.layout; layout != nil {
+			worldMode := declaration.key
+			if layout.Parent != "" {
+				worldMode = layout.Parent
+			}
+			policy, defined := start.WorldPolicy(worldMode)
+			declaration.recordChanges = !defined || policy.RecordChanges
+			declaration.temporary = defined && policy.Lifetime == game.WorldTemporary
+			if declaration.temporary {
+				for _, encounter := range layout.CriticalEncounters {
+					if encounter.Delivery == exploration.EncounterGround {
+						return nil, fmt.Errorf("temporary map %q cannot place ground rewards for encounter %q", layout.Key, encounter.Key)
+					}
+				}
+			}
+		}
 		mode, err := rule.describe(c, settings, declaration, cfg)
 		if err != nil {
 			return nil, err
@@ -123,14 +139,6 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			mode.PersonalWorld = policy.UsesSavedWorld()
 			mode.TemporaryPersonalWorld = mode.PersonalWorld && policy.Lifetime == game.WorldTemporary
 			mode.Options.EndWhenVacant = policy.EndsWhenVacant()
-		}
-		if declaration.layout != nil {
-			worldMode := mode.Key
-			if mode.Parent != "" {
-				worldMode = mode.Parent
-			}
-			policy, defined := start.WorldPolicy(worldMode)
-			declaration.recordChanges = !defined || policy.RecordChanges
 		}
 		if rule.requestRecovery != nil && rule.requestRecovery(settings) && mode.Parent == "" && !mode.Options.EndWhenVacant {
 			mode.Options.Recovery = &netcode.RoomRecovery{}

@@ -39,9 +39,17 @@ func DecodeEncounterReset(payload []byte) (netcode.Tick, []netcode.ActorID, bool
 // Guard is the one-based ordinal in the map's guards list. Key stays stable
 // even when the authored guard's placement changes.
 type CriticalEncounter struct {
-	Key   string `json:"key"`
-	Guard int    `json:"guard"`
+	Key          string `json:"key"`
+	Guard        int    `json:"guard"`
+	Reward       *Drop  `json:"reward,omitempty"`
+	DropAudience string `json:"drop_audience,omitempty"`
+	Delivery     string `json:"delivery,omitempty"`
 }
+
+const (
+	EncounterInventory = "inventory"
+	EncounterGround    = "ground"
+)
 
 // MinimumGuardSlots leaves space for each kind of guard authored on this map.
 // Larger groups share the configured active budget as players approach them.
@@ -59,8 +67,10 @@ func (m Layout) validateCriticalEncounters() error {
 	keys := make(map[string]bool, len(m.CriticalEncounters))
 	guards := make(map[int]bool, len(m.CriticalEncounters))
 	for _, encounter := range m.CriticalEncounters {
-		if m.Drop == nil || !validKey(encounter.Key) || encounter.Guard < 1 || encounter.Guard > len(m.Guards) ||
-			keys[encounter.Key] || guards[encounter.Guard] {
+		if !validKey(encounter.Key) || encounter.Guard < 1 || encounter.Guard > len(m.Guards) ||
+			keys[encounter.Key] || guards[encounter.Guard] || !validGuardDrop(encounter.Reward) || !validDropAudience(encounter.DropAudience) ||
+			encounter.Delivery != "" && encounter.Delivery != EncounterInventory && encounter.Delivery != EncounterGround ||
+			encounter.Delivery == EncounterGround && encounter.Reward == nil && m.Drop == nil {
 			return fmt.Errorf("invalid or repeated critical encounter %q in %q", encounter.Key, m.Key)
 		}
 		keys[encounter.Key], guards[encounter.Guard] = true, true

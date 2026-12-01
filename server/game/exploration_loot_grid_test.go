@@ -1,7 +1,6 @@
 package game
 
 import (
-	"context"
 	"crypto/rand"
 	"database/sql"
 	"errors"
@@ -104,40 +103,18 @@ func TestPostgresPersonalLootGridVisibilityAndPickup(t *testing.T) {
 	place.room = "replacement-" + rand.Text()
 	observer.X = 3999
 	observer.Z = 3999
-	place.localLive = func(id string) bool { return id == room }
 	visible(observer, grid)
 	reject(diagonal.ID, observer, grid, backend.ErrNotFound)
-	place.localLive = func(string) bool { return false }
+	place.room = room
 	place.mapKey = "chamber"
 	visible(observer, grid)
 	reject(diagonal.ID, observer, grid, backend.ErrNotFound)
 	place.mapKey = "forest"
 
-	// The local process cannot see a remote source room, but its directory
-	// entry still confines the drop to that live instance.
-	node := rand.Text()
-	if _, err := store.DB().ExecContext(ctx, `INSERT INTO room_hosts (id, incarnation, api_origin, udp_endpoint, direct_ip, lease_until)
-		VALUES ($1, $2, 'http://127.0.0.1:7080', '127.0.0.1:7000', TRUE, statement_timestamp() + INTERVAL '1 minute')`, node, rand.Text()); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if _, err := store.DB().ExecContext(context.Background(), "DELETE FROM room_hosts WHERE id = $1", node); err != nil {
-			t.Error(err)
-		}
-	})
-	if _, err := store.DB().ExecContext(ctx, `INSERT INTO hosted_rooms (id, host_id, owner_id, mode_key, unlisted, snapshot)
-		VALUES ($1, $2, $3, 'forest', TRUE, '{}'::jsonb)`, room, node, account.ID); err != nil {
-		t.Fatal(err)
-	}
-	visible(observer, grid)
-	reject(diagonal.ID, observer, grid, backend.ErrNotFound)
-	if _, err := store.DB().ExecContext(ctx, "DELETE FROM hosted_rooms WHERE id = $1", room); err != nil {
-		t.Fatal(err)
-	}
 	visible(observer, grid, diagonal.ID)
 	receipt, err = pickUp(diagonal.ID, observer, grid)
 	if err != nil || receipt.Progress.Experience != 2*diagonal.Experience {
-		t.Fatalf("could not recover personal drop after its source room closed: %+v, %v", receipt, err)
+		t.Fatalf("could not settle a second personal drop in its original instance: %+v, %v", receipt, err)
 	}
 	visible(observer, grid)
 }

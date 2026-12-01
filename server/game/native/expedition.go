@@ -455,7 +455,7 @@ func (e *expedition) frame(applied []bool) netcode.Frame {
 		if world.Kind == ArenaDefeatedEvent && world.Target >= ArenaNPC {
 			e.markGuardDefeat(world.Target)
 		}
-		if (e.layout.Drop != nil || len(e.layout.GuardSpawnKeys) != 0) && world.Source != 0 && world.Source < ArenaNPC && world.Target >= ArenaNPC {
+		if world.Source != 0 && world.Source < ArenaNPC && world.Target >= ArenaNPC {
 			e.trackDefeat(&world)
 		}
 		frame.Events = append(frame.Events, world)
@@ -502,7 +502,11 @@ func (e *expedition) trackDefeat(event *netcode.WorldEvent) {
 		for _, npc := range e.npcs[:e.last.npcCount] {
 			if e.actorID(npc.code) == event.Target {
 				participants := slices.Sorted(maps.Keys(e.hits[event.Target]))
-				*event = exploration.GuardDefeatEvent(*event, exploration.Point{X: npc.fighter.x, Z: npc.fighter.z}, participants)
+				finisher := event.Source
+				if seat := e.rewardSeats[finisher]; seat != 0 {
+					finisher = seat
+				}
+				*event = exploration.GuardDefeatEvent(*event, exploration.Point{X: npc.fighter.x, Z: npc.fighter.z}, finisher, participants)
 				break
 			}
 		}

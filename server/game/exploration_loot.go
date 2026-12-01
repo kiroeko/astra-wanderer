@@ -91,6 +91,16 @@ func dropExpiry(expiry time.Time) any {
 	return expiry.Truncate(time.Microsecond)
 }
 
+// PruneExpiredLoot removes only unclaimed ground objects in bounded batches.
+// Claimed rows are receipts and remain available for retries and auditing.
+func (s *Service) PruneExpiredLoot(ctx context.Context) error {
+	_, err := s.Store.DB().ExecContext(ctx, `WITH expired AS (
+		SELECT id FROM exploration_drops WHERE claimed_at IS NULL AND expires_at<=statement_timestamp()
+		ORDER BY expires_at,id LIMIT 4096 FOR UPDATE SKIP LOCKED
+	) DELETE FROM exploration_drops d USING expired e WHERE d.id=e.id`)
+	return err
+}
+
 func (s *Service) stageDrops(ctx context.Context, drops []pendingDrop) error {
 	if len(drops) == 0 {
 		return nil
@@ -214,24 +224,17 @@ func readProgress(character characters.Profile) (ExplorationProgress, error) {
 	return ExplorationProgress{Level: saved.level(), Experience: saved.Experience}, nil
 }
 
-// An expired room can no longer be revisited. Its owner-only drops can still
-// be picked up at the same coordinates in another instance of the same world
-// and map. Public maps have no world ID.
-// The directory covers clustered rooms, and localLive also covers standalone rooms.
+// Loot stays in the instance that produced it. Reconnecting or coming back
+// to that still-running instance keeps the same room and epoch.
 type lootLocation struct {
 	room, mapKey, worldID string
+	epoch                 uint64
 	member                RoomObservation
 	seat                  ExplorationSeat
-	localLive             func(string) bool
 }
 
-const lootSourceFilter = `d.world_id IS NOT DISTINCT FROM NULLIF($3,'') AND
-	(d.room_id = $1 OR (d.map_key <> '' AND d.map_key = $2 AND NOT EXISTS (
-		SELECT 1 FROM hosted_rooms h WHERE h.id = d.room_id)))`
-
-func (l lootLocation) permits(source string) bool {
-	return source == l.room || (l.localLive != nil && !l.localLive(source))
-}
+const lootSourceFilter = `d.room_id=$1 AND d.map_key=$2 AND d.world_id IS NOT DISTINCT FROM NULLIF($3,'')
+	AND d.character_id=$4 AND d.defeat_epoch=$5::numeric`
 
 func (s *Service) nearbyLoot(ctx context.Context, place lootLocation, character characters.Profile, actor netcode.ActorState, grid netcode.RecordGrid) (ExplorationStatus, error) {
 	progress, err := readProgress(character)
@@ -245,10 +248,10 @@ func (s *Service) nearbyLoot(ctx context.Context, place lootLocation, character 
 		return result, nil
 	}
 	minX, minZ, maxX, maxZ := grid.ViewBounds(actor)
-	rows, err := s.Store.DB().QueryContext(ctx, `SELECT `+columns+` FROM exploration_drops d WHERE d.character_id = $4 AND `+lootSourceFilter+`
-		AND claimed_at IS NULL AND (expires_at IS NULL OR expires_at > statement_timestamp())
-		AND position_x BETWEEN $5 AND $6 AND position_z BETWEEN $7 AND $8 ORDER BY id`,
-		place.room, place.mapKey, place.worldID, character.ID, minX, maxX, minZ, maxZ)
+	rows, err := s.Store.DB().QueryContext(ctx, `SELECT `+columns+` FROM exploration_drops d WHERE `+lootSourceFilter+`
+		AND claimed_at IS NULL AND expires_at > statement_timestamp()
+		AND position_x BETWEEN $6 AND $7 AND position_z BETWEEN $8 AND $9 ORDER BY id`,
+		place.room, place.mapKey, place.worldID, character.ID, strconv.FormatUint(place.epoch, 10), minX, maxX, minZ, maxZ)
 	if err != nil {
 		return ExplorationStatus{}, err
 	}
@@ -259,9 +262,7 @@ func (s *Service) nearbyLoot(ctx context.Context, place lootLocation, character 
 			&drop.Experience, &drop.RoomEpoch, &drop.DefeatTick, &drop.GuardActor); err != nil {
 			return ExplorationStatus{}, err
 		}
-		if place.permits(drop.SourceRoom) {
-			result.Drops = append(result.Drops, drop)
-		}
+		result.Drops = append(result.Drops, drop)
 	}
 	return result, rows.Err()
 }
@@ -308,10 +309,10 @@ func claimLoot(ctx context.Context, tx *sql.Tx, place lootLocation, profile char
 	var claimed, expired bool
 	err = tx.QueryRowContext(ctx, `SELECT d.room_id, position_x, position_z, item_key, quantity, experience,
 			defeat_epoch::text, defeat_tick::text, guard_actor, claimed_at IS NOT NULL,
-			COALESCE(expires_at <= statement_timestamp(),false) FROM exploration_drops d WHERE d.id = $5 AND d.character_id = $4 AND `+lootSourceFilter+` FOR UPDATE`,
-		place.room, place.mapKey, place.worldID, profile.ID, dropID).Scan(&receipt.SourceRoom, &receipt.Position.X, &receipt.Position.Z,
+			expires_at <= statement_timestamp() FROM exploration_drops d WHERE d.id = $6 AND `+lootSourceFilter+` FOR UPDATE`,
+		place.room, place.mapKey, place.worldID, profile.ID, strconv.FormatUint(place.epoch, 10), dropID).Scan(&receipt.SourceRoom, &receipt.Position.X, &receipt.Position.Z,
 		&receipt.Item.Key, &receipt.Item.Quantity, &receipt.Experience, &receipt.RoomEpoch, &receipt.DefeatTick, &receipt.GuardActor, &claimed, &expired)
-	if postgres.IsMissing(err) || (err == nil && !place.permits(receipt.SourceRoom)) {
+	if postgres.IsMissing(err) {
 		return PickupReceipt{}, postgres.ErrNotFound
 	}
 	if err != nil || claimed {

@@ -28,7 +28,7 @@ func (s *Service) lootInteraction(seat ExplorationSeat) (lootLocation, netcode.R
 	if layout == nil {
 		return lootLocation{}, netcode.RecordGrid{}, postgres.ErrNotFound
 	}
-	place := lootLocation{room: member.ID, mapKey: layout.Key, member: member, seat: seat, localLive: s.Exploration.LocalRoomActive}
+	place := lootLocation{room: member.ID, mapKey: layout.Key, epoch: seat.AuthorityEpoch(), member: member, seat: seat}
 	if member.Personal {
 		place.worldID = member.WorldID
 	}

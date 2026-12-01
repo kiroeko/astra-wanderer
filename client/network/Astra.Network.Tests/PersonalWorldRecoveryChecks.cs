@@ -119,7 +119,7 @@ internal static class PersonalWorldRecoveryChecks
             Require(activeChanges.All(count => count == 1), "The generated active watcher did not receive exactly one committed change per seat.");
 
             var ordinaryHealth = Actor(seats[0], OrdinaryGuard)!.Value.Health;
-            for (var i = 0; i < seats.Length; i++)
+            for (var i = 0; i < seats.Length - 1; i++)
                 await Strike(i, CriticalGuard);
             for (var hit = 0; hit < 12 && Actor(seats[0], CriticalGuard) is { Health: > 0 }; hit++)
                 await Strike(0, CriticalGuard);
@@ -128,15 +128,21 @@ internal static class PersonalWorldRecoveryChecks
             Require(Actor(seats[0], OrdinaryGuard) is { Health: > 0 } ordinary && ordinary.Health < ordinaryHealth,
                 "The ordinary guard was not alive and wounded at the crash boundary.");
 
-            var drops = new BackendLoot[accounts.Length];
             for (var i = 0; i < accounts.Length; i++)
             {
+                BackendInventory bag;
+                var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+                do
+                {
+                    bag = await apis[i].InventoryAsync(accounts[i].Character, stop);
+                    if (bag.Items.Any(item => item is { Key: Prize, Quantity: 1 }))
+                        break;
+                    await Task.Delay(75, stop);
+                } while (DateTime.UtcNow < deadline);
+                Require(bag.Items.Any(item => item is { Key: Prize, Quantity: 1 }), $"Seat {i + 1} has no confirmed encounter award.");
                 var status = await apis[i].ExplorationAsync(room, accounts[i].Character, stop);
-                Require(status.Drops is [{ Item.Key: Prize }], $"Seat {i + 1} did not receive one personal drop from the critical guard.");
-                drops[i] = status.Drops[0];
+                Require(status.Drops.Length == 0, "The important item appeared as a ground drop.");
             }
-            var firstPickup = await apis[0].PickUpAsync(room, accounts[0].Character, drops[0].Id, stop);
-            Require(drops.Select(value => value.Id).Distinct().Count() == accounts.Length, "The personal drops share a claim identifier.");
 
             directions[0] = new(0, -1);
             await Until(() => Actor(seats[0], seats[0].ActorId) is { Position.Z: < -500 }, "moving the owner away from the safe camp");
@@ -215,13 +221,9 @@ internal static class PersonalWorldRecoveryChecks
             for (var i = 0; i < accounts.Length; i++)
             {
                 var status = await apis[i].ExplorationAsync(replacement.Id, accounts[i].Character, stop);
-                Require(i == 0 ? status.Drops.Length == 0 : status.Drops is [{ Id: var id }] && id == drops[i].Id,
-                    $"Seat {i + 1} has unexpected loot after reopening the world.");
-                var pickup = await apis[i].PickUpAsync(replacement.Id, accounts[i].Character, drops[i].Id, stop);
-                var retry = await apis[i].PickUpAsync(replacement.Id, accounts[i].Character, drops[i].Id, stop);
                 var bag = await apis[i].InventoryAsync(accounts[i].Character, stop);
                 BackendItem[] expected = i == 0 ? [new(Prize, 1), new(Supply, 1)] : [new(Prize, 1)];
-                Require(pickup == retry && (i != 0 || pickup == firstPickup) && bag.Items.SequenceEqual(expected) &&
+                Require(status.Drops.Length == 0 && bag.Items.SequenceEqual(expected) &&
                     status.Nodes.All(node => node.Key != Supply),
                     $"Seat {i + 1} did not receive exactly one durable reward.");
                 if (i == 0)
@@ -237,7 +239,7 @@ internal static class PersonalWorldRecoveryChecks
                     await Strike(0, OrdinaryGuard);
                 Require(Actor(seats[0], OrdinaryGuard) is { Health: 0 }, "The resumed ordinary fight did not finish.");
                 var result = await apis[0].ExplorationAsync(room, accounts[0].Character, stop);
-                Require(result.Drops is [{ Item.Key: Prize } timed] && timed.Id != drops[0].Id,
+                Require(result.Drops is [{ Item.Key: Prize, GuardActor: OrdinaryGuard }],
                     "The resumed ordinary fight did not produce exactly one distinct drop.");
             }
 

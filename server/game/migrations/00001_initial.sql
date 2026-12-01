@@ -135,14 +135,13 @@ CREATE TABLE exploration_drops (
     defeat_epoch NUMERIC(20, 0) NOT NULL DEFAULT 0 CHECK (defeat_epoch BETWEEN 0 AND 18446744073709551615),
     defeat_tick NUMERIC(20, 0) NOT NULL DEFAULT 0 CHECK (defeat_tick BETWEEN 0 AND 18446744073709551615),
     guard_actor BIGINT NOT NULL DEFAULT 0 CHECK (guard_actor BETWEEN 0 AND 4294967295),
-    expires_at TIMESTAMPTZ(6) NULL,
+    expires_at TIMESTAMPTZ(6) NOT NULL,
     claimed_at TIMESTAMPTZ(6) NULL,
-    FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE,
-    CHECK (expires_at IS NOT NULL OR world_id IS NOT NULL)
+    FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
 );
 CREATE INDEX exploration_room_drops ON exploration_drops (room_id, character_id, claimed_at, expires_at);
-CREATE INDEX exploration_personal_map_drops ON exploration_drops (character_id, map_key, world_id, claimed_at, expires_at);
 CREATE INDEX exploration_world_drops ON exploration_drops (world_id) WHERE world_id IS NOT NULL;
+CREATE INDEX exploration_unclaimed_expiry ON exploration_drops (expires_at,id) WHERE claimed_at IS NULL;
 
 CREATE INDEX exploration_defeat_drops ON exploration_drops (character_id, room_id, defeat_epoch, guard_actor, defeat_tick)
     WHERE guard_actor <> 0;
@@ -213,6 +212,19 @@ CREATE TABLE exploration_guard_refreshes (
     ready_at TIMESTAMPTZ(6) NOT NULL CHECK (ready_at > defeated_at),
     PRIMARY KEY (world_id,map_key,spawn_key)
 );
+
+CREATE TABLE exploration_encounter_awards (
+    id VARCHAR(64) COLLATE "C" PRIMARY KEY,
+    world_id VARCHAR(64) COLLATE "C" NOT NULL,
+    map_key VARCHAR(64) COLLATE "C" NOT NULL,
+    encounter_key VARCHAR(64) COLLATE "C" NOT NULL,
+    character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    item_key VARCHAR(64) COLLATE "C" NOT NULL,
+    quantity BIGINT NOT NULL CHECK (quantity > 0),
+    FOREIGN KEY (world_id,map_key,encounter_key) REFERENCES exploration_encounter_completions(world_id,map_key,encounter_key) ON DELETE CASCADE,
+    UNIQUE (world_id,map_key,encounter_key,character_id)
+);
+CREATE INDEX exploration_encounter_awards_character ON exploration_encounter_awards (character_id);
 
 CREATE TABLE exploration_encounter_declines (
     world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,

@@ -76,6 +76,7 @@ type Layout struct {
 	RecordGrid                  *netcode.RecordGrid   `json:"record_grid,omitempty"`
 	CollisionIdleGrace          *uint32               `json:"collision_idle_grace_ticks,omitempty"`
 	Drop                        *Drop                 `json:"drop,omitempty"`
+	DropAudience                string                `json:"drop_audience,omitempty"`
 	RangedSkills                RangedSkills          `json:"ranged_skills,omitzero"`
 	CollisionLayers             []CollisionLayer      `json:"collision_layers,omitempty"`
 	CollisionTransitions        []CollisionTransition `json:"collision_transitions,omitempty"`
@@ -95,6 +96,7 @@ type MapView struct {
 	CellSize              int32             `json:"cell_size"`
 	PuzzleDoors           bool              `json:"puzzle_doors,omitempty"`
 	PreviewGuardDrop      *GuardDropPreview `json:"preview_guard_drop,omitempty"`
+	NoGuardLootPreview    []netcode.ActorID `json:"no_guard_loot_preview,omitempty"`
 	RangedSkills          RangedSkills      `json:"ranged_skills"`
 	Spatial               *spatial.View     `json:"spatial,omitempty"`
 	ForbidCharacterSwitch bool              `json:"forbid_character_switch,omitempty"`
@@ -151,6 +153,9 @@ func (m *Layout) View() (MapView, error) {
 		RangedSkills: m.ProjectileSkills(), ForbidCharacterSwitch: m.ForbidCharacterSwitch}
 	if m.Drop != nil {
 		view.PreviewGuardDrop = &GuardDropPreview{Key: m.Drop.Item, Quantity: m.Drop.Quantity}
+		for _, encounter := range m.CriticalEncounters {
+			view.NoGuardLootPreview = append(view.NoGuardLootPreview, combat.FirstGuardActor+netcode.ActorID(encounter.Guard-1))
+		}
 	}
 	return view, nil
 }
@@ -302,8 +307,7 @@ func (m Layout) compileCollision() (*CollisionCatalog, error) {
 		}
 		keys[p.Key] = true
 	}
-	if d := m.Drop; d != nil && (!validKey(d.Item) || d.Quantity < 1 || d.Quantity > 10_000 ||
-		d.Experience != 0) {
+	if !validDropAudience(m.DropAudience) || m.DropAudience != "" && m.Drop == nil || !validGuardDrop(m.Drop) {
 		return nil, fmt.Errorf("invalid drop in %q", m.Key)
 	}
 	if err := m.validateCriticalEncounters(); err != nil {

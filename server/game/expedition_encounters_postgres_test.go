@@ -42,7 +42,7 @@ func TestPostgresOrdinaryGuardRefreshCommitsWithDrops(t *testing.T) {
 	batch := netcode.RoomEvents{Room: source.Room, Epoch: 1, Tick: 10, OccurredAt: death,
 		Members: []netcode.RoomMember{{Actor: 1, Principal: owner.ID}},
 		Events: []netcode.WorldEvent{exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: defeated, Target: guard},
-			layout.Guards[0], []netcode.ActorID{1})}}
+			layout.Guards[0], 1, []netcode.ActorID{1})}}
 	if err := commit(ctx, batch); err != nil || message.Kind != PersonalExpeditionOrderedResultKind {
 		t.Fatalf("the cooldown and the award must enter the ordered result path: %v, %s", err, message.Kind)
 	}
@@ -118,10 +118,10 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 	batch := netcode.RoomEvents{Room: source.Room, Epoch: math.MaxUint64, Tick: 11, OccurredAt: time.Now().UTC(),
 		Members: []netcode.RoomMember{{Actor: 1, Principal: character.ID}},
 		Events: []netcode.WorldEvent{exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: kind, Target: guard},
-			exploration.Point{X: 300, Z: 500}, []netcode.ActorID{1})}}
+			exploration.Point{X: 300, Z: 500}, 1, []netcode.ActorID{1})}}
 	ordinary := batch
 	ordinary.Events = nil
-	critical, err := resolveCriticalEncounter(source.World, "first-guard", kind, &layout, batch)
+	critical, err := resolveCriticalEncounter(source.World, exploration.CriticalEncounter{Key: "first-guard", Delivery: exploration.EncounterGround}, kind, &layout, batch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 	}
 	checkCount("exploration_encounter_completions", 1)
 	actor := combat.WithView(netcode.ActorState{ID: 1, X: 300, Z: 500}, &combat.View{Health: 100})
-	status, err := service.nearbyLoot(ctx, lootLocation{room: source.Room, worldID: source.World, mapKey: mapKey}, character.Profile, actor,
+	status, err := service.nearbyLoot(ctx, lootLocation{room: source.Room, epoch: batch.Epoch, worldID: source.World, mapKey: mapKey}, character.Profile, actor,
 		netcode.RecordGrid{CellSize: 4000, Radius: 1})
 	if err != nil || len(status.Drops) != 1 || status.Drops[0].SourceRoom != batch.Room ||
 		status.Drops[0].RoomEpoch != batch.Epoch || status.Drops[0].DefeatTick != batch.Tick || status.Drops[0].GuardActor != guard {
@@ -176,7 +176,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 		t.Fatal(err)
 	}
 	batch.Tick++
-	declined, err := resolveCriticalEncounter(source.World, "second-guard", kind, &layout, batch)
+	declined, err := resolveCriticalEncounter(source.World, exploration.CriticalEncounter{Key: "second-guard", Delivery: exploration.EncounterGround}, kind, &layout, batch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 	batch.Tick++
 	rewards.Tick = batch.Tick
 	source.Incarnation, source.Recoverable = rand.Text(), true
-	last, err := resolveCriticalEncounter(source.World, "retired-guard", kind, &layout, batch)
+	last, err := resolveCriticalEncounter(source.World, exploration.CriticalEncounter{Key: "retired-guard", Delivery: exploration.EncounterGround}, kind, &layout, batch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +288,7 @@ func TestPostgresRetiredWorldResultSkipsDepartingRecipient(t *testing.T) {
 	}
 }
 
-func TestPostgresCriticalEncounterCompletionAndWorldScopedRewards(t *testing.T) {
+func TestPostgresCriticalEncounterCompletionAndDirectRewards(t *testing.T) {
 	store := testStore(t)
 	service := &Service{Store: store}
 	ctx := t.Context()
@@ -322,12 +322,14 @@ func TestPostgresCriticalEncounterCompletionAndWorldScopedRewards(t *testing.T) 
 	const defeat, guard = 4, netcode.ActorID(200)
 	position := exploration.Point{X: 300, Z: 500}
 	rule := exploration.Drop{Item: "ore", Quantity: 2, Experience: 7}
+	encounter := exploration.CriticalEncounter{Key: encounterKey, DropAudience: exploration.DropForFinisher}
+	loot := &exploration.Layout{Key: mapKey, Drop: &rule}
 	batch := netcode.RoomEvents{Room: room, Epoch: math.MaxUint64, Tick: 10, OccurredAt: time.Now().UTC().Add(-24 * time.Hour),
 		Members: []netcode.RoomMember{{Actor: 1, Principal: player.ID}, {Actor: 2, Principal: second.ID}},
-		Events:  []netcode.WorldEvent{exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: defeat, Target: guard}, position, []netcode.ActorID{1})}}
+		Events:  []netcode.WorldEvent{exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: defeat, Target: guard}, position, 1, []netcode.ActorID{1})}}
 	commit := func(batch netcode.RoomEvents) error {
 		t.Helper()
-		result, err := resolveCriticalEncounter(world, encounterKey, defeat, &exploration.Layout{Key: mapKey, Drop: &rule}, batch)
+		result, err := resolveCriticalEncounter(world, encounter, defeat, loot, batch)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -344,12 +346,14 @@ func TestPostgresCriticalEncounterCompletionAndWorldScopedRewards(t *testing.T) 
 	}
 	counts := func(want int) {
 		t.Helper()
-		var receipts, drops int
+		var receipts, awards, paid, drops int
 		err := store.DB().QueryRowContext(ctx, `SELECT
 			(SELECT count(*) FROM exploration_encounter_completions WHERE world_id=$1),
-			(SELECT count(*) FROM exploration_drops WHERE world_id=$1)`, world).Scan(&receipts, &drops)
-		if err != nil || receipts != want || drops != want {
-			t.Fatalf("want %d receipt and drop rows; got %d receipts and %d drops: %v", want, receipts, drops, err)
+			(SELECT count(*) FROM exploration_encounter_awards WHERE world_id=$1),
+			(SELECT count(*) FROM asset_ledger WHERE character_id=$2 AND source='encounter' AND item_delta=2),
+			(SELECT count(*) FROM exploration_drops WHERE world_id=$1)`, world, player.ID).Scan(&receipts, &awards, &paid, &drops)
+		if err != nil || receipts != want || awards != want || paid != want || drops != 0 {
+			t.Fatalf("want %d direct awards alongside encounter receipts, got receipts=%d awards=%d paid=%d ground=%d: %v", want, receipts, awards, paid, drops, err)
 		}
 	}
 	if err := commit(batch); !errors.Is(err, backend.ErrInvalid) {
@@ -376,7 +380,7 @@ func TestPostgresCriticalEncounterCompletionAndWorldScopedRewards(t *testing.T) 
 
 	retry := batch
 	retry.Room, retry.Epoch, retry.Tick = replacement, 2, 20
-	retry.Events = []netcode.WorldEvent{exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: defeat, Target: guard}, position, []netcode.ActorID{2})}
+	retry.Events = []netcode.WorldEvent{exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: defeat, Target: guard}, position, 2, []netcode.ActorID{2})}
 	if err := commit(retry); err != nil {
 		t.Fatal(err)
 	}
@@ -419,42 +423,12 @@ func TestPostgresCriticalEncounterCompletionAndWorldScopedRewards(t *testing.T) 
 	}
 	replaceProjection(string(state))
 
-	place := lootLocation{room: replacement, mapKey: mapKey, worldID: otherWorld, localLive: func(string) bool { return false }}
-	grid := netcode.RecordGrid{CellSize: 4000, Radius: 1}
-	actor := combat.WithView(netcode.ActorState{ID: 1, X: position.X, Z: position.Z}, &combat.View{Health: 100})
-	result, err := resolveCriticalEncounter(world, encounterKey, defeat, &exploration.Layout{Key: mapKey, Drop: &rule}, batch)
-	if err != nil || len(result.Rewards.Drops) != 1 {
-		t.Fatalf("resolve original drop: %+v, %v", result, err)
+	var quantity int64
+	err = store.DB().QueryRowContext(ctx, `SELECT quantity FROM item_stacks WHERE character_id=$1 AND item_key='ore'`, player.ID).Scan(&quantity)
+	if err != nil || quantity != 2 {
+		t.Fatalf("direct encounter award left no usable inventory: %d, %v", quantity, err)
 	}
-	id := result.Rewards.Drops[0].ID
-	pickUpInWorld := func() (PickupReceipt, error) {
-		return backend.InTx(ctx, store, func(tx *sql.Tx) (PickupReceipt, error) {
-			profile, err := backend.LockCharacterInTx(ctx, tx, account.ID, player.ID)
-			if err != nil {
-				return PickupReceipt{}, err
-			}
-			return claimNearbyLoot(ctx, tx, place, profile.Profile, id, actor, grid, nil)
-		})
-	}
-	status, err := service.nearbyLoot(ctx, place, player.Profile, actor, grid)
-	if err != nil || len(status.Drops) != 0 {
-		t.Fatalf("loot leaked between two personal worlds: %+v, %v", status, err)
-	}
-	if _, err := pickUpInWorld(); !errors.Is(err, backend.ErrNotFound) {
-		t.Fatalf("a different world can settle the same drop: %v", err)
-	}
-	place.worldID = world
-	status, err = service.nearbyLoot(ctx, place, player.Profile, actor, grid)
-	if err != nil || len(status.Drops) != 1 || status.Drops[0].ID != id {
-		t.Fatalf("unclaimed award did not carry to replacement after 24 hours: %+v, %v", status, err)
-	}
-	if _, err := service.pickUp(ctx, place, id, actor, grid); !errors.Is(err, backend.ErrForbidden) {
-		t.Fatalf("pickup without a live personal visit was accepted: %v", err)
-	}
-	for range 2 {
-		receipt, err := pickUpInWorld()
-		if err != nil || receipt.ID != id || receipt.Experience != 0 || receipt.Progress.Experience != 0 {
-			t.Fatalf("defeat reward did not settle without character experience: %+v, %v", receipt, err)
-		}
+	if err := store.DB().QueryRowContext(ctx, `SELECT count(*) FROM item_stacks WHERE character_id=$1`, second.ID).Scan(&quantity); err != nil || quantity != 0 {
+		t.Fatalf("replaying the encounter paid the later player: %d, %v", quantity, err)
 	}
 }

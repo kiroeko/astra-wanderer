@@ -68,7 +68,7 @@ func checkExpeditionArrowCorridor(t *testing.T, lib *Library, sockets *gns.Libra
 		Key: "arrow-probe", Name: "Arrow probe", Capacity: 2, Camp: camp, RecordGrid: &grid, DetectionRange: 300,
 		Bounds: exploration.Rect{Min: exploration.Point{X: -4000, Z: -2000}, Max: exploration.Point{X: 24000, Z: 2000}},
 		Guards: []exploration.Point{{X: coldGuardX}, {X: targetX}},
-		Drop:   &exploration.Drop{Item: "arrow-reward", Quantity: 1},
+		Drop:   &exploration.Drop{Item: "arrow-reward", Quantity: 1}, DropAudience: exploration.DropForFinisher,
 	}
 	if wall {
 		layout.Blockers = []exploration.Rect{{

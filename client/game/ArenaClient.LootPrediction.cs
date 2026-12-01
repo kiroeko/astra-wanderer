@@ -9,7 +9,8 @@ public partial class ArenaClient
 
     private void PreviewGuardLoot(ulong sequence, uint guard, Position position)
     {
-        if (_client is null || _managedGrant?.Map?.PreviewGuardDrop is not { } expected || guard < DummyId ||
+        if (_client is null || _managedGrant?.Map is not { PreviewGuardDrop: { } expected } map || guard < DummyId ||
+            map.NoGuardLootPreview?.Contains(guard) == true ||
             _guardLootPreviews.Values.Any(preview => preview.Guard == guard))
             return;
         _guardLootPreviews.Add(sequence, new(sequence, guard, position, _client.Epoch, _client.LatestTick, expected));

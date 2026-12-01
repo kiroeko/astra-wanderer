@@ -48,7 +48,6 @@ type ExplorationSeat interface {
 
 type ExplorationAccess interface {
 	WithMember(room string, caller identity.Identity, character string, run func(ExplorationSeat) error) error
-	LocalRoomActive(room string) bool
 	ModeTickRate(mode string) uint32
 }
 

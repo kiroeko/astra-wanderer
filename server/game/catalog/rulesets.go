@@ -30,6 +30,7 @@ type modeDeclaration struct {
 	personalSignals []string
 	payout          *backend.Payout
 	recordChanges   bool
+	temporary       bool
 }
 
 type rulesetDeclaration struct {
@@ -207,6 +208,9 @@ func describeExpedition(c *Catalog, _ Settings, declaration modeDeclaration, con
 	if err != nil {
 		return backend.Mode{}, err
 	}
+	if declaration.temporary {
+		view.PreviewGuardDrop, view.NoGuardLootPreview = nil, nil
+	}
 	public, err := json.Marshal(view)
 	if err != nil {
 		return backend.Mode{}, err
@@ -227,6 +231,11 @@ func describeExpedition(c *Catalog, _ Settings, declaration modeDeclaration, con
 
 func bindExpeditionEffects(mode *backend.Mode, declaration modeDeclaration, _ *backend.RewardQueue, effects *outbox.Journal) {
 	layout := declaration.layout
+	if declaration.temporary && layout.Drop != nil {
+		copy := *layout
+		copy.Drop = nil
+		layout = &copy
+	}
 	mode.PendingRoomResults = func(room string) (bool, []netcode.Tick) { return game.PendingPersonalExpeditionResults(effects, room) }
 	if declaration.recordChanges && layout.OrdinaryGuardRespawnSeconds != 0 {
 		mode.LoadPersonalRoomStart = func(ctx context.Context, tx *sql.Tx, world string, rate uint32) ([]byte, error) {
@@ -243,9 +252,7 @@ func bindExpeditionEffects(mode *backend.Mode, declaration modeDeclaration, _ *b
 		}
 		return options, nil
 	}
-	if layout.Drop != nil || len(layout.GuardSpawnKeys) != 0 {
-		mode.Options.CommitEvents = game.GuardDropCommitter(effects.Submit, native.ArenaDefeatedEvent, layout)
-	}
+	mode.Options.CommitEvents = game.GuardDropCommitter(effects.Submit, native.ArenaDefeatedEvent, layout)
 }
 
 func describeSpatialExpedition(c *Catalog, _ Settings, declaration modeDeclaration, config netcode.RoomConfig) (backend.Mode, error) {

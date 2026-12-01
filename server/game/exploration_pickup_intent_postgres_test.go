@@ -28,7 +28,8 @@ func TestPostgresPickupIntentBindsCanonicalDefeatAndSettlesOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	room, request, session := rand.Text(), rand.Text(), rand.Text()
-	place := lootLocation{room: room, mapKey: "forest"}
+	const epoch = 19
+	place := lootLocation{room: room, epoch: epoch, mapKey: "forest"}
 	layout := exploration.Layout{Key: place.mapKey, Name: "Forest", Capacity: 2, DetectionRange: 100,
 		Bounds: exploration.Rect{Min: exploration.Point{X: -1000, Z: -1000}, Max: exploration.Point{X: 1000, Z: 1000}},
 		Guards: []exploration.Point{{X: 15}},
@@ -40,7 +41,6 @@ func TestPostgresPickupIntentBindsCanonicalDefeatAndSettlesOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	var opened map[string]bool
-	const epoch = 19
 	if _, err := store.DB().ExecContext(ctx, `INSERT INTO exploration_pickup_intents (character_id, request_id, session_id, room_id,
 		room_epoch, guard_actor, after_tick, observed_tick, first_tick, last_tick, position_x, position_z, expires_at)
 		VALUES ($1,$2,$3,$4,$5,$6,90,100,100,100,0,0,statement_timestamp()+INTERVAL '1 minute')`,

@@ -73,10 +73,10 @@ func TestPostgresRetiredSettlementRetriesWhenDeletionStartsDuringRecipientQuery(
 		{ID: rand.Text(), Character: departing.ID, Reward: reward, Guard: 1},
 	}
 	bossRewards := ordinary
-	bossRewards.ExpiresAt = time.Time{}
 	bossRewards.Drops = []exploration.PersonalDrop{{ID: rand.Text(), Character: critical.ID, Reward: reward, Guard: 2}}
+	bossRewards.Defeats = []exploration.GuardDefeat{{Guard: 2, Contributors: []string{critical.ID}}}
 	data, err := json.Marshal(personalExpeditionResult{Source: source, Ordinary: ordinary,
-		Critical: []encounterResult{{Key: encounterKey, Guard: 2, Rewards: bossRewards}}})
+		Critical: []encounterResult{{Key: encounterKey, Guard: 2, Rewards: bossRewards, Direct: true}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,22 +191,24 @@ func TestPostgresRetiredSettlementRetriesWhenDeletionStartsDuringRecipientQuery(
 		t.Helper()
 		var revision uint64
 		var projected bool
-		var encounterReceipts, orderedReceipts, drops, eligibleDrops, pending int
+		var encounterReceipts, orderedReceipts, drops, eligibleDrops, awards, pending int
 		err := db.QueryRowContext(ctx, `SELECT revision,
 			COALESCE((state_data->'completed_encounters'->$3::text) ? $4::text, false),
 			(SELECT count(*) FROM exploration_encounter_completions WHERE world_id=$1),
 			(SELECT count(*) FROM room_ordered_result_receipts WHERE room_id=$2),
 			(SELECT count(*) FROM exploration_drops WHERE world_id=$1),
-			(SELECT count(*) FROM exploration_drops WHERE world_id=$1 AND id=ANY($5::varchar[]) AND quantity=$6),
+			(SELECT count(*) FROM exploration_drops WHERE world_id=$1 AND id=$5 AND quantity=$6),
+			(SELECT count(*) FROM exploration_encounter_awards r JOIN asset_ledger l ON l.receipt_id=r.id AND l.character_id=r.character_id
+				AND l.source='encounter' AND r.quantity=l.item_delta WHERE r.world_id=$1 AND r.id=$7),
 			(SELECT cardinality(pending_ordered_ticks) FROM room_result_retirements WHERE room_id=$2)
 			FROM world_states WHERE id=$1`, source.World, source.Room, mapKey, encounterKey,
-			[]string{ordinary.Drops[0].ID, bossRewards.Drops[0].ID}, reward.Quantity).
-			Scan(&revision, &projected, &encounterReceipts, &orderedReceipts, &drops, &eligibleDrops, &pending)
+			ordinary.Drops[0].ID, reward.Quantity, bossRewards.Drops[0].ID).
+			Scan(&revision, &projected, &encounterReceipts, &orderedReceipts, &drops, &eligibleDrops, &awards, &pending)
 		if err != nil || revision != wantRevision || projected != (wantReceipts > 0) ||
 			encounterReceipts != wantReceipts || orderedReceipts != wantReceipts || drops != wantDrops ||
-			eligibleDrops != wantDrops || pending != wantPending {
-			t.Fatalf("unexpected settlement: revision=%d projected=%t encounter=%d ordered=%d drops=%d eligible=%d pending=%d (%v)",
-				revision, projected, encounterReceipts, orderedReceipts, drops, eligibleDrops, pending, err)
+			eligibleDrops != wantDrops || awards != wantReceipts || pending != wantPending {
+			t.Fatalf("unexpected settlement: revision=%d projected=%t encounter=%d ordered=%d drops=%d eligible=%d awards=%d pending=%d (%v)",
+				revision, projected, encounterReceipts, orderedReceipts, drops, eligibleDrops, awards, pending, err)
 		}
 	}
 	checkStored(1, 0, 0, 1)
@@ -214,9 +216,9 @@ func TestPostgresRetiredSettlementRetriesWhenDeletionStartsDuringRecipientQuery(
 	if err := journal.WaitScope(ctx, source.Room); err != nil {
 		t.Fatalf("journal did not retry the timed-out result: %v", err)
 	}
-	checkStored(2, 1, 2, 0)
+	checkStored(2, 1, 1, 0)
 	if err := service.PersistPersonalExpeditionResult(ctx, message); err != nil {
 		t.Fatal(err)
 	}
-	checkStored(2, 1, 2, 0)
+	checkStored(2, 1, 1, 0)
 }

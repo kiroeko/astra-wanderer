@@ -69,7 +69,7 @@ func testPostgresPersonalWorldRally(t *testing.T, configuredCapacity int, resume
 		fields++
 	}
 	before := client.readFields("PERSONAL_WORLD_BEFORE_CRASH", fields)
-	assertPersonalRecoveryCommit(t, ctx, store, before[0], before[1], capacity, 1)
+	assertPersonalRecoveryCommit(t, ctx, store, before[0], before[1], capacity)
 
 	replacementHTTP, _ := startProductionRecoveryHost(t, ctx, binary, config, work, survivorID)
 	if resumeAuthority {
@@ -90,7 +90,7 @@ func testPostgresPersonalWorldRally(t *testing.T, configuredCapacity int, resume
 		(before[1] == after[2]) != resumeAuthority || (before[2] == after[4]) != resumeAuthority {
 		t.Fatalf("unexpected world or authority after recovery: %v -> %v", before, after)
 	}
-	assertPersonalRecoveryCommit(t, ctx, store, before[0], before[1], capacity, capacity)
+	assertPersonalRecoveryCommit(t, ctx, store, before[0], before[1], capacity)
 	if resumeAuthority {
 		var ordinaryDrops int
 		if err := store.DB().QueryRowContext(ctx, `SELECT count(*) FROM exploration_drops
@@ -374,18 +374,20 @@ func fixtureCampaignCredentials(t *testing.T, ctx context.Context, store *backen
 	return encoded
 }
 
-func assertPersonalRecoveryCommit(t *testing.T, ctx context.Context, store *backend.Store, world, room string, wantDrops, wantPaid int) {
+func assertPersonalRecoveryCommit(t *testing.T, ctx context.Context, store *backend.Store, world, room string, wantAwards int) {
 	t.Helper()
-	var receipts, activations, drops, paid, ledger int
+	var receipts, activations, drops, awards, ledger int
 	err := store.DB().QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM exploration_encounter_completions WHERE world_id = $1 AND source_room_id = $2 AND encounter_key = 'rally-warden'),
 		(SELECT count(*) FROM expedition_object_actions WHERE world_id = $1 AND object_key = 'survey-beacon'),
-		count(*), count(*) FILTER (WHERE d.claimed_at IS NOT NULL),
-		(SELECT count(*) FROM asset_ledger WHERE character_id IN (SELECT character_id FROM exploration_drops WHERE world_id = $1) AND source = 'loot')
-		FROM exploration_drops d WHERE d.world_id = $1 AND d.room_id = $2 AND d.expires_at IS NULL`, world, room).Scan(&receipts, &activations, &drops, &paid, &ledger)
-	if err != nil || receipts != 1 || activations != 1 || drops != wantDrops || paid != wantPaid || ledger != wantPaid {
-		t.Fatalf("unexpected committed world results: encounters=%d activations=%d drops=%d paid=%d ledger=%d: %v",
-			receipts, activations, drops, paid, ledger, err)
+		(SELECT count(*) FROM exploration_drops WHERE world_id=$1 AND room_id=$2 AND guard_actor=2147483648),
+		(SELECT count(*) FROM exploration_encounter_awards WHERE world_id=$1 AND encounter_key='rally-warden'),
+		(SELECT count(*) FROM exploration_encounter_awards r JOIN asset_ledger l ON l.receipt_id=r.id AND l.character_id=r.character_id
+			AND l.source='encounter' AND l.item_delta=r.quantity WHERE r.world_id=$1 AND r.encounter_key='rally-warden')`, world, room).
+		Scan(&receipts, &activations, &drops, &awards, &ledger)
+	if err != nil || receipts != 1 || activations != 1 || drops != 0 || awards != wantAwards || ledger != wantAwards {
+		t.Fatalf("unexpected committed world results: encounters=%d activations=%d drops=%d awards=%d ledger=%d: %v",
+			receipts, activations, drops, awards, ledger, err)
 	}
 }
 

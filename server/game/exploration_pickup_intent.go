@@ -77,7 +77,11 @@ func (s *Service) preparePickupIntent(ctx context.Context, room string, caller i
 			return postgres.ErrConflict
 		}
 		layout := s.layouts[place.mapKey]
-		if layout.Drop == nil || uint64(input.Guard-combat.FirstGuardActor) >= uint64(len(layout.Guards)) {
+		worldMode := layout.Key
+		if layout.Parent != "" {
+			worldMode = layout.Parent
+		}
+		if !layout.CanPreviewGuardDrop(input.Guard) || s.worldPolicies[worldMode].Lifetime == WorldTemporary {
 			return postgres.ErrNotFound
 		}
 		// Read the player and guard together before PostgreSQL waits on locks.

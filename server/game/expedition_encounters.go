@@ -17,6 +17,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
@@ -27,6 +28,7 @@ type encounterResult struct {
 	Key     string                   `json:"key"`
 	Guard   netcode.ActorID          `json:"guard"`
 	Rewards exploration.GuardRewards `json:"rewards"`
+	Direct  bool                     `json:"direct"`
 }
 
 // PersonalExpeditionResults accepts a durable delivery before publishing the
@@ -34,16 +36,13 @@ type encounterResult struct {
 func PersonalExpeditionResults(source directory.PersonalResultSource, submit func(context.Context, outbox.Message) error,
 	kind uint32, firstGuard netcode.ActorID, layout *exploration.Layout, recordChanges bool) func(context.Context, netcode.RoomEvents) error {
 	persistRefreshes := recordChanges && layout.OrdinaryGuardRespawnSeconds != 0
-	if layout.Drop == nil && len(layout.GuardSpawnKeys) == 0 && !persistRefreshes {
-		return nil
-	}
 	ordinary := guardDropCommitter(submit, kind, layout, source.World)
 	if len(layout.CriticalEncounters) == 0 && !persistRefreshes && !source.Recoverable {
 		return ordinary
 	}
-	critical := make(map[netcode.ActorID]string, len(layout.CriticalEncounters))
+	critical := make(map[netcode.ActorID]exploration.CriticalEncounter, len(layout.CriticalEncounters))
 	for _, encounter := range layout.CriticalEncounters {
-		critical[firstGuard+netcode.ActorID(encounter.Guard-1)] = encounter.Key
+		critical[firstGuard+netcode.ActorID(encounter.Guard-1)] = encounter
 	}
 	return func(ctx context.Context, batch netcode.RoomEvents) error {
 		if batch.Room != source.Room {
@@ -57,8 +56,8 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 		var completed []encounterResult
 		var refreshes []guardRefresh
 		for i, event := range batch.Events {
-			key := critical[event.Target]
-			if event.Kind != kind || key == "" {
+			encounter, isCritical := critical[event.Target]
+			if event.Kind != kind || !isCritical {
 				normalBatch.Events = append(normalBatch.Events, event)
 				if persistRefreshes && event.Kind == kind && event.Target >= firstGuard {
 					spawn := int(event.Target - firstGuard)
@@ -72,11 +71,11 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 			}
 			defeat := batch
 			defeat.Events = batch.Events[i : i+1]
-			result, err := resolveCriticalEncounter(source.World, key, kind, layout, defeat)
+			result, err := resolveCriticalEncounter(source.World, encounter, kind, layout, defeat)
 			if err != nil {
 				return err
 			}
-			if slices.ContainsFunc(completed, func(prior encounterResult) bool { return prior.Key == key }) {
+			if slices.ContainsFunc(completed, func(prior encounterResult) bool { return prior.Key == encounter.Key }) {
 				return postgres.ErrConflict
 			}
 			completed = append(completed, result)
@@ -88,26 +87,30 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 	}
 }
 
-func resolveCriticalEncounter(worldID, encounterKey string, kind uint32, layout *exploration.Layout,
+func resolveCriticalEncounter(worldID string, encounter exploration.CriticalEncounter, kind uint32, layout *exploration.Layout,
 	batch netcode.RoomEvents) (encounterResult, error) {
 	defeat := batch.Events[0]
 	if len(defeat.Payload) == 0 || len(defeat.ServerData) == 0 {
 		return encounterResult{}, postgres.ErrInvalid
 	}
-	rewards, err := layout.ResolveGuardRewards(batch, kind)
+	rules := *layout
+	if encounter.Reward != nil {
+		rules.Drop = encounter.Reward
+	}
+	if encounter.DropAudience != "" {
+		rules.DropAudience = encounter.DropAudience
+	}
+	rewards, err := rules.ResolveGuardRewards(batch, kind)
 	if err != nil {
 		return encounterResult{}, err
 	}
 	rewards.WorldID = worldID
-	// This encounter cannot be completed twice. Its unclaimed awards persist
-	// even if the next host does not reopen the world before an ordinary TTL.
-	rewards.ExpiresAt = time.Time{}
 	for i, drop := range rewards.Drops {
-		key := fmt.Sprintf("encounter/%s/%s/%s/%s", worldID, layout.Key, encounterKey, drop.Character)
+		key := fmt.Sprintf("encounter/%s/%s/%s/%s", worldID, layout.Key, encounter.Key, drop.Character)
 		digest := sha256.Sum256([]byte(key))
 		rewards.Drops[i].ID = hex.EncodeToString(digest[:])
 	}
-	return encounterResult{Key: encounterKey, Guard: defeat.Target, Rewards: rewards}, nil
+	return encounterResult{Key: encounter.Key, Guard: defeat.Target, Rewards: rewards, Direct: encounter.Delivery != exploration.EncounterGround}, nil
 }
 
 type encounterProjection struct {
@@ -143,6 +146,8 @@ func commitCriticalEncounters(ctx context.Context, tx *sql.Tx, saved worlds.Snap
 	batch netcode.RoomEvents, completed []encounterResult, projection encounterProjection) error {
 	added := false
 	keys := projection.completed
+	var direct []encounterResult
+	var characters []string
 	for _, result := range completed {
 		row, err := tx.ExecContext(ctx, `INSERT INTO exploration_encounter_completions
 			(world_id, map_key, encounter_key, source_room_id, source_epoch, source_tick, completed_at)
@@ -164,12 +169,30 @@ func commitCriticalEncounters(ctx context.Context, tx *sql.Tx, saved worlds.Snap
 		}
 		keys[mapKey] = append(keys[mapKey], result.Key)
 		added = true
-		if err := insertPersonalEncounterDrops(ctx, tx, pendingGuardDrops(result.Rewards)); err != nil {
+		if result.Direct {
+			direct = append(direct, result)
+			for _, reward := range result.Rewards.Drops {
+				characters = append(characters, reward.Character)
+			}
+		} else if err := insertPersonalEncounterDrops(ctx, tx, pendingGuardDrops(result.Rewards)); err != nil {
 			return err
 		}
 	}
 	if !added {
 		return nil
+	}
+	if len(characters) != 0 {
+		writers, err := assets.LockCharactersTx(ctx, tx, characters)
+		if err != nil {
+			return err
+		}
+		for _, encounter := range direct {
+			for _, reward := range encounter.Rewards.Drops {
+				if err := awardCriticalEncounter(ctx, tx, writers.For(reward.Character), saved.ID, mapKey, encounter.Key, reward); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	slices.Sort(keys[mapKey])
 	encoded, err := json.Marshal(keys)
@@ -183,6 +206,16 @@ func commitCriticalEncounters(ctx context.Context, tx *sql.Tx, saved worlds.Snap
 	}
 	_, err = worlds.SaveTx(ctx, tx, saved, data)
 	return worlds.StateError(err)
+}
+
+func awardCriticalEncounter(ctx context.Context, tx *sql.Tx, writer assets.Writer, world, mapKey, encounter string, reward exploration.PersonalDrop) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO exploration_encounter_awards (id,world_id,map_key,encounter_key,character_id,item_key,quantity)
+		VALUES($1,$2,$3,$4,$5,$6,$7)`, reward.ID, world, mapKey, encounter, reward.Character, reward.Reward.Item, reward.Reward.Quantity)
+	if err != nil {
+		return err
+	}
+	item := assets.ItemStack{Key: reward.Reward.Item, Quantity: reward.Reward.Quantity}
+	return writer.CreditReward(ctx, assets.GoldCurrency, "encounter", reward.ID, nil, item)
 }
 
 func insertPersonalEncounterDrops(ctx context.Context, tx *sql.Tx, drops []pendingDrop) error {

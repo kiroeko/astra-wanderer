@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/platform/application/jobs"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/hostlifecycle"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -397,12 +398,12 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	finishStartup()
 	// From here StartHost owns the transport, including failed startup.
 	room.network = nil
-	return supervise(stop, logger, server, listener, host, liveBus != nil, rooms, api, room.refreshUDP, hooks, closeResources)
+	return supervise(stop, logger, server, listener, host, liveBus != nil, rooms, api, room.refreshUDP, gameService.PruneExpiredLoot, hooks, closeResources)
 }
 
 func supervise(stop context.Context, logger *slog.Logger, server *http.Server, listener net.Listener,
 	host *hostSettings, redisConfigured bool, rooms *backend.Rooms, api *backend.API, refreshUDP func() error,
-	hooks hostlifecycle.Hooks, closeResources func() error) error {
+	pruneLoot func(context.Context) error, hooks hostlifecycle.Hooks, closeResources func() error) error {
 	serveHTTP := server.Serve
 	if host.TLSCert != "" {
 		serveHTTP = func(l net.Listener) error { return server.ServeTLS(l, host.TLSCert, host.TLSKey) }
@@ -421,6 +422,13 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 	workers.Go(func() { api.RunLive(liveCtx) })
 	workers.Go(func() { api.Matchmaker().Run(matchCtx) })
 	workers.Go(func() { rooms.RunMaintenance(runCtx, logger) })
+	workers.Go(func() {
+		jobs.Periodic(runCtx, time.Minute, time.Second, nil, func(work context.Context) {
+			if err := pruneLoot(work); err != nil && runCtx.Err() == nil {
+				logger.Warn("Expired ground loot could not be cleaned up", "error", err)
+			}
+		})
+	})
 	for _, run := range []func(context.Context){
 		api.RunAuthMaintenance, api.RunAccountDeletions, api.RunAccountReceiptExpiry,
 		api.RunChatExpiry, api.RunOnlineNotificationExpiry, api.RunStreamExpiry, api.RunRealtimeDisconnectExpiry,

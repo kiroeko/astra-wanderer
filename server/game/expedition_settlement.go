@@ -95,7 +95,8 @@ func (s *Service) PersistPersonalExpeditionResult(ctx context.Context, message o
 	for _, encounter := range result.Critical {
 		if encounter.Guard == 0 || !keys.Valid(encounter.Key, 64) || encounter.Rewards.Room != ordinary.Room ||
 			encounter.Rewards.WorldID != ordinary.WorldID || encounter.Rewards.MapKey != ordinary.MapKey ||
-			encounter.Rewards.Epoch != ordinary.Epoch || encounter.Rewards.Tick != ordinary.Tick || !encounter.Rewards.ExpiresAt.IsZero() {
+			encounter.Rewards.Epoch != ordinary.Epoch || encounter.Rewards.Tick != ordinary.Tick ||
+			!encounter.Rewards.ExpiresAt.Equal(ordinary.ExpiresAt) || !encounter.Rewards.OccurredAt.Equal(ordinary.OccurredAt) {
 			return errors.New("invalid critical expedition result")
 		}
 	}
@@ -158,19 +159,21 @@ func (s *Service) writeExpeditionOutcomes(ctx context.Context, tx *sql.Tx, saved
 		if prior == encounterAlreadyCompleted {
 			continue
 		}
-		recipients, err := eligibleEncounterCharacters(ctx, tx, result.Source.World, encounter.Rewards.Drops)
+		recipients, err := eligibleEncounterCharacters(ctx, tx, result.Source.World, encounter.Rewards)
 		if err != nil {
 			return nil, false, err
 		}
 		encounter.Rewards.Drops = slices.DeleteFunc(slices.Clone(encounter.Rewards.Drops), func(drop exploration.PersonalDrop) bool {
 			return !recipients[drop.Character]
 		})
-		if len(encounter.Rewards.Drops) > 0 {
-			encounter.Rewards.Defeats = slices.Clone(encounter.Rewards.Defeats)
-			for i := range encounter.Rewards.Defeats {
-				defeat := &encounter.Rewards.Defeats[i]
-				defeat.Contributors = slices.DeleteFunc(slices.Clone(defeat.Contributors), func(character string) bool { return !recipients[character] })
-			}
+		encounter.Rewards.Defeats = slices.Clone(encounter.Rewards.Defeats)
+		var hasContributors bool
+		for i := range encounter.Rewards.Defeats {
+			defeat := &encounter.Rewards.Defeats[i]
+			defeat.Contributors = slices.DeleteFunc(slices.Clone(defeat.Contributors), func(character string) bool { return !recipients[character] })
+			hasContributors = hasContributors || len(defeat.Contributors) != 0
+		}
+		if hasContributors {
 			accepted = append(accepted, encounter)
 			continue
 		}
@@ -239,17 +242,19 @@ func recordEncounterDecline(ctx context.Context, tx *sql.Tx, world string, batch
 	return err
 }
 
-func eligibleEncounterCharacters(ctx context.Context, tx *sql.Tx, world string, drops []exploration.PersonalDrop) (map[string]bool, error) {
-	if len(drops) == 0 {
+func eligibleEncounterCharacters(ctx context.Context, tx *sql.Tx, world string, rewards exploration.GuardRewards) (map[string]bool, error) {
+	characters := make([]string, 0, len(rewards.Drops))
+	for _, drop := range rewards.Drops {
+		characters = append(characters, drop.Character)
+	}
+	for _, defeat := range rewards.Defeats {
+		characters = append(characters, defeat.Contributors...)
+	}
+	if len(characters) == 0 {
 		return nil, nil
 	}
-	characters := make([]string, len(drops))
-	for i, drop := range drops {
-		characters[i] = drop.Character
-	}
-	// The live room determined contribution. A normal leave after the kill
-	// keeps that result eligible. Removal of world access still wins before
-	// the result commits, serialized by the caller's lock on the world.
+	// The live room captured both combat credit and reward recipients. A
+	// normal leave keeps that result eligible; revocation is serialized here.
 	rows, err := tx.QueryContext(ctx, `SELECT c.id FROM characters c
 		JOIN accounts a ON a.id = c.account_id JOIN world_states w ON w.id = $1
 		WHERE c.id = ANY($2::varchar[]) AND a.deletion_requested_at IS NULL

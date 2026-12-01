@@ -107,7 +107,7 @@ func defaultQuests(layout exploration.Layout, spawn exploration.Point) []QuestDe
 			{Key: "waypoint", Text: "走到指引位置", Mode: layout.Key, Reach: &QuestReach{Position: target, Radius: 450}},
 		},
 	}}
-	if layout.Drop != nil || len(layout.GuardSpawnKeys) != 0 {
+	if len(layout.Guards) != 0 {
 		quests = append(quests, QuestDefinition{Key: "local-patrol", Name: "林地巡查", Kind: "side", Abandonable: true,
 			Entry: &QuestEntry{Trigger: questEnterOnAccept},
 			Steps: []QuestStep{{Key: "guards", Text: "在探索中击败十个守卫", Mode: layout.Key, Defeats: 10}}})
@@ -275,7 +275,7 @@ func (start PlayerStart) WithQuests(content []QuestDefinition, layouts map[strin
 				}
 			} else if step.Defeats != 0 {
 				if step.Dialogue != "" || step.Defeats < 1 || step.Defeats > 10000 || layout.Spatial != nil ||
-					layout.Drop == nil && len(layout.GuardSpawnKeys) == 0 || !validGuardSpawnFilter(layout, step.GuardSpawns) {
+					len(layout.Guards) == 0 || !validGuardSpawnFilter(layout, step.GuardSpawns) {
 					return PlayerStart{}, fmt.Errorf("quest %q has an invalid defeat objective in %q", quest.Key, step.Key)
 				}
 			} else if len(step.WorldObjects) != 0 {

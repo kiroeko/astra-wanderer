@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
@@ -56,6 +57,9 @@ func (s *Service) PersistGuardDropBatch(ctx context.Context, messages []outbox.M
 }
 
 func pendingGuardDrops(rewards exploration.GuardRewards) []pendingDrop {
+	if !rewards.ExpiresAt.After(time.Now()) {
+		return nil
+	}
 	drops := make([]pendingDrop, 0, len(rewards.Drops))
 	for _, d := range rewards.Drops {
 		drops = append(drops, pendingDrop{Loot: Loot{ID: d.ID, Position: d.Position,
