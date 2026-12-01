@@ -6,40 +6,51 @@ namespace Astra.Game;
 public partial class BackendLobby
 {
     private OptionButton _visitFriend = null!;
+    private LineEdit _visitOwner = null!;
     private OptionButton _incomingVisit = null!;
     private OptionButton _outgoingVisit = null!;
-    private Button _worldVisitsToggle = null!;
-    private ConfirmationDialog _closeVisits = null!;
-    private BackendPersonalWorld? _worldToClose;
+    private OptionButton _worldVisitPolicy = null!;
+    private ConfirmationDialog _confirmVisitPolicy = null!;
+    private (BackendPersonalWorld World, string Policy)? _visitPolicyChange;
     private BackendPublicAccount[] _visitFriends = [];
     private BackendWorldVisitRequest[] _incomingVisits = [];
     private BackendWorldVisitRequest[] _outgoingVisits = [];
+    private static readonly (string Key, string Label)[] WorldVisitPolicies =
+    [
+        ("anyone_request", "允许所有人申请"),
+        ("friends_request", "允许好友申请"),
+        ("closed", "禁止来访"),
+    ];
 
     private void InitializeWorldVisits()
     {
-        _closeVisits = new ConfirmationDialog
+        _confirmVisitPolicy = new ConfirmationDialog { Title = "更改世界来访权限" };
+        AddChild(_confirmVisitPolicy);
+        _confirmVisitPolicy.Confirmed += () => Run(stop => _visitPolicyChange is { } change
+            ? ChangeWorldVisitPolicyAsync(change.World, change.Policy, stop) : Task.CompletedTask);
+        _worldVisitPolicy = AddPicker(_personalWorldPermissions, "WorldVisitPolicy");
+        foreach (var policy in WorldVisitPolicies)
+            _worldVisitPolicy.AddItem(policy.Label);
+        AddControlButton(_personalWorldPermissions, "保存来访设置", () =>
         {
-            Title = "关闭世界来访",
-            DialogText = "当前访客将离开。重新开放后，已授权的玩家可以再次来访。",
-        };
-        AddChild(_closeVisits);
-        _closeVisits.Confirmed += () => Run(stop => _worldToClose is { } world
-            ? ChangeWorldVisitPolicyAsync(world, false, stop) : Task.CompletedTask);
-        _worldVisitsToggle = AddControlButton(_personalWorldPermissions, "关闭来访", () =>
-        {
-            if (SelectedPersonalWorld is not { } world)
+            if (SelectedPersonalWorld is not { } world || _worldVisitPolicy.Selected < 0)
                 return;
-            if (world.VisitsEnabled)
+            var policy = WorldVisitPolicies[_worldVisitPolicy.Selected].Key;
+            if (policy == world.VisitPolicy)
+                return;
+            if (policy == "closed" || policy == "friends_request" && world.VisitPolicy == "anyone_request")
             {
-                _worldToClose = world;
-                _closeVisits.PopupCentered();
+                _visitPolicyChange = (world, policy);
+                _confirmVisitPolicy.DialogText = policy == "closed" ? "当前访客将离开。" : "当前来访的非好友将离开。";
+                _confirmVisitPolicy.PopupCentered();
             }
             else
-                Run(stop => ChangeWorldVisitPolicyAsync(world, true, stop));
-        }, "WorldVisitPolicy");
+                Run(stop => ChangeWorldVisitPolicyAsync(world, policy, stop));
+        });
 
         var request = AddRow(_personalWorldPanel);
         _visitFriend = AddPicker(request, "WorldVisitFriend");
+        _visitOwner = AddField(request, "WorldVisitOwner", "主人账号 ID", 64);
         AddControlButton(request, "申请来访", () => Run(RequestWorldVisitAsync), "RequestWorldVisit");
 
         var incoming = AddRow(_personalWorldPanel);
@@ -57,7 +68,8 @@ public partial class BackendLobby
         _visitFriends = [];
         _incomingVisits = [];
         _outgoingVisits = [];
-        _worldToClose = null;
+        _visitPolicyChange = null;
+        _visitOwner.Clear();
     }
 
     private async Task RefreshWorldVisitsAsync(CancellationToken stop)
@@ -70,19 +82,23 @@ public partial class BackendLobby
         _visitFriends = friends;
         _incomingVisits = requests.Where(request => request.OwnerId == account).ToArray();
         _outgoingVisits = requests.Where(request => request.ApplicantId == account).ToArray();
-        SetOptions(_visitFriend, friends.Select(friend => friend.DisplayName), 0, "暂无好友");
+        SetOptions(_visitFriend, new[] { "选择好友" }.Concat(friends.Select(friend => friend.DisplayName)), 0, "选择好友");
         SetOptions(_incomingVisit, _incomingVisits.Select(request => $"{request.Applicant} 申请来访"), 0, "暂无待处理申请");
         SetOptions(_outgoingVisit, _outgoingVisits.Select(request => $"等待 {request.OwnerName} 确认"), 0, "暂无已发申请");
     }
 
     private async Task RequestWorldVisitAsync(CancellationToken stop)
     {
-        if (Picked(_visitFriend, _visitFriends) is not { } friend)
+        var owner = _visitOwner.Text.Trim();
+        if (owner.Length == 0 && _visitFriend.Selected > 0 && _visitFriend.Selected <= _visitFriends.Length)
+            owner = _visitFriends[_visitFriend.Selected - 1].Id;
+        if (owner.Length == 0)
         {
-            _message.Text = "请选择要访问的好友。";
+            _message.Text = "请选择好友，或填写主人账号 ID。";
             return;
         }
-        await _backend!.RequestWorldVisitAsync(friend.Id, stop);
+        await _backend!.RequestWorldVisitAsync(owner, stop);
+        _visitOwner.Clear();
         await RefreshPersonalWorldsAsync(stop);
         _message.Text = "已申请来访。世界主人同意后，可从世界列表进入。";
     }
@@ -105,11 +121,12 @@ public partial class BackendLobby
         _message.Text = "已撤回来访申请。";
     }
 
-    private async Task ChangeWorldVisitPolicyAsync(BackendPersonalWorld world, bool open, CancellationToken stop)
+    private async Task ChangeWorldVisitPolicyAsync(BackendPersonalWorld world, string policy, CancellationToken stop)
     {
-        await _backend!.SetWorldVisitPolicyAsync(world.WorldId, open, stop);
+        _visitPolicyChange = null;
+        var saved = await _backend!.SetWorldVisitPolicyAsync(world.WorldId, policy, stop);
         await RefreshPersonalWorldsAsync(stop);
-        _message.Text = !open ? "已关闭世界来访。" : SelectedPersonalWorld?.VisitsOpen == true
-            ? "已开放世界来访。" : "已保存来访偏好，主线期间来访仍暂停。";
+        _message.Text = policy == "closed" ? "已关闭世界来访。" : saved.VisitsOpen
+            ? "已保存来访设置。" : "已保存来访设置，主线期间来访仍暂停。";
     }
 }

@@ -3,6 +3,8 @@ package directory
 import (
 	"context"
 	"database/sql"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 func LockSeatHostsTx(ctx context.Context, tx *sql.Tx, host string, characters []string) ([]string, error) {
@@ -101,6 +103,25 @@ type PersonalVisit struct {
 	World, Token, Room string
 }
 
+const personalVisitRecoveryGrace = `INTERVAL '75 seconds'`
+
+// ReadPersonalVisitForRecovery looks up a bound visit even when a different
+// survivor already opened the world and the old directory seats are gone.
+func (r Repository) ReadPersonalVisitForRecovery(ctx context.Context, world, character, session, oldRoom string) (PersonalVisit, error) {
+	var visit PersonalVisit
+	err := r.db.QueryRowContext(ctx, `SELECT m.world_id,m.token,m.room_id FROM personal_world_memberships m
+		WHERE m.character_id=$1 AND m.world_id=$2 AND m.session_id=$3
+		AND (m.room_id=$4 OR m.previous_room_id=$4) AND m.room_id<>'' AND m.token<>''
+		AND (m.visit_approved_until IS NULL OR m.recover_until>statement_timestamp() OR EXISTS (
+			SELECT 1 FROM room_hosts h WHERE h.id=m.host_id AND h.incarnation=m.host_incarnation
+			AND h.lease_until+`+personalVisitRecoveryGrace+`>statement_timestamp()))`, character, world, session, oldRoom).
+		Scan(&visit.World, &visit.Token, &visit.Room)
+	if isMissing(err) {
+		return PersonalVisit{}, ErrNotFound
+	}
+	return visit, err
+}
+
 // HasWorldGuestsTx checks the family's durable guest seats, including seats
 // still reserved for an admission or reconnection.
 func HasWorldGuestsTx(ctx context.Context, tx *sql.Tx, world, owner string) (bool, error) {
@@ -116,20 +137,25 @@ func HasWorldGuestsTx(ctx context.Context, tx *sql.Tx, world, owner string) (boo
 
 // BeginPersonalVisit pins the visit to a durable seat while that authority
 // is live or recoverable.
-func (r Repository) BeginPersonalVisit(ctx context.Context, world, character, session, token string) (PersonalVisit, error) {
+func (r Repository) BeginPersonalVisit(ctx context.Context, world, character, session, token string,
+	checkVisitor func(context.Context, *sql.Tx, string, string, worlds.VisitPolicy) error) (PersonalVisit, error) {
+	if checkVisitor == nil {
+		return PersonalVisit{}, ErrInvalid
+	}
 	var visit PersonalVisit
 	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return PersonalVisit{}, err
 	}
 	defer tx.Rollback()
-	var account string
+	var owner, account string
+	var policy worlds.VisitPolicy
 	var permanent bool
-	err = tx.QueryRowContext(ctx, `SELECT c.account_id,w.owner_id=c.account_id OR EXISTS (
+	err = tx.QueryRowContext(ctx, `SELECT w.owner_id,c.account_id,w.visit_policy,w.owner_id=c.account_id OR EXISTS (
 			SELECT 1 FROM personal_world_visitors v WHERE v.world_id=w.id AND v.account_id=c.account_id)
 		FROM world_states w JOIN characters c ON c.id=$2
 		WHERE w.id=$1 AND w.personal AND w.retired_at IS NULL AND (w.owner_id=c.account_id OR w.visits_open)
-		FOR UPDATE OF w`, world, character).Scan(&account, &permanent)
+		FOR UPDATE OF w`, world, character).Scan(&owner, &account, &policy, &permanent)
 	if isMissing(err) {
 		return PersonalVisit{}, ErrForbidden
 	}
@@ -142,6 +168,9 @@ func (r Repository) BeginPersonalVisit(ctx context.Context, world, character, se
 			return PersonalVisit{}, ErrUnauthorized
 		}
 		if err := LockSessionAccessTx(ctx, tx, account, session); err != nil {
+			return PersonalVisit{}, err
+		}
+		if err := checkVisitor(ctx, tx, owner, account, policy); err != nil {
 			return PersonalVisit{}, err
 		}
 		err = tx.QueryRowContext(ctx, `SELECT m.world_id,m.token,m.room_id FROM personal_world_memberships m
@@ -181,6 +210,7 @@ func (r Repository) BeginPersonalVisit(ctx context.Context, world, character, se
 			THEN personal_world_memberships.host_id ELSE '' END,
 		host_incarnation=CASE WHEN EXCLUDED.visit_approved_until IS NULL AND personal_world_memberships.world_id=$2 AND personal_world_memberships.session_id=$3
 			THEN personal_world_memberships.host_incarnation ELSE '' END,
+		recover_until=NULL,
 		updated_at=statement_timestamp()
 		WHERE (personal_world_memberships.world_id, personal_world_memberships.session_id) = ($2,$3)
 		OR NOT EXISTS (SELECT 1 FROM hosted_seats s JOIN hosted_rooms r ON r.id=s.room_id

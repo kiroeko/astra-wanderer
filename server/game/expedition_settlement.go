@@ -159,7 +159,7 @@ func (s *Service) writeExpeditionOutcomes(ctx context.Context, tx *sql.Tx, saved
 		if prior == encounterAlreadyCompleted {
 			continue
 		}
-		recipients, err := eligibleEncounterCharacters(ctx, tx, result.Source.World, encounter.Rewards)
+		recipients, err := eligibleEncounterCharacters(ctx, tx, encounter.Rewards)
 		if err != nil {
 			return nil, false, err
 		}
@@ -242,7 +242,7 @@ func recordEncounterDecline(ctx context.Context, tx *sql.Tx, world string, batch
 	return err
 }
 
-func eligibleEncounterCharacters(ctx context.Context, tx *sql.Tx, world string, rewards exploration.GuardRewards) (map[string]bool, error) {
+func eligibleEncounterCharacters(ctx context.Context, tx *sql.Tx, rewards exploration.GuardRewards) (map[string]bool, error) {
 	characters := make([]string, 0, len(rewards.Drops))
 	for _, drop := range rewards.Drops {
 		characters = append(characters, drop.Character)
@@ -253,14 +253,13 @@ func eligibleEncounterCharacters(ctx context.Context, tx *sql.Tx, world string, 
 	if len(characters) == 0 {
 		return nil, nil
 	}
-	// The live room captured both combat credit and reward recipients. A
-	// normal leave keeps that result eligible; revocation is serialized here.
+	// The fenced result carries the members credited at the defeat tick.
+	// A visit can end while delivery is pending, and the same character may
+	// already have another seat by the time this reward commits.
 	rows, err := tx.QueryContext(ctx, `SELECT c.id FROM characters c
-		JOIN accounts a ON a.id = c.account_id JOIN world_states w ON w.id = $1
-		WHERE c.id = ANY($2::varchar[]) AND a.deletion_requested_at IS NULL
-		AND (a.banned_until IS NULL OR a.banned_until <= clock_timestamp())
-		AND (a.id = w.owner_id OR EXISTS (SELECT 1 FROM personal_world_visitors v WHERE v.world_id = w.id AND v.account_id = a.id))`,
-		world, characters)
+		JOIN accounts a ON a.id = c.account_id
+		WHERE c.id = ANY($1::varchar[]) AND a.deletion_requested_at IS NULL
+		AND (a.banned_until IS NULL OR a.banned_until <= clock_timestamp())`, characters)
 	if err != nil {
 		return nil, err
 	}

@@ -105,14 +105,6 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 		VALUES ($1,$2,$3,1,'{}'::jsonb,true)`, source.World, owner.ID, mapKey); err != nil {
 		t.Fatal(err)
 	}
-	grant := func() {
-		t.Helper()
-		if _, err := store.DB().ExecContext(ctx, `INSERT INTO personal_world_visitors (world_id,account_id,can_edit)
-			VALUES ($1,$2,false)`, source.World, visitor.ID); err != nil {
-			t.Fatal(err)
-		}
-	}
-	grant()
 	drop := exploration.Drop{Item: "ore", Quantity: 2}
 	layout := exploration.Layout{Key: mapKey, Drop: &drop}
 	batch := netcode.RoomEvents{Room: source.Room, Epoch: math.MaxUint64, Tick: 11, OccurredAt: time.Now().UTC(),
@@ -172,7 +164,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 		status.Drops[0].RoomEpoch != batch.Epoch || status.Drops[0].DefeatTick != batch.Tick || status.Drops[0].GuardActor != guard {
 		t.Fatalf("authoritative drop correlation changed: %+v (%v)", status.Drops, err)
 	}
-	if _, err := store.DB().ExecContext(ctx, `DELETE FROM personal_world_visitors WHERE world_id=$1 AND account_id=$2`, source.World, visitor.ID); err != nil {
+	if _, err := store.DB().ExecContext(ctx, `UPDATE accounts SET banned_until=clock_timestamp()+INTERVAL '1 hour' WHERE id=$1`, visitor.ID); err != nil {
 		t.Fatal(err)
 	}
 	batch.Tick++
@@ -187,12 +179,14 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 		t.Helper()
 		denied, err := backend.InTx(ctx, store, func(tx *sql.Tx) ([]netcode.ActorID, error) { return service.persistExpeditionResult(ctx, tx, result) })
 		if err != nil || !slices.Equal(denied, []netcode.ActorID{guard}) {
-			t.Fatalf("revocation should request a retryable native correction: %v (%v)", denied, err)
+			t.Fatalf("a banned contributor should request a retryable native correction: %v (%v)", denied, err)
 		}
 	}
 	verifyDecline()
-	grant()
-	verifyDecline() // Re-granting access cannot change the previously committed decision.
+	if _, err := store.DB().ExecContext(ctx, `UPDATE accounts SET banned_until=NULL WHERE id=$1`, visitor.ID); err != nil {
+		t.Fatal(err)
+	}
+	verifyDecline() // Lifting the ban cannot change the previously committed decision.
 	checkCount("exploration_encounter_declines", 1)
 	checkCount("exploration_encounter_completions", 1)
 	checkCount("exploration_drops", 1)

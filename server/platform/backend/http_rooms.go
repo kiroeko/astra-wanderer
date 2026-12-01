@@ -11,7 +11,7 @@ import (
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
-func (a *API) registerRoomRoutes() error {
+func (a *API) registerRoomRoutes(persistentWorldGrants bool) error {
 	discovery := roomhttp.Discovery{
 		Search: func(ctx context.Context, viewer string, query roomdirectory.SearchQuery) ([]roomdirectory.RoomView, error) {
 			if query.PublicOnly {
@@ -45,7 +45,7 @@ func (a *API) registerRoomRoutes() error {
 	if err := a.rooms.registerPlayerAdmission(a.Protect, a.store.db, a.RouteRoom); err != nil {
 		return err
 	}
-	a.registerPersonalWorldRoutes()
+	a.registerPersonalWorldRoutes(persistentWorldGrants)
 	return nil
 }
 

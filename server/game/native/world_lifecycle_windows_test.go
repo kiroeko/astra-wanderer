@@ -295,6 +295,8 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		worldPath := "/v1/personal-worlds/" + aSave.WorldID
 		requestPath := "/v1/player-save/world-visits/" + a.ID
 		joinB := map[string]string{"character_id": bSave.ProtagonistID}
+		put(worldPath+"/visitors/"+b.ID, a.AccessToken, `{"can_edit":true}`, http.StatusNotFound)
+		call("/v1/personal-worlds/"+aSave.WorldMode+"/party/share", a.AccessToken, map[string]string{"party_id": "outside"}, nil, http.StatusNotFound)
 		call(worldPath+"/visit", b.AccessToken, joinB, nil, http.StatusNotFound)
 		call(requestPath, b.AccessToken, struct{}{}, nil, http.StatusNoContent)
 		call(requestPath, b.AccessToken, struct{}{}, nil, http.StatusNoContent)
@@ -335,17 +337,37 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		joinC := map[string]string{"character_id": cSave.ProtagonistID}
 		var unused admission.Grant
 		call(worldPath+"/visit", c.AccessToken, joinC, &unused, http.StatusOK)
-		put(worldPath+"/visit-policy", b.AccessToken, `{"open":false}`, http.StatusNotFound)
-		put(worldPath+"/visit-policy", a.AccessToken, `{"open":false}`, http.StatusOK)
+		request(http.MethodPost, "/v1/social/friends/"+b.ID+"/request", a.AccessToken, "", http.StatusNoContent)
+		request(http.MethodPost, "/v1/social/friends/"+a.ID+"/accept", b.AccessToken, "", http.StatusNoContent)
+		put(worldPath+"/visit-policy", b.AccessToken, `{"policy":"friends_request"}`, http.StatusNotFound)
+		put(worldPath+"/visit-policy", a.AccessToken, `{"policy":"friends_open"}`, http.StatusBadRequest)
+		put(worldPath+"/visit-policy", a.AccessToken, `{"policy":"friends_request"}`, http.StatusOK)
+		call(requestPath, c.AccessToken, struct{}{}, nil, http.StatusForbidden)
+		old, _, refused := connect(unused, nil)
+		old.Close()
+		if refused.GetFailure() == nil {
+			t.Fatalf("restricting visits to friends left a nonfriend's seat usable: %v", refused)
+		}
+		var retained directory.RoomView
+		awaitRecovery(t, ctx, func() bool {
+			call("/v1/rooms/"+continued.Grant.Room.ID, a.AccessToken, nil, &retained, http.StatusOK)
+			return retained.Connected == 2 && retained.Reserved == 0 && retained.Reconnecting == 0
+		})
+		request(http.MethodDelete, worldPath+"/presence/"+bSave.ProtagonistID, b.AccessToken, "", http.StatusNoContent)
+		call(requestPath, b.AccessToken, struct{}{}, nil, http.StatusNoContent)
+		put(approval+b.ID, a.AccessToken, `{"allow":true}`, http.StatusNoContent)
+		request(http.MethodDelete, "/v1/social/friends/"+b.ID, a.AccessToken, "", http.StatusNoContent)
+		call(worldPath+"/visit", b.AccessToken, joinB, nil, http.StatusForbidden)
+		put(worldPath+"/visit-policy", a.AccessToken, `{"policy":"closed"}`, http.StatusOK)
 		call(worldPath+"/visit", b.AccessToken, joinB, nil, http.StatusNotFound)
 		call(worldPath+"/recover", b.AccessToken, map[string]string{"character_id": bSave.ProtagonistID, "room_id": guest.Room.ID}, nil, http.StatusNotFound)
-		var retained directory.RoomView
 		awaitRecovery(t, ctx, func() bool {
 			call("/v1/rooms/"+continued.Grant.Room.ID, a.AccessToken, nil, &retained, http.StatusOK)
 			return retained.Connected == 1 && retained.Reserved == 0 && retained.Reconnecting == 0
 		})
-		put(worldPath+"/visit-policy", a.AccessToken, `{"open":true}`, http.StatusOK)
-		old, _, refused := connect(unused, nil)
+		put(worldPath+"/visit-policy", a.AccessToken, `{"policy":"anyone_request"}`, http.StatusOK)
+		call(worldPath+"/visit", b.AccessToken, joinB, nil, http.StatusNotFound)
+		old, _, refused = connect(unused, nil)
 		old.Close()
 		if refused.GetFailure() == nil {
 			t.Fatalf("reopening restored an invalidated guest ticket: %v", refused)
@@ -439,7 +461,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	request(http.MethodDelete, bWorld+"/presence/"+cSave.ProtagonistID, c.AccessToken, "", http.StatusNoContent)
 	cLink.Close()
 	put(entry, b.AccessToken, interaction, http.StatusOK)
-	put(bWorld+"/visit-policy", b.AccessToken, `{"open":true}`, http.StatusOK)
+	put(bWorld+"/visit-policy", b.AccessToken, `{"policy":"anyone_request"}`, http.StatusOK)
 	call(bWorld+"/visit", c.AccessToken, joinC, nil, http.StatusNotFound)
 	call("/v1/activities/arena/enter", b.AccessToken, map[string]string{"play": "solo"}, nil, http.StatusForbidden)
 	request(http.MethodDelete, bWorld+"/presence/"+bSave.ProtagonistID, b.AccessToken, "", http.StatusNoContent)

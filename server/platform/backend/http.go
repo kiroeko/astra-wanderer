@@ -67,6 +67,9 @@ type APIOptions struct {
 	MetricsScrapeToken      string
 	ApplicationMetrics      *ApplicationMetrics
 	LiveBus                 LiveWakeBus
+
+	// Games with per-visit approval can omit the durable grant and party-share routes.
+	DisablePersistentWorldGrants bool
 }
 
 type API struct {
@@ -229,7 +232,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api.registerClientAnalytics()
 	api.registerPasswordResetRoutes()
 	api.registerUDPCredentialRoutes()
-	if err := api.registerRoomRoutes(); err != nil {
+	if err := api.registerRoomRoutes(!options.DisablePersistentWorldGrants); err != nil {
 		return nil, err
 	}
 	api.registerRoomMembershipRoute()

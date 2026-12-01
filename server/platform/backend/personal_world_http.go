@@ -18,19 +18,21 @@ type personalJoinRequest struct {
 	Room      string `json:"room_id,omitempty"`
 }
 
-func (a *API) registerPersonalWorldRoutes() {
+func (a *API) registerPersonalWorldRoutes(persistentGrants bool) {
 	const base = "/v1/personal-worlds"
 	a.Protect("GET "+base, func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		worlds, err := a.store.listPersonalWorlds(r.Context(), user.ID)
 		return Respond(w, worlds, err)
 	})
 	a.Protect("POST "+base+"/{mode}/open", a.openOwnPersonalWorld)
-	a.Protect("POST "+base+"/{mode}/party/share", a.sharePartyPersonalWorld)
-	a.Protect("POST "+base+"/{mode}/party/visit", a.visitPartyPersonalWorld)
 	a.Protect("POST "+base+"/{world}/visit", a.visitPersonalWorld)
 	a.Protect("POST "+base+"/{world}/recover", a.recoverPersonalWorld)
-	a.Protect("PUT "+base+"/{world}/visitors/{account}", a.setPersonalVisitor)
-	a.Protect("DELETE "+base+"/{world}/visitors/{account}", a.removePersonalVisitor)
+	if persistentGrants {
+		a.Protect("POST "+base+"/{mode}/party/share", a.sharePartyPersonalWorld)
+		a.Protect("POST "+base+"/{mode}/party/visit", a.visitPartyPersonalWorld)
+		a.Protect("PUT "+base+"/{world}/visitors/{account}", a.setPersonalVisitor)
+		a.Protect("DELETE "+base+"/{world}/visitors/{account}", a.removePersonalVisitor)
+	}
 	a.Protect("DELETE "+base+"/{world}/presence/{character}", a.leavePersonalWorld)
 	a.Protect("PUT "+base+"/{world}/visit-policy", a.setWorldVisitPolicy)
 	a.Protect("PUT "+base+"/{world}/visit-requests/{account}", a.resolveWorldVisitRequest)

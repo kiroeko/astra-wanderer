@@ -27,7 +27,8 @@ internal static class PersonalPuzzleChecks
 
         var original = await owner.OpenPersonalWorldAsync("expedition", fixture.Owner.Character, stop);
         var world = original.Room.WorldId!;
-        await owner.SetPersonalWorldVisitorAsync(world, guest.Session!.Id, canEdit: false, stop);
+        await guest.RequestWorldVisitAsync(owner.Session!.Id, stop);
+        await owner.ResolveWorldVisitAsync(world, guest.Session!.Id, allow: true, stop);
         var visitor = await guest.VisitPersonalWorldAsync(world, fixture.Guest.Character, stop);
         Require(original.Room.Id == visitor.Room.Id, "Puzzle participants joined different rooms.");
         await owner.PrepareUdpAsync(original.Room.Node, stop);

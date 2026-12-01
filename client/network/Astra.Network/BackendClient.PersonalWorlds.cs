@@ -1,7 +1,7 @@
 namespace Astra.Network;
 
-public sealed record BackendPersonalWorld(string WorldId, string OwnerId, string Mode, bool CanEdit, string? Name = null,
-    bool VisitsOpen = true, bool Temporary = false, bool VisitsEnabled = true);
+public sealed record BackendPersonalWorld(string WorldId, string OwnerId, string Mode, bool CanEdit,
+    string VisitPolicy, bool VisitsOpen, bool Temporary, string? Name = null);
 public sealed record BackendWorldVisitRequest(string WorldId, string OwnerId, string OwnerName, string ApplicantId,
     string Applicant, DateTimeOffset RequestedAt, bool VisitsOpen);
 
@@ -24,9 +24,9 @@ public sealed partial class BackendClient
     public Task CancelWorldVisitRequestAsync(string world, CancellationToken stop = default) =>
         AuthorizedAsync<object?>(HttpMethod.Delete, $"v1/personal-worlds/{Uri.EscapeDataString(world)}/visit-requests", null, stop);
 
-    public Task<BackendPersonalWorld> SetWorldVisitPolicyAsync(string world, bool open, CancellationToken stop = default) =>
+    public Task<BackendPersonalWorld> SetWorldVisitPolicyAsync(string world, string policy, CancellationToken stop = default) =>
         AuthorizedAsync<BackendPersonalWorld>(HttpMethod.Put, $"v1/personal-worlds/{Uri.EscapeDataString(world)}/visit-policy",
-            new { Open = open }, stop);
+            new { Policy = policy }, stop);
 
     public Task<BackendGrant> OpenPersonalWorldAsync(string mode, string character, CancellationToken stop = default) =>
         AuthorizedAsync<BackendGrant>(HttpMethod.Post, $"v1/personal-worlds/{Uri.EscapeDataString(mode)}/open",

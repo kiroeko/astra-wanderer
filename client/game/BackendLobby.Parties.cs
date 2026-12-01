@@ -15,8 +15,6 @@ public partial class BackendLobby
     private OptionButton _inviteList = null!;
     private Button _readyParty = null!;
     private Button _createParty = null!;
-    private Button _sharePartyWorld = null!;
-    private Button _visitPartyWorld = null!;
     private Button _queuePartyMatch = null!;
     private BackendParty? _party;
     private BackendPartyInvite[] _invites = [];
@@ -51,12 +49,6 @@ public partial class BackendLobby
         var leave = GetNode<Button>("%LeaveParty");
         _queuePartyMatch = GetNode<Button>("%QueueMatch");
         var back = GetNode<Button>("%ReturnFromParty");
-        var partyWorldActions = AddRow((Container)_partyPanel);
-        _partyPanel.MoveChild(partyWorldActions, settings.GetIndex() + 2);
-        _sharePartyWorld = AddControlButton(partyWorldActions, "共享个人世界并进入",
-            () => Run(SharePartyWorldAsync), "SharePartyWorld");
-        _visitPartyWorld = AddControlButton(partyWorldActions, "进入队长世界",
-            () => Run(VisitPartyWorldAsync), "VisitPartyWorld");
         _buttons = [.. _buttons, menu, _createParty, invite, accept, decline, _readyParty, leave, _queuePartyMatch, back];
         menu.Pressed += () => Run(async stop =>
         {
@@ -200,9 +192,6 @@ public partial class BackendLobby
     private BackendMode? SelectedPartyMode => _partyMode.Selected >= 0 && _partyMode.Selected < _modeList.Length
         ? _modeList[_partyMode.Selected] : null;
 
-    private BackendMode? PartyWorldMode => SelectedPartyMode is { PersonalWorld: true } selected ? selected :
-        _modeList.FirstOrDefault(mode => mode.PersonalWorld);
-
     private void UpdatePartyActions(bool resetCapacity = false)
     {
         var maximum = Math.Clamp(SelectedPartyMode?.Capacity ?? 2, 2, 8);
@@ -211,17 +200,8 @@ public partial class BackendLobby
             _partyCapacity.Value = maximum;
         _partyCapacity.Visible = _createParty.Visible = _party is null && SelectedPartyMode is { Capacity: >= 2 };
 
-        var world = PartyWorldMode;
         var leader = _party is not null && _party.LeaderId == _backend?.Session?.Id;
         _queuePartyMatch.Visible = leader && _activities.Any(activity => activity.Key == SelectedPartyMode?.Key && activity.Multiplayer);
-        _sharePartyWorld.Visible = world is not null && leader;
-        _visitPartyWorld.Visible = world is not null && _party is not null && !leader;
-        if (world is not null)
-        {
-            var name = world.Name ?? ModeName(world.Key);
-            _sharePartyWorld.Text = $"共享{name}并进入";
-            _visitPartyWorld.Text = $"进入队长的{name}";
-        }
     }
 
     private bool HasParty(out BackendParty party)

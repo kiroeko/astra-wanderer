@@ -15,15 +15,11 @@ func run():
     if not await wait_for(func(): return lobby.get_node("%Worlds").visible, "sign in", 8000):
         return
     var same_room = OS.get_environment("ASTRA_RALLY_SAME_ROOM") == "1"
-    if not same_room:
-        if not await open_party_world(lobby):
-            return
-    else:
-        lobby.find_child("PersonalWorldsMenu", true, false).pressed.emit()
-        var open = lobby.find_child("OpenPersonalWorld", true, false)
-        if not await wait_for(func(): return open.is_visible_in_tree() and not open.disabled, "personal-world panel", 5000):
-            return
-        open.pressed.emit()
+    lobby.find_child("PersonalWorldsMenu", true, false).pressed.emit()
+    var open = lobby.find_child("OpenPersonalWorld", true, false)
+    if not await wait_for(func(): return open.is_visible_in_tree() and not open.disabled, "personal-world panel", 5000):
+        return
+    open.pressed.emit()
 
     var hud = game.get_node("Interface/HUD")
     var arena = hud.get_node("%ArenaHud")
@@ -44,27 +40,6 @@ func run():
         return
     print("GODOT_PERSONAL_WORLD_PASS")
     quit(0)
-
-func open_party_world(lobby: Control) -> bool:
-    lobby.get_node("%PartyMenu").pressed.emit()
-    var create = lobby.get_node("%CreateParty")
-    var capacity = lobby.find_child("PartyCapacity", true, false)
-    if not await wait_for(func(): return create.is_visible_in_tree() and not create.disabled, "party capacity", 5000):
-        return false
-    if capacity.max_value != 8 or capacity.min_value != 2:
-        push_error("Party capacity did not reflect the expedition mode.")
-        quit(1)
-        return false
-    capacity.value = 8
-    create.pressed.emit()
-    var status = lobby.get_node("%PartyStatus")
-    var share = lobby.find_child("SharePartyWorld", true, false)
-    if not await wait_for(func(): return "1/8" in status.text and share.is_visible_in_tree() and not share.disabled,
-            "eight-seat party and share action", 5000):
-        return false
-    share.pressed.emit()
-    print("GODOT_PARTY_WORLD_OPEN")
-    return true
 
 func wait_for(condition: Callable, phase: String, milliseconds: int) -> bool:
     var end = Time.get_ticks_msec() + milliseconds

@@ -46,18 +46,20 @@ internal static class PersonalWorldRecoveryChecks
 
             for (var i = 1; i < accounts.Length; i++)
             {
-                await apis[0].SetPersonalWorldVisitorAsync(world, apis[i].Session!.Id, canEdit: false, stop);
+                await apis[i].RequestWorldVisitAsync(apis[0].Session!.Id, stop);
+                await apis[0].ResolveWorldVisitAsync(world, apis[i].Session!.Id, allow: true, stop);
                 original[i] = await apis[i].VisitPersonalWorldAsync(world, accounts[i].Character, stop);
             }
             Require(original.All(value => value.Room.Id == room && value.Room.WorldId == world), "Visitors split across source rooms.");
-            await apis[0].SetPersonalWorldVisitorAsync(world, outsider.Session!.Id, canEdit: false, stop);
+            await outsider.RequestWorldVisitAsync(apis[0].Session!.Id, stop);
+            await apis[0].ResolveWorldVisitAsync(world, outsider.Session!.Id, allow: true, stop);
             try
             {
                 await outsider.VisitPersonalWorldAsync(world, fixture.Outsider.Character, stop);
                 throw new InvalidOperationException("An extra visitor received a ticket past the configured capacity.");
             }
             catch (BackendException error) when (error.Code == "room_full") { }
-            await apis[0].RevokePersonalWorldVisitorAsync(world, outsider.Session!.Id, stop);
+            await outsider.LeavePersonalWorldAsync(world, fixture.Outsider.Character, stop);
             await apis[0].PrepareUdpAsync(first.Room.Node, stop);
             for (var i = 0; i < seats.Length; i++)
             {
@@ -95,7 +97,6 @@ internal static class PersonalWorldRecoveryChecks
             await GatherAtCamp();
 
             await ExpectDenied(() => apis[1].ActivateWorldObjectAsync(room, accounts[1].Character, Beacon, "readonly", stop));
-            await apis[0].SetPersonalWorldVisitorAsync(world, apis[1].Session!.Id, canEdit: true, stop);
             var activeChanges = new int[mechanisms.Length];
             var observers = mechanisms.Select((view, index) =>
             {
@@ -107,11 +108,11 @@ internal static class PersonalWorldRecoveryChecks
                     activeChanges[index]++;
                 });
             }).ToArray();
-            var activation = await apis[1].ActivateWorldObjectAsync(room, accounts[1].Character, Beacon, "activate-rally-beacon", stop);
+            var activation = await apis[0].ActivateWorldObjectAsync(room, accounts[0].Character, Beacon, "activate-rally-beacon", stop);
             Require(activation is { Active: true, Revision: > 0 } && activation.WorldId == world && activation.ObjectKey == Beacon,
-                "The editable guest's world mutation did not return a persisted receipt.");
-            Require(activation == await apis[1].ActivateWorldObjectAsync(room, accounts[1].Character, Beacon, "activate-rally-beacon", stop),
-                "A pending guest request did not recover its original receipt.");
+                "The owner's world mutation did not return a persisted receipt.");
+            Require(activation == await apis[0].ActivateWorldObjectAsync(room, accounts[0].Character, Beacon, "activate-rally-beacon", stop),
+                "A retried world mutation did not recover its original receipt.");
             await Until(() => mechanisms.All(view => view.ReadVisibleWorldObjects() is [{ Key: Beacon, Active: true }]),
                 "all seats observing the activated beacon");
             foreach (var observer in observers)
@@ -213,7 +214,7 @@ internal static class PersonalWorldRecoveryChecks
             }
             await ExpectDenied(() => outsider.RecoverPersonalWorldAsync(world, room, fixture.Outsider.Character, stop));
             Console.WriteLine("PERSONAL_WORLD_RALLIED");
-            Require(activation == await apis[1].ActivateWorldObjectAsync(replacement.Id, accounts[1].Character, Beacon, "activate-rally-beacon", stop),
+            Require(activation == await apis[0].ActivateWorldObjectAsync(replacement.Id, accounts[0].Character, Beacon, "activate-rally-beacon", stop),
                 "The authorized edit could not recover its original receipt on the new host.");
 
             await GatherAtCamp();

@@ -13,7 +13,7 @@ func pruneFormerHostTx(ctx context.Context, tx *sql.Tx, host string) error {
 	if _, err := lockHosts(ctx, tx, `SELECT id FROM room_hosts WHERE id = $1 AND lease_until <= clock_timestamp() FOR UPDATE`, host); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM room_hosts h WHERE h.id = $1 AND h.lease_until <= clock_timestamp() AND NOT `+hostRetainsCheckpoints, host)
+	_, err := removeHostsTx(ctx, tx, `h.id = $1 AND h.lease_until <= clock_timestamp()`, host)
 	return err
 }
 
@@ -24,25 +24,44 @@ func SweepExpiredHostsTx(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	// The locking read could miss a checkpoint committing just before expiry.
-	removed, err := tx.ExecContext(ctx, `DELETE FROM room_hosts h WHERE h.id = ANY($1) AND NOT `+hostRetainsCheckpoints, locked)
-	return markHostChange(ctx, tx, removed, err)
+	removed, err := removeHostsTx(ctx, tx, `h.id = ANY($1)`, locked)
+	if err != nil || removed == 0 {
+		return err
+	}
+	return markChanged(ctx, tx, Topic)
 }
 
 func ReleaseHostTx(ctx context.Context, tx *sql.Tx, host, incarnation string) error {
 	if _, err := lockHosts(ctx, tx, `SELECT id FROM room_hosts WHERE id = $1 AND incarnation = $2 FOR UPDATE`, host, incarnation); err != nil {
 		return err
 	}
-	removed, err := tx.ExecContext(ctx, `DELETE FROM room_hosts h WHERE h.id = $1 AND h.incarnation = $2 AND NOT `+hostRetainsCheckpoints, host, incarnation)
+	removed, err := removeHostsTx(ctx, tx, `h.id = $1 AND h.incarnation = $2`, host, incarnation)
 	if err != nil {
 		return err
 	}
-	if count, err := removed.RowsAffected(); err != nil || count != 0 {
-		return markHostChange(ctx, tx, removed, err)
+	if removed != 0 {
+		return markChanged(ctx, tx, Topic)
 	}
 	// Release authority immediately while retaining the checkpoint and its directory rows.
 	retired, err := tx.ExecContext(ctx, `UPDATE room_hosts SET lease_until = clock_timestamp(), accepts_rooms = FALSE
 		WHERE id = $1 AND incarnation = $2 AND lease_until > clock_timestamp()`, host, incarnation)
 	return markHostChange(ctx, tx, retired, err)
+}
+
+// removeHostsTx preserves a short recovery window for signed guest seats
+// which outlive their directory rows when a host is pruned by any node.
+func removeHostsTx(ctx context.Context, tx *sql.Tx, filter string, args ...any) (int, error) {
+	var removed int
+	err := tx.QueryRowContext(ctx, `WITH removed AS (
+		DELETE FROM room_hosts h WHERE (`+filter+`) AND NOT `+hostRetainsCheckpoints+`
+		RETURNING h.id, h.incarnation, h.lease_until
+	), recovering AS (
+		UPDATE personal_world_memberships m
+		SET recover_until = LEAST(h.lease_until, statement_timestamp()) + `+personalVisitRecoveryGrace+`
+		FROM removed h WHERE m.host_id=h.id AND m.host_incarnation=h.incarnation
+		AND m.room_id<>'' AND m.token<>'' AND m.visit_approved_until IS NOT NULL
+	) SELECT count(*) FROM removed`, args...).Scan(&removed)
+	return removed, err
 }
 
 func markHostChange(ctx context.Context, tx *sql.Tx, result sql.Result, err error) error {

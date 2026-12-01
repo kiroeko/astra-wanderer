@@ -6,9 +6,9 @@ CREATE TABLE world_states (
     revision NUMERIC(20, 0) NOT NULL DEFAULT 1 CHECK (revision BETWEEN 0 AND 18446744073709551615),
     state_data JSONB NOT NULL,
     personal BOOLEAN NOT NULL DEFAULT FALSE,
-    visits_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    visit_policy TEXT NOT NULL DEFAULT 'anyone_request' CHECK (visit_policy IN ('anyone_request','friends_request','closed')),
     visits_suspended BOOLEAN NOT NULL DEFAULT FALSE,
-    visits_open BOOLEAN GENERATED ALWAYS AS (visits_enabled AND NOT visits_suspended) STORED NOT NULL,
+    visits_open BOOLEAN GENERATED ALWAYS AS (personal AND NOT temporary AND visit_policy <> 'closed' AND NOT visits_suspended) STORED NOT NULL,
     temporary BOOLEAN NOT NULL DEFAULT FALSE,
     retired_at TIMESTAMPTZ(6),
     updated_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
@@ -48,9 +48,12 @@ CREATE TABLE personal_world_memberships (
     previous_room_id VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
     host_id VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
     host_incarnation VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
+    recover_until TIMESTAMPTZ(6),
     updated_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp()
 );
 CREATE INDEX personal_world_memberships_world ON personal_world_memberships (world_id, character_id);
+CREATE INDEX personal_world_visit_hosts ON personal_world_memberships (host_id, host_incarnation)
+    WHERE token <> '' AND visit_approved_until IS NOT NULL;
 
 CREATE TABLE personal_world_positions (
     world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,

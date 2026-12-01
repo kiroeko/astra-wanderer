@@ -5,18 +5,19 @@ import (
 	"net/http"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 func (a *API) setWorldVisitPolicy(w http.ResponseWriter, r *http.Request, user Identity) error {
 	world, ctx := r.PathValue("world"), r.Context()
 	var input struct {
-		Open *bool `json:"open"`
+		Policy worlds.VisitPolicy `json:"policy"`
 	}
-	if !ValidKey(world, 64) || ReadJSON(w, r, &input) != nil || input.Open == nil {
+	if !ValidKey(world, 64) || ReadJSON(w, r, &input) != nil || !input.Policy.Valid() {
 		return ErrInvalid
 	}
 	departures, err := InTx(ctx, a.store, func(tx *sql.Tx) ([]worldDeparture, error) {
-		return admission.SetVisitsOpenTx(ctx, tx, world, user.ID, *input.Open)
+		return admission.SetVisitPolicyTx(ctx, tx, world, user.ID, input.Policy)
 	})
 	if err != nil {
 		return visitRequestError(err)

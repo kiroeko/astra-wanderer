@@ -11,8 +11,6 @@ public partial class BackendLobby
     private Button _openMyWorld = null!;
     private Button _enterKnownWorld = null!;
     private Button _manageVisitsInGame = null!;
-    private LineEdit _personalWorldVisitor = null!;
-    private CheckButton _personalWorldEdit = null!;
     private BackendPersonalWorld[] _personalWorlds = [];
     private bool _showPersonalWorlds;
 
@@ -37,11 +35,6 @@ public partial class BackendLobby
         AddControlButton(worlds, "刷新", () => Run(RefreshPersonalWorldsAsync), "RefreshPersonalWorlds");
 
         _personalWorldPermissions = AddRow(_personalWorldPanel);
-        _personalWorldVisitor = AddField(_personalWorldPermissions, "PersonalWorldVisitor", "访客账号 ID", 64);
-        _personalWorldEdit = new CheckButton { Text = "可改世界状态" };
-        _personalWorldPermissions.AddChild(_personalWorldEdit);
-        AddControlButton(_personalWorldPermissions, "授权", () => Run(stop => UpdateVisitorAsync(true, stop)), "GrantPersonalWorldVisit");
-        AddControlButton(_personalWorldPermissions, "撤销", () => Run(stop => UpdateVisitorAsync(false, stop)), "RevokePersonalWorldVisit");
         InitializeWorldVisits();
         AddControlButton(_personalWorldPanel, "返回", () =>
         {
@@ -63,8 +56,6 @@ public partial class BackendLobby
     {
         _personalWorlds = [];
         _showPersonalWorlds = false;
-        _personalWorldVisitor.Clear();
-        _personalWorldEdit.ButtonPressed = false;
         ResetWorldVisits();
     }
 
@@ -90,9 +81,8 @@ public partial class BackendLobby
     private void UpdatePersonalWorldPermissions()
     {
         var world = SelectedPersonalWorld;
-        _personalWorldPermissions.Visible = world is not null && world.OwnerId == _backend?.Session?.Id;
-        _worldVisitsToggle.Visible = world is { Temporary: false } && _personalWorldPermissions.Visible;
-        _worldVisitsToggle.Text = world?.VisitsEnabled == true ? "关闭来访" : "开放来访";
+        _personalWorldPermissions.Visible = world is { Temporary: false } && world.OwnerId == _backend?.Session?.Id;
+        _worldVisitPolicy.Select(Array.FindIndex(WorldVisitPolicies, choice => choice.Key == world?.VisitPolicy));
     }
 
     private Task VisitSelectedWorldAsync(CancellationToken stop)
@@ -172,70 +162,11 @@ public partial class BackendLobby
         }
     }
 
-    private async Task SharePartyWorldAsync(CancellationToken stop)
-    {
-        if (!HasParty(out var party) || PartyWorldMode is not { } mode)
-            return;
-        if (CampaignSeatCharacter is not { } character)
-        {
-            _message.Text = "请先选择角色。";
-            return;
-        }
-
-        await _backend!.SharePersonalWorldWithPartyAsync(mode.Key, party.Id, stop);
-        try
-        {
-            EnterPersonalWorld(await _backend.OpenPersonalWorldAsync(mode.Key, character.Id, stop), character, stop);
-        }
-        catch (BackendException error)
-        {
-            _message.Text = "已向当前队员共享。" + Describe(error);
-        }
-    }
-
-    private async Task VisitPartyWorldAsync(CancellationToken stop)
-    {
-        if (!HasParty(out var party) || PartyWorldMode is not { } mode)
-            return;
-        if (CampaignSeatCharacter is not { } character)
-        {
-            _message.Text = "请先选择角色。";
-            return;
-        }
-
-        try
-        {
-            var grant = await _backend!.VisitPartyPersonalWorldAsync(mode.Key, party.Id, character.Id, stop);
-            EnterPersonalWorld(grant, character, stop);
-        }
-        catch (BackendException error) when (error.Code == "not_found")
-        {
-            _message.Text = "请让队长共享个人世界，或确认你仍有该世界的访问权限。";
-        }
-    }
-
     private void EnterPersonalWorld(BackendGrant grant, BackendCharacter character, CancellationToken stop)
     {
         stop.ThrowIfCancellationRequested();
         Hide();
         RoomRequested?.Invoke(grant, character.Name);
-    }
-
-    private async Task UpdateVisitorAsync(bool allow, CancellationToken stop)
-    {
-        var account = _personalWorldVisitor.Text.Trim();
-        if (SelectedPersonalWorld is not { } world || world.OwnerId != _backend?.Session?.Id || account.Length == 0)
-        {
-            _message.Text = "选择自己的世界并填写访客账号 ID。";
-            return;
-        }
-        if (allow)
-            await _backend!.SetPersonalWorldVisitorAsync(world.WorldId, account, _personalWorldEdit.ButtonPressed, stop);
-        else
-            await _backend!.RevokePersonalWorldVisitorAsync(world.WorldId, account, stop);
-        stop.ThrowIfCancellationRequested();
-        _personalWorldVisitor.Clear();
-        _message.Text = allow ? "已更新访客权限。" : "已撤销访客权限。";
     }
 
     internal async Task<BackendGrant> RecoverPersonalWorldAsync(BackendGrant grant, CancellationToken stop)

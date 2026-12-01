@@ -344,7 +344,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		AdminOrigin: host.AdminOrigin, TrustedProxyCIDRs: host.TrustedProxyCIDRs, Logger: logger,
 		Templates:               settings.catalog.Templates().Public(),
 		InitializePlayer:        settings.catalog.PlayerStart().Initialize,
-		DisableAccountSaveSlots: true, DisableGuestAccounts: true,
+		DisableAccountSaveSlots: true, DisableGuestAccounts: true, DisablePersistentWorldGrants: true,
 		Rewards: room.rewards, EffectStats: effectStats, PasswordReset: services.resetSender, UDPAuthority: room.authority, Platforms: services.platforms,
 		VerifyEmail:    services.verifyEmailSender,
 		ExportGameData: game.ExportAccountData, ImportGameData: settings.catalog.PlayerStart().PrepareAccountImportData, PurgeGameData: game.PurgeAccountData,
