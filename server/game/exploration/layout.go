@@ -102,11 +102,17 @@ type GuardDropPreview struct {
 // InterestGrid is the live exploration catalog's shared policy for network
 // actors, regional state and personal loot.
 func (m Layout) InterestGrid() netcode.RecordGrid {
-	if m.RecordGrid == nil {
-		return netcode.RecordGrid{CellSize: 8000, Radius: 1, SpatialActors: true, IdleGraceTicks: 60}
+	grid := netcode.RecordGrid{CellSize: 8000, Radius: 1, IdleGraceTicks: 60}
+	if m.RecordGrid != nil {
+		grid = *m.RecordGrid
 	}
-	grid := *m.RecordGrid
 	grid.SpatialActors = true
+	if m.Spatial != nil && grid.CellSize > 0 && m.Spatial.Network.Horizontal > 0 {
+		// A visible actor can straddle cell boundaries. The grid only gathers
+		// candidates; the mode applies its exact range afterward.
+		size := int64(grid.CellSize)
+		grid.Radius = uint32((int64(m.Spatial.Network.Horizontal) + size - 1) / size)
+	}
 	return grid
 }
 

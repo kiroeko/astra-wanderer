@@ -39,6 +39,10 @@ func (b Box) Contains(p Point) bool {
 	return p.X >= b.Min.X && p.X <= b.Max.X && p.Y >= b.Min.Y && p.Y <= b.Max.Y && p.Z >= b.Min.Z && p.Z <= b.Max.Z
 }
 
+func (b Box) ContainsHalfOpen(p Point) bool {
+	return p.X >= b.Min.X && p.X < b.Max.X && p.Y >= b.Min.Y && p.Y < b.Max.Y && p.Z >= b.Min.Z && p.Z < b.Max.Z
+}
+
 func (b Box) ContainsBox(other Box) bool { return b.Contains(other.Min) && b.Contains(other.Max) }
 
 func (b Box) Intersects(other Box) bool {

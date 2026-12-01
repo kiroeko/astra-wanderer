@@ -13,6 +13,9 @@ public partial class ArenaClient
         _client is { } client && client.TryAuthoritativeActor(client.ActorId, out var actor)
             ? new(actor.Position.X, actor.Position.Y, actor.Position.Z) : default;
 
+    public long SkywaySpace() =>
+        _client is { } client && client.TryAuthoritativeActor(client.ActorId, out var actor) ? actor.Space : -1;
+
     public int SkywayGuardHealth(int index) =>
         _client is { } client && client.TryAuthoritativeActor((1U << 31) + (uint)index, out var actor) ? actor.Health : -1;
 

@@ -7,10 +7,19 @@ namespace Astra.Network;
 public readonly record struct ScenePoint(int X, int Y, int Z);
 
 [StructLayout(LayoutKind.Sequential)]
-public readonly record struct SceneBox(ScenePoint Min, ScenePoint Max);
+public readonly record struct SceneBox(ScenePoint Min, ScenePoint Max)
+{
+    public bool ContainsArea(ScenePoint p) => p.X >= Min.X && p.X < Max.X && p.Y >= Min.Y && p.Y < Max.Y && p.Z >= Min.Z && p.Z < Max.Z;
+}
 
-public sealed record BackendSceneChunk(string Id, SceneBox Bounds);
-public sealed record BackendSceneIndex(string Revision, BackendSceneChunk[] Chunks);
+public sealed record BackendSceneReach(int Horizontal, int Below, int Above);
+public sealed record BackendTerrainPolicy(string OverviewScene, BackendSceneReach Detail, BackendSceneReach Proxy,
+    uint LookaheadMs, uint RetainMs, int FogStart, int FogEnd);
+public sealed record BackendSceneChunk(string Id, SceneBox Bounds, string? Area = null, string? ProxyScene = null);
+public sealed record BackendSceneArea(string Id, SceneBox Bounds);
+public sealed record BackendScenePrefetch(string Id, SceneBox Trigger, string[] Chunks, string? FromArea = null);
+public sealed record BackendSceneIndex(string Revision, BackendTerrainPolicy Terrain, BackendSceneChunk[] Chunks,
+    BackendSceneArea[] Areas, BackendScenePrefetch[] PrefetchLinks);
 public sealed record BackendSpatialBody(int Radius, int Height);
 public sealed record BackendSpatialVault(SceneBox Volume, ScenePoint Key, ScenePoint Chest);
 public sealed record BackendSpatialMap(string Scenes, SceneBox Bounds, ScenePoint Camp, BackendSpatialBody Body,
@@ -22,11 +31,11 @@ public sealed class SpatialOctree : IDisposable
     private readonly OctreeHandle _handle;
     private uint[] _matches = new uint[16];
 
-    public SpatialOctree(SceneBox bounds, IReadOnlyList<BackendSceneChunk> chunks)
+    public SpatialOctree(SceneBox bounds, IReadOnlyList<SceneBox> boxes)
     {
-        var entries = new Entry[chunks.Count];
+        var entries = new Entry[boxes.Count];
         for (var i = 0; i < entries.Length; i++)
-            entries[i] = new(chunks[i].Bounds, (uint)i);
+            entries[i] = new(boxes[i], (uint)i);
         _handle = Native.Create(in bounds, entries, (uint)entries.Length);
         if (_handle.IsInvalid)
             throw new InvalidDataException("Invalid spatial partition bounds.");

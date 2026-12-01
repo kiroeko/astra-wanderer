@@ -14,41 +14,98 @@ type spatialResident struct {
 	ActiveUntil netcode.Tick
 }
 
-func (w *spatialExpedition) focus(position, previous spatial.Point) {
-	radius, height := w.mapDef.SimRadius, w.mapDef.SimHeight
+type spatialPrefetch struct {
+	space   uint32
+	targets []uint32
+}
+
+func (w *spatialExpedition) spaceAt(point spatial.Point) uint32 {
+	if len(w.mapDef.Areas) != 0 {
+		w.scratch = w.areas.query(spatial.Box{Min: point, Max: point}, w.scratch)
+		for _, id := range w.scratch {
+			if w.mapDef.Areas[id].Bounds.ContainsHalfOpen(point) {
+				return id + 1
+			}
+		}
+	}
+	return 0
+}
+
+func (w *spatialExpedition) residencyPolicy(space uint32) spatial.ResidencyPolicy {
+	if space != 0 {
+		if policy := w.mapDef.Areas[space-1].Residency; policy != nil {
+			return *policy
+		}
+	}
+	return w.mapDef.Residency
+}
+
+func (w *spatialExpedition) residencyTicks(ms uint32) netcode.Tick {
+	return netcode.Tick((uint64(ms)*uint64(w.config.TicksPerSecond) + 999) / 1000)
+}
+
+func (w *spatialExpedition) focus(position, previous spatial.Point, space uint32) {
+	policy := w.residencyPolicy(space)
+	steps := int64(w.residencyTicks(policy.LookaheadMS))
 	delta := position.Sub(previous)
-	ahead := func(step, reach int32) int32 { return max(-reach, min(reach, step*6)) }
+	ahead := func(step, behind, forward int32) int32 {
+		return int32(max(-int64(behind), min(int64(forward), int64(step)*steps)))
+	}
+	limit := policy.LeadLimit
 	lookahead := position.Add(spatial.Point{
-		X: ahead(delta.X, radius), Y: ahead(delta.Y, height*2), Z: ahead(delta.Z, radius),
+		X: ahead(delta.X, limit.Horizontal, limit.Horizontal), Y: ahead(delta.Y, limit.Below, limit.Above),
+		Z: ahead(delta.Z, limit.Horizontal, limit.Horizontal),
 	})
-	// The path and turn buffer acquire gameplay data. A distant lookahead
-	// never makes the guards participate in combat until the focus arrives.
-	active := spatial.Between(position, position).Expand(radius, height, radius)
-	w.scratch = w.chunks.query(spatial.Between(position, lookahead).Expand(radius, height, radius), w.scratch)
+	warm := policy.Warm.Bounds(position).Union(policy.Warm.Bounds(lookahead))
+	active := policy.Active.Bounds(position)
+	w.scratch = w.chunks.query(warm, w.scratch)
 	for _, id := range w.scratch {
-		w.wanted[id] = w.wanted[id] || w.mapDef.Chunks[id].Bounds.Intersects(active)
+		if w.chunkSpaces[id] == space {
+			w.wanted[id] = w.wanted[id] || policy.Active.Touches(position, w.mapDef.Chunks[id].Bounds)
+		}
+	}
+	// Explicit links load a destination outside the movement envelope. Its
+	// own observer may still demand simulation on the same tick.
+	if len(w.links) != 0 {
+		w.scratch = w.prefetch.query(spatial.Between(position, position), w.scratch)
+		for _, id := range w.scratch {
+			link := w.links[id]
+			if link.space == space {
+				for _, target := range link.targets {
+					if _, found := w.wanted[target]; !found {
+						w.wanted[target] = false
+					}
+				}
+			}
+		}
 	}
 	// Large tiles may overlap a focus even when their actors are far away.
 	w.scratch = w.targets.query(active, w.scratch)
 	for _, id := range w.scratch {
-		w.wantedGuards[id] = struct{}{}
-		w.wanted[w.guardChunk[id]] = true
+		chunk := w.guardChunk[id]
+		if w.chunkSpaces[chunk] == space && policy.Active.Touches(position, w.mapDef.Body.Bounds(w.guards[id].Position)) {
+			w.wantedGuards[id] = struct{}{}
+			w.wanted[chunk] = true
+		}
 	}
 }
 
 func (w *spatialExpedition) updateResidency() {
 	tick := w.state.Tick
-	grace := netcode.Tick(w.layout.InterestGrid().IdleGraceTicks)
-	warmGrace := max(grace, netcode.Tick(w.mapDef.WarmGrace))
+	until := func(length netcode.Tick) netcode.Tick { return tick + min(length, ^netcode.Tick(0)-tick) }
 	for id, active := range w.wanted {
 		lease, resident := w.state.Resident[id]
 		if !resident {
 			w.loadChunk(id)
 		}
-		lease.WarmUntil = tick + min(warmGrace, ^netcode.Tick(0)-tick)
+		policy := w.residencyPolicy(w.chunkSpaces[id])
+		grace := w.residencyTicks(policy.WarmGraceMS)
 		if active {
-			lease.ActiveUntil = tick + min(grace, ^netcode.Tick(0)-tick)
+			activeGrace := w.residencyTicks(policy.ActiveGraceMS)
+			lease.ActiveUntil = until(activeGrace)
+			grace += activeGrace
 		}
+		lease.WarmUntil = max(lease.WarmUntil, until(grace))
 		w.state.Resident[id] = lease
 	}
 	for id, lease := range w.state.Resident {
@@ -60,7 +117,7 @@ func (w *spatialExpedition) updateResidency() {
 		}
 	}
 	for id := range w.wantedGuards {
-		w.state.GuardUntil[id] = tick + min(grace, ^netcode.Tick(0)-tick)
+		w.state.GuardUntil[id] = w.state.Resident[w.guardChunk[id]].ActiveUntil
 	}
 	for id, until := range w.state.GuardUntil {
 		if tick > until {

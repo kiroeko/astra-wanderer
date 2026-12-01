@@ -1,0 +1,27 @@
+[gd_scene load_steps=5 format=3]
+
+[sub_resource type="StandardMaterial3D" id="Terrain"]
+albedo_color = Color(0.19, 0.44, 0.37, 1)
+roughness = 0.91
+
+[sub_resource type="BoxMesh" id="Ground"]
+material = SubResource("Terrain")
+size = Vector3(20, 1, 28)
+
+[sub_resource type="StandardMaterial3D" id="Slates"]
+albedo_color = Color(0.34, 0.45, 0.47, 1)
+roughness = 0.91
+
+[sub_resource type="BoxMesh" id="Stone"]
+material = SubResource("Slates")
+size = Vector3(3.1, 2, 2.9)
+
+[node name="CampProxy" type="Node3D"]
+
+[node name="Ground" type="MeshInstance3D" parent="."]
+position = Vector3(-18, -0.5, 0)
+mesh = SubResource("Ground")
+
+[node name="Silhouette" type="MeshInstance3D" parent="."]
+position = Vector3(-18, 1, 5.6)
+mesh = SubResource("Stone")

@@ -14,17 +14,18 @@ import (
 // Definition is gameplay metadata. Scene resources and their terrain
 // colliders are packaged with the client under the matching scene set.
 type Definition struct {
-	Scenes      string   `json:"scenes"`
-	Bounds      Box      `json:"bounds"`
-	Camp        Point    `json:"camp"`
-	Body        Cylinder `json:"body"`
-	VerticalAOI int32    `json:"vertical_aoi"`
-	SimRadius   int32    `json:"simulation_radius"`
-	SimHeight   int32    `json:"simulation_height"`
-	WarmGrace   uint32   `json:"warm_grace_ticks"`
-	Chunks      []Chunk  `json:"chunks"`
-	Vaults      []Vault  `json:"vaults,omitempty"`
-	Attacks     []Attack `json:"attacks"`
+	Scenes    string          `json:"scenes"`
+	Bounds    Box             `json:"bounds"`
+	Camp      Point           `json:"camp"`
+	Body      Cylinder        `json:"body"`
+	Network   Reach           `json:"network_interest"`
+	Residency ResidencyPolicy `json:"residency"`
+	Terrain   TerrainPolicy   `json:"terrain"`
+	Areas     []Area          `json:"areas,omitempty"`
+	Links     []PrefetchLink  `json:"prefetch_links,omitempty"`
+	Chunks    []Chunk         `json:"chunks"`
+	Vaults    []Vault         `json:"vaults,omitempty"`
+	Attacks   []Attack        `json:"attacks"`
 }
 
 type Chunk struct {
@@ -33,8 +34,10 @@ type Chunk struct {
 }
 
 type ChunkDescription struct {
-	ID     string `json:"id"`
-	Bounds Box    `json:"bounds"`
+	ID         string `json:"id"`
+	Bounds     Box    `json:"bounds"`
+	Area       string `json:"area,omitempty"`
+	ProxyScene string `json:"proxy_scene,omitempty"`
 }
 
 type Guard struct {
@@ -91,24 +94,39 @@ func (d Definition) Validate() error {
 	if !validSceneName(d.Scenes) || !d.Bounds.Valid() ||
 		d.Body.Radius < 100 || d.Body.Radius > 4_000 || d.Body.Height < 2*d.Body.Radius || d.Body.Height > 8_000 ||
 		!d.ValidPosition(d.Camp) ||
-		d.VerticalAOI < d.Body.Height || d.VerticalAOI > 128_000 ||
-		d.SimRadius < d.Body.Radius || d.SimRadius > 128_000 || d.SimHeight < d.Body.Height || d.SimHeight > 128_000 ||
+		!d.Network.valid() || d.Network.Horizontal == 0 || !d.Residency.valid(d.Body) || !d.Terrain.valid() ||
 		len(d.Chunks) < 1 || len(d.Chunks) > 32_768 || d.GuardCount() > 32_768 ||
-		d.WarmGrace > 60_000 || len(d.Vaults) > 32 || len(d.Attacks) == 0 || len(d.Attacks) > 32 {
+		len(d.Vaults) > 32 || len(d.Attacks) == 0 || len(d.Attacks) > 32 {
 		return fmt.Errorf("invalid spatial map bounds, body, interest or content counts")
 	}
+	areas, err := d.validateAreas()
+	if err != nil {
+		return err
+	}
 	chunks := make(map[string]bool, len(d.Chunks))
+	scenes := map[string]bool{d.Terrain.OverviewScene: true}
 	for _, chunk := range d.Chunks {
-		if !validSceneName(chunk.ID) || chunks[chunk.ID] || !chunk.Bounds.Valid() || !d.Bounds.ContainsBox(chunk.Bounds) {
+		space, known := areas[chunk.Area]
+		if !validSceneName(chunk.ID) || scenes[chunk.ID] || !known || !chunk.Bounds.Valid() || !d.Bounds.ContainsBox(chunk.Bounds) {
 			return fmt.Errorf("invalid spatial chunk %q", chunk.ID)
 		}
+		scenes[chunk.ID] = true
 		chunks[chunk.ID] = true
+		if proxy := chunk.ProxyScene; proxy != "" {
+			if !validSceneName(proxy) || scenes[proxy] {
+				return fmt.Errorf("invalid or repeated proxy scene %q for spatial chunk %q", proxy, chunk.ID)
+			}
+			scenes[proxy] = true
+		}
 		for _, guard := range chunk.Guards {
-			if !chunk.Bounds.Contains(guard.Position) || !d.ValidPosition(guard.Position) ||
+			if !chunk.Bounds.Contains(guard.Position) || !d.ValidPosition(guard.Position) || d.SpaceAt(guard.Position) != space ||
 				guard.Health < 1 || guard.Health > 1_000_000 {
 				return fmt.Errorf("invalid guard in spatial chunk %q", chunk.ID)
 			}
 		}
+	}
+	if err := d.validateLinks(areas, chunks); err != nil {
+		return err
 	}
 	for i, vault := range d.Vaults {
 		if !vault.Volume.Valid() || !d.Bounds.ContainsBox(vault.Volume) ||

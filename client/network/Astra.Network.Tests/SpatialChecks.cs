@@ -19,7 +19,7 @@ internal static class SpatialChecks
         var scene = map.Spatial ?? throw new InvalidOperationException("Skyway did not supply a 3D scene set.");
         var directory = await api.FetchSceneIndexAsync(map, stop);
         GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
-        using var index = new SpatialOctree(scene.Bounds, directory.Chunks);
+        using var index = new SpatialOctree(scene.Bounds, directory.Chunks.Select(chunk => chunk.Bounds).ToArray());
         VerifyIndex(index, directory);
         using var client = new GameClient(new ClientOptions { AllowDirectIp = grant.Room.Node.DirectIp },
             movement: (state, _) => state.Position);

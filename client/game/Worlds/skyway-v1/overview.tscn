@@ -1,0 +1,32 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="PackedScene" path="res://Worlds/skyway-v1/east-surface.tscn" id="EastSurface"]
+
+[sub_resource type="StandardMaterial3D" id="CampMaterial"]
+albedo_color = Color(0.19, 0.44, 0.37, 1)
+roughness = 0.91
+
+[sub_resource type="PlaneMesh" id="Camp"]
+material = SubResource("CampMaterial")
+size = Vector2(20, 28)
+
+[sub_resource type="StandardMaterial3D" id="FloorMaterial"]
+albedo_color = Color(0.34, 0.52, 0.45, 1)
+roughness = 0.91
+
+[sub_resource type="PlaneMesh" id="Floor"]
+material = SubResource("FloorMaterial")
+size = Vector2(16, 28)
+
+[node name="TerrainOverview" type="Node3D"]
+
+[node name="camp" type="MeshInstance3D" parent="."]
+position = Vector3(-18, 0, 0)
+mesh = SubResource("Camp")
+cast_shadow = 0
+
+[node name="floor" type="MeshInstance3D" parent="."]
+mesh = SubResource("Floor")
+cast_shadow = 0
+
+[node name="east" parent="." instance=ExtResource("EastSurface")]

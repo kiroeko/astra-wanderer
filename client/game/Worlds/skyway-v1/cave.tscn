@@ -1,0 +1,83 @@
+[gd_scene load_steps=9 format=3]
+
+[sub_resource type="StandardMaterial3D" id="FloorMaterial"]
+albedo_color = Color(0.30, 0.37, 0.42, 1)
+roughness = 0.95
+
+[sub_resource type="StandardMaterial3D" id="WallMaterial"]
+albedo_color = Color(0.24, 0.28, 0.34, 1)
+roughness = 0.95
+
+[sub_resource type="BoxMesh" id="Floor"]
+material = SubResource("FloorMaterial")
+size = Vector3(6.5, 0.5, 7)
+
+[sub_resource type="BoxShape3D" id="FloorShape"]
+size = Vector3(6.5, 0.5, 7)
+
+[sub_resource type="BoxMesh" id="LongWall"]
+material = SubResource("WallMaterial")
+size = Vector3(0.3, 3.3, 7)
+
+[sub_resource type="BoxShape3D" id="LongWallShape"]
+size = Vector3(0.3, 3.3, 7)
+
+[sub_resource type="BoxMesh" id="ShortWall"]
+material = SubResource("WallMaterial")
+size = Vector3(6.5, 3.3, 0.3)
+
+[sub_resource type="BoxShape3D" id="ShortWallShape"]
+size = Vector3(6.5, 3.3, 0.3)
+
+[node name="Cave" type="Node3D"]
+
+[node name="Floor" type="StaticBody3D" parent="."]
+position = Vector3(23.25, -4.55, -8)
+
+[node name="Mesh" type="MeshInstance3D" parent="Floor"]
+mesh = SubResource("Floor")
+
+[node name="Shape" type="CollisionShape3D" parent="Floor"]
+shape = SubResource("FloorShape")
+
+[node name="West" type="StaticBody3D" parent="."]
+position = Vector3(20.15, -2.65, -8)
+
+[node name="Mesh" type="MeshInstance3D" parent="West"]
+mesh = SubResource("LongWall")
+
+[node name="Shape" type="CollisionShape3D" parent="West"]
+shape = SubResource("LongWallShape")
+
+[node name="East" type="StaticBody3D" parent="."]
+position = Vector3(26.35, -2.65, -8)
+
+[node name="Mesh" type="MeshInstance3D" parent="East"]
+mesh = SubResource("LongWall")
+
+[node name="Shape" type="CollisionShape3D" parent="East"]
+shape = SubResource("LongWallShape")
+
+[node name="North" type="StaticBody3D" parent="."]
+position = Vector3(23.25, -2.65, -11.35)
+
+[node name="Mesh" type="MeshInstance3D" parent="North"]
+mesh = SubResource("ShortWall")
+
+[node name="Shape" type="CollisionShape3D" parent="North"]
+shape = SubResource("ShortWallShape")
+
+[node name="South" type="StaticBody3D" parent="."]
+position = Vector3(23.25, -2.65, -4.65)
+
+[node name="Mesh" type="MeshInstance3D" parent="South"]
+mesh = SubResource("ShortWall")
+
+[node name="Shape" type="CollisionShape3D" parent="South"]
+shape = SubResource("ShortWallShape")
+
+[node name="EntryLight" type="OmniLight3D" parent="."]
+position = Vector3(22.5, -2, -8)
+light_color = Color(0.56, 0.91, 0.84, 1)
+light_energy = 1.1
+omni_range = 5.4

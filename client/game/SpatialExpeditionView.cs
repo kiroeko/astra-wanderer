@@ -17,6 +17,7 @@ public partial class SpatialExpeditionView : Node3D
     private CharacterBody3D _pawn = null!;
     private Camera3D _camera = null!;
     private Node3D _scenes = null!;
+    private Godot.Environment _environment = null!;
     private bool _spawned, _enabled, _flying, _previousFlightKey, _closing;
     private Vector2 _axes;
     private Vector3 _velocity;
@@ -25,6 +26,7 @@ public partial class SpatialExpeditionView : Node3D
     private float _speed = 4.8f;
     private ulong _vaultAction;
     private string? _lastError;
+    private string? _cameraArea;
 
     internal void Setup(BackendSpatialMap map, Func<CancellationToken, Task<BackendSceneIndex>> fetch)
     {
@@ -36,15 +38,13 @@ public partial class SpatialExpeditionView : Node3D
     {
         _scenes = new Node3D { Name = "SceneChunks" };
         AddChild(_scenes);
-        AddChild(new WorldEnvironment
+        _environment = new Godot.Environment
         {
-            Environment = new Godot.Environment
-            {
-                BackgroundMode = Godot.Environment.BGMode.Color, BackgroundColor = new Color("#8ab6cc"),
-                AmbientLightSource = Godot.Environment.AmbientSource.Color, AmbientLightColor = new Color("#dce9ee"),
-                AmbientLightEnergy = 0.55f,
-            },
-        });
+            BackgroundMode = Godot.Environment.BGMode.Color, BackgroundColor = new Color("#8ab6cc"),
+            AmbientLightSource = Godot.Environment.AmbientSource.Color, AmbientLightColor = new Color("#dce9ee"),
+            AmbientLightEnergy = 0.55f,
+        };
+        AddChild(new WorldEnvironment { Environment = _environment });
         AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-56, -34, 0), LightEnergy = 1.35f, ShadowEnabled = true });
         var radius = _map.Body.Radius / 1000f;
         var height = _map.Body.Height / 1000f;
@@ -79,7 +79,7 @@ public partial class SpatialExpeditionView : Node3D
         }
         _axes = input ? axes : Vector2.Zero;
         _enabled = input && _spawned;
-        _terrain?.Update(_pawn.Position, _pawn.Position + _velocity * 0.65f, _time);
+        _terrain?.Update(_pawn.Position, _velocity, _time);
         if ((_terrain?.Error ?? _lastError) is { } error && error != _lastNotice)
         {
             _lastNotice = error;
@@ -113,9 +113,7 @@ public partial class SpatialExpeditionView : Node3D
                 if (hit.Source == client.ActorId)
                     notice(hit.Kind == 2 ? $"命中 · {hit.Value}" : "挥空");
         }
-        var target = _pawn.Position + Vector3.Up * 0.9f;
-        _camera.Position = _camera.Position.Lerp(target + CameraOffset, (float)(1 - Math.Exp(-10 * delta)));
-        _camera.LookAt(target);
+        UpdateCamera(delta);
         return corrected ? correction : null;
     }
 
@@ -240,9 +238,17 @@ public partial class SpatialExpeditionView : Node3D
         _directory = null;
         try
         {
-            _terrain = new SpatialSceneStream(_scenes, _map, complete.GetAwaiter().GetResult());
+            var directory = complete.GetAwaiter().GetResult();
+            _terrain = new SpatialSceneStream(_scenes, _map, directory);
+            _environment.FogMode = Godot.Environment.FogModeEnum.Depth;
+            _environment.FogLightColor = _environment.BackgroundColor;
+            _environment.FogDepthBegin = directory.Terrain.FogStart / 1000f;
+            _environment.FogDepthEnd = directory.Terrain.FogEnd / 1000f;
+            _environment.FogDensity = 1.0f;
+            _environment.FogEnabled = true;
+            _camera.Far = Math.Max(60, _environment.FogDepthEnd + 20);
         }
-        catch (Exception error) when (error is HttpRequestException or IOException or BackendException or
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or BackendException or
             EntryPointNotFoundException or DllNotFoundException or InvalidOperationException)
         {
             _lastError = $"无法读取云桥场景目录。{error.Message}";
@@ -279,9 +285,29 @@ public partial class SpatialExpeditionView : Node3D
 
     private void SnapCamera()
     {
+        _cameraArea = null;
         var target = _pawn.Position + Vector3.Up * 0.9f;
         _camera.Position = target + CameraOffset;
         _camera.LookAt(target);
+    }
+
+    private void UpdateCamera(double delta)
+    {
+        var target = _pawn.Position + Vector3.Up * 0.9f;
+        var area = _terrain?.CurrentArea;
+        var position = target + CameraOffset;
+        if (area is not null)
+        {
+            var min = ToVector(area.Bounds.Min);
+            var max = ToVector(area.Bounds.Max);
+            var margin = ((max - min) * 0.25f).Min(Vector3.One * 0.25f);
+            position = (target + new Vector3(2.2f, 1.5f, 2.8f)).Clamp(min + margin, max - margin);
+        }
+        _camera.Position = area?.Id == _cameraArea
+            ? _camera.Position.Lerp(position, (float)(1 - Math.Exp(-10 * delta))) : position;
+        _cameraArea = area?.Id;
+        if (!_camera.Position.IsEqualApprox(target))
+            _camera.LookAt(target);
     }
 
     private static Position ToPosition(Vector3 value) => new(Mathf.RoundToInt(value.X * 1000), Mathf.RoundToInt(value.Z * 1000))

@@ -36,6 +36,10 @@ func run():
         return
     body = game.get_node("SpatialExploration/Explorer")
     chunks = game.get_node("SpatialExploration/SceneChunks")
+    if not await wait_for(func(): return (chunks.has_node("TerrainOverview") and
+            chunks.get_world_3d().environment.fog_enabled and not chunks.get_node("TerrainOverview/camp").visible),
+            "load the overview and fog, and let detailed camp cover its low-detail tile"):
+        return
     var epoch: String = game.SkywayEpoch()
     if role == "lower":
         if not await travel("arena_down", func(): return body.position.z >= 3.7, "walk around west ramp"):
@@ -76,7 +80,8 @@ func run():
         if not await travel("arena_up", func(): return body.position.z <= -2.85, "approach elevated ledge"):
             return
         if not await wait_for(func(): return (game.SkywayHeight() >= 14000 and game.SkywayVisiblePlayers() == 1
-                and chunks.has_node("Ledge") and not chunks.has_node("Camp")), "unload the western camp and switch vertical AOI"):
+                and chunks.has_node("Ledge") and not chunks.has_node("Camp") and chunks.has_node("CampProxy")),
+                "replace the western camp with a proxy and switch vertical AOI"):
             return
         Input.action_press("spatial_flight")
         await create_timer(0.06).timeout
@@ -86,6 +91,8 @@ func run():
             return
         mark("landed")
         if not await reject_crossing(hud):
+            return
+        if not await descend_into_cave():
             return
     elif not await wait_for(func(): return marked("landed"), "partner landed"):
         return
@@ -107,6 +114,33 @@ func reject_crossing(hud: Control) -> bool:
     if not await wait_for(func(): return feedback.text == "无法进入该区域。" and abs(body.position.x - 12.2) < 0.01, "apply the vault correction"):
         return false
     return await wait_for(func(): return cached_reports() == 1, "cache the correction while in the room")
+
+func descend_into_cave() -> bool:
+    body.position = Vector3(12.2, 0, -8)
+    if not await wait_for(func(): return game.SkywayAcceptedPosition() == Vector3i(12200, 0, -8000), "approach the shaft from outside the vault"):
+        return false
+    body.position = Vector3(20.5, 0, -8)
+    if not await wait_for(func(): return game.SkywayAcceptedPosition() == Vector3i(20500, 0, -8000), "reach the surface beside the shaft"):
+        return false
+    if chunks.has_node("Cave") or game.SkywayGuardHealth(3) >= 0:
+        fail("passing over the cave should leave its detail and guards cold")
+        return false
+    body.position = Vector3(22.5, 0, -8)
+    if not await wait_for(func(): return chunks.has_node("Cave") and game.SkywayAcceptedPosition() == Vector3i(22500, 0, -8000),
+            "prefetch the cave at its entrance"):
+        return false
+    if game.SkywaySpace() != 0 or game.SkywayGuardHealth(3) >= 0:
+        fail("prefetch must not publish the cave guard on the surface")
+        return false
+    body.get_parent().set_physics_process(true)
+    if not await wait_for(func(): return (body.is_on_floor() and abs(body.position.y + 4.3) < 0.12 and
+            game.SkywaySpace() == 1 and game.SkywayGuardHealth(3) == 45 and
+            chunks.get_node("TerrainOverview/camp").visible and not chunks.has_node("CampProxy") and
+            root.get_camera_3d().position.y < -1), "fall onto the loaded cave floor and keep only the distant overview"):
+        return false
+    if not await travel("spatial_rise", func(): return body.position.y >= 0.45, "fly up through the shaft"):
+        return false
+    return await wait_for(func(): return game.SkywaySpace() == 0 and game.SkywayGuardHealth(3) < 0, "return to the surface AOI")
 
 func cached_reports() -> int:
     var directory := "user://analytics/pose"

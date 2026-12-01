@@ -1,0 +1,19 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="PackedScene" path="res://Worlds/skyway-v1/east-surface.tscn" id="Surface"]
+
+[sub_resource type="StandardMaterial3D" id="Slates"]
+albedo_color = Color(0.42, 0.55, 0.63, 1)
+roughness = 0.91
+
+[sub_resource type="BoxMesh" id="Stone"]
+material = SubResource("Slates")
+size = Vector3(2.4, 2, 1.4)
+
+[node name="EastProxy" type="Node3D"]
+
+[node name="Surface" parent="." instance=ExtResource("Surface")]
+
+[node name="Silhouette" type="MeshInstance3D" parent="."]
+position = Vector3(12, 1, 6.5)
+mesh = SubResource("Stone")

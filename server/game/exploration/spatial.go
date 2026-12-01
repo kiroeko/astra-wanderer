@@ -2,6 +2,7 @@ package exploration
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -31,21 +32,33 @@ func (m *Layout) prepareSpatial() error {
 
 type SceneIndex struct {
 	Revision string                     `json:"revision"`
+	Terrain  spatial.TerrainPolicy      `json:"terrain"`
 	Chunks   []spatial.ChunkDescription `json:"chunks"`
+	Areas    []spatial.AreaDescription  `json:"areas"`
+	Links    []spatial.PrefetchLink     `json:"prefetch_links"`
 }
 
 func (m *Layout) SceneIndex(revision string) (SceneIndex, bool) {
 	if m.Spatial == nil || m.spatialRevision == "" || revision != m.spatialRevision {
 		return SceneIndex{}, false
 	}
-	index := SceneIndex{Revision: revision, Chunks: make([]spatial.ChunkDescription, len(m.Spatial.Chunks))}
+	index := SceneIndex{Revision: revision, Terrain: m.Spatial.Terrain,
+		Chunks: make([]spatial.ChunkDescription, len(m.Spatial.Chunks)),
+		Areas:  make([]spatial.AreaDescription, len(m.Spatial.Areas)), Links: make([]spatial.PrefetchLink, len(m.Spatial.Links))}
 	for i, chunk := range m.Spatial.Chunks {
 		index.Chunks[i] = chunk.ChunkDescription
+	}
+	for i, area := range m.Spatial.Areas {
+		index.Areas[i] = area.AreaDescription
+	}
+	for i, link := range m.Spatial.Links {
+		link.Chunks = slices.Clone(link.Chunks)
+		index.Links[i] = link
 	}
 	return index, true
 }
 
 func (m *Layout) SpatialActorsVisible(viewer, other netcode.ActorState) bool {
-	y, limit := int64(other.Y)-int64(viewer.Y), int64(m.Spatial.VerticalAOI)
-	return viewer.Space == other.Space && y >= -limit && y <= limit
+	return viewer.Space == other.Space && m.Spatial.Network.Includes(
+		spatial.Point{X: viewer.X, Y: viewer.Y, Z: viewer.Z}, spatial.Point{X: other.X, Y: other.Y, Z: other.Z})
 }

@@ -139,4 +139,53 @@ func TestSpatialExpeditionFlightCombatAndResidency(t *testing.T) {
 	if spawn.ID != 3 || spawn.X != camp.X || spawn.Y != camp.Y {
 		t.Fatalf("old protected location did not fall back to camp: %+v", spawn)
 	}
+
+	t.Run("enclosed area warms activates and cools independently", func(t *testing.T) {
+		cave := uint32(slices.IndexFunc(layout.Spatial.Chunks, func(chunk spatial.Chunk) bool { return chunk.ID == "cave" }))
+		guard := w.chunkGuards[cave][0]
+		step(netcode.TickInput{Tick: 114, Players: []netcode.PlayerInput{move(1, spatial.Point{X: 20_600, Z: -8_000})}})
+		if _, loaded := w.state.Resident[cave]; loaded {
+			t.Fatal("passing over the cave loaded its gameplay state")
+		}
+		entrance := spatial.Point{X: 22_500, Z: -8_000}
+		step(netcode.TickInput{Tick: 115, Players: []netcode.PlayerInput{move(1, entrance)}})
+		if w.state.Resident[cave].WarmUntil <= 115 || w.state.Resident[cave].ActiveUntil != 0 ||
+			w.state.GuardUntil[guard] != 0 {
+			t.Fatalf("entrance should only prewarm the cave: %+v", w.state.Resident)
+		}
+		inside := entrance
+		inside.Y = -4_300
+		frame := step(netcode.TickInput{Tick: 116, Players: []netcode.PlayerInput{move(1, entrance), move(2, inside)}})
+		if _, active := w.active[guard]; !active || frame.Actors[1].Space == 0 || layout.SpatialActorsVisible(frame.Actors[0], frame.Actors[1]) {
+			t.Fatal("cave observer must activate its guard without joining the surface observer's AOI")
+		}
+		lease := w.state.Resident[cave]
+		caveGrace := w.residencyTicks(layout.Spatial.Areas[0].Residency.ActiveGraceMS)
+		if lease.ActiveUntil != 116+caveGrace {
+			t.Fatalf("expected the cave's own active grace, got %+v", lease)
+		}
+		checkpoint, err := w.SaveReplayState()
+		if err != nil {
+			t.Fatal(err)
+		}
+		resumed := open()
+		if err := resumed.RestoreReplayState(checkpoint); err != nil {
+			t.Fatal(err)
+		}
+		if resumed.state.Seats[2].Space != 1 || resumed.warmActors[guard].Space != 1 || resumed.state.Resident[cave] != lease {
+			t.Fatal("checkpoint lost the enclosed area or its residency")
+		}
+		step(netcode.TickInput{Tick: 117, Players: []netcode.PlayerInput{move(1, camp), move(2, sky)}})
+		if _, active := w.active[guard]; !active {
+			t.Fatal("the short active grace must retain a guard across the exit boundary")
+		}
+		step(netcode.TickInput{Tick: lease.ActiveUntil + 1})
+		if _, active := w.active[guard]; active || w.warmActors[guard].ID == 0 {
+			t.Fatal("after active grace, the guard should be prepared but outside simulation")
+		}
+		step(netcode.TickInput{Tick: lease.WarmUntil + 1})
+		if _, loaded := w.state.Resident[cave]; loaded || w.warmActors[guard].ID != 0 {
+			t.Fatal("the cold cave retained runtime state")
+		}
+	})
 }

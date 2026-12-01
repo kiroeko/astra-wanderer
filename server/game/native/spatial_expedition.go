@@ -27,6 +27,7 @@ const (
 
 type spatialSeat struct {
 	Position             spatial.Point
+	Space                uint32 `json:",omitempty"`
 	Health               int32
 	Speed                int32
 	Ready                netcode.Tick
@@ -62,16 +63,18 @@ type spatialExpedition struct {
 	config netcode.RoomConfig
 	state  spatialState
 
-	chunks, vaults, targets octree
-	guards                  []spatial.Guard
-	guardChunk              []uint32
-	chunkGuards             [][]uint32
-	attacks                 map[uint32]spatial.Attack
-	active                  map[uint32]struct{}
-	warmActors              map[uint32]netcode.ActorState
-	wanted                  map[uint32]bool
-	wantedGuards            map[uint32]struct{}
-	scratch                 []uint32
+	chunks, vaults, targets, areas, prefetch octree
+	guards                                   []spatial.Guard
+	guardChunk                               []uint32
+	chunkGuards                              [][]uint32
+	chunkSpaces                              []uint32
+	links                                    []spatialPrefetch
+	attacks                                  map[uint32]spatial.Attack
+	active                                   map[uint32]struct{}
+	warmActors                               map[uint32]netcode.ActorState
+	wanted                                   map[uint32]bool
+	wantedGuards                             map[uint32]struct{}
+	scratch                                  []uint32
 }
 
 func SpatialExpeditionActions(def *spatial.Definition) []netcode.ActionRegistration {
@@ -100,7 +103,7 @@ func (lib *Library) NewSpatialExpedition(layout *exploration.Layout, initial []b
 		attacks: make(map[uint32]spatial.Attack, len(def.Attacks)), config: netcode.DefaultRoomConfig(),
 		active: make(map[uint32]struct{}), wanted: make(map[uint32]bool),
 		wantedGuards: make(map[uint32]struct{}), warmActors: make(map[uint32]netcode.ActorState),
-		chunkGuards: make([][]uint32, len(def.Chunks))}
+		chunkGuards: make([][]uint32, len(def.Chunks)), chunkSpaces: make([]uint32, len(def.Chunks))}
 	w.config.MaxPlayers = layout.Capacity
 	w.config.MaxActors = max(w.config.MaxActors, layout.Capacity+layout.MinimumGuardSlots())
 	w.state = spatialState{Revision: def.Revision(), Seats: make(map[netcode.ActorID]*spatialSeat),
@@ -108,10 +111,21 @@ func (lib *Library) NewSpatialExpedition(layout *exploration.Layout, initial []b
 	for _, attack := range def.Attacks {
 		w.attacks[attack.Kind] = attack
 	}
-	chunks := make([]octreeEntry, len(def.Chunks))
+	spaces := make(map[string]uint32, len(def.Areas))
+	areas := make([]octreeEntry, len(def.Areas))
+	for i, area := range def.Areas {
+		spaces[area.ID] = uint32(i + 1)
+		areas[i] = octreeEntry{area.Bounds, uint32(i)}
+	}
+	chunkIDs := make(map[string]uint32, len(def.Chunks))
+	var chunks []octreeEntry
 	var targets []octreeEntry
 	for i, chunk := range def.Chunks {
-		chunks[i] = octreeEntry{chunk.Bounds, uint32(i)}
+		chunkIDs[chunk.ID] = uint32(i)
+		w.chunkSpaces[i] = spaces[chunk.Area]
+		if len(chunk.Guards) != 0 {
+			chunks = append(chunks, octreeEntry{chunk.Bounds, uint32(i)})
+		}
 		for _, guard := range chunk.Guards {
 			id := uint32(len(w.guards))
 			w.guards = append(w.guards, guard)
@@ -120,6 +134,18 @@ func (lib *Library) NewSpatialExpedition(layout *exploration.Layout, initial []b
 			targets = append(targets, octreeEntry{def.Body.Bounds(guard.Position), id})
 		}
 	}
+	triggers := make([]octreeEntry, len(def.Links))
+	for i, link := range def.Links {
+		triggers[i] = octreeEntry{link.Trigger, uint32(i)}
+		linked := make([]uint32, 0, len(link.Chunks))
+		for _, name := range link.Chunks {
+			id := chunkIDs[name]
+			if len(w.chunkGuards[id]) != 0 {
+				linked = append(linked, id)
+			}
+		}
+		w.links = append(w.links, spatialPrefetch{space: spaces[link.FromArea], targets: linked})
+	}
 	vaults := make([]octreeEntry, len(def.Vaults))
 	for i, vault := range def.Vaults {
 		vaults[i] = octreeEntry{vault.Volume, uint32(i)}
@@ -127,7 +153,7 @@ func (lib *Library) NewSpatialExpedition(layout *exploration.Layout, initial []b
 	for _, index := range []struct {
 		tree    *octree
 		entries []octreeEntry
-	}{{&w.chunks, chunks}, {&w.vaults, vaults}, {&w.targets, targets}} {
+	}{{&w.chunks, chunks}, {&w.vaults, vaults}, {&w.targets, targets}, {&w.areas, areas}, {&w.prefetch, triggers}} {
 		tree, err := lib.openOctree(def.Bounds, index.entries)
 		if err != nil {
 			_ = w.Close()
@@ -155,6 +181,8 @@ func (w *spatialExpedition) RecordGrid() netcode.RecordGrid { return w.layout.In
 
 func (w *spatialExpedition) Close() error {
 	w.targets.close()
+	w.areas.close()
+	w.prefetch.close()
 	w.vaults.close()
 	w.chunks.close()
 	return nil
@@ -188,6 +216,7 @@ func (w *spatialExpedition) join(change netcode.SeatChange) error {
 			seat.Position = point
 		}
 	}
+	seat.Space = w.spaceAt(seat.Position)
 	w.state.Seats[change.Actor] = seat
 	return nil
 }
@@ -239,6 +268,10 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 				switch {
 				case allowed:
 					seat.Position = point
+					if space := w.spaceAt(point); space != seat.Space {
+						seat.Space = space
+						previous = point
+					}
 				case vault != noBlockedVault && deniedActor == 0 && input.Tick >= seat.NextProtectionSample:
 					deniedActor = player.Actor
 					denial = protectionDenial{Map: w.layout.Key, MapRevision: w.state.Revision, Reason: "vault_locked",
@@ -246,7 +279,7 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 				}
 			}
 		}
-		w.focus(seat.Position, previous)
+		w.focus(seat.Position, previous, seat.Space)
 	}
 	w.updateResidency()
 	frame := netcode.Frame{CommandApplied: make([]bool, len(input.Commands))}
@@ -328,7 +361,7 @@ func (w *spatialExpedition) attack(command netcode.Command, seat *spatialSeat) (
 		slices.Sort(w.scratch)
 		for _, target := range w.scratch {
 			_, alreadyHit := hit[target]
-			if _, active := w.active[target]; !active || alreadyHit || w.health(target) == 0 ||
+			if _, active := w.active[target]; !active || w.chunkSpaces[w.guardChunk[target]] != seat.Space || alreadyHit || w.health(target) == 0 ||
 				!w.lib.cylinderOverlaps(w.guards[target].Position, w.mapDef.Body, box) ||
 				w.attackOccluded(seat, w.guards[target].Position) {
 				continue
@@ -371,7 +404,7 @@ func (w *spatialExpedition) damageGuard(id uint32, damage int32) {
 
 func (w *spatialExpedition) guardState(id uint32) netcode.ActorState {
 	guard := w.guards[id]
-	return combat.WithView(spatialActor(spatialGuardBase+netcode.ActorID(id), guard.Position, 0), &combat.View{
+	return combat.WithView(spatialActor(spatialGuardBase+netcode.ActorID(id), guard.Position, w.chunkSpaces[w.guardChunk[id]], 0), &combat.View{
 		Health: w.health(id), MaxHealth: guard.Health, HitRadius: uint32(w.mapDef.Body.Radius),
 	})
 }
@@ -379,7 +412,7 @@ func (w *spatialExpedition) guardState(id uint32) netcode.ActorState {
 func (w *spatialExpedition) actors() []netcode.ActorState {
 	result := make([]netcode.ActorState, 0, len(w.state.Seats)+len(w.active))
 	for id, seat := range w.state.Seats {
-		result = append(result, combat.WithView(spatialActor(id, seat.Position, seat.Speed), &combat.View{
+		result = append(result, combat.WithView(spatialActor(id, seat.Position, seat.Space, seat.Speed), &combat.View{
 			Health: seat.Health, MaxHealth: seat.Health, AttackReadyTick: uint64(seat.Ready),
 		}))
 	}
@@ -390,8 +423,8 @@ func (w *spatialExpedition) actors() []netcode.ActorState {
 	return result
 }
 
-func spatialActor(id netcode.ActorID, point spatial.Point, speed int32) netcode.ActorState {
-	return netcode.ActorState{ID: id, X: point.X, Y: point.Y, Z: point.Z, MoveUnitsPerTick: speed}
+func spatialActor(id netcode.ActorID, point spatial.Point, space uint32, speed int32) netcode.ActorState {
+	return netcode.ActorState{ID: id, X: point.X, Y: point.Y, Z: point.Z, Space: space, MoveUnitsPerTick: speed}
 }
 
 func (w *spatialExpedition) SaveReplayState() ([]byte, error) { return json.Marshal(w.state) }
@@ -407,7 +440,7 @@ func (w *spatialExpedition) RestoreReplayState(data []byte) error {
 	}
 	for id, seat := range state.Seats {
 		if id == 0 || id >= spatialGuardBase || seat == nil || seat.Health < 1 || seat.Speed < 0 ||
-			!w.allowsPosition(seat.Position, seat.Position, seat) {
+			w.spaceAt(seat.Position) != seat.Space || !w.allowsPosition(seat.Position, seat.Position, seat) {
 			return fmt.Errorf("invalid spatial checkpoint seat %d", id)
 		}
 		for index, value := range seat.Vaults {

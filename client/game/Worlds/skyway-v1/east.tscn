@@ -1,15 +1,18 @@
-[gd_scene load_steps=7 format=3]
+[gd_scene load_steps=9 format=3]
 
-[sub_resource type="StandardMaterial3D" id="Material1"]
-albedo_color = Color(0.19, 0.44, 0.37, 1)
-roughness = 0.91
+[ext_resource type="PackedScene" path="res://Worlds/skyway-v1/east-surface.tscn" id="Surface"]
 
-[sub_resource type="BoxMesh" id="Mesh1"]
-material = SubResource("Material1")
-size = Vector3(20, 1, 28)
+[sub_resource type="BoxShape3D" id="West"]
+size = Vector3(13, 1, 28)
 
-[sub_resource type="BoxShape3D" id="Shape1"]
-size = Vector3(20, 1, 28)
+[sub_resource type="BoxShape3D" id="East"]
+size = Vector3(4, 1, 28)
+
+[sub_resource type="BoxShape3D" id="North"]
+size = Vector3(3, 1, 4.5)
+
+[sub_resource type="BoxShape3D" id="South"]
+size = Vector3(3, 1, 20.5)
 
 [sub_resource type="StandardMaterial3D" id="Material2"]
 albedo_color = Color(0.42, 0.55, 0.63, 1)
@@ -24,14 +27,25 @@ size = Vector3(2.4, 2.1, 1.4)
 
 [node name="East" type="Node3D"]
 
-[node name="Piece1" type="StaticBody3D" parent="."]
-position = Vector3(18, -0.5, 0)
+[node name="Surface" parent="." instance=ExtResource("Surface")]
 
-[node name="Mesh" type="MeshInstance3D" parent="Piece1"]
-mesh = SubResource("Mesh1")
+[node name="GroundBody" type="StaticBody3D" parent="."]
 
-[node name="Shape" type="CollisionShape3D" parent="Piece1"]
-shape = SubResource("Shape1")
+[node name="West" type="CollisionShape3D" parent="GroundBody"]
+position = Vector3(14.5, -0.5, 0)
+shape = SubResource("West")
+
+[node name="East" type="CollisionShape3D" parent="GroundBody"]
+position = Vector3(26, -0.5, 0)
+shape = SubResource("East")
+
+[node name="North" type="CollisionShape3D" parent="GroundBody"]
+position = Vector3(22.5, -0.5, -11.75)
+shape = SubResource("North")
+
+[node name="South" type="CollisionShape3D" parent="GroundBody"]
+position = Vector3(22.5, -0.5, 3.75)
+shape = SubResource("South")
 
 [node name="Piece2" type="StaticBody3D" parent="."]
 position = Vector3(12, 1.05, 6.5)

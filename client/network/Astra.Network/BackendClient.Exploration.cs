@@ -58,7 +58,8 @@ public sealed partial class BackendClient
         var path = $"v1/exploration/maps/{Uri.EscapeDataString(map.Key)}/{Uri.EscapeDataString(map.Revision)}/scenes";
         var result = await SendAsync<BackendSceneIndex>(HttpMethod.Get, path, null, null, stop).ConfigureAwait(false);
         if (result is null || result.Revision != map.Revision || result.Chunks is null ||
-            result.Chunks.Length is 0 or > 32_768)
+            result.Chunks.Length is 0 or > 32_768 || result.Terrain?.Detail is null || result.Terrain.Proxy is null ||
+            result.Areas is null || result.PrefetchLinks is null)
             throw new InvalidDataException("Invalid scene index or map revision.");
         return result;
     }

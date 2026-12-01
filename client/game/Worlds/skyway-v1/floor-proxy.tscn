@@ -1,0 +1,13 @@
+[gd_scene load_steps=3 format=3]
+
+[sub_resource type="StandardMaterial3D" id="Terrain"]
+albedo_color = Color(0.34, 0.52, 0.45, 1)
+roughness = 0.91
+
+[sub_resource type="BoxMesh" id="Ground"]
+material = SubResource("Terrain")
+size = Vector3(16, 1, 28)
+
+[node name="FloorProxy" type="MeshInstance3D"]
+position = Vector3(0, -0.5, 0)
+mesh = SubResource("Ground")

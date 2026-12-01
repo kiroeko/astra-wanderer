@@ -68,27 +68,51 @@
       "key": "skyway",
       "name": "云桥试炼",
       "capacity": 8,
-      "record_grid": { "cell_size": 8000, "radius": 1, "idle_grace_ticks": 30 },
+      "record_grid": { "cell_size": 8000 },
       "spatial": {
         "scenes": "skyway-v1",
         "bounds": { "min": {"x": -29000, "y": -5000, "z": -15000}, "max": {"x": 29000, "y": 26000, "z": 15000} },
         "camp": { "x": -18000, "y": 0, "z": 0 },
         "body": { "radius": 350, "height": 1750 },
-        "vertical_aoi": 6500,
-        "simulation_radius": 11000,
-        "simulation_height": 4200,
-        "warm_grace_ticks": 90,
+        "network_interest": { "horizontal": 11000, "below": 6500, "above": 6500 },
+        "residency": {
+          "active": { "horizontal": 11000, "below": 4200, "above": 4200 },
+          "warm": { "horizontal": 13000, "below": 5000, "above": 5000 },
+          "lead_limit": { "horizontal": 11000, "below": 8400, "above": 8400 },
+          "lookahead_ms": 100, "active_grace_ms": 500, "warm_grace_ms": 1000
+        },
+        "terrain": {
+          "overview_scene": "overview",
+          "detail": { "horizontal": 8500, "below": 5500, "above": 5500 },
+          "proxy": { "horizontal": 32000, "below": 25000, "above": 15000 },
+          "lookahead_ms": 650, "retain_ms": 1250, "fog_start": 22000, "fog_end": 55000
+        },
+        "areas": [
+          { "id": "cave", "bounds": { "min": { "x": 20000, "y": -4800, "z": -11500 }, "max": { "x": 26500, "y": -1000, "z": -4500 } },
+            "residency": {
+              "active": { "horizontal": 6000, "below": 3000, "above": 2500 },
+              "warm": { "horizontal": 8000, "below": 4000, "above": 4000 },
+              "lead_limit": { "horizontal": 4000, "below": 4000, "above": 4000 },
+              "lookahead_ms": 100, "active_grace_ms": 350, "warm_grace_ms": 1000
+            } }
+        ],
+        "prefetch_links": [
+          { "id": "cave-entrance", "trigger": { "min": { "x": 21000, "y": -1000, "z": -9500 }, "max": { "x": 24000, "y": 2800, "z": -6500 } }, "chunks": ["cave"] },
+          { "id": "cave-exit", "from_area": "cave", "trigger": { "min": { "x": 21000, "y": -2500, "z": -9500 }, "max": { "x": 24000, "y": -1000, "z": -6500 } }, "chunks": ["east"] }
+        ],
         "chunks": [
-          { "id": "camp", "bounds": { "min": {"x": -28000, "y": -1000, "z": -14000}, "max": {"x": -8000, "y": 2000, "z": 14000} } },
-          { "id": "floor", "bounds": { "min": {"x": -8000, "y": -1000, "z": -14000}, "max": {"x": 8000, "y": 2000, "z": 14000} },
+          { "id": "camp", "proxy_scene": "camp-proxy", "bounds": { "min": {"x": -28000, "y": -1000, "z": -14000}, "max": {"x": -8000, "y": 2400, "z": 14000} } },
+          { "id": "floor", "proxy_scene": "floor-proxy", "bounds": { "min": {"x": -8000, "y": -1000, "z": -14000}, "max": {"x": 8000, "y": 2000, "z": 14000} },
             "guards": [{ "position": {"x": 1500, "y": 0, "z": 0}, "health": 45 }] },
           { "id": "ramp", "bounds": { "min": {"x": -10200, "y": -350, "z": -2200}, "max": {"x": -3750, "y": 4400, "z": 2200} } },
           { "id": "bridge", "bounds": { "min": {"x": -4000, "y": 3550, "z": -2200}, "max": {"x": 4000, "y": 5900, "z": 2200} },
             "guards": [{ "position": {"x": 1500, "y": 4000, "z": 0}, "health": 45 }] },
-          { "id": "east", "bounds": { "min": {"x": 8000, "y": -1000, "z": -14000}, "max": {"x": 28000, "y": 2000, "z": 14000} } },
+          { "id": "east", "proxy_scene": "east-proxy", "bounds": { "min": {"x": 8000, "y": -1000, "z": -14000}, "max": {"x": 28000, "y": 2300, "z": 14000} } },
           { "id": "ledge", "bounds": { "min": {"x": 8000, "y": 9400, "z": -5000}, "max": {"x": 12000, "y": 11900, "z": -1000} },
             "guards": [{ "position": {"x": 10000, "y": 10000, "z": -3000}, "health": 45 }] },
-          { "id": "vault", "bounds": { "min": {"x": 13000, "y": -500, "z": -3000}, "max": {"x": 19000, "y": 3000, "z": 3000} } }
+          { "id": "vault", "bounds": { "min": {"x": 13000, "y": -500, "z": -3000}, "max": {"x": 19000, "y": 3000, "z": 3000} } },
+          { "id": "cave", "area": "cave", "bounds": { "min": {"x": 20000, "y": -4800, "z": -11500}, "max": {"x": 26500, "y": -1000, "z": -4500} },
+            "guards": [{ "position": {"x": 24600, "y": -4300, "z": -8000}, "health": 45 }] }
         ],
         "vaults": [
           { "volume": { "min": {"x": 13000, "y": -500, "z": -3000}, "max": {"x": 19000, "y": 3000, "z": 3000} },
