@@ -66,7 +66,7 @@ func TestPostgresGuardDropBurst(t *testing.T) {
 						t.Error(err)
 					}
 				})
-				commit = GuardDropCommitter(journal.Submit, 1, rule, "expedition")
+				commit = GuardDropCommitter(journal.Submit, 1, &exploration.Layout{Key: "expedition", Drop: &rule})
 			}
 			drain := func() {
 				if journal == nil {

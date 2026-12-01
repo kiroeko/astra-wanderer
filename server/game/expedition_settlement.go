@@ -49,13 +49,7 @@ func (result personalExpeditionResult) ordered() bool {
 
 func stagePersonalResult(ctx context.Context, submit func(context.Context, outbox.Message) error, source directory.PersonalResultSource,
 	layout *exploration.Layout, kind uint32, batch netcode.RoomEvents, critical []encounterResult, refreshes []guardRefresh) error {
-	events, reward := batch, exploration.Drop{}
-	if layout.Drop != nil {
-		reward = *layout.Drop
-	} else {
-		events.Events = nil
-	}
-	rewards, err := exploration.ResolveGuardRewards(events, kind, reward, layout.Key)
+	rewards, err := layout.ResolveGuardRewards(batch, kind)
 	if errors.Is(err, exploration.ErrDropConflict) {
 		return postgres.ErrConflict
 	}
@@ -64,7 +58,7 @@ func stagePersonalResult(ctx context.Context, submit func(context.Context, outbo
 	}
 	rewards.WorldID = source.World
 	result := personalExpeditionResult{Source: source, Ordinary: rewards, Critical: critical, Refreshes: refreshes}
-	if !result.ordered() && len(rewards.Drops) == 0 {
+	if !result.ordered() && len(rewards.Defeats) == 0 {
 		return nil
 	}
 	if !validGuardRefreshes(refreshes, rewards.MapKey, rewards.OccurredAt) {
@@ -95,7 +89,7 @@ func (s *Service) PersistPersonalExpeditionResult(ctx context.Context, message o
 	ordinary := result.Ordinary
 	if ordinary.Room != result.Source.Room || ordinary.WorldID != result.Source.World || ordinary.MapKey != result.Source.Mode ||
 		ordinary.Epoch == 0 || ordinary.Tick == 0 || ordinary.OccurredAt.IsZero() || ordinary.ExpiresAt.IsZero() ||
-		len(ordinary.Drops) == 0 && !result.ordered() || !validGuardRefreshes(result.Refreshes, ordinary.MapKey, ordinary.OccurredAt) {
+		len(ordinary.Drops) == 0 && len(ordinary.Defeats) == 0 && !result.ordered() || !validGuardRefreshes(result.Refreshes, ordinary.MapKey, ordinary.OccurredAt) {
 		return errors.New("invalid personal expedition result")
 	}
 	for _, encounter := range result.Critical {
@@ -106,7 +100,7 @@ func (s *Service) PersistPersonalExpeditionResult(ctx context.Context, message o
 		}
 	}
 	denied, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) ([]netcode.ActorID, error) {
-		return result.persist(ctx, tx, s.quests)
+		return s.persistExpeditionResult(ctx, tx, result)
 	})
 	if err != nil || len(denied) == 0 {
 		return err
@@ -119,7 +113,7 @@ func (s *Service) PersistPersonalExpeditionResult(ctx context.Context, message o
 		exploration.EncounterResetPayload(ordinary.Tick, denied))
 }
 
-func (result personalExpeditionResult) persist(ctx context.Context, tx *sql.Tx, quests questCatalog) ([]netcode.ActorID, error) {
+func (s *Service) persistExpeditionResult(ctx context.Context, tx *sql.Tx, result personalExpeditionResult) ([]netcode.ActorID, error) {
 	if _, err := worlds.ReadPersonal(ctx, tx, result.Source.World); err != nil {
 		if postgres.IsMissing(err) {
 			return nil, nil
@@ -132,13 +126,13 @@ func (result personalExpeditionResult) persist(ctx context.Context, tx *sql.Tx, 
 		func(saved worlds.Snapshot) (bool, error) {
 			var applied bool
 			var err error
-			denied, applied, err = result.writeOutcomes(ctx, tx, saved, quests)
+			denied, applied, err = s.writeExpeditionOutcomes(ctx, tx, saved, result)
 			return applied, err
 		})
 	return denied, err
 }
 
-func (result personalExpeditionResult) writeOutcomes(ctx context.Context, tx *sql.Tx, saved worlds.Snapshot, quests questCatalog) ([]netcode.ActorID, bool, error) {
+func (s *Service) writeExpeditionOutcomes(ctx context.Context, tx *sql.Tx, saved worlds.Snapshot, result personalExpeditionResult) ([]netcode.ActorID, bool, error) {
 	ordinary := result.Ordinary
 	var projection encounterProjection
 	var err error
@@ -172,6 +166,11 @@ func (result personalExpeditionResult) writeOutcomes(ctx context.Context, tx *sq
 			return !recipients[drop.Character]
 		})
 		if len(encounter.Rewards.Drops) > 0 {
+			encounter.Rewards.Defeats = slices.Clone(encounter.Rewards.Defeats)
+			for i := range encounter.Rewards.Defeats {
+				defeat := &encounter.Rewards.Defeats[i]
+				defeat.Contributors = slices.DeleteFunc(slices.Clone(defeat.Contributors), func(character string) bool { return !recipients[character] })
+			}
 			accepted = append(accepted, encounter)
 			continue
 		}
@@ -185,7 +184,7 @@ func (result personalExpeditionResult) writeOutcomes(ctx context.Context, tx *sq
 			return nil, false, err
 		}
 		for _, encounter := range accepted {
-			if err := quests.recordDefeats(ctx, tx, encounter.Rewards); err != nil {
+			if err := s.recordDefeatProgress(ctx, tx, encounter.Rewards); err != nil {
 				return nil, false, err
 			}
 		}
@@ -193,13 +192,13 @@ func (result personalExpeditionResult) writeOutcomes(ctx context.Context, tx *sq
 	if err := insertPersonalEncounterDrops(ctx, tx, pendingGuardDrops(ordinary)); err != nil {
 		return nil, false, err
 	}
-	if err := quests.recordDefeats(ctx, tx, ordinary); err != nil {
+	if err := s.recordDefeatProgress(ctx, tx, ordinary); err != nil {
 		return nil, false, err
 	}
 	if err := writeGuardRefreshes(ctx, tx, saved.ID, result.Refreshes); err != nil {
 		return nil, false, err
 	}
-	return declined, len(accepted) > 0 || len(ordinary.Drops) > 0 || len(result.Refreshes) > 0, nil
+	return declined, len(accepted) > 0 || len(ordinary.Defeats) > 0 || len(ordinary.Drops) > 0 || len(result.Refreshes) > 0, nil
 }
 
 type encounterDelivery uint8

@@ -18,7 +18,11 @@ public sealed record BackendQuest(string Key, string Name, string Kind, string S
 public sealed record BackendQuestEntry(string Trigger, BackendQuestEntryLocation? Location);
 public sealed record BackendQuestEntryLocation(string Mode, string InteractionKey, BackendPlayerPosition Position, int Radius);
 
-public sealed record BackendQuestStep(string Key, string Text, string Mode, string? Scene, string? Dialogue, BackendQuestReach? Reach, int Defeats);
+public sealed record BackendQuestStep(string Key, string Text, string Mode, string? Scene, string? Dialogue, BackendQuestReach? Reach,
+    int Defeats, string[]? GuardSpawns = null, string[]? WorldObjects = null);
+
+public sealed record BackendPlayerObjective(string Key, string Name, string Kind, string Event, string? Map, string? Source,
+    int Count, int Target, bool Active, DateTimeOffset? StartsAt, DateTimeOffset? EndsAt, DateTimeOffset? CompletedAt);
 
 public sealed record BackendQuestReach(BackendPlayerPosition Position, int Radius);
 
@@ -47,6 +51,9 @@ public sealed partial class BackendClient
 
     public Task<BackendPlayerSave> PlayerSaveAsync(CancellationToken stop = default) =>
         AuthorizedAsync<BackendPlayerSave>(HttpMethod.Get, "v1/player-save", null, stop);
+
+    public Task<BackendPlayerObjective[]> PlayerObjectivesAsync(CancellationToken stop = default) =>
+        AuthorizedAsync<BackendPlayerObjective[]>(HttpMethod.Get, "v1/player-save/objectives", null, stop);
 
     public Task<BackendSaveEntry> ContinuePlayerAsync(CancellationToken stop = default) =>
         AuthorizedAsync<BackendSaveEntry>(HttpMethod.Post, "v1/player-save/continue", null, stop);

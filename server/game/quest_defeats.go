@@ -2,15 +2,22 @@ package game
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"fmt"
-	"maps"
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
-	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
+
+func validGuardSpawnFilter(layout *exploration.Layout, sources []string) bool {
+	seen := make(map[string]bool, len(sources))
+	for _, source := range sources {
+		if seen[source] || !slices.Contains(layout.GuardSpawnKeys, source) {
+			return false
+		}
+		seen[source] = true
+	}
+	return true
+}
 
 func (catalog questCatalog) hasDefeatObjective(mode string) bool {
 	for _, quest := range catalog {
@@ -23,22 +30,22 @@ func (catalog questCatalog) hasDefeatObjective(mode string) bool {
 	return false
 }
 
-// recordDefeats uses the same authority-approved participants as exploration
-// rewards. A replayed delivery, including several characters of one account,
+// recordDefeats uses contributors captured by the authority at the defeat tick.
+// A replayed delivery, including several characters of one account,
 // can credit a particular defeat to a particular objective only once.
 func (catalog questCatalog) recordDefeats(ctx context.Context, tx *sql.Tx, rewards exploration.GuardRewards) error {
-	if len(rewards.Drops) == 0 || !catalog.hasDefeatObjective(rewards.MapKey) {
+	if len(rewards.Defeats) == 0 || !catalog.hasDefeatObjective(rewards.MapKey) {
 		return nil
 	}
-	contributors := make(map[netcode.ActorID][]string)
-	for _, drop := range rewards.Drops {
-		contributors[drop.Guard] = append(contributors[drop.Guard], drop.Character)
-	}
-	for _, guard := range slices.Sorted(maps.Keys(contributors)) {
-		eventKey := fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s/%d/%d/%d", rewards.Room, rewards.Epoch, rewards.Tick, guard)))
+	for _, defeat := range rewards.Defeats {
+		if len(defeat.Contributors) == 0 {
+			continue
+		}
+		eventKey := rewards.DefeatKey(defeat.Guard)
 		for _, quest := range catalog {
 			for _, step := range quest.Steps {
-				if step.Mode != rewards.MapKey || step.Defeats == 0 {
+				if step.Mode != rewards.MapKey || step.Defeats == 0 ||
+					len(step.GuardSpawns) != 0 && !slices.Contains(step.GuardSpawns, defeat.Spawn) {
 					continue
 				}
 				_, err := tx.ExecContext(ctx, `WITH eligible AS (
@@ -55,11 +62,33 @@ func (catalog questCatalog) recordDefeats(ctx context.Context, tx *sql.Tx, rewar
 					RETURNING account_id,quest_key,step_key
 				) UPDATE player_quests q SET objective_count=q.objective_count+1 FROM recorded r
 					WHERE q.account_id=r.account_id AND q.quest_key=r.quest_key AND q.step_key=r.step_key`,
-					contributors[guard], quest.Key, step.Key, rewards.OccurredAt, step.Defeats, eventKey, quest.Kind == "main")
+					defeat.Contributors, quest.Key, step.Key, rewards.OccurredAt, step.Defeats, eventKey, quest.Kind == "main")
 				if err != nil {
 					return err
 				}
 			}
+		}
+	}
+	return nil
+}
+
+func (s *Service) hasDefeatProgress(mapKey string) bool {
+	return s.quests.hasDefeatObjective(mapKey) || slices.ContainsFunc(s.objectives, func(rule ObjectiveDefinition) bool {
+		return rule.Event == objectiveGuardDefeat && (rule.Map == "" || rule.Map == mapKey)
+	})
+}
+
+func (s *Service) recordDefeatProgress(ctx context.Context, tx *sql.Tx, rewards exploration.GuardRewards) error {
+	if err := s.quests.recordDefeats(ctx, tx, rewards); err != nil || len(s.objectives) == 0 {
+		return err
+	}
+	for _, defeat := range rewards.Defeats {
+		if len(defeat.Contributors) == 0 {
+			continue
+		}
+		if err := s.objectives.record(ctx, tx, objectiveEvent{Kind: objectiveGuardDefeat, Map: rewards.MapKey, Source: defeat.Spawn,
+			Key: rewards.DefeatKey(defeat.Guard), At: rewards.OccurredAt, Characters: defeat.Contributors}); err != nil {
+			return err
 		}
 	}
 	return nil

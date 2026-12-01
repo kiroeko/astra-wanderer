@@ -73,6 +73,10 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	if err != nil {
 		return nil, fmt.Errorf("gameplay.quests: %w", err)
 	}
+	start, err = start.WithObjectives(settings.Objectives, questLayouts)
+	if err != nil {
+		return nil, fmt.Errorf("gameplay.objectives: %w", err)
+	}
 	knownModes := make(map[string]bool, len(declarations))
 	for _, declaration := range declarations {
 		knownModes[declaration.key] = true

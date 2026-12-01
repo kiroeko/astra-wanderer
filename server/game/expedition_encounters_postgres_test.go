@@ -121,7 +121,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 			exploration.Point{X: 300, Z: 500}, []netcode.ActorID{1})}}
 	ordinary := batch
 	ordinary.Events = nil
-	critical, err := resolveCriticalEncounter(source.World, mapKey, "first-guard", kind, drop, batch)
+	critical, err := resolveCriticalEncounter(source.World, "first-guard", kind, &layout, batch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 		t.Fatal(err)
 	}
 	batch.Tick++
-	declined, err := resolveCriticalEncounter(source.World, mapKey, "second-guard", kind, drop, batch)
+	declined, err := resolveCriticalEncounter(source.World, "second-guard", kind, &layout, batch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 	result := personalExpeditionResult{Source: source, Ordinary: rewards, Critical: []encounterResult{declined}}
 	verifyDecline := func() {
 		t.Helper()
-		denied, err := backend.InTx(ctx, store, func(tx *sql.Tx) ([]netcode.ActorID, error) { return result.persist(ctx, tx, nil) })
+		denied, err := backend.InTx(ctx, store, func(tx *sql.Tx) ([]netcode.ActorID, error) { return service.persistExpeditionResult(ctx, tx, result) })
 		if err != nil || !slices.Equal(denied, []netcode.ActorID{guard}) {
 			t.Fatalf("revocation should request a retryable native correction: %v (%v)", denied, err)
 		}
@@ -202,7 +202,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 	batch.Tick++
 	rewards.Tick = batch.Tick
 	source.Incarnation, source.Recoverable = rand.Text(), true
-	last, err := resolveCriticalEncounter(source.World, mapKey, "retired-guard", kind, drop, batch)
+	last, err := resolveCriticalEncounter(source.World, "retired-guard", kind, &layout, batch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 	}
 	result = personalExpeditionResult{Source: source, Ordinary: rewards, Critical: []encounterResult{last}}
 	for range 2 {
-		if denied, err := backend.InTx(ctx, store, func(tx *sql.Tx) ([]netcode.ActorID, error) { return result.persist(ctx, tx, nil) }); err != nil || len(denied) != 0 {
+		if denied, err := backend.InTx(ctx, store, func(tx *sql.Tx) ([]netcode.ActorID, error) { return service.persistExpeditionResult(ctx, tx, result) }); err != nil || len(denied) != 0 {
 			t.Fatalf("publish retired encounter without a live room: %v (%v)", denied, err)
 		}
 	}
@@ -327,7 +327,7 @@ func TestPostgresCriticalEncounterCompletionAndWorldScopedRewards(t *testing.T) 
 		Events:  []netcode.WorldEvent{exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: defeat, Target: guard}, position, []netcode.ActorID{1})}}
 	commit := func(batch netcode.RoomEvents) error {
 		t.Helper()
-		result, err := resolveCriticalEncounter(world, mapKey, encounterKey, defeat, rule, batch)
+		result, err := resolveCriticalEncounter(world, encounterKey, defeat, &exploration.Layout{Key: mapKey, Drop: &rule}, batch)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -338,7 +338,7 @@ func TestPostgresCriticalEncounterCompletionAndWorldScopedRewards(t *testing.T) 
 			Critical: []encounterResult{result},
 		}
 		_, err = backend.InTx(ctx, store, func(tx *sql.Tx) ([]netcode.ActorID, error) {
-			return deliver.persist(ctx, tx, nil)
+			return service.persistExpeditionResult(ctx, tx, deliver)
 		})
 		return err
 	}
@@ -422,7 +422,7 @@ func TestPostgresCriticalEncounterCompletionAndWorldScopedRewards(t *testing.T) 
 	place := lootLocation{room: replacement, mapKey: mapKey, worldID: otherWorld, localLive: func(string) bool { return false }}
 	grid := netcode.RecordGrid{CellSize: 4000, Radius: 1}
 	actor := combat.WithView(netcode.ActorState{ID: 1, X: position.X, Z: position.Z}, &combat.View{Health: 100})
-	result, err := resolveCriticalEncounter(world, mapKey, encounterKey, defeat, rule, batch)
+	result, err := resolveCriticalEncounter(world, encounterKey, defeat, &exploration.Layout{Key: mapKey, Drop: &rule}, batch)
 	if err != nil || len(result.Rewards.Drops) != 1 {
 		t.Fatalf("resolve original drop: %+v, %v", result, err)
 	}

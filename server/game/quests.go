@@ -44,13 +44,15 @@ func (area QuestArea) motionBounds() *combat.ActivityBounds {
 }
 
 type QuestStep struct {
-	Key      string      `json:"key"`
-	Text     string      `json:"text"`
-	Mode     string      `json:"mode"`
-	Scene    string      `json:"scene,omitempty"`
-	Dialogue string      `json:"dialogue,omitempty"`
-	Reach    *QuestReach `json:"reach,omitempty"`
-	Defeats  int         `json:"defeats,omitempty"`
+	Key          string      `json:"key"`
+	Text         string      `json:"text"`
+	Mode         string      `json:"mode"`
+	Scene        string      `json:"scene,omitempty"`
+	Dialogue     string      `json:"dialogue,omitempty"`
+	Reach        *QuestReach `json:"reach,omitempty"`
+	Defeats      int         `json:"defeats,omitempty"`
+	GuardSpawns  []string    `json:"guard_spawns,omitempty"`
+	WorldObjects []string    `json:"world_objects,omitempty"`
 }
 
 type QuestReach struct {
@@ -105,7 +107,7 @@ func defaultQuests(layout exploration.Layout, spawn exploration.Point) []QuestDe
 			{Key: "waypoint", Text: "走到指引位置", Mode: layout.Key, Reach: &QuestReach{Position: target, Radius: 450}},
 		},
 	}}
-	if layout.Drop != nil {
+	if layout.Drop != nil || len(layout.GuardSpawnKeys) != 0 {
 		quests = append(quests, QuestDefinition{Key: "local-patrol", Name: "林地巡查", Kind: "side", Abandonable: true,
 			Entry: &QuestEntry{Trigger: questEnterOnAccept},
 			Steps: []QuestStep{{Key: "guards", Text: "在探索中击败十个守卫", Mode: layout.Key, Defeats: 10}}})
@@ -253,7 +255,7 @@ func (start PlayerStart) WithQuests(content []QuestDefinition, layouts map[strin
 		for _, step := range quest.Steps {
 			layout := layouts[step.Mode]
 			kinds := 0
-			for _, present := range []bool{step.Reach != nil, step.Scene != "", step.Defeats != 0} {
+			for _, present := range []bool{step.Reach != nil, step.Scene != "", step.Defeats != 0, len(step.WorldObjects) != 0} {
 				if present {
 					kinds++
 				}
@@ -261,7 +263,7 @@ func (start PlayerStart) WithQuests(content []QuestDefinition, layouts map[strin
 			if layout == nil || !keys.Valid(step.Key, 64) || steps[step.Key] || step.Text == "" || len(step.Text) > 512 ||
 				quest.Area != nil && quest.Area.Mode != step.Mode ||
 				quest.RoomVariant != "" && quest.RoomVariant != step.Mode ||
-				kinds != 1 {
+				kinds != 1 || len(step.GuardSpawns) != 0 && step.Defeats == 0 {
 				return PlayerStart{}, fmt.Errorf("quest %q has an invalid step %q", quest.Key, step.Key)
 			}
 			steps[step.Key] = true
@@ -272,8 +274,13 @@ func (start PlayerStart) WithQuests(content []QuestDefinition, layouts map[strin
 					return PlayerStart{}, fmt.Errorf("quest %q has an invalid waypoint in %q", quest.Key, step.Key)
 				}
 			} else if step.Defeats != 0 {
-				if step.Dialogue != "" || step.Defeats < 1 || step.Defeats > 10000 || layout.Spatial != nil || layout.Drop == nil {
+				if step.Dialogue != "" || step.Defeats < 1 || step.Defeats > 10000 || layout.Spatial != nil ||
+					layout.Drop == nil && len(layout.GuardSpawnKeys) == 0 || !validGuardSpawnFilter(layout, step.GuardSpawns) {
 					return PlayerStart{}, fmt.Errorf("quest %q has an invalid defeat objective in %q", quest.Key, step.Key)
+				}
+			} else if len(step.WorldObjects) != 0 {
+				if step.Dialogue != "" || !validWorldObjectFilter(layout, step.WorldObjects) {
+					return PlayerStart{}, fmt.Errorf("quest %q has an invalid world object objective in %q", quest.Key, step.Key)
 				}
 			} else if !keys.Valid(step.Scene, 64) || !keys.Valid(step.Dialogue, 64) {
 				return PlayerStart{}, fmt.Errorf("quest %q has an invalid dialogue in %q", quest.Key, step.Key)
@@ -309,6 +316,8 @@ func cloneQuests(quests []QuestDefinition) questCatalog {
 		quest.UnlockWorlds = slices.Clone(quest.UnlockWorlds)
 		quest.UnlockGates = slices.Clone(quest.UnlockGates)
 		for j := range quest.Steps {
+			quest.Steps[j].GuardSpawns = slices.Clone(quest.Steps[j].GuardSpawns)
+			quest.Steps[j].WorldObjects = slices.Clone(quest.Steps[j].WorldObjects)
 			if quest.Steps[j].Reach != nil {
 				reach := *quest.Steps[j].Reach
 				quest.Steps[j].Reach = &reach

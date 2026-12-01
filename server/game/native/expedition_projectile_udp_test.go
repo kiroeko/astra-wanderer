@@ -96,7 +96,7 @@ func checkExpeditionArrowCorridor(t *testing.T, lib *Library, sockets *gns.Libra
 	room, err := server.AddRoom("arrow-probe", netcode.RoomOptions{
 		Initial: initial, Config: roomConfig, NewWorld: lib.NewExpedition, Actions: ExpeditionActions(layout.ProjectileSkills()),
 		CommitEvents: func(_ context.Context, batch netcode.RoomEvents) error {
-			payout, err := exploration.ResolveGuardRewards(batch, ArenaDefeatedEvent, *layout.Drop, layout.Key)
+			payout, err := layout.ResolveGuardRewards(batch, ArenaDefeatedEvent)
 			if err == nil && len(payout.Drops) != 0 {
 				select {
 				case payouts <- payout:

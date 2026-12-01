@@ -243,8 +243,8 @@ func bindExpeditionEffects(mode *backend.Mode, declaration modeDeclaration, _ *b
 		}
 		return options, nil
 	}
-	if layout.Drop != nil {
-		mode.Options.CommitEvents = game.GuardDropCommitter(effects.Submit, native.ArenaDefeatedEvent, *layout.Drop, layout.Key)
+	if layout.Drop != nil || len(layout.GuardSpawnKeys) != 0 {
+		mode.Options.CommitEvents = game.GuardDropCommitter(effects.Submit, native.ArenaDefeatedEvent, layout)
 	}
 }
 

@@ -163,14 +163,14 @@ func (s *Service) claimCollection(ctx context.Context, room string, caller ident
 				}
 			}
 			reachable := inRange && catalog.InteractionSegmentClear(exploration.Point{X: actor.X, Z: actor.Z}, node.Position, opened)
-			return claimCollectionTx(ctx, tx, place, profile, node, generation, reachable, opened)
+			return s.claimCollectionTx(ctx, tx, place, profile, node, generation, reachable, opened)
 		})
 		return err
 	})
 	return receipt, err
 }
 
-func claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootLocation, profile characters.Profile, node exploration.CollectionNode,
+func (s *Service) claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootLocation, profile characters.Profile, node exploration.CollectionNode,
 	generation int64, reachable bool, opened map[string]bool) (CollectionReceipt, error) {
 	if generation < 1 {
 		return CollectionReceipt{}, postgres.ErrInvalid
@@ -242,5 +242,9 @@ func claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootLocation, prof
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, place.worldID, place.mapKey, character, node.Key, generation, receipt.ID,
 		receipt.Item.Key, receipt.Item.Quantity, receipt.Experience, receipt.Progress.Level, receipt.Progress.Experience, claimedAt, available)
 	receipt.AvailableAt = collectionTime(available)
-	return receipt, err
+	if err != nil {
+		return CollectionReceipt{}, err
+	}
+	return receipt, s.objectives.record(ctx, tx, objectiveEvent{Kind: objectiveCollection, Map: place.mapKey, Source: node.Key,
+		Key: receipt.ID, At: claimedAt.UTC(), Account: profile.AccountID})
 }

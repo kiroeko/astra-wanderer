@@ -55,6 +55,7 @@ type PlayerStart struct {
 	mode          string
 	position      worlds.PersonalPosition
 	quests        questCatalog
+	objectives    objectiveCatalog
 	worldPolicies map[string]WorldPolicy
 }
 
@@ -63,12 +64,13 @@ type PlayerStartDefinition struct {
 	World         string                  `json:"world"`
 	Position      worlds.PersonalPosition `json:"position"`
 	Quests        []QuestDefinition       `json:"quests"`
+	Objectives    []ObjectiveDefinition   `json:"objectives,omitempty"`
 	WorldPolicies map[string]WorldPolicy  `json:"world_policies"`
 }
 
 func (start PlayerStart) Definition() PlayerStartDefinition {
 	return PlayerStartDefinition{Template: start.template.Key, World: start.mode, Position: start.position,
-		Quests: cloneQuests(start.quests), WorldPolicies: maps.Clone(start.worldPolicies)}
+		Quests: cloneQuests(start.quests), Objectives: cloneObjectives(start.objectives), WorldPolicies: maps.Clone(start.worldPolicies)}
 }
 
 func NewPlayerStart(templates TemplateCatalog, templateKey string, layout exploration.Layout) (PlayerStart, error) {

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
@@ -99,7 +100,11 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller i
 			(id, world_id, character_id, request_id, map_key, object_key, revision)
 			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 			receipt.ID, world.ID, character, request, layout.Key, object.Key, receipt.Revision)
-		return data, err
+		if err != nil {
+			return nil, err
+		}
+		return data, s.objectives.record(ctx, tx, objectiveEvent{Kind: objectiveWorldObject, Map: layout.Key, Source: object.Key,
+			Key: receipt.ID, At: time.Now().UTC(), Account: caller.ID})
 	})
 	if err != nil {
 		return WorldObjectReceipt{}, err

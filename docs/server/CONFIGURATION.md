@@ -281,6 +281,24 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 }
 ```
 
+任务节点用 `defeats` 指定击杀数量。`guard_spawns` 选择同地图 `guard_spawn_keys` 中的出生点，省略时该地图所有贡献击杀都可计入。任务要等地图机关时，使用 `world_objects` 列出所需的机关键。
+
+`gameplay.objectives` 配置通行证和成就。`kind` 支持 `battle_pass` 和 `achievement`。`event` 支持 `guard_defeat`、`collection_claim`、`world_object_activate` 和 `quest_complete`，`map` 和 `source` 可筛选地图和出生点、资源点、机关或任务键。`starts_at` 和 `ends_at` 采用 RFC 3339，开始时间包含在区间里，结束时间排除。新赛季使用新目标键。客户端从 `GET /v1/player-save/objectives` 读取条件、计数及是否处于生效期。
+
+```json
+{
+  "key": "season-one-forest",
+  "name": "林地巡守",
+  "kind": "battle_pass",
+  "event": "guard_defeat",
+  "map": "expedition",
+  "source": "camp-trail",
+  "target": 5,
+  "starts_at": "2026-12-01T00:00:00Z",
+  "ends_at": "2027-01-01T00:00:00Z"
+}
+```
+
 ## 房间频率和容量
 
 探索地图的 `record_grid.cell_size`、`radius` 和 `idle_grace_ticks` 随地图目录在启动时载入。内置林地使用 8,000 单位格宽、1 格订阅半径和 60 tick 的休眠宽限。地图选区与本节的网络发布频率可独立配置。[地图目录中的九宫格配置](../network/OPEN_WORLD_AOI.md#服务器何时让区块休眠)

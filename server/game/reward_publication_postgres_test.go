@@ -328,7 +328,7 @@ func TestPostgresGuardDropsCommitAsOneBatch(t *testing.T) {
 	// The persistence worker can combine enough messages to need multiple
 	// SQL statements. A constraint failure after the first statement must
 	// leave no partial drops visible, so individual messages can be retried.
-	resolved, err := exploration.ResolveGuardRewards(batch, 1, drop, "")
+	resolved, err := (exploration.Layout{Drop: &drop}).ResolveGuardRewards(batch, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,8 +400,9 @@ func TestPostgresGuardDropsReplayForDeletedCharacter(t *testing.T) {
 
 // Synchronous PostgreSQL baseline for the original crash tests and load comparison.
 func (s *Service) synchronousGuardDefeat(defeated uint32, drop exploration.Drop) func(context.Context, netcode.RoomEvents) error {
+	layout := exploration.Layout{Drop: &drop}
 	return func(ctx context.Context, batch netcode.RoomEvents) error {
-		rewards, err := exploration.ResolveGuardRewards(batch, defeated, drop, "")
+		rewards, err := layout.ResolveGuardRewards(batch, defeated)
 		if errors.Is(err, exploration.ErrDropConflict) {
 			return backend.ErrConflict
 		}

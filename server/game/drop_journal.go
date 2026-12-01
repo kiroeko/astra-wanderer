@@ -32,12 +32,12 @@ func (s *Service) PersistGuardDropBatch(ctx context.Context, messages []outbox.M
 		if err := json.Unmarshal(m.Payload, &rewards); err != nil {
 			return err
 		}
-		if rewards.Room != m.Scope || len(rewards.Drops) == 0 || rewards.ExpiresAt.IsZero() ||
+		if rewards.Room != m.Scope || (len(rewards.Drops) == 0 && len(rewards.Defeats) == 0) || rewards.ExpiresAt.IsZero() ||
 			(rewards.WorldID != "" && !keys.Valid(rewards.WorldID, 64)) {
 			return errors.New("invalid guard-drop delivery")
 		}
 		pending = append(pending, pendingGuardDrops(rewards)...)
-		if s.quests.hasDefeatObjective(rewards.MapKey) {
+		if s.hasDefeatProgress(rewards.MapKey) {
 			objectives = append(objectives, rewards)
 		}
 	}
@@ -46,7 +46,7 @@ func (s *Service) PersistGuardDropBatch(ctx context.Context, messages []outbox.M
 	}
 	_, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
 		for _, rewards := range objectives {
-			if err := s.quests.recordDefeats(ctx, tx, rewards); err != nil {
+			if err := s.recordDefeatProgress(ctx, tx, rewards); err != nil {
 				return struct{}{}, err
 			}
 		}
@@ -67,17 +67,17 @@ func pendingGuardDrops(rewards exploration.GuardRewards) []pendingDrop {
 }
 
 // GuardDropCommitter binds the exploration rules to the host's durable acceptance function.
-func GuardDropCommitter(submit func(context.Context, outbox.Message) error, kind uint32, drop exploration.Drop, mapKey string) func(context.Context, netcode.RoomEvents) error {
-	return guardDropCommitter(submit, kind, drop, mapKey, "")
+func GuardDropCommitter(submit func(context.Context, outbox.Message) error, kind uint32, layout *exploration.Layout) func(context.Context, netcode.RoomEvents) error {
+	return guardDropCommitter(submit, kind, layout, "")
 }
 
-func guardDropCommitter(submit func(context.Context, outbox.Message) error, kind uint32, drop exploration.Drop, mapKey, worldID string) func(context.Context, netcode.RoomEvents) error {
+func guardDropCommitter(submit func(context.Context, outbox.Message) error, kind uint32, layout *exploration.Layout, worldID string) func(context.Context, netcode.RoomEvents) error {
 	return func(ctx context.Context, batch netcode.RoomEvents) error {
-		rewards, err := exploration.ResolveGuardRewards(batch, kind, drop, mapKey)
+		rewards, err := layout.ResolveGuardRewards(batch, kind)
 		if errors.Is(err, exploration.ErrDropConflict) {
 			return postgres.ErrConflict
 		}
-		if err != nil || len(rewards.Drops) == 0 {
+		if err != nil || len(rewards.Defeats) == 0 {
 			return err
 		}
 		rewards.WorldID = worldID

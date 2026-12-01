@@ -63,7 +63,7 @@ func TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration(t *testing.T) {
 			if err != nil {
 				return CollectionReceipt{}, err
 			}
-			return claimCollectionTx(ctx, tx, place, profile.Profile, node, gen, closeEnough, nil)
+			return service.claimCollectionTx(ctx, tx, place, profile.Profile, node, gen, closeEnough, nil)
 		})
 	}
 	if _, err := claim(firstWorld, owner, chest, 1, false); !errors.Is(err, errInteractionOutOfRange) {
@@ -166,7 +166,7 @@ func TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration(t *testing.T) {
 		if err != nil {
 			return struct{}{}, err
 		}
-		if _, err := claimCollectionTx(ctx, tx, firstWorld, profile.Profile, mint, 2, true, nil); err != nil {
+		if _, err := service.claimCollectionTx(ctx, tx, firstWorld, profile.Profile, mint, 2, true, nil); err != nil {
 			return struct{}{}, err
 		}
 		return struct{}{}, rolledBack
@@ -219,7 +219,7 @@ func TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration(t *testing.T) {
 			if err != nil {
 				return CollectionReceipt{}, err
 			}
-			return claimCollectionTx(ctx, tx, place, profile.Profile, cache, 1, reachable, active)
+			return service.claimCollectionTx(ctx, tx, place, profile.Profile, cache, 1, reachable, active)
 		})
 	}
 	if view := cacheView(firstWorld, owner); !view.Locked || view.Ready {

@@ -17,7 +17,8 @@ func TestGuardDefeatSeparatesPublicPositionAndPrivateEligibility(t *testing.T) {
 	batch := netcode.RoomEvents{Room: "forest", Epoch: 1, Tick: 8, OccurredAt: time.Unix(1, 0), Events: []netcode.WorldEvent{event},
 		Members: []netcode.RoomMember{{Actor: 1, Principal: "ally"}, {Actor: 2, Principal: "observer"}, {Actor: 3, Principal: "attacker"}}}
 	rule := Drop{Item: "mark", Quantity: 1}
-	rewards, err := ResolveGuardRewards(batch, 4, rule, "forest")
+	layout := Layout{Key: "forest", Drop: &rule}
+	rewards, err := layout.ResolveGuardRewards(batch, 4)
 	if err != nil || len(rewards.Drops) != 2 {
 		t.Fatalf("expected two rewards, got %+v, %v", rewards, err)
 	}
@@ -27,7 +28,7 @@ func TestGuardDefeatSeparatesPublicPositionAndPrivateEligibility(t *testing.T) {
 		}
 	}
 	batch.Events[0].ServerData = nil
-	if _, err := ResolveGuardRewards(batch, 4, rule, "forest"); err == nil {
+	if _, err := layout.ResolveGuardRewards(batch, 4); err == nil {
 		t.Fatal("public coordinates were accepted as sufficient evidence to grant rewards")
 	}
 }

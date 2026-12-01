@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
@@ -317,6 +318,10 @@ func (s *Service) advanceQuest(ctx context.Context, tx *sql.Tx, account, step st
 		if err := s.finishQuestWorldUnlocks(ctx, tx, account, quest); err != nil {
 			return questCursor{}, err
 		}
+		if err := s.objectives.record(ctx, tx, objectiveEvent{Kind: objectiveQuest, Map: member.Mode, Source: quest.Key,
+			Key: quest.Key, At: time.Now().UTC(), Account: account}); err != nil {
+			return questCursor{}, err
+		}
 	}
 	if action == exitQuest || updated.Completed {
 		if err := retireQuestWorld(ctx, tx, account, cursor); err != nil {
@@ -362,6 +367,23 @@ func applyQuestAction(ctx context.Context, tx *sql.Tx, account, requestedStep st
 		} else if step.Defeats > 0 {
 			if cursor.Count < step.Defeats {
 				return questCursor{}, errQuestObjective
+			}
+		} else if len(step.WorldObjects) != 0 {
+			if !member.Personal || member.WorldID == "" {
+				return questCursor{}, errQuestObjective
+			}
+			saved, err := worlds.ReadPersonal(ctx, tx, member.WorldID)
+			if err != nil {
+				return questCursor{}, worlds.StateError(err)
+			}
+			active, err := exploration.ActiveWorldObjects(saved.Data, member.Mode)
+			if err != nil {
+				return questCursor{}, err
+			}
+			for _, object := range step.WorldObjects {
+				if !slices.Contains(active, object) {
+					return questCursor{}, errQuestObjective
+				}
 			}
 		} else if !cursor.Playing {
 			return questCursor{}, errQuestObjective

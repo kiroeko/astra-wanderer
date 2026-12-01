@@ -34,13 +34,10 @@ type encounterResult struct {
 func PersonalExpeditionResults(source directory.PersonalResultSource, submit func(context.Context, outbox.Message) error,
 	kind uint32, firstGuard netcode.ActorID, layout *exploration.Layout, recordChanges bool) func(context.Context, netcode.RoomEvents) error {
 	persistRefreshes := recordChanges && layout.OrdinaryGuardRespawnSeconds != 0
-	if layout.Drop == nil && !persistRefreshes {
+	if layout.Drop == nil && len(layout.GuardSpawnKeys) == 0 && !persistRefreshes {
 		return nil
 	}
-	var ordinary func(context.Context, netcode.RoomEvents) error
-	if layout.Drop != nil {
-		ordinary = guardDropCommitter(submit, kind, *layout.Drop, layout.Key, source.World)
-	}
+	ordinary := guardDropCommitter(submit, kind, layout, source.World)
 	if len(layout.CriticalEncounters) == 0 && !persistRefreshes && !source.Recoverable {
 		return ordinary
 	}
@@ -75,7 +72,7 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 			}
 			defeat := batch
 			defeat.Events = batch.Events[i : i+1]
-			result, err := resolveCriticalEncounter(source.World, layout.Key, key, kind, *layout.Drop, defeat)
+			result, err := resolveCriticalEncounter(source.World, key, kind, layout, defeat)
 			if err != nil {
 				return err
 			}
@@ -84,20 +81,20 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 			}
 			completed = append(completed, result)
 		}
-		if !source.Recoverable && len(completed) == 0 && len(refreshes) == 0 && ordinary != nil {
+		if !source.Recoverable && len(completed) == 0 && len(refreshes) == 0 {
 			return ordinary(ctx, normalBatch)
 		}
 		return stagePersonalResult(ctx, submit, source, layout, kind, normalBatch, completed, refreshes)
 	}
 }
 
-func resolveCriticalEncounter(worldID, mapKey, encounterKey string, kind uint32, rule exploration.Drop,
+func resolveCriticalEncounter(worldID, encounterKey string, kind uint32, layout *exploration.Layout,
 	batch netcode.RoomEvents) (encounterResult, error) {
 	defeat := batch.Events[0]
 	if len(defeat.Payload) == 0 || len(defeat.ServerData) == 0 {
 		return encounterResult{}, postgres.ErrInvalid
 	}
-	rewards, err := exploration.ResolveGuardRewards(batch, kind, rule, mapKey)
+	rewards, err := layout.ResolveGuardRewards(batch, kind)
 	if err != nil {
 		return encounterResult{}, err
 	}
@@ -106,7 +103,7 @@ func resolveCriticalEncounter(worldID, mapKey, encounterKey string, kind uint32,
 	// even if the next host does not reopen the world before an ordinary TTL.
 	rewards.ExpiresAt = time.Time{}
 	for i, drop := range rewards.Drops {
-		key := fmt.Sprintf("encounter/%s/%s/%s/%s", worldID, mapKey, encounterKey, drop.Character)
+		key := fmt.Sprintf("encounter/%s/%s/%s/%s", worldID, layout.Key, encounterKey, drop.Character)
 		digest := sha256.Sum256([]byte(key))
 		rewards.Drops[i].ID = hex.EncodeToString(digest[:])
 	}

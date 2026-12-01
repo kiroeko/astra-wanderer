@@ -155,7 +155,7 @@ func TestPostgresQuestNodesAndDefeatsSurviveReentry(t *testing.T) {
 		t.Helper()
 		_, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
 			return struct{}{}, s.quests.recordDefeats(ctx, tx, exploration.GuardRewards{Room: "home", MapKey: save.WorldMode,
-				Epoch: 1, Tick: tick, OccurredAt: occurredAt, Drops: []exploration.PersonalDrop{{Character: profile.ID, Guard: 20}}})
+				Epoch: 1, Tick: tick, OccurredAt: occurredAt, Defeats: []exploration.GuardDefeat{{Contributors: []string{profile.ID}, Guard: 20}}})
 		})
 		if err != nil {
 			t.Fatal(err)

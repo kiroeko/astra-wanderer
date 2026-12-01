@@ -107,7 +107,7 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 			if err != nil {
 				return CollectionReceipt{}, err
 			}
-			return claimCollectionTx(ctx, tx, lootLocation{worldID: world, mapKey: "expedition"}, profile.Profile, node, 1, true, nil)
+			return service.claimCollectionTx(ctx, tx, lootLocation{worldID: world, mapKey: "expedition"}, profile.Profile, node, 1, true, nil)
 		}); err != nil {
 			t.Fatal(err)
 		}

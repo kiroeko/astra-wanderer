@@ -455,7 +455,7 @@ func (e *expedition) frame(applied []bool) netcode.Frame {
 		if world.Kind == ArenaDefeatedEvent && world.Target >= ArenaNPC {
 			e.markGuardDefeat(world.Target)
 		}
-		if e.layout.Drop != nil && world.Source != 0 && world.Source < ArenaNPC && world.Target >= ArenaNPC {
+		if (e.layout.Drop != nil || len(e.layout.GuardSpawnKeys) != 0) && world.Source != 0 && world.Source < ArenaNPC && world.Target >= ArenaNPC {
 			e.trackDefeat(&world)
 		}
 		frame.Events = append(frame.Events, world)

@@ -83,6 +83,7 @@ type Service struct {
 	growth              GrowthRules
 	templates           TemplateCatalog
 	quests              questCatalog
+	objectives          objectiveCatalog
 	worldPolicies       map[string]WorldPolicy
 	startingWorld       string
 	activities          []Activity
@@ -103,7 +104,7 @@ type Service struct {
 func NewService(store GameplayPersistence, configs GameplayConfigs, layouts map[string]*exploration.Layout,
 	growth GrowthRules, templates TemplateCatalog, start PlayerStart) *Service {
 	return &Service{Store: store, Configs: configs, layouts: layouts, growth: growth, templates: templates,
-		quests: start.quests, worldPolicies: start.worldPolicies, startingWorld: start.mode}
+		quests: start.quests, objectives: start.objectives, worldPolicies: start.worldPolicies, startingWorld: start.mode}
 }
 
 // BindSettlementSignal publishes the host's result notification to the running effect worker.

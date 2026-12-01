@@ -28,6 +28,7 @@ type accountPlayerSaveExport struct {
 	PlayerSave
 	Worlds     []accountWorldExport `json:"worlds"`
 	Quests     []questCursor        `json:"quests"`
+	Objectives []objectiveTally     `json:"objectives,omitempty"`
 	Vitals     map[string]int32     `json:"vitals"`
 	Formations []Formation          `json:"formations"`
 }
@@ -122,7 +123,14 @@ func readAccountContinuity(ctx context.Context, tx *sql.Tx, account string, arch
 		}
 		archive.Vitals[character] = health
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	archive.Objectives, err = readObjectiveTallies(ctx, tx, account)
+	return err
 }
 
 func exportGameRows(ctx context.Context, tx *sql.Tx, account string, remainingRows, remainingBytes *int,

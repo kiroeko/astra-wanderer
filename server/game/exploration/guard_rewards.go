@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
@@ -23,6 +24,13 @@ type PersonalDrop struct {
 	Guard     netcode.ActorID `json:"guard_actor"`
 }
 
+// GuardDefeat records combat credit independently of who receives a reward.
+type GuardDefeat struct {
+	Guard        netcode.ActorID `json:"guard_actor"`
+	Spawn        string          `json:"spawn,omitempty"`
+	Contributors []string        `json:"contributors"`
+}
+
 // GuardRewards fixes eligibility and ownership at the defeat tick. Delivery
 // may run later, possibly after the room or its simulation has disappeared.
 type GuardRewards struct {
@@ -33,14 +41,22 @@ type GuardRewards struct {
 	Tick       netcode.Tick   `json:"defeat_tick"`
 	OccurredAt time.Time      `json:"occurred_at"`
 	ExpiresAt  time.Time      `json:"expires_at"`
+	Defeats    []GuardDefeat  `json:"defeats,omitempty"`
 	Drops      []PersonalDrop `json:"drops"`
 }
 
-func ResolveGuardRewards(batch netcode.RoomEvents, defeated uint32, reward Drop, mapKey string) (GuardRewards, error) {
-	reward.Experience = 0
-	result := GuardRewards{Room: batch.Room, MapKey: mapKey, Epoch: batch.Epoch, Tick: batch.Tick, OccurredAt: batch.OccurredAt.UTC(),
+func (r GuardRewards) DefeatKey(guard netcode.ActorID) string {
+	return fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s/%d/%d/%d", r.Room, r.Epoch, r.Tick, guard)))
+}
+
+func (m Layout) ResolveGuardRewards(batch netcode.RoomEvents, defeated uint32) (GuardRewards, error) {
+	result := GuardRewards{Room: batch.Room, MapKey: m.Key, Epoch: batch.Epoch, Tick: batch.Tick, OccurredAt: batch.OccurredAt.UTC(),
 		ExpiresAt: batch.OccurredAt.UTC().Add(LootLifetime)}
-	var seen map[string]PersonalDrop
+	type seenDefeat struct {
+		position Point
+		credit   []string
+	}
+	var seen map[netcode.ActorID]seenDefeat
 	for _, event := range batch.Events {
 		if event.Kind != defeated || (len(event.Payload) == 0 && len(event.ServerData) == 0) {
 			continue
@@ -49,25 +65,41 @@ func ResolveGuardRewards(batch netcode.RoomEvents, defeated uint32, reward Drop,
 		if !ok {
 			return GuardRewards{}, errors.New("invalid exploration defeat payload")
 		}
+		var credited []string
 		for _, member := range batch.Members {
-			if !slices.Contains(contributors, member.Actor) {
-				continue
+			if member.Actor != 0 && slices.Contains(contributors, member.Actor) {
+				credited = append(credited, member.Principal)
 			}
-			key := fmt.Sprintf("%s/%d/%d/%d/%s", batch.Room, batch.Epoch, batch.Tick, event.Target, member.Principal)
+		}
+		if existing, ok := seen[event.Target]; ok {
+			if existing.position != position || !slices.Equal(existing.credit, credited) {
+				return GuardRewards{}, ErrDropConflict
+			}
+			continue
+		}
+		if seen == nil {
+			seen = make(map[netcode.ActorID]seenDefeat)
+		}
+		seen[event.Target] = seenDefeat{position: position, credit: credited}
+		result.Defeats = append(result.Defeats, GuardDefeat{Guard: event.Target, Spawn: m.guardSpawn(event.Target), Contributors: credited})
+		if m.Drop == nil {
+			continue
+		}
+		reward := *m.Drop
+		reward.Experience = 0
+		for _, character := range credited {
+			key := fmt.Sprintf("%s/%d/%d/%d/%s", batch.Room, batch.Epoch, batch.Tick, event.Target, character)
 			digest := sha256.Sum256([]byte(key))
-			drop := PersonalDrop{ID: hex.EncodeToString(digest[:]), Character: member.Principal, Position: position, Reward: reward, Guard: event.Target}
-			if existing, ok := seen[drop.ID]; ok {
-				if existing != drop {
-					return GuardRewards{}, ErrDropConflict
-				}
-				continue
-			}
-			if seen == nil {
-				seen = make(map[string]PersonalDrop)
-			}
-			seen[drop.ID] = drop
+			drop := PersonalDrop{ID: hex.EncodeToString(digest[:]), Character: character, Position: position, Reward: reward, Guard: event.Target}
 			result.Drops = append(result.Drops, drop)
 		}
 	}
 	return result, nil
+}
+
+func (m Layout) guardSpawn(actor netcode.ActorID) string {
+	if actor >= combat.FirstGuardActor && uint64(actor-combat.FirstGuardActor) < uint64(len(m.GuardSpawnKeys)) {
+		return m.GuardSpawnKeys[actor-combat.FirstGuardActor]
+	}
+	return ""
 }

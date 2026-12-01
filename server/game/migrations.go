@@ -47,6 +47,8 @@ func CheckSchema(ctx context.Context, store GameplayPersistence) error {
 		{"player_quests", "account_id, quest_key, step_key, world_id, entered, entry_authorized, completed, playing, objective_count, step_since"},
 		{"player_main_quest_runs", "account_id, quest_key, world_id, started_at, ended_at"},
 		{"player_quest_defeats", "account_id, quest_key, step_key, event_key"},
+		{"player_objective_progress", "account_id, objective_key, progress, completed_at"},
+		{"player_objective_events", "account_id, objective_key, event_key"},
 		{"character_growth_actions", "account_id, request_id, request_data, response_data"},
 		{"exploration_drops", "id, room_id, map_key, world_id, character_id, position_x, position_z, item_key, quantity, experience, expires_at, claimed_at, defeat_epoch, defeat_tick, guard_actor"},
 		{"exploration_pickup_intents", "character_id, request_id, session_id, room_id, room_epoch, guard_actor, after_tick, observed_tick, first_tick, last_tick, position_x, position_z, pickup_id, expires_at"},

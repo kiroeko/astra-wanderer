@@ -98,6 +98,21 @@ CREATE TABLE player_quest_defeats (
     FOREIGN KEY (account_id, quest_key) REFERENCES player_quests(account_id, quest_key) ON DELETE CASCADE
 );
 
+CREATE TABLE player_objective_progress (
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    objective_key VARCHAR(64) COLLATE "C" NOT NULL,
+    progress INT NOT NULL CHECK (progress BETWEEN 1 AND 10000),
+    completed_at TIMESTAMPTZ(6),
+    PRIMARY KEY (account_id,objective_key)
+);
+
+CREATE TABLE player_objective_events (
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    objective_key VARCHAR(64) COLLATE "C" NOT NULL,
+    event_key VARCHAR(96) COLLATE "C" NOT NULL,
+    PRIMARY KEY (account_id,objective_key,event_key)
+);
+
 CREATE TABLE character_growth_actions (
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     request_id VARCHAR(96) COLLATE "C" NOT NULL,

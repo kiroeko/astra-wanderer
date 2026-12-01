@@ -16,6 +16,7 @@ Astra 每个玩家账号只有一份存档。`player_saves.account_id` 对应该
 | 角色位置 | 以世界、角色、地图为索引，保存三个坐标。进房时读取该角色在对应世界的保存位置。 |
 | 续玩和复活 | `player_character_vitals` 保存角色实例的当前血量，`player_revival_unlocks` 按世界保存已解锁点位，`player_revival_resume` 保存尚待使用的复活落点。 |
 | 任务 | `player_quests` 按玩家和任务保存接取、进入资格、参与、节点、目标计数和完成记录。可保存变化的临时任务世界通过 `world_id` 关联。`player_main_quest_runs` 保存主线所属的永久世界和参与时间段，每个账号最多有一段尚未结束。`player_quest_defeats` 按事件对当前目标去重，并用战斗发生时间检查支线是否暂停。 |
+| 通行证与成就 | `player_objective_progress` 按账号和目标记录计数及完成时间。`player_objective_events` 按账号、目标和权威事件编号去重。目标结束后的历史进度继续保存在账号档案中。 |
 | 好友关系 | 社交模块按账号保存好友与请求。 |
 
 客户端可从同一份存档切换已拥有的角色，也可作为访客进入其他玩家的世界。Astra 采用自动保存和继续游玩。通用平台的云存档槽独立选装。[玩家入口](ACCOUNTS.md#注册和试玩开通) · [个人世界](PLAYER_WORLDS.md) · [玩家进度与继续游玩的玩法需求](../gameplay/PLAYER_PROGRESSION.md)

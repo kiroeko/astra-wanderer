@@ -163,13 +163,21 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 }
 
 func validImportedContinuity(archive accountPlayerSaveExport, sourceCharacters []string) bool {
-	if len(archive.Vitals) > len(sourceCharacters) {
+	if len(archive.Vitals) > len(sourceCharacters) || len(archive.Objectives) > 100_000 {
 		return false
 	}
 	for character, health := range archive.Vitals {
 		if !slices.Contains(sourceCharacters, character) || health < 0 || health > 1_000_000 {
 			return false
 		}
+	}
+	objectives := make(map[string]bool, len(archive.Objectives))
+	for _, tally := range archive.Objectives {
+		if !keys.Valid(tally.Key, 64) || objectives[tally.Key] || tally.Count < 1 || tally.Count > maxObjectiveTarget ||
+			tally.CompletedAt != nil && tally.CompletedAt.IsZero() {
+			return false
+		}
+		objectives[tally.Key] = true
 	}
 	active := false
 	ids := make(map[string]bool, len(archive.Formations))
@@ -197,6 +205,7 @@ func restoreAccountContinuity(ctx context.Context, tx *sql.Tx, account string, a
 	for _, query := range []string{
 		`DELETE FROM player_character_vitals v USING characters c WHERE v.character_id=c.id AND c.account_id=$1`,
 		`DELETE FROM player_revival_resume WHERE account_id=$1`,
+		`DELETE FROM player_objective_progress WHERE account_id=$1`,
 	} {
 		if _, err := tx.ExecContext(ctx, query, account); err != nil {
 			return err
@@ -204,6 +213,12 @@ func restoreAccountContinuity(ctx context.Context, tx *sql.Tx, account string, a
 	}
 	for _, character := range slices.Sorted(maps.Keys(archive.Vitals)) {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO player_character_vitals (character_id,health) VALUES ($1,$2)`, mapping[character], archive.Vitals[character]); err != nil {
+			return err
+		}
+	}
+	for _, tally := range archive.Objectives {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO player_objective_progress (account_id,objective_key,progress,completed_at)
+			VALUES ($1,$2,$3,$4)`, account, tally.Key, tally.Count, tally.CompletedAt); err != nil {
 			return err
 		}
 	}
