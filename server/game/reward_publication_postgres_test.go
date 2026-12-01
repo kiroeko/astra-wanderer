@@ -186,7 +186,7 @@ func TestPostgresPublishedGuardDropsSurviveProcessLoss(t *testing.T) {
 		var count int
 		if err := store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM exploration_drops
 			WHERE room_id = $1 AND character_id = $2 AND item_key = 'ore' AND quantity = 2
-			  AND experience = 0 AND position_x = 5 AND claimed_at IS NULL`, room, id).Scan(&count); err != nil || count != 1 {
+			  AND position_x = 5 AND claimed_at IS NULL`, room, id).Scan(&count); err != nil || count != 1 {
 			t.Fatalf("durable drops for %s after first published defeat: %d, want 1 (%v)", id, count, err)
 		}
 	}
@@ -229,7 +229,7 @@ func runDefeatCrashHost(t *testing.T, name string, ids []string, guard bool) {
 	rewards := backend.NewRewardQueue(store, backend.DefaultRewardCommitTimeout)
 	commit := OnDefeat(rewards.SubmitRoomResult, "arena", 1, 100, 25, backend.ItemStack{Key: "arena-medal", Quantity: 1})
 	if guard {
-		commit = (&Service{Store: store}).synchronousGuardDefeat(1, exploration.Drop{Item: "ore", Quantity: 2, Experience: 4})
+		commit = (&Service{Store: store}).synchronousGuardDefeat(1, exploration.Drop{Item: "ore", Quantity: 2})
 	}
 	room, err := host.AddRoom(name, netcode.RoomOptions{Config: netcode.DefaultRoomConfig(),
 		NewWorld: func([]byte) (netcode.World, error) { return &defeatWorld{guard: guard}, nil },
@@ -261,7 +261,7 @@ func TestPostgresGuardDropsCommitAsOneBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := &Service{Store: store}
-	drop := exploration.Drop{Item: "ore", Quantity: 2, Experience: 4}
+	drop := exploration.Drop{Item: "ore", Quantity: 2}
 	commit := service.synchronousGuardDefeat(1, drop)
 	batch := netcode.RoomEvents{Room: "loot-" + rand.Text(), Epoch: 2, Tick: 3, OccurredAt: time.Now().UTC(),
 		Members: []netcode.RoomMember{{Actor: 1, Principal: character.ID}, {Actor: 2, Principal: "absent-" + rand.Text()}},

@@ -40,7 +40,7 @@ func TestPostgresGuardDropBurst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rule := exploration.Drop{Item: "ore", Quantity: 1, Experience: 1}
+	rule := exploration.Drop{Item: "ore", Quantity: 1}
 	for _, rooms := range []int{1, 8, 16, 32, 64} {
 		t.Run(fmt.Sprintf("rooms-%d", rooms), func(t *testing.T) {
 			prefix := "burst-" + rand.Text() + "-"

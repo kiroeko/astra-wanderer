@@ -48,7 +48,6 @@ type CollectionReceipt struct {
 	Node        string              `json:"node"`
 	Generation  int64               `json:"generation"`
 	Item        assets.ItemStack    `json:"item"`
-	Experience  int64               `json:"experience"`
 	Progress    ExplorationProgress `json:"progress"`
 	AvailableAt *time.Time          `json:"available_at,omitempty"`
 }
@@ -189,9 +188,9 @@ func (s *Service) claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootL
 	args := []any{place.worldID, place.mapKey, character, node.Key}
 	receipt := CollectionReceipt{Node: node.Key, Generation: generation}
 	var available sql.NullTime
-	err := tx.QueryRowContext(ctx, `SELECT id, item_key, quantity, experience, level_after, experience_after, available_at
+	err := tx.QueryRowContext(ctx, `SELECT id, item_key, quantity, level_after, experience_after, available_at
 		FROM exploration_collection_receipts`+nodeReceipt+` AND generation = $5`, append(args, generation)...).
-		Scan(&receipt.ID, &receipt.Item.Key, &receipt.Item.Quantity, &receipt.Experience, &receipt.Progress.Level, &receipt.Progress.Experience, &available)
+		Scan(&receipt.ID, &receipt.Item.Key, &receipt.Item.Quantity, &receipt.Progress.Level, &receipt.Progress.Experience, &available)
 	if !postgres.IsMissing(err) {
 		receipt.AvailableAt = collectionTime(available)
 		return receipt, err
@@ -222,7 +221,7 @@ func (s *Service) claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootL
 	if err != nil {
 		return CollectionReceipt{}, err
 	}
-	progress, err := readProgress(profile)
+	receipt.Progress, err = readProgress(profile)
 	if err != nil {
 		return CollectionReceipt{}, err
 	}
@@ -230,17 +229,13 @@ func (s *Service) claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootL
 	digest := sha256.Sum256([]byte(key))
 	receipt.ID = hex.EncodeToString(digest[:])
 	receipt.Item = assets.ItemStack{Key: node.Reward.Item, Quantity: node.Reward.Quantity}
-	receipt.Experience = node.Reward.Experience
-	receipt.Progress, err = awardExplorationItem(ctx, tx, profile, "collection", Loot{
-		ID: receipt.ID, Item: receipt.Item, Experience: receipt.Experience,
-	}, progress)
-	if err != nil {
+	if err := awardExplorationItem(ctx, tx, profile.ID, "collection", receipt.ID, receipt.Item); err != nil {
 		return CollectionReceipt{}, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO exploration_collection_receipts
-		(world_id, map_key, character_id, node_key, generation, id, item_key, quantity, experience, level_after, experience_after, claimed_at, available_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, place.worldID, place.mapKey, character, node.Key, generation, receipt.ID,
-		receipt.Item.Key, receipt.Item.Quantity, receipt.Experience, receipt.Progress.Level, receipt.Progress.Experience, claimedAt, available)
+		(world_id, map_key, character_id, node_key, generation, id, item_key, quantity, level_after, experience_after, claimed_at, available_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, place.worldID, place.mapKey, character, node.Key, generation, receipt.ID,
+		receipt.Item.Key, receipt.Item.Quantity, receipt.Progress.Level, receipt.Progress.Experience, claimedAt, available)
 	receipt.AvailableAt = collectionTime(available)
 	if err != nil {
 		return CollectionReceipt{}, err

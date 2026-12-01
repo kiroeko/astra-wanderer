@@ -50,7 +50,7 @@ func TestPostgresPickupIntentBindsCanonicalDefeatAndSettlesOnce(t *testing.T) {
 	drop := func(guard netcode.ActorID, defeatTick netcode.Tick) pendingDrop {
 		return pendingDrop{Loot: Loot{ID: rand.Text(), Position: exploration.Point{X: 40}, SourceRoom: room,
 			RoomEpoch: epoch, GuardActor: guard, DefeatTick: defeatTick,
-			Item: backend.ItemStack{Key: "intent-ore", Quantity: 2}, Experience: 71},
+			Item: backend.ItemStack{Key: "intent-ore", Quantity: 2}},
 			room: room, mapKey: place.mapKey, character: player.ID, expiresAt: time.Now().UTC().Add(lootLifetime)}
 	}
 	redeem := func(session string, roomEpoch uint64) (pickupIntentResolution, error) {
@@ -87,7 +87,7 @@ func TestPostgresPickupIntentBindsCanonicalDefeatAndSettlesOnce(t *testing.T) {
 	opened = map[string]bool{"gate": true}
 	for range 2 {
 		out, err := redeem(session, epoch)
-		if err != nil || out.Receipt == nil || out.Receipt.ID != correct.ID || out.Receipt.Progress.Experience != correct.Experience {
+		if err != nil || out.Receipt == nil || out.Receipt.ID != correct.ID || out.Receipt.Progress.Experience != 0 {
 			t.Fatalf("canonical settlement or idempotent retry failed: %+v, %v", out, err)
 		}
 	}

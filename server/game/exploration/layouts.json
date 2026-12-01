@@ -24,10 +24,10 @@
           "opens_door": { "min": { "x": -9750, "z": 2800 }, "max": { "x": -9420, "z": 4030 } } }
       ],
       "collection_nodes": [
-        { "key": "camp-supply", "name": "营地补给箱", "kind": "chest", "position": { "x": -2600, "z": 1600 }, "radius": 1100, "reward": { "item": "forest-supply", "quantity": 1, "experience": 25 } },
-        { "key": "camp-mint", "name": "林地薄荷", "kind": "gather", "position": { "x": 2400, "z": 2300 }, "radius": 1100, "respawn_seconds": 60, "reward": { "item": "forest-mint", "quantity": 1, "experience": 0 } },
+        { "key": "camp-supply", "name": "营地补给箱", "kind": "chest", "position": { "x": -2600, "z": 1600 }, "radius": 1100, "reward": { "item": "forest-supply", "quantity": 1 } },
+        { "key": "camp-mint", "name": "林地薄荷", "kind": "gather", "position": { "x": 2400, "z": 2300 }, "radius": 1100, "respawn_seconds": 60, "reward": { "item": "forest-mint", "quantity": 1 } },
         { "key": "ruins-cache", "name": "遗迹藏宝箱", "kind": "chest", "position": { "x": -10700, "z": 3400 }, "radius": 1400,
-          "requires_mechanism": "ruins-gate-switch", "reward": { "item": "ruins-token", "quantity": 1, "experience": 40 } }
+          "requires_mechanism": "ruins-gate-switch", "reward": { "item": "ruins-token", "quantity": 1 } }
       ],
       "blockers": [
         { "min": { "x": -6000, "z": -4500 }, "max": { "x": -3200, "z": -2600 } },

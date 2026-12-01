@@ -57,9 +57,9 @@ func TestPostgresGameAccountData(t *testing.T) {
 	replantedWorld := world(other.AccountID, map[string]farm.Crop{"5": neighborCrop})
 
 	ownDrop, peerDrop := rand.Text(), rand.Text()
-	write(`INSERT INTO exploration_drops (id, room_id, map_key, character_id, position_x, position_z, item_key, quantity, experience, expires_at)
-		VALUES ($1, 'export-room', 'export-map', $3, 10, 20, 'personal-drop', 1, 2, now()),
-		($2, 'export-room', 'export-map', $4, 30, 40, 'neighbor-drop', 2, 3, now())`, ownDrop, peerDrop, departing.ID, neighbor.ID)
+	write(`INSERT INTO exploration_drops (id, room_id, map_key, character_id, position_x, position_z, item_key, quantity, expires_at)
+		VALUES ($1, 'export-room', 'export-map', $3, 10, 20, 'personal-drop', 1, now()),
+		($2, 'export-room', 'export-map', $4, 30, 40, 'neighbor-drop', 2, now())`, ownDrop, peerDrop, departing.ID, neighbor.ID)
 	plant := func(world, character, plot string) (id, request string) {
 		t.Helper()
 		id, request = rand.Text(), rand.Text()

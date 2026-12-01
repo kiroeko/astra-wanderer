@@ -24,7 +24,7 @@ func validDropAudience(audience string) bool {
 }
 
 func validGuardDrop(drop *Drop) bool {
-	return drop == nil || validKey(drop.Item) && drop.Quantity >= 1 && drop.Quantity <= 10_000 && drop.Experience == 0
+	return drop == nil || validKey(drop.Item) && drop.Quantity >= 1 && drop.Quantity <= 10_000
 }
 
 var ErrDropConflict = errors.New("guard defeat repeats a personal drop with conflicting contents")
@@ -100,7 +100,6 @@ func (m Layout) ResolveGuardRewards(batch netcode.RoomEvents, defeated uint32) (
 			continue
 		}
 		reward := *m.Drop
-		reward.Experience = 0
 		for _, member := range batch.Members {
 			if member.Actor == 0 || member.State == netcode.MemberReserved ||
 				m.DropAudience == DropForFinisher && member.Actor != finisher {

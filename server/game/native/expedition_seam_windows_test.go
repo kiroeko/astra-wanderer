@@ -187,7 +187,7 @@ func assertSeamPursuitPersistence(t *testing.T, ctx context.Context, store *back
 		(SELECT count(*) FROM hosted_seats WHERE room_id = $2 AND character_id IN ($3, $4)),
 		count(*),
 		count(DISTINCT d.character_id) FILTER (WHERE d.character_id IN ($3, $4) AND d.claimed_at IS NOT NULL
-			AND d.position_x >= 8000 AND d.item_key = 'seam-mark' AND d.quantity = 1 AND d.experience = 0),
+			AND d.position_x >= 8000 AND d.item_key = 'seam-mark' AND d.quantity = 1),
 		(SELECT count(*) FROM asset_ledger WHERE character_id IN ($3, $4) AND source = 'loot')
 		FROM exploration_drops d WHERE d.room_id = $2`,
 		node, proof[0], proof[1], proof[2]).Scan(&rooms, &seats, &drops, &claimed, &ledger)

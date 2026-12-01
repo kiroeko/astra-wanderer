@@ -13,7 +13,11 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
-const maxRefinement = 6
+const (
+	maxRefinement = 6
+	xpPerLevel    = 100
+	xpLimit       = 1_000_000_000_000
+)
 
 type GrowthBonus struct {
 	Health int32 `json:"max_health"`
@@ -29,13 +33,20 @@ type EquipmentSpec struct {
 }
 
 type GrowthRules struct {
-	PerLevel      GrowthBonus     `json:"per_level"`
-	PerRefinement GrowthBonus     `json:"per_refinement"`
-	Equipment     []EquipmentSpec `json:"equipment"`
+	PerLevel            GrowthBonus              `json:"per_level"`
+	PerRefinement       GrowthBonus              `json:"per_refinement"`
+	Equipment           []EquipmentSpec          `json:"equipment"`
+	ExperienceMaterials []ExperienceMaterialSpec `json:"experience_materials,omitempty"`
+}
+
+type ExperienceMaterialSpec struct {
+	Key        string `json:"key"`
+	Experience int64  `json:"experience"`
 }
 
 func DefaultGrowthRules() GrowthRules {
 	return GrowthRules{PerLevel: GrowthBonus{Health: 5, Damage: 1}, PerRefinement: GrowthBonus{Health: 10, Damage: 2},
+		ExperienceMaterials: []ExperienceMaterialSpec{{Key: "forest-supply", Experience: 25}, {Key: "ruins-token", Experience: 40}},
 		Equipment: []EquipmentSpec{
 			{Key: "trail-blade", Name: "巡林剑", Slot: "weapon", Cost: assets.ItemStack{Key: "forest-supply", Quantity: 1}, Bonus: GrowthBonus{Damage: 5}},
 			{Key: "ruin-charm", Name: "遗迹护符", Slot: "accessory", Cost: assets.ItemStack{Key: "ruins-token", Quantity: 1}, Bonus: GrowthBonus{Health: 25}},
@@ -53,6 +64,13 @@ func (g GrowthRules) Validate() error {
 			return fmt.Errorf("invalid or duplicate growth equipment %q", item.Key)
 		}
 		seen[item.Key] = true
+	}
+	clear(seen)
+	for _, material := range g.ExperienceMaterials {
+		if !keys.Valid(material.Key, 64) || seen[material.Key] || material.Experience < 1 || material.Experience > 1_000_000 {
+			return fmt.Errorf("invalid or duplicate character experience material %q", material.Key)
+		}
+		seen[material.Key] = true
 	}
 	return nil
 }

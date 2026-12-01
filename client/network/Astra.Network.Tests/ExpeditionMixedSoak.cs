@@ -158,7 +158,7 @@ internal static partial class ExplorationChecks
 
         var drops = await WhilePlaying(Task.WhenAll(seats.Select(WaitForDrop)));
         Require(drops[0].Id != drops[1].Id && drops.All(drop => drop.Item == new BackendItem("seam-mark", 1) &&
-            drop.Experience == 0 && drop.Position == defeats[0][0]), "Missing unique, correctly located personal drops without experience.");
+            drop.Position == defeats[0][0]), "Missing unique, correctly located personal drops.");
         for (var index = 0; index < clients.Length; index++)
         {
             var i = index;

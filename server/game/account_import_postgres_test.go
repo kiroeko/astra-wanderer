@@ -62,8 +62,8 @@ func TestPostgresImportAccountFarm(t *testing.T) {
 		"3": {Planter: target.ID, ReadyAt: at},
 		"4": visitorCrop,
 	})
-	exec(`INSERT INTO exploration_drops (id, room_id, map_key, character_id, position_x, position_z, item_key, quantity, experience, expires_at)
-		VALUES ($1, 'archive-room', 'archive-map', $2, 0, 0, 'drop', 1, 2, now())`, rand.Text(), source.ID)
+	exec(`INSERT INTO exploration_drops (id, room_id, map_key, character_id, position_x, position_z, item_key, quantity, expires_at)
+		VALUES ($1, 'archive-room', 'archive-map', $2, 0, 0, 'drop', 1, now())`, rand.Text(), source.ID)
 	exec(`INSERT INTO farm_actions (id, world_id, character_id, request_id, operation, plot, revision)
 		VALUES ($1, $2, $3, $4, 'plant', '1', 1)`, rand.Text(), ownedFarm, source.ID, rand.Text())
 

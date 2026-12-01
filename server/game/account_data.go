@@ -79,7 +79,7 @@ func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.Ra
 	}
 	archive.ExplorationDrops, err = exportGameRows(ctx, tx, account, &rows, &bytes, `SELECT
 		d.id, d.room_id, d.map_key, d.world_id, d.character_id, d.position_x, d.position_z, d.item_key,
-		d.quantity, d.experience, d.expires_at, d.claimed_at
+		d.quantity, d.expires_at, d.claimed_at
 		FROM characters c JOIN exploration_drops d ON d.character_id = c.id
 		WHERE c.account_id = $1 ORDER BY d.id`)
 	if err != nil {
@@ -87,7 +87,7 @@ func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.Ra
 	}
 	archive.CollectionReceipts, err = exportGameRows(ctx, tx, account, &rows, &bytes, `SELECT
 		r.id, r.world_id, r.map_key, r.character_id, r.node_key, r.generation, r.item_key,
-		r.quantity, r.experience, r.level_after, r.experience_after, r.claimed_at, r.available_at
+		r.quantity, r.level_after, r.experience_after, r.claimed_at, r.available_at
 		FROM characters c JOIN exploration_collection_receipts r ON r.character_id = c.id
 		WHERE c.account_id = $1 ORDER BY r.id`)
 	if err != nil {

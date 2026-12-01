@@ -76,6 +76,7 @@ func (g Settings) templates() (game.TemplateCatalog, game.GrowthRules, error) {
 	if g.Growth != nil {
 		growth = *g.Growth
 		growth.Equipment = slices.Clone(growth.Equipment)
+		growth.ExperienceMaterials = slices.Clone(growth.ExperienceMaterials)
 	}
 	input := g.CharacterTemplates
 	if input == nil {

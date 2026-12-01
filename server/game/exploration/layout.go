@@ -48,9 +48,8 @@ type Portal struct {
 }
 
 type Drop struct {
-	Item       string `json:"item"`
-	Quantity   int64  `json:"quantity"`
-	Experience int64  `json:"experience"`
+	Item     string `json:"item"`
+	Quantity int64  `json:"quantity"`
 }
 
 type Layout struct {

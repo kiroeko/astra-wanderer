@@ -40,8 +40,7 @@ func (c *CollisionCatalog) indexCollectionNodes(nodes []CollectionNode) error {
 			node.Kind == CollectionGather && node.RespawnSeconds > 0 && node.RespawnSeconds <= 86_400
 		if duplicate || !validKey(node.Key) || !validLabel(node.Name) || !validKind ||
 			node.Radius < 1 || node.Radius > 3_000 || !c.Walkable(0, node.Position) ||
-			!validKey(node.Reward.Item) || node.Reward.Quantity < 1 || node.Reward.Quantity > 10_000 ||
-			node.Reward.Experience < 0 || node.Reward.Experience > 10_000 ||
+			!validGuardDrop(&node.Reward) ||
 			node.PlayerXP < 0 || node.PlayerXP > MaxPlayerXPAward {
 			return fmt.Errorf("invalid collection node %q", node.Key)
 		}

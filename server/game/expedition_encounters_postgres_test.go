@@ -113,7 +113,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 		}
 	}
 	grant()
-	drop := exploration.Drop{Item: "ore", Quantity: 2, Experience: 7}
+	drop := exploration.Drop{Item: "ore", Quantity: 2}
 	layout := exploration.Layout{Key: mapKey, Drop: &drop}
 	batch := netcode.RoomEvents{Room: source.Room, Epoch: math.MaxUint64, Tick: 11, OccurredAt: time.Now().UTC(),
 		Members: []netcode.RoomMember{{Actor: 1, Principal: character.ID}},
@@ -321,7 +321,7 @@ func TestPostgresCriticalEncounterCompletionAndDirectRewards(t *testing.T) {
 	room, replacement := rand.Text(), rand.Text()
 	const defeat, guard = 4, netcode.ActorID(200)
 	position := exploration.Point{X: 300, Z: 500}
-	rule := exploration.Drop{Item: "ore", Quantity: 2, Experience: 7}
+	rule := exploration.Drop{Item: "ore", Quantity: 2}
 	encounter := exploration.CriticalEncounter{Key: encounterKey, DropAudience: exploration.DropForFinisher}
 	loot := &exploration.Layout{Key: mapKey, Drop: &rule}
 	batch := netcode.RoomEvents{Room: room, Epoch: math.MaxUint64, Tick: 10, OccurredAt: time.Now().UTC().Add(-24 * time.Hour),

@@ -8,9 +8,10 @@ public sealed record BackendEquipmentOption(string Slot, string Item, string Nam
     bool Available);
 public sealed record BackendCharacterAcquisition(string Template, string Name, string Material, long Quantity, bool Available,
     bool Owned, int Refinement);
+public sealed record BackendExperienceMaterial(string Key, long Experience, long Quantity);
 public sealed record BackendGrowth(string CharacterId, int Level, long Experience, int Refinement,
     BackendEquippedItem[] Equipment, BackendEquipmentOption[] Options, BackendGrowthStats Stats, bool ChargedBow,
-    BackendCharacterAcquisition[] Acquisitions);
+    BackendCharacterAcquisition[] Acquisitions, BackendExperienceMaterial[] ExperienceMaterials);
 public sealed record BackendAcquiredCharacter(string CharacterId, string Template, int Refinement, bool Created);
 
 public sealed partial class BackendClient
@@ -23,6 +24,10 @@ public sealed partial class BackendClient
     public Task<BackendGrowth> EquipAsync(string character, string slot, string item, string requestId,
         CancellationToken stop = default) => AuthorizedAsync<BackendGrowth>(HttpMethod.Post, GrowthPath(character) + "/equipment",
         new { Slot = slot, Item = item }, stop, requestId);
+
+    public Task<BackendGrowth> ApplyExperienceMaterialAsync(string character, string item, long quantity, string requestId,
+        CancellationToken stop = default) => AuthorizedAsync<BackendGrowth>(HttpMethod.Post, GrowthPath(character) + "/experience",
+        new { item, quantity }, stop, requestId);
 
     public Task<BackendAcquiredCharacter> AcquireCharacterAsync(string character, string template, string requestId,
         CancellationToken stop = default) => AuthorizedAsync<BackendAcquiredCharacter>(HttpMethod.Post, GrowthPath(character) + "/acquire",

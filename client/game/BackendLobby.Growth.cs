@@ -18,6 +18,9 @@ public partial class BackendLobby
     private HBoxContainer _growthAcquisitionControls = null!;
     private OptionButton _growthAcquisition = null!;
     private Button _acquireGrowthCharacter = null!;
+    private HBoxContainer _growthExperienceControls = null!;
+    private OptionButton _growthExperienceMaterial = null!;
+    private Button _useGrowthExperience = null!;
     private Button _retryGrowth = null!;
     private bool _showGrowth;
     private BackendGrowth? _growth;
@@ -25,7 +28,7 @@ public partial class BackendLobby
     private BackendEquipmentOption[] _growthItems = [];
     private readonly Dictionary<string, PendingGrowth> _pendingGrowth = [];
 
-    private sealed record PendingGrowth(string Key, string? Slot, string Item, string Name);
+    private sealed record PendingGrowth(string Key, string? Slot, string Item, string Name, long Quantity = 0);
 
     private void InitializeGrowth()
     {
@@ -59,6 +62,11 @@ public partial class BackendLobby
         _growthAcquisition.ItemSelected += _ => UpdateGrowthActions();
         _acquireGrowthCharacter = AddControlButton(_growthAcquisitionControls, "获得角色", () => Run(AcquireGrowthAsync), "AcquireGrowthCharacter");
 
+        _growthExperienceControls = AddRow(_growthPanel);
+        _growthExperienceMaterial = AddPicker(_growthExperienceControls, "GrowthExperienceMaterial");
+        _growthExperienceMaterial.ItemSelected += _ => UpdateGrowthActions();
+        _useGrowthExperience = AddControlButton(_growthExperienceControls, "使用一份", () => Run(UseGrowthExperienceAsync), "UseGrowthExperience");
+
         var navigation = AddRow(_growthPanel);
         AddControlButton(navigation, "返回", () => { _showGrowth = false; UpdatePanels(); }, "GrowthBack");
         AddControlButton(navigation, "刷新", () => Run(RefreshGrowthAsync), "RefreshGrowth");
@@ -91,6 +99,7 @@ public partial class BackendLobby
         _growthEquipment.Text = "";
         _growthEquipmentControls.Hide();
         _growthAcquisitionControls.Hide();
+        _growthExperienceControls.Hide();
         UpdatePanels();
         await RefreshGrowthAsync(stop);
     }
@@ -108,6 +117,7 @@ public partial class BackendLobby
     {
         var previousSlot = Picked(_growthSlot, _growthSlots);
         var previousAcquisition = Picked(_growthAcquisition, _growth?.Acquisitions ?? [])?.Template;
+        var previousMaterial = Picked(_growthExperienceMaterial, _growth?.ExperienceMaterials ?? [])?.Key;
         _growth = growth;
         var stats = growth.Stats;
         var charged = growth.ChargedBow ? "　远射蓄力" : "";
@@ -125,6 +135,9 @@ public partial class BackendLobby
             ? $"{item.Name} · 培养 {item.Refinement} · {MaterialCost(item.Material, item.Quantity, item.Available)}"
             : $"{item.Name} · {MaterialCost(item.Material, item.Quantity, item.Available)}"),
             Array.FindIndex(growth.Acquisitions, item => item.Template == previousAcquisition), "暂无可获得角色");
+        _growthExperienceControls.Visible = growth.ExperienceMaterials.Length > 0;
+        SetOptions(_growthExperienceMaterial, growth.ExperienceMaterials.Select(item => $"{item.Key} × {item.Quantity} · 经验 +{item.Experience}"),
+            Array.FindIndex(growth.ExperienceMaterials, item => item.Key == previousMaterial), "暂无经验材料");
         ShowGrowthItems();
     }
 
@@ -151,6 +164,8 @@ public partial class BackendLobby
         var acquisition = Picked(_growthAcquisition, _growth?.Acquisitions ?? []);
         _acquireGrowthCharacter.Text = acquisition is { Owned: true } ? "消耗材料培养" : "获得角色";
         _acquireGrowthCharacter.Disabled = blocked || acquisition is not { Available: true };
+        _useGrowthExperience.Disabled = blocked || _growth is { Level: >= 10_000 } ||
+            Picked(_growthExperienceMaterial, _growth?.ExperienceMaterials ?? []) is not { Quantity: > 0 };
         _retryGrowth.Visible = pending;
         _retryGrowth.Disabled = _busy;
     }
@@ -177,6 +192,14 @@ public partial class BackendLobby
         return ApplyGrowthAsync(character, new(Guid.NewGuid().ToString("N"), null, choice.Template, choice.Name), false, stop);
     }
 
+    private Task UseGrowthExperienceAsync(CancellationToken stop)
+    {
+        if (SelectedCharacter() is not { } character || _pendingGrowth.ContainsKey(character.Id) ||
+            Picked(_growthExperienceMaterial, _growth?.ExperienceMaterials ?? []) is not { Quantity: > 0 } material)
+            return Task.CompletedTask;
+        return ApplyGrowthAsync(character, new(Guid.NewGuid().ToString("N"), null, material.Key, "", 1), false, stop);
+    }
+
     private Task RetryGrowthAsync(CancellationToken stop) =>
         SelectedCharacter() is { } character && _pendingGrowth.TryGetValue(character.Id, out var pending)
             ? ApplyGrowthAsync(character, pending, true, stop) : Task.CompletedTask;
@@ -184,10 +207,19 @@ public partial class BackendLobby
     private async Task ApplyGrowthAsync(BackendCharacter character, PendingGrowth mutation, bool retry, CancellationToken stop)
     {
         _pendingGrowth[character.Id] = mutation;
+        var acquiring = mutation.Slot is null && mutation.Quantity == 0;
         string confirmation;
         try
         {
-            if (mutation.Slot is { } slot)
+            if (mutation.Quantity > 0)
+            {
+                var growth = await _backend!.ApplyExperienceMaterialAsync(character.Id, mutation.Item, mutation.Quantity, mutation.Key, stop);
+                _pendingGrowth.Remove(character.Id);
+                stop.ThrowIfCancellationRequested();
+                PresentGrowth(character.Name, growth);
+                confirmation = $"已使用经验材料，{character.Name}的经验为 {growth.Experience}。";
+            }
+            else if (mutation.Slot is { } slot)
             {
                 var growth = await _backend!.EquipAsync(character.Id, slot, mutation.Item, mutation.Key, stop);
                 _pendingGrowth.Remove(character.Id);
@@ -213,13 +245,13 @@ public partial class BackendLobby
         _message.Text = confirmation;
         try
         {
-            if (mutation.Slot is null)
+            if (acquiring)
             {
                 var characters = await _backend!.CharactersAsync(stop);
                 stop.ThrowIfCancellationRequested();
                 SetCharacters(characters, character.Id);
             }
-            if (mutation.Slot is null || retry)
+            if (acquiring || retry)
                 await RefreshGrowthAsync(stop);
         }
         catch (Exception error) when (!stop.IsCancellationRequested && IsBackendError(error))

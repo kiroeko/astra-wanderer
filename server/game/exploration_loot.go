@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -23,15 +22,12 @@ import (
 const (
 	lootLifetime = exploration.LootLifetime
 	pickupRange  = 1_500
-	xpPerLevel   = 100
-	xpLimit      = 1_000_000_000_000
 )
 
 type Loot struct {
 	ID         string            `json:"id"`
 	Position   exploration.Point `json:"position"`
 	Item       assets.ItemStack  `json:"item"`
-	Experience int64             `json:"experience"`
 	SourceRoom string            `json:"source_room,omitempty"`
 	RoomEpoch  uint64            `json:"room_epoch,omitempty"`
 	DefeatTick netcode.Tick      `json:"defeat_tick,omitempty"`
@@ -67,19 +63,19 @@ const dropRowsPerInsert = 128
 func dropInsert(drops []pendingDrop) (string, []any) {
 	var query strings.Builder
 	query.WriteString(`INSERT INTO exploration_drops
-		(id, room_id, map_key, character_id, position_x, position_z, item_key, quantity, experience, expires_at, world_id,
+		(id, room_id, map_key, character_id, position_x, position_z, item_key, quantity, expires_at, world_id,
 		defeat_epoch, defeat_tick, guard_actor) VALUES `)
-	args := make([]any, 0, 14*len(drops))
+	args := make([]any, 0, 13*len(drops))
 	for i, d := range drops {
 		if i != 0 {
 			query.WriteByte(',')
 		}
 		start := len(args) + 1
-		fmt.Fprintf(&query, "($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,NULLIF($%d,''),$%d::numeric,$%d::numeric,$%d)",
-			start, start+1, start+2, start+3, start+4, start+5, start+6, start+7, start+8, start+9, start+10,
-			start+11, start+12, start+13)
+		fmt.Fprintf(&query, "($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,NULLIF($%d,''),$%d::numeric,$%d::numeric,$%d)",
+			start, start+1, start+2, start+3, start+4, start+5, start+6, start+7, start+8, start+9,
+			start+10, start+11, start+12)
 		args = append(args, d.ID, d.room, d.mapKey, d.character, d.Position.X, d.Position.Z, d.Item.Key, d.Item.Quantity,
-			d.Experience, dropExpiry(d.expiresAt), d.worldID, strconv.FormatUint(d.RoomEpoch, 10), strconv.FormatUint(uint64(d.DefeatTick), 10), d.GuardActor)
+			dropExpiry(d.expiresAt), d.worldID, strconv.FormatUint(d.RoomEpoch, 10), strconv.FormatUint(uint64(d.DefeatTick), 10), d.GuardActor)
 	}
 	return query.String(), args
 }
@@ -200,10 +196,10 @@ func insertDropBatchTx(ctx context.Context, tx *sql.Tx, drops []pendingDrop) err
 		for _, d := range part {
 			var same bool
 			err := tx.QueryRowContext(ctx, `SELECT room_id = $1 AND map_key = $2 AND character_id = $3 AND position_x = $4 AND position_z = $5
-				AND item_key = $6 AND quantity = $7 AND experience = $8 AND expires_at IS NOT DISTINCT FROM $9
-				AND world_id IS NOT DISTINCT FROM NULLIF($11,'') AND defeat_epoch = $12::numeric AND defeat_tick = $13::numeric
-				AND guard_actor = $14 FROM exploration_drops WHERE id = $10`,
-				d.room, d.mapKey, d.character, d.Position.X, d.Position.Z, d.Item.Key, d.Item.Quantity, d.Experience,
+				AND item_key = $6 AND quantity = $7 AND expires_at = $8
+				AND world_id IS NOT DISTINCT FROM NULLIF($10,'') AND defeat_epoch = $11::numeric AND defeat_tick = $12::numeric
+				AND guard_actor = $13 FROM exploration_drops WHERE id = $9`,
+				d.room, d.mapKey, d.character, d.Position.X, d.Position.Z, d.Item.Key, d.Item.Quantity,
 				dropExpiry(d.expiresAt), d.ID, d.worldID, strconv.FormatUint(d.RoomEpoch, 10), strconv.FormatUint(uint64(d.DefeatTick), 10), d.GuardActor).Scan(&same)
 			if err != nil {
 				return err
@@ -241,7 +237,7 @@ func (s *Service) nearbyLoot(ctx context.Context, place lootLocation, character 
 	if err != nil {
 		return ExplorationStatus{}, err
 	}
-	const columns = "d.room_id, d.id, d.position_x, d.position_z, d.item_key, d.quantity, d.experience, d.defeat_epoch::text, d.defeat_tick::text, d.guard_actor"
+	const columns = "d.room_id, d.id, d.position_x, d.position_z, d.item_key, d.quantity, d.defeat_epoch::text, d.defeat_tick::text, d.guard_actor"
 	result := ExplorationStatus{Progress: progress, Drops: []Loot{}, Nodes: []CollectionNodeView{}}
 	// Each expedition map is a separate room; its authored loot is in space 0.
 	if actor.Space != 0 {
@@ -259,7 +255,7 @@ func (s *Service) nearbyLoot(ctx context.Context, place lootLocation, character 
 	for rows.Next() {
 		var drop Loot
 		if err := rows.Scan(&drop.SourceRoom, &drop.ID, &drop.Position.X, &drop.Position.Z, &drop.Item.Key, &drop.Item.Quantity,
-			&drop.Experience, &drop.RoomEpoch, &drop.DefeatTick, &drop.GuardActor); err != nil {
+			&drop.RoomEpoch, &drop.DefeatTick, &drop.GuardActor); err != nil {
 			return ExplorationStatus{}, err
 		}
 		result.Drops = append(result.Drops, drop)
@@ -307,11 +303,11 @@ func claimLoot(ctx context.Context, tx *sql.Tx, place lootLocation, profile char
 	}
 	receipt := PickupReceipt{Loot: Loot{ID: dropID}, Progress: progress}
 	var claimed, expired bool
-	err = tx.QueryRowContext(ctx, `SELECT d.room_id, position_x, position_z, item_key, quantity, experience,
+	err = tx.QueryRowContext(ctx, `SELECT d.room_id, position_x, position_z, item_key, quantity,
 			defeat_epoch::text, defeat_tick::text, guard_actor, claimed_at IS NOT NULL,
 			expires_at <= statement_timestamp() FROM exploration_drops d WHERE d.id = $6 AND `+lootSourceFilter+` FOR UPDATE`,
 		place.room, place.mapKey, place.worldID, profile.ID, strconv.FormatUint(place.epoch, 10), dropID).Scan(&receipt.SourceRoom, &receipt.Position.X, &receipt.Position.Z,
-		&receipt.Item.Key, &receipt.Item.Quantity, &receipt.Experience, &receipt.RoomEpoch, &receipt.DefeatTick, &receipt.GuardActor, &claimed, &expired)
+		&receipt.Item.Key, &receipt.Item.Quantity, &receipt.RoomEpoch, &receipt.DefeatTick, &receipt.GuardActor, &claimed, &expired)
 	if postgres.IsMissing(err) {
 		return PickupReceipt{}, postgres.ErrNotFound
 	}
@@ -325,48 +321,17 @@ func claimLoot(ctx context.Context, tx *sql.Tx, place lootLocation, profile char
 }
 
 func settlePickup(ctx context.Context, tx *sql.Tx, character characters.Profile, receipt PickupReceipt) (PickupReceipt, error) {
-	progress, err := awardExplorationItem(ctx, tx, character, "loot", receipt.Loot, receipt.Progress)
-	if err != nil {
+	if err := awardExplorationItem(ctx, tx, character.ID, "loot", receipt.ID, receipt.Item); err != nil {
 		return PickupReceipt{}, err
 	}
-	receipt.Progress = progress
-	_, err = tx.ExecContext(ctx, `UPDATE exploration_drops SET claimed_at = statement_timestamp() WHERE id = $1`, receipt.ID)
+	_, err := tx.ExecContext(ctx, `UPDATE exploration_drops SET claimed_at = statement_timestamp() WHERE id = $1`, receipt.ID)
 	return receipt, err
 }
 
-func awardExplorationItem(ctx context.Context, tx *sql.Tx, character characters.Profile, source string, loot Loot,
-	progress ExplorationProgress) (ExplorationProgress, error) {
-	if loot.Experience != 0 {
-		var err error
-		if progress, err = awardExplorationExperience(ctx, tx, character, loot.Experience, progress); err != nil {
-			return ExplorationProgress{}, err
-		}
-	}
-	writer, err := assets.LockCharacterTx(ctx, tx, character.ID)
+func awardExplorationItem(ctx context.Context, tx *sql.Tx, character, source, receipt string, item assets.ItemStack) error {
+	writer, err := assets.LockCharacterTx(ctx, tx, character)
 	if err != nil {
-		return ExplorationProgress{}, err
+		return err
 	}
-	return progress, writer.CreditReward(ctx, assets.GoldCurrency, source, loot.ID, nil, loot.Item)
-}
-
-func awardExplorationExperience(ctx context.Context, tx *sql.Tx, character characters.Profile, experience int64,
-	progress ExplorationProgress) (ExplorationProgress, error) {
-	total := min(xpLimit, progress.Experience+experience)
-	progress.Level = min(10_000, progress.Level+int(total/xpPerLevel-progress.Experience/xpPerLevel))
-	progress.Experience = total
-	var encoded map[string]json.RawMessage
-	if err := json.Unmarshal(character.Save.Data, &encoded); err != nil {
-		return ExplorationProgress{}, err
-	}
-	encoded["level"] = json.RawMessage(fmt.Sprint(progress.Level))
-	encoded["experience"] = json.RawMessage(fmt.Sprint(progress.Experience))
-	data, err := json.Marshal(encoded)
-	if err != nil {
-		return ExplorationProgress{}, err
-	}
-	_, err = characters.SaveLocked(ctx, tx, character.ID, data)
-	if err == postgres.ErrInvalid {
-		return ExplorationProgress{}, err
-	}
-	return progress, err
+	return writer.CreditReward(ctx, assets.GoldCurrency, source, receipt, nil, item)
 }

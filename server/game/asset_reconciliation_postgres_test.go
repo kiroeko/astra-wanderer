@@ -115,7 +115,7 @@ func TestPostgresFarmSerializesAssetsWithReconciliation(t *testing.T) {
 	}
 	drop := rand.Text()
 	exec(`INSERT INTO exploration_drops (id, room_id, map_key, character_id, position_x, position_z, item_key, quantity,
-		experience, expires_at, claimed_at) VALUES ($1, 'room', 'map', $2, 0, 0, 'ore', 2, 0, now(), now())`, drop, character.ID)
+		expires_at, claimed_at) VALUES ($1, 'room', 'map', $2, 0, 0, 'ore', 2, now(), now())`, drop, character.ID)
 	exec(`INSERT INTO asset_ledger (character_id, source, receipt_id, wallet_delta_count, item_key, item_delta)
 		VALUES ($1, 'loot', $2, 0, 'ore', 2)`, character.ID, drop)
 	read := func() []string {

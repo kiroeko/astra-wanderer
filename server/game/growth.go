@@ -21,6 +21,7 @@ import (
 
 var errGrowthMaterial = &httpapi.HTTPError{Status: http.StatusConflict, Code: "growth_material_missing", Message: "not enough confirmed materials"}
 var errMaxRefinement = &httpapi.HTTPError{Status: http.StatusConflict, Code: "growth_refinement_max", Message: "character refinement is already at its maximum"}
+var errMaxCharacterLevel = &httpapi.HTTPError{Status: http.StatusConflict, Code: "character_level_max", Message: "character level is already at its maximum"}
 
 type growthStats struct {
 	MaxHealth         int32 `json:"max_health"`
@@ -58,15 +59,21 @@ type growthAcquisition struct {
 }
 
 type growthView struct {
-	CharacterID  string              `json:"character_id"`
-	Level        int                 `json:"level"`
-	Experience   int64               `json:"experience"`
-	Refinement   int                 `json:"refinement"`
-	Equipment    []growthGear        `json:"equipment"`
-	Options      []growthGearOption  `json:"options"`
-	Stats        growthStats         `json:"stats"`
-	ChargedBow   bool                `json:"charged_bow"`
-	Acquisitions []growthAcquisition `json:"acquisitions"`
+	CharacterID         string              `json:"character_id"`
+	Level               int                 `json:"level"`
+	Experience          int64               `json:"experience"`
+	Refinement          int                 `json:"refinement"`
+	Equipment           []growthGear        `json:"equipment"`
+	Options             []growthGearOption  `json:"options"`
+	Stats               growthStats         `json:"stats"`
+	ChargedBow          bool                `json:"charged_bow"`
+	Acquisitions        []growthAcquisition `json:"acquisitions"`
+	ExperienceMaterials []growthMaterial    `json:"experience_materials"`
+}
+
+type growthMaterial struct {
+	ExperienceMaterialSpec
+	Quantity int64 `json:"quantity"`
 }
 
 type growthRequest struct {
@@ -75,6 +82,7 @@ type growthRequest struct {
 	Slot      string `json:"slot,omitempty"`
 	Item      string `json:"item,omitempty"`
 	Template  string `json:"template,omitempty"`
+	Quantity  int64  `json:"quantity,omitempty"`
 }
 
 type acquisitionReceipt struct {
@@ -111,6 +119,19 @@ func (s *Service) RegisterGrowthRoutes(a PlayerRoutes) {
 		})
 		return httpjson.OK(w, result, err)
 	})
+	a.Protect("POST "+path+"/experience", func(w http.ResponseWriter, r *http.Request, caller identity.Identity) error {
+		var input struct {
+			Item     string `json:"item"`
+			Quantity int64  `json:"quantity"`
+		}
+		if err := httpjson.Read(w, r, &input); err != nil || !validGrowthCost(assets.ItemStack{Key: input.Item, Quantity: input.Quantity}) {
+			return postgres.ErrInvalid
+		}
+		result, err := s.mutateGrowth(r.Context(), caller.ID, r.Header.Get("Idempotency-Key"), growthRequest{
+			Character: r.PathValue("character"), Operation: "experience", Item: input.Item, Quantity: input.Quantity,
+		})
+		return httpjson.OK(w, result, err)
+	})
 }
 
 func (s *Service) characterGrowth(ctx context.Context, account, id string) (growthView, error) {
@@ -142,17 +163,25 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characte
 	template, _ := s.templates.lookup(character.Template)
 	view := growthView{CharacterID: character.ID, Level: saved.level(), Experience: saved.Experience, Refinement: saved.Growth.Refinement,
 		Equipment: make([]growthGear, 0), Options: make([]growthGearOption, 0, len(s.growth.Equipment)),
-		Acquisitions: make([]growthAcquisition, 0, len(s.templates.entries)),
-		ChargedBow:   slices.Contains(template.ProjectileActions, exploration.ChargedArrowAction),
+		Acquisitions:        make([]growthAcquisition, 0, len(s.templates.entries)),
+		ExperienceMaterials: make([]growthMaterial, 0, len(s.growth.ExperienceMaterials)),
+		ChargedBow:          slices.Contains(template.ProjectileActions, exploration.ChargedArrowAction),
 		Stats: growthStats{MaxHealth: *profile.Attributes.MaxHealth, AttackDamage: *profile.Attributes.Damage,
 			AttackRange: *profile.Attributes.Range, MoveSpeed: *profile.Attributes.MoveSpeed, RangedDamageBonus: profile.RangedDamageBonus}}
-	stacks, err := assets.ReadItems(ctx, tx, character.ID)
+	backpack, err := growthBackpack(ctx, tx, character)
+	if err != nil {
+		return growthView{}, err
+	}
+	stacks, err := assets.ReadItems(ctx, tx, backpack)
 	if err != nil {
 		return growthView{}, err
 	}
 	materials := make(map[string]int64, len(stacks))
 	for _, stack := range stacks {
 		materials[stack.Key] = stack.Quantity
+	}
+	for _, material := range s.growth.ExperienceMaterials {
+		view.ExperienceMaterials = append(view.ExperienceMaterials, growthMaterial{ExperienceMaterialSpec: material, Quantity: materials[material.Key]})
 	}
 	for _, spec := range s.growth.Equipment {
 		owned := saved.Growth.Owned[spec.Key]
@@ -221,6 +250,8 @@ func (s *Service) mutateGrowth(ctx context.Context, account, key string, request
 			result, err = s.equipGrowth(ctx, tx, character, key, request.Slot, request.Item)
 		case "acquire":
 			result, err = s.acquireGrowth(ctx, tx, character, key, request.Template)
+		case "experience":
+			result, err = s.applyExperienceMaterial(ctx, tx, character, key, assets.ItemStack{Key: request.Item, Quantity: request.Quantity})
 		default:
 			return nil, postgres.ErrInvalid
 		}
@@ -254,7 +285,7 @@ func (s *Service) equipGrowth(ctx context.Context, tx *sql.Tx, character charact
 			return growthView{}, postgres.ErrInvalid
 		}
 		if growth.Owned[item].ID == "" {
-			if err := spendGrowthMaterial(ctx, tx, character.ID, request, spec.Cost); err != nil {
+			if err := spendGrowthMaterial(ctx, tx, character, request, spec.Cost); err != nil {
 				return growthView{}, err
 			}
 			if growth.Owned == nil {
@@ -284,7 +315,7 @@ func (s *Service) acquireGrowth(ctx context.Context, tx *sql.Tx, source characte
 		return acquisitionReceipt{}, err
 	}
 	created := target.ID == ""
-	if err := spendGrowthMaterial(ctx, tx, source.ID, request, *spec.UnlockCost); err != nil {
+	if err := spendGrowthMaterial(ctx, tx, source, request, *spec.UnlockCost); err != nil {
 		return acquisitionReceipt{}, err
 	}
 	if created {
@@ -307,8 +338,21 @@ func (s *Service) acquireGrowth(ctx context.Context, tx *sql.Tx, source characte
 	return acquisitionReceipt{CharacterID: target.ID, Template: template, Refinement: saved.Growth.Refinement}, err
 }
 
-func spendGrowthMaterial(ctx context.Context, tx *sql.Tx, character, receipt string, cost assets.ItemStack) error {
-	writer, err := assets.LockCharacterTx(ctx, tx, character)
+// Campaigns have a stable backpack attached to the protagonist's principal.
+// The platform's standalone characters continue to own their item stacks.
+func growthBackpack(ctx context.Context, tx *sql.Tx, character characters.Profile) (string, error) {
+	var backpack string
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT protagonist_id FROM player_saves WHERE account_id=$1),$2::varchar)`,
+		character.AccountID, character.ID).Scan(&backpack)
+	return backpack, err
+}
+
+func spendGrowthMaterial(ctx context.Context, tx *sql.Tx, character characters.Profile, receipt string, cost assets.ItemStack) error {
+	backpack, err := growthBackpack(ctx, tx, character)
+	if err != nil {
+		return err
+	}
+	writer, err := assets.LockCharacterTx(ctx, tx, backpack)
 	if err != nil {
 		return err
 	}
@@ -320,6 +364,40 @@ func spendGrowthMaterial(ctx context.Context, tx *sql.Tx, character, receipt str
 		return errGrowthMaterial
 	}
 	return nil
+}
+
+func (s *Service) applyExperienceMaterial(ctx context.Context, tx *sql.Tx, character characters.Profile, request string, cost assets.ItemStack) (growthView, error) {
+	index := slices.IndexFunc(s.growth.ExperienceMaterials, func(material ExperienceMaterialSpec) bool { return material.Key == cost.Key })
+	if index < 0 || !validGrowthCost(cost) {
+		return growthView{}, postgres.ErrInvalid
+	}
+	progress, err := readProgress(character)
+	if err != nil {
+		return growthView{}, err
+	}
+	if progress.Level >= 10_000 {
+		return growthView{}, errMaxCharacterLevel
+	}
+	if err := spendGrowthMaterial(ctx, tx, character, request, cost); err != nil {
+		return growthView{}, err
+	}
+	total := min(xpLimit, progress.Experience+cost.Quantity*s.growth.ExperienceMaterials[index].Experience)
+	level := min(10_000, progress.Level+int(total/xpPerLevel-progress.Experience/xpPerLevel))
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal(character.Save.Data, &document); err != nil {
+		return growthView{}, err
+	}
+	document["level"] = json.RawMessage(fmt.Sprint(level))
+	document["experience"] = json.RawMessage(fmt.Sprint(total))
+	data, err := json.Marshal(document)
+	if err != nil {
+		return growthView{}, err
+	}
+	updated, err := characters.SaveLocked(ctx, tx, character.ID, data)
+	if err != nil {
+		return growthView{}, err
+	}
+	return s.growthView(ctx, tx, updated)
 }
 
 func writeGrowthSave(ctx context.Context, tx *sql.Tx, character characters.Profile, growth characterGrowth) (characters.Profile, error) {

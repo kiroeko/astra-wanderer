@@ -88,7 +88,7 @@ func TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration(t *testing.T) {
 	}
 	one, two := <-results, <-results
 	if one.err != nil || two.err != nil || !reflect.DeepEqual(one.receipt, two.receipt) || one.receipt.ID == "" ||
-		one.receipt.Progress.Experience != chest.Reward.Experience || one.receipt.AvailableAt != nil {
+		one.receipt.Progress.Experience != 0 || one.receipt.AvailableAt != nil {
 		t.Fatalf("concurrent first chest claims: %+v, %+v", one, two)
 	}
 	claimOK := func(place lootLocation, character backend.Character, node exploration.CollectionNode, gen int64, inRange bool) CollectionReceipt {

@@ -50,11 +50,11 @@ const puzzleMap = `{
       "opens_door": {"min": {"x": 1300, "z": -300}, "max": {"x": 1320, "z": 1100}}}],
     "collection_nodes": [
       {"key": "gate-chest", "name": "Gate chest", "position": {"x": 1750, "z": 450}, "kind": "chest",
-        "radius": 700, "requires_mechanism": "gate-switch", "reward": {"item": "puzzle-token", "quantity": 1, "experience": 10}},
+        "radius": 700, "requires_mechanism": "gate-switch", "reward": {"item": "puzzle-token", "quantity": 1}},
       {"key": "wall-chest", "name": "Wall chest", "position": {"x": 1250, "z": -400}, "kind": "chest",
-        "radius": 500, "reward": {"item": "wall-token", "quantity": 1, "experience": 10}},
+        "radius": 500, "reward": {"item": "wall-token", "quantity": 1}},
       {"key": "mint", "name": "Mint", "position": {"x": 1750, "z": 500}, "kind": "gather",
-        "radius": 700, "respawn_seconds": 60, "reward": {"item": "mint", "quantity": 1, "experience": 0}}
+        "radius": 700, "respawn_seconds": 60, "reward": {"item": "mint", "quantity": 1}}
     ]
   }]
 }`

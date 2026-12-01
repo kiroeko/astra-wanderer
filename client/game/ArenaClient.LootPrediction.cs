@@ -216,7 +216,7 @@ public partial class ArenaClient
     private void ShowPickupReceipt(BackendPickup receipt)
     {
         _hud.UpdateExplorationProgress(receipt.Progress);
-        _hud.ShowFeedback($"获得 {receipt.Item.Key} × {receipt.Item.Quantity}，经验 +{receipt.Experience}");
+        _hud.ShowFeedback($"获得 {receipt.Item.Key} × {receipt.Item.Quantity}");
     }
 
     private sealed class GuardLootPreview(ulong sequence, uint guard, Position position, ulong epoch, ulong afterTick, BackendItem expected)

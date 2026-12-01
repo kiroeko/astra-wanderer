@@ -37,7 +37,7 @@ func TestPostgresPersonalLootGridVisibilityAndPickup(t *testing.T) {
 	place := lootLocation{room: room, mapKey: "forest"}
 	expiry := time.Now().UTC().Add(lootLifetime)
 	drop := func(label, character string, x, z int32) pendingDrop {
-		return pendingDrop{Loot: Loot{ID: room + "-" + label, Position: exploration.Point{X: x, Z: z}, Item: backend.ItemStack{Key: "ore", Quantity: 2}, Experience: 7},
+		return pendingDrop{Loot: Loot{ID: room + "-" + label, Position: exploration.Point{X: x, Z: z}, Item: backend.ItemStack{Key: "ore", Quantity: 2}},
 			room: room, mapKey: place.mapKey, character: character, expiresAt: expiry}
 	}
 	// The observer is at (-1,-1), the last unit of cell (-1,-1).
@@ -95,7 +95,7 @@ func TestPostgresPersonalLootGridVisibilityAndPickup(t *testing.T) {
 	observer.X = 0
 	visible(observer, grid, edge.ID)
 	receipt, err := pickUp(edge.ID, observer, grid)
-	if err != nil || receipt.ID != edge.ID || receipt.Item != edge.Item || receipt.Progress.Experience != edge.Experience {
+	if err != nil || receipt.ID != edge.ID || receipt.Item != edge.Item || receipt.Progress.Experience != 0 {
 		t.Fatalf("same-cell settlement: %+v, %v", receipt, err)
 	}
 	visible(observer, grid)
@@ -113,7 +113,7 @@ func TestPostgresPersonalLootGridVisibilityAndPickup(t *testing.T) {
 
 	visible(observer, grid, diagonal.ID)
 	receipt, err = pickUp(diagonal.ID, observer, grid)
-	if err != nil || receipt.Progress.Experience != 2*diagonal.Experience {
+	if err != nil || receipt.Progress.Experience != 0 {
 		t.Fatalf("could not settle a second personal drop in its original instance: %+v, %v", receipt, err)
 	}
 	visible(observer, grid)

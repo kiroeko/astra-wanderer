@@ -38,6 +38,7 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 		t.Fatal(err)
 	}
 	rules := DefaultGrowthRules()
+	rules.ExperienceMaterials = append(rules.ExperienceMaterials, ExperienceMaterialSpec{Key: "forest-mark", Experience: 125})
 	service := &Service{Store: store, growth: rules, templates: templates}
 	api, err := backend.NewAPI(store, &backend.Rooms{}, backend.APIOptions{Templates: templates.Public()})
 	if err != nil {
@@ -93,14 +94,16 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 	request("GET", path, stranger, "", "", 404, nil)
 	request("POST", path+"/equipment", token, "before-drop", equipment, 409, nil)
 	request("POST", path+"/acquire", token, "too-early", `{"template":"farshot"}`, 409, nil)
+	const useMaterial = `{"item":"forest-mark","quantity":1}`
+	request("POST", path+"/experience", token, "experience", useMaterial, 409, nil)
 	world := rand.Text()
 	if _, err := store.DB().ExecContext(ctx, `INSERT INTO world_states (id,owner_id,mode_key,format_version,state_data,personal)
 		VALUES ($1,$2,'expedition',1,'{}'::jsonb,true)`, world, account); err != nil {
 		t.Fatal(err)
 	}
 	for _, node := range []exploration.CollectionNode{
-		{Key: "supplies", Kind: "chest", Reward: exploration.Drop{Item: "forest-supply", Quantity: 1, Experience: 25}},
-		{Key: "marks", Kind: "chest", Reward: exploration.Drop{Item: "forest-mark", Quantity: 4, Experience: 100}},
+		{Key: "supplies", Kind: "chest", Reward: exploration.Drop{Item: "forest-supply", Quantity: 1}},
+		{Key: "marks", Kind: "chest", Reward: exploration.Drop{Item: "forest-mark", Quantity: 5}},
 	} {
 		if _, err := backend.InTx(ctx, store, func(tx *sql.Tx) (CollectionReceipt, error) {
 			profile, err := backend.LockCharacterInTx(ctx, tx, account, character.ID)
@@ -145,6 +148,16 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 	}()
 	request("POST", path+"/equipment", token, "equip", equipment, 200, &grown)
 	request("POST", path+"/equipment", token, "equip", equipment, 200, &replayed)
+	if grown.Level != 1 || grown.Experience != 0 {
+		t.Fatalf("collecting items automatically applied character experience: %+v", grown)
+	}
+	var materialRetry growthView
+	request("POST", path+"/experience", token, "experience", useMaterial, 200, &grown)
+	request("POST", path+"/experience", token, "experience", useMaterial, 200, &materialRetry)
+	request("POST", path+"/experience", token, "experience", `{"item":"forest-mark","quantity":2}`, 409, nil)
+	if materialRetry.Experience != grown.Experience || materialRetry.Level != grown.Level {
+		t.Fatalf("experience material replay changed the result: %+v", materialRetry)
+	}
 	if grown.Level != 2 || grown.Experience != 125 || grown.Stats.MaxHealth != 205 || grown.Stats.AttackDamage != 16 ||
 		grown.Stats.RangedDamageBonus != 6 || len(grown.Equipment) != 1 || len(replayed.Equipment) != 1 ||
 		grown.Equipment[0].InstanceID == "" || grown.Equipment[0].InstanceID != replayed.Equipment[0].InstanceID {
@@ -190,7 +203,46 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 	request("POST", path+"/acquire", token, "no-material", `{"template":"farshot"}`, 409, nil)
 	var inventory, spendCount, spent int
 	if err := store.DB().QueryRowContext(ctx, `SELECT (SELECT sum(quantity) FROM item_stacks WHERE character_id=$1), count(*), -sum(item_delta)
-		FROM asset_ledger WHERE character_id=$1 AND source='growth'`, character.ID).Scan(&inventory, &spendCount, &spent); err != nil || inventory != 0 || spendCount != 3 || spent != 5 {
+		FROM asset_ledger WHERE character_id=$1 AND source='growth'`, character.ID).Scan(&inventory, &spendCount, &spent); err != nil || inventory != 0 || spendCount != 4 || spent != 6 {
 		t.Fatalf("materials were not consumed exactly once: inventory=%d, writes=%d, total=%d, %v", inventory, spendCount, spent, err)
+	}
+}
+
+func TestPostgresExperienceMaterialUsesCampaignBackpack(t *testing.T) {
+	store := testStore(t)
+	s, owner, save := progressionFixture(t, store)
+	ctx := t.Context()
+	learner, err := store.CreateCharacter(ctx, owner.AccountID, "Learner", owner.Template, owner.Save.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := growthRequest{Character: learner.ID, Operation: "experience", Item: "forest-supply", Quantity: 1}
+	if _, err := s.mutateGrowth(ctx, owner.AccountID, "training", request); !errors.Is(err, errGrowthMaterial) {
+		t.Fatalf("experience was granted without a confirmed material: %v", err)
+	}
+	node, found := s.layouts[save.WorldMode].CollectionNode("camp-supply")
+	if !found {
+		t.Fatal("missing forest supplies")
+	}
+	_, err = backend.InTx(ctx, store, func(tx *sql.Tx) (CollectionReceipt, error) {
+		return s.claimCollectionTx(ctx, tx, lootLocation{worldID: save.WorldID, mapKey: save.WorldMode}, owner, node, 1, true, nil)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		result, err := s.mutateGrowth(ctx, owner.AccountID, "training", request)
+		var learned growthView
+		if err != nil || json.Unmarshal(result, &learned) != nil || learned.CharacterID != learner.ID || learned.Experience != 25 {
+			t.Fatalf("training did not apply the confirmed material to the selected character: %+v, %v", learned, err)
+		}
+	}
+	request.Character = owner.ID
+	if _, err := s.mutateGrowth(ctx, owner.AccountID, "training", request); !errors.Is(err, backend.ErrConflict) {
+		t.Fatalf("the training receipt was reused on a different character: %v", err)
+	}
+	before, err := s.characterGrowth(ctx, owner.AccountID, owner.ID)
+	if err != nil || before.Experience != 0 || before.ExperienceMaterials[0].Quantity != 0 {
+		t.Fatalf("the shared backpack or the protagonist's experience changed incorrectly: %+v, %v", before, err)
 	}
 }
