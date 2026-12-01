@@ -6,9 +6,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +19,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
@@ -195,16 +198,155 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 	var first, retry, duplicate acquisitionReceipt
 	request("POST", path+"/acquire", token, "acquire", `{"template":"farshot"}`, 200, &first)
 	request("POST", path+"/acquire", token, "acquire", `{"template":"farshot"}`, 200, &retry)
-	request("POST", path+"/acquire", token, "refine", `{"template":"farshot"}`, 200, &duplicate)
-	if !first.Created || first != retry || duplicate.Created || duplicate.CharacterID != first.CharacterID || duplicate.Refinement != 1 {
-		t.Fatalf("role acquisition did not create then refine one instance: %+v, %+v, %+v", first, retry, duplicate)
+	request("POST", path+"/acquire", token, "duplicate", `{"template":"farshot"}`, 200, &duplicate)
+	if !first.Created || first.CopiesReceived != 1 || first.Item != nil || first != retry || duplicate.Created ||
+		duplicate.CharacterID != first.CharacterID || duplicate.CopiesReceived != 2 || duplicate.Item == nil ||
+		*duplicate.Item != (assets.ItemStack{Key: "constellation.farshot", Quantity: 1}) {
+		t.Fatalf("role acquisition did not create one instance and grant its material: %+v, %+v, %+v", first, retry, duplicate)
 	}
-	assertProfile(first.CharacterID, 12, 2, true)
+	assertProfile(first.CharacterID, 10, 0, true)
 	request("POST", path+"/acquire", token, "no-material", `{"template":"farshot"}`, 409, nil)
 	var inventory, spendCount, spent int
 	if err := store.DB().QueryRowContext(ctx, `SELECT (SELECT sum(quantity) FROM item_stacks WHERE character_id=$1), count(*), -sum(item_delta)
-		FROM asset_ledger WHERE character_id=$1 AND source='growth'`, character.ID).Scan(&inventory, &spendCount, &spent); err != nil || inventory != 0 || spendCount != 4 || spent != 6 {
+		FROM asset_ledger WHERE character_id=$1 AND source='growth'`, character.ID).Scan(&inventory, &spendCount, &spent); err != nil || inventory != 1 || spendCount != 4 || spent != 6 {
 		t.Fatalf("materials were not consumed exactly once: inventory=%d, writes=%d, total=%d, %v", inventory, spendCount, spent, err)
+	}
+}
+
+func TestPostgresCharacterCopiesGrantMaterialsThenOverflow(t *testing.T) {
+	store := testStore(t)
+	s, protagonist, _ := progressionFixture(t, store)
+	ctx := t.Context()
+	const catalyst, cost, draw, currency = "sky-echo", "role-invitation", "role-draw", "wish-points"
+	specs := append(s.templates.Definitions(), TemplateSpec{Key: "scout", Name: "Scout", Initial: json.RawMessage(`{"level":1}`),
+		UnlockCost: &assets.ItemStack{Key: cost, Quantity: 1}, ConstellationMaterial: catalyst})
+	templates, err := NewTemplateCatalog(specs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.templates = templates
+	s.growth.DuplicateOverflow = DuplicateOverflowSpec{DrawItem: draw, Currency: currency, Points: 3}
+	bag, err := assets.NewRepository(store.DB(), assets.GoldCurrency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bag.CreditReward(ctx, protagonist.ID, "test", "invitations", nil, assets.ItemStack{Key: cost, Quantity: 9}); err != nil {
+		t.Fatal(err)
+	}
+	account := protagonist.AccountID
+	acquire := growthRequest{Character: protagonist.ID, Template: "scout", Operation: "acquire"}
+	mutate := func(key string, request growthRequest, target any) {
+		t.Helper()
+		result, err := s.mutateGrowth(ctx, account, key, request)
+		if err != nil {
+			t.Fatalf("%s: %v", key, err)
+		}
+		if err := json.Unmarshal(result, target); err != nil {
+			t.Fatalf("%s: %v", key, err)
+		}
+	}
+	var first acquisitionReceipt
+	mutate("copy-1", acquire, &first)
+	if !first.Created || first.CopiesReceived != 1 || first.Item != nil {
+		t.Fatalf("first copy did not create exactly one character: %+v", first)
+	}
+	refine := growthRequest{Character: first.CharacterID, Operation: "constellation"}
+	if _, err := s.mutateGrowth(ctx, account, "refine-early", refine); !errors.Is(err, errGrowthMaterial) {
+		t.Fatalf("constellation increased without entitlement: %v", err)
+	}
+	for copy := int64(2); copy <= 7; copy++ {
+		var receipt acquisitionReceipt
+		mutate(fmt.Sprintf("copy-%d", copy), acquire, &receipt)
+		if receipt.Created || receipt.CharacterID != first.CharacterID || receipt.CopiesReceived != copy || receipt.Points != 0 ||
+			receipt.Item == nil || *receipt.Item != (assets.ItemStack{Key: catalyst, Quantity: 1}) {
+			t.Fatalf("incorrect reward on copy %d: %+v", copy, receipt)
+		}
+	}
+	assertInventory := func(want map[string]int64, points int64) {
+		t.Helper()
+		stacks, err := assets.ReadItems(ctx, store.DB(), protagonist.ID)
+		if err != nil || len(stacks) != len(want) {
+			t.Fatalf("stacks = %+v, want %v (%v)", stacks, want, err)
+		}
+		for _, stack := range stacks {
+			if stack.Quantity != want[stack.Key] {
+				t.Fatalf("unexpected item stack %+v, want %v", stack, want)
+			}
+		}
+		wallet, err := assets.ReadWallet(ctx, store.DB(), protagonist.ID)
+		if err != nil || wallet[currency] != points {
+			t.Fatalf("wallet = %+v, want %d points (%v)", wallet, points, err)
+		}
+	}
+	assertGrowth := func(copies int64, rank int, materials int64) {
+		t.Helper()
+		view, err := s.characterGrowth(ctx, account, first.CharacterID)
+		if err != nil || view.Level != 1 || view.CopiesReceived != copies || view.Refinement != rank ||
+			view.Stats.AttackDamage != 10+int32(2*rank) || view.Constellation == nil || view.Constellation.Quantity != materials ||
+			view.Constellation.Available != (materials > 0 && rank < maxRefinement) {
+			t.Fatalf("growth view = %+v, constellation = %+v (%v)", view, view.Constellation, err)
+		}
+	}
+	func() {
+		if _, err := store.DB().ExecContext(ctx, `ALTER TABLE character_growth_actions ADD CONSTRAINT reject_copy_eight
+			CHECK (request_id <> 'copy-8') NOT VALID`); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if _, err := store.DB().ExecContext(ctx, `ALTER TABLE character_growth_actions DROP CONSTRAINT reject_copy_eight`); err != nil {
+				t.Error(err)
+			}
+		}()
+		if _, err := s.mutateGrowth(ctx, account, "copy-8", acquire); err == nil {
+			t.Fatal("an acquisition succeeded without an operation receipt")
+		}
+		assertGrowth(7, 0, 6)
+		assertInventory(map[string]int64{cost: 2, catalyst: 6}, 0)
+	}()
+	type response struct {
+		data json.RawMessage
+		err  error
+	}
+	replies := make(chan response, 2)
+	for range 2 {
+		go func() {
+			data, err := s.mutateGrowth(ctx, account, "copy-8", acquire)
+			replies <- response{data, err}
+		}()
+	}
+	a, b := <-replies, <-replies
+	var overflow, replay acquisitionReceipt
+	if a.err != nil || b.err != nil || json.Unmarshal(a.data, &overflow) != nil || json.Unmarshal(b.data, &replay) != nil ||
+		!reflect.DeepEqual(overflow, replay) ||
+		overflow.CopiesReceived != 8 || overflow.Currency != currency || overflow.Points != 3 || overflow.Item == nil ||
+		*overflow.Item != (assets.ItemStack{Key: draw, Quantity: 1}) {
+		t.Fatalf("eighth copy did not issue one replayable overflow reward: %s (%v), %s (%v)", a.data, a.err, b.data, b.err)
+	}
+	if _, err := s.mutateGrowth(ctx, account, "copy-8", refine); !errors.Is(err, backend.ErrConflict) {
+		t.Fatalf("an unrelated operation reused an acquisition receipt: %v", err)
+	}
+	assertGrowth(8, 0, 6)
+	assertInventory(map[string]int64{cost: 1, catalyst: 6, draw: 1}, 3)
+	for rank := 1; rank <= maxRefinement; rank++ {
+		key := fmt.Sprintf("rank-%d", rank)
+		for range 2 {
+			var grown growthView
+			mutate(key, refine, &grown)
+			if grown.Refinement != rank {
+				t.Fatalf("constellation receipt = %d, want %d", grown.Refinement, rank)
+			}
+		}
+	}
+	if _, err := s.mutateGrowth(ctx, account, "too-high", refine); !errors.Is(err, errMaxRefinement) {
+		t.Fatalf("a seventh constellation was permitted: %v", err)
+	}
+	var ninth acquisitionReceipt
+	mutate("copy-9", acquire, &ninth)
+	assertGrowth(9, 6, 0)
+	assertInventory(map[string]int64{draw: 2}, 6)
+	roster, err := store.Characters(ctx, account)
+	if err != nil || len(roster) != 2 {
+		t.Fatalf("duplicates inflated the roster: %+v (%v)", roster, err)
 	}
 }
 

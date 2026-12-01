@@ -49,26 +49,33 @@ type growthGearOption struct {
 }
 
 type growthAcquisition struct {
-	Template   string `json:"template"`
-	Name       string `json:"name"`
-	Material   string `json:"material"`
-	Quantity   int64  `json:"quantity"`
-	Owned      bool   `json:"owned"`
-	Refinement int    `json:"refinement"`
-	Available  bool   `json:"available"`
+	Template       string `json:"template"`
+	Name           string `json:"name"`
+	Material       string `json:"material"`
+	Quantity       int64  `json:"quantity"`
+	CopiesReceived int64  `json:"copies_received"`
+	Available      bool   `json:"available"`
+}
+
+type growthConstellation struct {
+	Material  string `json:"material"`
+	Quantity  int64  `json:"quantity"`
+	Available bool   `json:"available"`
 }
 
 type growthView struct {
-	CharacterID         string              `json:"character_id"`
-	Level               int                 `json:"level"`
-	Experience          int64               `json:"experience"`
-	Refinement          int                 `json:"refinement"`
-	Equipment           []growthGear        `json:"equipment"`
-	Options             []growthGearOption  `json:"options"`
-	Stats               growthStats         `json:"stats"`
-	ChargedBow          bool                `json:"charged_bow"`
-	Acquisitions        []growthAcquisition `json:"acquisitions"`
-	ExperienceMaterials []growthMaterial    `json:"experience_materials"`
+	CharacterID         string               `json:"character_id"`
+	Level               int                  `json:"level"`
+	Experience          int64                `json:"experience"`
+	Refinement          int                  `json:"refinement"`
+	CopiesReceived      int64                `json:"copies_received"`
+	Constellation       *growthConstellation `json:"constellation,omitempty"`
+	Equipment           []growthGear         `json:"equipment"`
+	Options             []growthGearOption   `json:"options"`
+	Stats               growthStats          `json:"stats"`
+	ChargedBow          bool                 `json:"charged_bow"`
+	Acquisitions        []growthAcquisition  `json:"acquisitions"`
+	ExperienceMaterials []growthMaterial     `json:"experience_materials"`
 }
 
 type growthMaterial struct {
@@ -83,13 +90,6 @@ type growthRequest struct {
 	Item      string `json:"item,omitempty"`
 	Template  string `json:"template,omitempty"`
 	Quantity  int64  `json:"quantity,omitempty"`
-}
-
-type acquisitionReceipt struct {
-	CharacterID string `json:"character_id"`
-	Template    string `json:"template"`
-	Refinement  int    `json:"refinement"`
-	Created     bool   `json:"created"`
 }
 
 func (s *Service) RegisterGrowthRoutes(a PlayerRoutes) {
@@ -116,6 +116,12 @@ func (s *Service) RegisterGrowthRoutes(a PlayerRoutes) {
 		}
 		result, err := s.mutateGrowth(r.Context(), caller.ID, r.Header.Get("Idempotency-Key"), growthRequest{
 			Character: r.PathValue("character"), Operation: "acquire", Template: input.Template,
+		})
+		return httpjson.OK(w, result, err)
+	})
+	a.Protect("POST "+path+"/constellation", func(w http.ResponseWriter, r *http.Request, caller identity.Identity) error {
+		result, err := s.mutateGrowth(r.Context(), caller.ID, r.Header.Get("Idempotency-Key"), growthRequest{
+			Character: r.PathValue("character"), Operation: "constellation",
 		})
 		return httpjson.OK(w, result, err)
 	})
@@ -162,7 +168,8 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characte
 	profile := s.growth.profile(saved)
 	template, _ := s.templates.lookup(character.Template)
 	view := growthView{CharacterID: character.ID, Level: saved.level(), Experience: saved.Experience, Refinement: saved.Growth.Refinement,
-		Equipment: make([]growthGear, 0), Options: make([]growthGearOption, 0, len(s.growth.Equipment)),
+		CopiesReceived: saved.Growth.copiesReceived(),
+		Equipment:      make([]growthGear, 0), Options: make([]growthGearOption, 0, len(s.growth.Equipment)),
 		Acquisitions:        make([]growthAcquisition, 0, len(s.templates.entries)),
 		ExperienceMaterials: make([]growthMaterial, 0, len(s.growth.ExperienceMaterials)),
 		ChargedBow:          slices.Contains(template.ProjectileActions, exploration.ChargedArrowAction),
@@ -179,6 +186,11 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characte
 	materials := make(map[string]int64, len(stacks))
 	for _, stack := range stacks {
 		materials[stack.Key] = stack.Quantity
+	}
+	if material := template.ConstellationMaterial; material != "" {
+		quantity := materials[material]
+		view.Constellation = &growthConstellation{Material: material, Quantity: quantity, Available: quantity > 0 &&
+			saved.Growth.Refinement < maxRefinement && int64(saved.Growth.Refinement) < saved.Growth.DuplicateAcquisitions}
 	}
 	for _, material := range s.growth.ExperienceMaterials {
 		view.ExperienceMaterials = append(view.ExperienceMaterials, growthMaterial{ExperienceMaterialSpec: material, Quantity: materials[material.Key]})
@@ -200,17 +212,17 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characte
 		if err != nil && err != postgres.ErrNotFound {
 			return growthView{}, err
 		}
-		var refinement int
+		var copies int64
 		if owned.ID != "" {
 			ownedSave, err := readGrowthSave(owned)
 			if err != nil {
 				return growthView{}, err
 			}
-			refinement = ownedSave.Growth.Refinement
+			copies = ownedSave.Growth.copiesReceived()
 		}
 		view.Acquisitions = append(view.Acquisitions, growthAcquisition{Template: spec.Key, Name: spec.Name,
-			Material: spec.UnlockCost.Key, Quantity: spec.UnlockCost.Quantity, Owned: owned.ID != "", Refinement: refinement,
-			Available: refinement < maxRefinement && materials[spec.UnlockCost.Key] >= spec.UnlockCost.Quantity})
+			Material: spec.UnlockCost.Key, Quantity: spec.UnlockCost.Quantity, CopiesReceived: copies,
+			Available: materials[spec.UnlockCost.Key] >= spec.UnlockCost.Quantity})
 	}
 	return view, nil
 }
@@ -250,6 +262,8 @@ func (s *Service) mutateGrowth(ctx context.Context, account, key string, request
 			result, err = s.equipGrowth(ctx, tx, character, key, request.Slot, request.Item)
 		case "acquire":
 			result, err = s.acquireGrowth(ctx, tx, character, key, request.Template)
+		case "constellation":
+			result, err = s.increaseConstellation(ctx, tx, character, key)
 		case "experience":
 			result, err = s.applyExperienceMaterial(ctx, tx, character, key, assets.ItemStack{Key: request.Item, Quantity: request.Quantity})
 		default:
@@ -285,7 +299,7 @@ func (s *Service) equipGrowth(ctx context.Context, tx *sql.Tx, character charact
 			return growthView{}, postgres.ErrInvalid
 		}
 		if growth.Owned[item].ID == "" {
-			if err := spendGrowthMaterial(ctx, tx, character, request, spec.Cost); err != nil {
+			if _, err := spendGrowthMaterial(ctx, tx, character, request, spec.Cost); err != nil {
 				return growthView{}, err
 			}
 			if growth.Owned == nil {
@@ -305,39 +319,6 @@ func (s *Service) equipGrowth(ctx context.Context, tx *sql.Tx, character charact
 	return s.growthView(ctx, tx, updated)
 }
 
-func (s *Service) acquireGrowth(ctx context.Context, tx *sql.Tx, source characters.Profile, request, template string) (acquisitionReceipt, error) {
-	spec, found := s.templates.lookup(template)
-	if !found || spec.UnlockCost == nil {
-		return acquisitionReceipt{}, postgres.ErrInvalid
-	}
-	target, err := characters.LockFirstOfTemplate(ctx, tx, source.AccountID, template)
-	if err != nil && err != postgres.ErrNotFound {
-		return acquisitionReceipt{}, err
-	}
-	created := target.ID == ""
-	if err := spendGrowthMaterial(ctx, tx, source, request, *spec.UnlockCost); err != nil {
-		return acquisitionReceipt{}, err
-	}
-	if created {
-		name := []rune(spec.Name)
-		if len(name) > 24 {
-			name = name[:24]
-		}
-		target, err = characters.Create(ctx, tx, source.AccountID, string(name)+"-"+rand.Text()[:6], template, spec.Initial)
-		return acquisitionReceipt{CharacterID: target.ID, Template: template, Created: true}, err
-	}
-	saved, err := readGrowthSave(target)
-	if err != nil {
-		return acquisitionReceipt{}, err
-	}
-	if saved.Growth.Refinement >= maxRefinement {
-		return acquisitionReceipt{}, errMaxRefinement
-	}
-	saved.Growth.Refinement++
-	_, err = writeGrowthSave(ctx, tx, target, saved.Growth)
-	return acquisitionReceipt{CharacterID: target.ID, Template: template, Refinement: saved.Growth.Refinement}, err
-}
-
 // Campaigns have a stable backpack attached to the protagonist's principal.
 // The platform's standalone characters continue to own their item stacks.
 func growthBackpack(ctx context.Context, tx *sql.Tx, character characters.Profile) (string, error) {
@@ -347,23 +328,23 @@ func growthBackpack(ctx context.Context, tx *sql.Tx, character characters.Profil
 	return backpack, err
 }
 
-func spendGrowthMaterial(ctx context.Context, tx *sql.Tx, character characters.Profile, receipt string, cost assets.ItemStack) error {
+func spendGrowthMaterial(ctx context.Context, tx *sql.Tx, character characters.Profile, receipt string, cost assets.ItemStack) (assets.Writer, error) {
 	backpack, err := growthBackpack(ctx, tx, character)
 	if err != nil {
-		return err
+		return assets.Writer{}, err
 	}
 	writer, err := assets.LockCharacterTx(ctx, tx, backpack)
 	if err != nil {
-		return err
+		return assets.Writer{}, err
 	}
 	spent, err := writer.Spend(ctx, assets.GoldCurrency, "growth", receipt, nil, cost)
 	if err != nil {
-		return err
+		return assets.Writer{}, err
 	}
 	if !spent {
-		return errGrowthMaterial
+		return assets.Writer{}, errGrowthMaterial
 	}
-	return nil
+	return writer, nil
 }
 
 func (s *Service) applyExperienceMaterial(ctx context.Context, tx *sql.Tx, character characters.Profile, request string, cost assets.ItemStack) (growthView, error) {
@@ -378,7 +359,7 @@ func (s *Service) applyExperienceMaterial(ctx context.Context, tx *sql.Tx, chara
 	if progress.Level >= 10_000 {
 		return growthView{}, errMaxCharacterLevel
 	}
-	if err := spendGrowthMaterial(ctx, tx, character, request, cost); err != nil {
+	if _, err := spendGrowthMaterial(ctx, tx, character, request, cost); err != nil {
 		return growthView{}, err
 	}
 	total := min(xpLimit, progress.Experience+cost.Quantity*s.growth.ExperienceMaterials[index].Experience)

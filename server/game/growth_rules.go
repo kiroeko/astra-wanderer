@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
@@ -37,6 +38,7 @@ type GrowthRules struct {
 	PerRefinement       GrowthBonus              `json:"per_refinement"`
 	Equipment           []EquipmentSpec          `json:"equipment"`
 	ExperienceMaterials []ExperienceMaterialSpec `json:"experience_materials,omitempty"`
+	DuplicateOverflow   DuplicateOverflowSpec    `json:"duplicate_overflow"`
 }
 
 type ExperienceMaterialSpec struct {
@@ -44,8 +46,15 @@ type ExperienceMaterialSpec struct {
 	Experience int64  `json:"experience"`
 }
 
+type DuplicateOverflowSpec struct {
+	DrawItem string `json:"draw_item"`
+	Currency string `json:"currency"`
+	Points   int64  `json:"points"`
+}
+
 func DefaultGrowthRules() GrowthRules {
 	return GrowthRules{PerLevel: GrowthBonus{Health: 5, Damage: 1}, PerRefinement: GrowthBonus{Health: 10, Damage: 2},
+		DuplicateOverflow:   DuplicateOverflowSpec{DrawItem: "character-draw", Currency: "character-exchange", Points: 1},
 		ExperienceMaterials: []ExperienceMaterialSpec{{Key: "forest-supply", Experience: 25}, {Key: "ruins-token", Experience: 40}},
 		Equipment: []EquipmentSpec{
 			{Key: "trail-blade", Name: "巡林剑", Slot: "weapon", Cost: assets.ItemStack{Key: "forest-supply", Quantity: 1}, Bonus: GrowthBonus{Damage: 5}},
@@ -56,6 +65,10 @@ func DefaultGrowthRules() GrowthRules {
 func (g GrowthRules) Validate() error {
 	if !g.PerLevel.valid() || !g.PerRefinement.valid() {
 		return fmt.Errorf("growth coefficients must be between 0 and 1,000,000")
+	}
+	if overflow := g.DuplicateOverflow; !keys.Valid(overflow.DrawItem, 64) || !assets.ValidCurrency(overflow.Currency) ||
+		overflow.Points < 1 || overflow.Points > assets.MaxWalletBalance {
+		return errors.New("duplicate_overflow requires a draw item, currency, and positive points")
 	}
 	seen := make(map[string]bool, len(g.Equipment))
 	for _, item := range g.Equipment {
@@ -89,10 +102,13 @@ type equipmentInstance struct {
 }
 
 type characterGrowth struct {
-	Refinement int                          `json:"refinement,omitempty"`
-	Owned      map[string]equipmentInstance `json:"owned,omitempty"`    // Equipment template key to owned instance.
-	Equipped   map[string]string            `json:"equipped,omitempty"` // Slot to equipment template key.
+	Refinement            int                          `json:"refinement,omitempty"`
+	DuplicateAcquisitions int64                        `json:"duplicate_acquisitions,omitempty"`
+	Owned                 map[string]equipmentInstance `json:"owned,omitempty"`    // Equipment template key to owned instance.
+	Equipped              map[string]string            `json:"equipped,omitempty"` // Slot to equipment template key.
 }
+
+func (g characterGrowth) copiesReceived() int64 { return 1 + g.DuplicateAcquisitions }
 
 type growthSave struct {
 	Level      *int                               `json:"level"`
@@ -111,7 +127,7 @@ func (s growthSave) level() int {
 
 func (g GrowthRules) profile(saved growthSave) combat.PlayerProfile {
 	level := int64(saved.level() - 1)
-	refinement := int64(min(max(0, saved.Growth.Refinement), maxRefinement))
+	refinement := int64(saved.Growth.Refinement)
 	health := level*int64(g.PerLevel.Health) + refinement*int64(g.PerRefinement.Health)
 	damage := level*int64(g.PerLevel.Damage) + refinement*int64(g.PerRefinement.Damage)
 	for slot, item := range saved.Growth.Equipped {
@@ -156,6 +172,11 @@ func parseCharacterSave(data json.RawMessage) (growthSave, error) {
 	}
 	if saved.level() < 1 || saved.level() > 10_000 || saved.Experience < 0 || saved.Experience > xpLimit {
 		return growthSave{}, errors.New("invalid character level or experience")
+	}
+	growth := saved.Growth
+	if growth.DuplicateAcquisitions < 0 || growth.DuplicateAcquisitions >= math.MaxInt64 || growth.Refinement < 0 ||
+		growth.Refinement > maxRefinement || int64(growth.Refinement) > growth.DuplicateAcquisitions {
+		return growthSave{}, errors.New("invalid character duplicate acquisitions or refinement")
 	}
 	if err := (combat.PlayerProfile{Attributes: saved.Attributes}).Validate(); err != nil {
 		return growthSave{}, err

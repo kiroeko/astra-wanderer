@@ -28,9 +28,11 @@
 
 `gameplay.growth.experience_materials` 按道具键配置每份材料提供的角色经验。默认林地补给提供 25 点，遗迹信物提供 40 点。先选择角色，再在「角色成长」里使用材料。接口是 `POST /v1/characters/{character}/growth/experience`，提交 `item`、`quantity` 和请求头 `Idempotency-Key`。
 
-花 2 枚 `forest-mark` 可获得远射手实例。重复获取会给同一个实例增加一次培养，最多 6 次。每次额外增加 10 点生命上限和 2 点攻击。等级、培养和装备提供的攻击增量也作用于探索箭矢。成长面板和服务端入场使用同一套属性计算。改变装备或培养结果后，下一次正式入场会加载新属性，已在房间里的角色沿用本次入场快照。养成数值和材料费用在启动内容中配置。[模板与成长配置](CONFIGURATION.md#玩法与角色) · [属性计算](../../server/game/growth_rules.go)
+花 2 枚 `forest-mark` 可获得 1 级远射手。累计第 2 到第 7 次获得时，每次给共享背包发放一份 `constellation.farshot`。选择远射手并点击「提升命座」，会消耗一份已到账材料，提升一阶，最多六阶。第 8 次起，每次发放一份 `character-draw` 和配置数量的 `character-exchange` 积分，未使用的命座材料可保留。抽取道具的发放已接通，抽取活动本身由后续渠道使用。
 
-装备和角色获取需要 `Idempotency-Key`。服务端在一次 PostgreSQL 事务内核验所有权、扣除已确认材料、保存角色或装备，写入资产流水和回执。同一个账号用同一个键重试会得到原回执。[成长接口](../../server/game/growth.go)
+默认每阶命座增加 10 点生命上限和 2 点攻击。等级、命座和装备提供的攻击增量也作用于探索箭矢。成长面板和服务端入场使用同一套属性计算。变更装备或命座后，下一次正式入场会加载新属性，已在房间里的角色沿用本次入场快照。[模板与成长配置](CONFIGURATION.md#玩法与角色) · [属性计算](../../server/game/growth_rules.go)
+
+角色获取使用 `POST /v1/characters/{character}/growth/acquire`，请求体为 `{"template":"farshot"}`。返回角色实例 ID、获得次数和此次到账的物品或积分。命座提升使用 `POST /v1/characters/{character}/growth/constellation`，路径指定要培养的角色，返回该角色的最新成长视图。两条接口和装备、经验材料操作均要求 `Idempotency-Key`。扣费、设置、发放、资产流水和回执在同一 PostgreSQL 事务内提交。同一账号用同键重试同一请求会得到原回执。[成长接口](../../server/game/growth.go)
 
 ## 发行验收
 

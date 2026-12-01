@@ -7,17 +7,19 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
 type TemplateSpec struct {
-	Key                 string            `json:"key"`
-	Name                string            `json:"name"`
-	Initial             json.RawMessage   `json:"initial"`
-	ProjectileActions   []uint32          `json:"projectile_actions,omitempty"`
-	UnlockCost          *assets.ItemStack `json:"unlock_cost,omitempty"`
-	RequiresAcquisition bool              `json:"requires_acquisition,omitempty"`
+	Key                   string            `json:"key"`
+	Name                  string            `json:"name"`
+	Initial               json.RawMessage   `json:"initial"`
+	ProjectileActions     []uint32          `json:"projectile_actions,omitempty"`
+	UnlockCost            *assets.ItemStack `json:"unlock_cost,omitempty"`
+	RequiresAcquisition   bool              `json:"requires_acquisition,omitempty"`
+	ConstellationMaterial string            `json:"constellation_material,omitempty"`
 }
 
 // TemplateCatalog owns the validated startup definitions and never exposes its
@@ -32,6 +34,7 @@ func NewTemplateCatalog(specs []TemplateSpec) (TemplateCatalog, error) {
 		return TemplateCatalog{}, errors.New("must offer at least one template")
 	}
 	result := TemplateCatalog{entries: make([]TemplateSpec, 0, len(specs)), byKey: make(map[string]int, len(specs))}
+	materials := make(map[string]bool, len(specs))
 	starter := false
 	for i, spec := range specs {
 		if err := spec.public().Validate(); err != nil {
@@ -41,8 +44,8 @@ func NewTemplateCatalog(specs []TemplateSpec) (TemplateCatalog, error) {
 		if err != nil {
 			return TemplateCatalog{}, fmt.Errorf("[%d].initial: %w", i, err)
 		}
-		if initial.level() != 1 || initial.Experience != 0 {
-			return TemplateCatalog{}, fmt.Errorf("[%d].initial: a newly acquired character starts at level 1 with no experience", i)
+		if initial.level() != 1 || initial.Experience != 0 || initial.Growth.DuplicateAcquisitions != 0 {
+			return TemplateCatalog{}, fmt.Errorf("[%d].initial: a newly acquired character starts at level 1 with no experience or duplicates", i)
 		}
 		if _, found := result.byKey[spec.Key]; found {
 			return TemplateCatalog{}, fmt.Errorf("[%d]: duplicate key", i)
@@ -55,6 +58,15 @@ func NewTemplateCatalog(specs []TemplateSpec) (TemplateCatalog, error) {
 		if spec.UnlockCost != nil && !validGrowthCost(*spec.UnlockCost) {
 			return TemplateCatalog{}, fmt.Errorf("[%d].unlock_cost: invalid material cost", i)
 		}
+		if spec.UnlockCost != nil && spec.ConstellationMaterial == "" {
+			spec.ConstellationMaterial = "constellation." + spec.Key
+		}
+		if material := spec.ConstellationMaterial; material != "" {
+			if !keys.Valid(material, 64) || materials[material] {
+				return TemplateCatalog{}, fmt.Errorf("[%d].constellation_material: invalid or shared item key", i)
+			}
+			materials[material] = true
+		}
 		starter = starter || !spec.public().RequiresAcquisition
 		result.byKey[spec.Key] = len(result.entries)
 		result.entries = append(result.entries, spec)
@@ -63,6 +75,18 @@ func NewTemplateCatalog(specs []TemplateSpec) (TemplateCatalog, error) {
 		return TemplateCatalog{}, errors.New("must offer a starter without an unlock cost")
 	}
 	return result, nil
+}
+
+func (c TemplateCatalog) ValidateAcquisitionRewards(overflow DuplicateOverflowSpec) error {
+	for _, spec := range c.entries {
+		if spec.ConstellationMaterial == overflow.DrawItem || spec.UnlockCost != nil && spec.UnlockCost.Key == overflow.DrawItem {
+			return fmt.Errorf("template %q: the draw refund item must be distinct from the constellation material and unlock cost", spec.Key)
+		}
+		if spec.UnlockCost != nil && spec.UnlockCost.Key == spec.ConstellationMaterial {
+			return fmt.Errorf("template %q: the constellation material must be distinct from the unlock cost", spec.Key)
+		}
+	}
+	return nil
 }
 
 func (s TemplateSpec) clone() TemplateSpec {

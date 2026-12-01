@@ -74,7 +74,11 @@ func (g Settings) victory() backend.Payout {
 func (g Settings) templates() (game.TemplateCatalog, game.GrowthRules, error) {
 	growth := game.DefaultGrowthRules()
 	if g.Growth != nil {
+		defaultOverflow := growth.DuplicateOverflow
 		growth = *g.Growth
+		if growth.DuplicateOverflow == (game.DuplicateOverflowSpec{}) {
+			growth.DuplicateOverflow = defaultOverflow
+		}
 		growth.Equipment = slices.Clone(growth.Equipment)
 		growth.ExperienceMaterials = slices.Clone(growth.ExperienceMaterials)
 	}
@@ -99,6 +103,9 @@ func (g Settings) templates() (game.TemplateCatalog, game.GrowthRules, error) {
 	}
 	if err := growth.Validate(); err != nil {
 		return game.TemplateCatalog{}, game.GrowthRules{}, fmt.Errorf("gameplay.growth: %w", err)
+	}
+	if err := templates.ValidateAcquisitionRewards(growth.DuplicateOverflow); err != nil {
+		return game.TemplateCatalog{}, game.GrowthRules{}, fmt.Errorf("gameplay.character_templates: %w", err)
 	}
 	return templates, growth, nil
 }
