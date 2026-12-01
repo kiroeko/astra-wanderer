@@ -91,6 +91,11 @@ func (lib *Library) sleepExpeditionNPC(handle uintptr, code uint32) int32 {
 	return int32(status)
 }
 
+func (lib *Library) parkExpeditionNPC(handle uintptr, code uint32) int32 {
+	status, _, _ := lib.expeditionPark.Call(handle, uintptr(code))
+	return int32(status)
+}
+
 func (lib *Library) resetExpeditionNPC(handle uintptr, code uint32, spawn exploration.Point, keepAwake uint32) int32 {
 	status, _, _ := lib.expeditionReset.Call(handle, uintptr(code), uintptr(spawn.X), uintptr(spawn.Z), uintptr(keepAwake))
 	return int32(status)

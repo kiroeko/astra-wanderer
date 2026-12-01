@@ -11,20 +11,26 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
-func (e *expedition) updateActivity(payload []byte) bool {
+func (e *expedition) validActivity(policy combat.ActivityPolicy) bool {
+	return (policy.Bounds == nil || policy.Bounds.Valid()) && e.validGuardStage(policy.GuardStage)
+}
+
+func (e *expedition) updateActivity(payload []byte) (bool, error) {
 	var update combat.ActivityUpdate
-	if err := json.Unmarshal(payload, &update); err != nil || update.Actor == 0 ||
-		update.Policy.Bounds != nil && !update.Policy.Bounds.Valid() {
-		return false
+	if err := json.Unmarshal(payload, &update); err != nil || update.Actor == 0 || !e.validActivity(update.Policy) {
+		return false, nil
 	}
 	seat := slices.Index(e.players, update.Actor)
 	if seat < 0 {
-		return false
+		return false, nil
 	}
 	if update.Policy.Revision >= e.activities[seat].Revision {
+		if err := e.setGuardStage(update.Policy.GuardStage, update.Policy.Revision); err != nil {
+			return false, err
+		}
 		e.activities[seat] = update.Policy
 	}
-	return true
+	return true, nil
 }
 
 func (e *expedition) reviveInPlace(payload []byte) (bool, error) {

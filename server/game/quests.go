@@ -53,6 +53,7 @@ type QuestStep struct {
 	Reach        *QuestReach `json:"reach,omitempty"`
 	Defeats      int         `json:"defeats,omitempty"`
 	GuardSpawns  []string    `json:"guard_spawns,omitempty"`
+	StageGuards  []string    `json:"stage_guard_spawns,omitempty"`
 	WorldObjects []string    `json:"world_objects,omitempty"`
 }
 
@@ -254,6 +255,7 @@ func (start PlayerStart) WithQuests(content []QuestDefinition, layouts map[strin
 			}
 		}
 		steps := make(map[string]bool, len(quest.Steps))
+		staged := quest.usesGuardStages()
 		for _, step := range quest.Steps {
 			layout := layouts[step.Mode]
 			kinds := 0
@@ -269,6 +271,10 @@ func (start PlayerStart) WithQuests(content []QuestDefinition, layouts map[strin
 				return PlayerStart{}, fmt.Errorf("quest %q has an invalid step %q", quest.Key, step.Key)
 			}
 			steps[step.Key] = true
+			if staged && (quest.RoomVariant == "" || layout.Spatial != nil || !validGuardSpawnFilter(layout, step.StageGuards) ||
+				step.Defeats > 0 && len(step.StageGuards) == 0) {
+				return PlayerStart{}, fmt.Errorf("quest %q has invalid stage guard spawns in %q", quest.Key, step.Key)
+			}
 			if step.Reach != nil {
 				reach := step.Reach
 				if step.Dialogue != "" || reach.Radius < 1 || reach.Radius > 5000 || layout.Spatial != nil || !layout.Walkable(reach.Position) ||
@@ -279,6 +285,9 @@ func (start PlayerStart) WithQuests(content []QuestDefinition, layouts map[strin
 				if step.Dialogue != "" || step.Defeats < 1 || step.Defeats > 10000 || layout.Spatial != nil ||
 					len(layout.Guards) == 0 || !validGuardSpawnFilter(layout, step.GuardSpawns) {
 					return PlayerStart{}, fmt.Errorf("quest %q has an invalid defeat objective in %q", quest.Key, step.Key)
+				}
+				if staged && slices.ContainsFunc(step.GuardSpawns, func(key string) bool { return !slices.Contains(step.StageGuards, key) }) {
+					return PlayerStart{}, fmt.Errorf("quest %q uses a defeat target outside stage %q", quest.Key, step.Key)
 				}
 			} else if len(step.WorldObjects) != 0 {
 				if step.Dialogue != "" || !validWorldObjectFilter(layout, step.WorldObjects) {
@@ -319,6 +328,7 @@ func cloneQuests(quests []QuestDefinition) questCatalog {
 		quest.UnlockGates = slices.Clone(quest.UnlockGates)
 		for j := range quest.Steps {
 			quest.Steps[j].GuardSpawns = slices.Clone(quest.Steps[j].GuardSpawns)
+			quest.Steps[j].StageGuards = slices.Clone(quest.Steps[j].StageGuards)
 			quest.Steps[j].WorldObjects = slices.Clone(quest.Steps[j].WorldObjects)
 			if quest.Steps[j].Reach != nil {
 				reach := *quest.Steps[j].Reach

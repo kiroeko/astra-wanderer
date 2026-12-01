@@ -55,7 +55,7 @@ func (w *formationExpedition) stageFormationSignals(input netcode.TickInput, tra
 		default:
 			if signal.Name == combat.ActivitySignal {
 				var update combat.ActivityUpdate
-				if json.Unmarshal(signal.Payload, &update) == nil {
+				if json.Unmarshal(signal.Payload, &update) == nil && w.validActivity(update.Policy) {
 					for _, form := range w.forms {
 						if form.Fighters[form.Active].Actor == update.Actor &&
 							(form.Activity == nil || update.Policy.Revision >= form.Activity.Revision) {

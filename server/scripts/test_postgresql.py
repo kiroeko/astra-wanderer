@@ -49,6 +49,7 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/game", "TestPostgresOrdinaryGuardRefreshCommitsWithDrops"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestEntryUsesCommittedRoomPosition"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestNodesAndDefeatsSurviveReentry"),
+    (f"{SERVER_MODULE}/game", "TestPostgresQuestGuardStageFollowsPersistedNodeAndFiltersDefeats"),
     (f"{SERVER_MODULE}/game", "TestPostgresStableDefeatAndPassiveObjectives"),
     (f"{SERVER_MODULE}/game", "TestPostgresGroundDropsStayInOriginalInstance"),
     (f"{SERVER_MODULE}/game", "TestPostgresWorldLevelUnlockAndAdjustment"),
@@ -64,6 +65,7 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/game/native", "TestExpeditionFormationSelectsNextLivingBodyAfterDefeat/open"),
     (f"{SERVER_MODULE}/game/native", "TestExpeditionFormationSelectsNextLivingBodyAfterDefeat/manual_switch_locked"),
     (f"{SERVER_MODULE}/game/native", "TestExpeditionArrowKeepsGrowthDamageAfterRestore"),
+    (f"{SERVER_MODULE}/game/native", "TestExpeditionQuestStagesWakeOnlySelectedNearbyGuards"),
     (f"{SERVER_MODULE}/platform/core", "TestDomainWriteOwnership"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresPlatformIdentityAndExactlyOnceRedemption"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresUnfulfilledReversalFencesDelayedPaidProof"),
@@ -83,6 +85,7 @@ REQUIRED_SERVER_TESTS = {
 } | {(f"{SERVER_MODULE}/platform/backend", test) for test in PLATFORM_ASSEMBLIES.values()}
 if os.name == "nt":
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles/quest_guard_stages"))
 EXAMPLE_ASSEMBLIES = {
     "storage": "TestPostgresAccountsAndStorageFromEmptyDatabase",
     "configs": "TestPostgresConfigurationFromEmptyDatabase",

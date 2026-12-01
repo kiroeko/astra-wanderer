@@ -66,6 +66,8 @@ type expedition struct {
 	guardInstances            map[netcode.ActorID]guardInstance
 	guardRespawns             map[netcode.Tick][]netcode.ActorID
 	completedGuards           map[uint32]bool
+	guardStage                *combat.GuardStage
+	guardStageRevision        uint64
 	worldEncounterStateLoaded bool
 	residency                 expeditionResidency
 	projectiles               expeditionProjectiles
@@ -171,6 +173,7 @@ func (e *expedition) configureRuntime(seats, npcCapacity, eventCapacity int, rat
 	e.hits = make(map[netcode.ActorID]map[netcode.ActorID]struct{})
 	e.criticalGuards = make(map[uint32]struct{}, len(e.layout.CriticalEncounters))
 	e.guardInstances = make(map[netcode.ActorID]guardInstance)
+	e.guardStage, e.guardStageRevision = nil, 0
 	if e.layout.OrdinaryGuardRespawnSeconds != 0 {
 		e.guardRespawns = make(map[netcode.Tick][]netcode.ActorID)
 	}
@@ -295,6 +298,9 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 		}
 		e.completedGuards = completed
 		e.worldEncounterStateLoaded = true
+	}
+	if err := e.stageGuardAdmissions(input.Seats); err != nil {
+		return netcode.Frame{}, err
 	}
 	signals, err := e.applyGuardResets(input.Signals)
 	if err != nil {

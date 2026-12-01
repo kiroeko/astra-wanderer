@@ -552,7 +552,7 @@ struct Arena::State {
         dormant_npcs.erase(cold);
     }
 
-    [[nodiscard]] bool sleep_npc(Combatant id) {
+    [[nodiscard]] bool sleep_npc(Combatant id, bool cancel_impacts = false) {
         if (!stream_npcs || !is_npc(id)) {
             throw std::invalid_argument("Expected a streamed NPC identifier.");
         }
@@ -562,7 +562,10 @@ struct Arena::State {
         }
         const auto entity = entry->second.entity;
         auto [position, health, attack, buffs] = registry.get<Position, Health, MeleeAttack, BuffSet>(entity);
-        if (attack.impact || std::ranges::any_of(players, [&](Combatant seat) {
+        if (cancel_impacts) {
+            cancel_impacts_targeting(id);
+            attack.impact.reset();
+        } else if (attack.impact || std::ranges::any_of(players, [&](Combatant seat) {
                 const auto player = entity_for(seat);
                 if (player == entt::null) return false;
                 const auto& impact = registry.get<MeleeAttack>(player).impact;
@@ -578,6 +581,18 @@ struct Arena::State {
         }
         erase_active_npc(id, entity);
         return true;
+    }
+
+    void cancel_impacts_targeting(Combatant id) {
+        for (const auto player : players) {
+            const auto entity = entity_for(player);
+            if (entity != entt::null) {
+                auto& attack = registry.get<MeleeAttack>(entity);
+                if (attack.impact && attack.impact->target == id) {
+                    attack.impact.reset();
+                }
+            }
+        }
     }
 
     [[nodiscard]] bool reset_defeated_npc(Combatant id, Position spawn, bool keep_awake) {
@@ -596,15 +611,7 @@ struct Arena::State {
         if (alive(id)) {
             throw std::invalid_argument("Expected a defeated active NPC.");
         }
-        for (const auto player : players) {
-            const auto entity = entity_for(player);
-            if (entity != entt::null) {
-                auto& attack = registry.get<MeleeAttack>(entity);
-                if (attack.impact && attack.impact->target == id) {
-                    attack.impact.reset();
-                }
-            }
-        }
+        cancel_impacts_targeting(id);
         erase_active_npc(id, entry->second.entity);
         if (keep_awake) {
             wake_npc(id, spawn);
@@ -1249,6 +1256,10 @@ void Arena::wake_npc(Combatant id, Position spawn) {
 
 bool Arena::sleep_npc(Combatant id) {
     return state_->sleep_npc(id);
+}
+
+void Arena::park_npc(Combatant id) {
+    (void)state_->sleep_npc(id, true);
 }
 
 bool Arena::reset_defeated_npc(Combatant id, Position spawn, bool keep_awake) {

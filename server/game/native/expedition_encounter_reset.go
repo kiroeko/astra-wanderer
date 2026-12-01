@@ -81,7 +81,11 @@ func (e *expedition) applyGuardResets(input []netcode.RoomSignal) ([]netcode.Roo
 			continue
 		}
 		if signal.Name == combat.ActivitySignal {
-			output[index].Rejected = !e.updateActivity(signal.Payload)
+			updated, err := e.updateActivity(signal.Payload)
+			if err != nil {
+				return nil, err
+			}
+			output[index].Rejected = !updated
 			continue
 		}
 		if signal.Name != exploration.EncounterResetSignal {
@@ -125,7 +129,7 @@ func (e *expedition) resetDefeatedGuard(guard netcode.ActorID) error {
 		return nil
 	}
 	var keepAwake uint32
-	if _, warm := rest.simulated[home]; warm {
+	if _, warm := rest.simulated[home]; warm && e.allowsGuard(id) {
 		keepAwake = 1
 	}
 	status := e.lib.resetExpeditionNPC(e.handle, expeditionGuardCode(id), spawn, keepAwake)

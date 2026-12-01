@@ -341,6 +341,18 @@ int32_t astra_expedition_sleep_npc(void* handle, uint32_t code) {
     }
 }
 
+int32_t astra_expedition_park_npc(void* handle, uint32_t code) {
+    if (!handle) {
+        return -1;
+    }
+    try {
+        static_cast<Arena*>(handle)->park_npc(static_cast<Combatant>(code));
+        return 0;
+    } catch (...) {
+        return -1;
+    }
+}
+
 int32_t astra_expedition_reset_npc(void* handle, uint32_t code, int32_t x, int32_t z, uint32_t keep_awake) {
     if (!handle || keep_awake > 1) {
         return -1;

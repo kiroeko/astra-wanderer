@@ -97,18 +97,22 @@ func (s *Service) PreparePlayerAdmission(ctx context.Context, room directory.Roo
 			return nil, errQuestActivity
 		}
 	}
-	if quest.Area == nil {
+	stage := quest.guardStage(cursor.Step, s.layouts[room.Mode])
+	if quest.Area == nil && stage == nil {
 		return raw, nil
 	}
 	var restore combat.PlayerProfile
 	if err := json.Unmarshal(raw, &restore); err != nil {
 		return nil, err
 	}
-	policy := &combat.ActivityPolicy{Bounds: quest.Area.motionBounds(), LockCharacterSwitch: quest.Required}
+	policy := &combat.ActivityPolicy{LockCharacterSwitch: quest.Required, GuardStage: stage}
+	if quest.Area != nil {
+		policy.Bounds = quest.Area.motionBounds()
+	}
 	if err := s.Store.DB().QueryRowContext(ctx, `SELECT quest_revision FROM player_saves WHERE account_id=$1`, profile.AccountID).Scan(&policy.Revision); err != nil {
 		return nil, err
 	}
-	if restore.Spawn == nil || !policy.Bounds.Contains(restore.Spawn.X, restore.Spawn.Z) {
+	if policy.Bounds != nil && (restore.Spawn == nil || !policy.Bounds.Contains(restore.Spawn.X, restore.Spawn.Z)) {
 		if quest.Required {
 			restore.Spawn = &combat.SpawnPosition{X: save.Position.X, Z: save.Position.Z}
 		} else if step := quest.Steps[index]; step.Reach != nil {

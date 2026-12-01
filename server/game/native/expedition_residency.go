@@ -347,12 +347,7 @@ func (r *expeditionResidency) updateGuards(e *expedition, active map[netcode.Chu
 				continue
 			}
 			spawn := e.layout.Guards[id-1]
-			if home := grid.ChunkAt(0, spawn.X, spawn.Z); home != cell {
-				if r.parked[cell] == nil {
-					r.parked[cell] = make(map[uint32]exploration.Point)
-				}
-				r.parked[cell][id], r.displaced[id] = point, cell
-			}
+			r.recordParkedGuard(id, point, grid.ChunkAt(0, spawn.X, spawn.Z), cell)
 		case 1:
 			live[id] = struct{}{}
 		default:
@@ -392,7 +387,7 @@ func (r *expeditionResidency) updateGuards(e *expedition, active map[netcode.Chu
 		}
 		delete(r.pendingGuards, cell)
 		add := func(id uint32) {
-			if _, already := live[id]; already || e.completedGuards[id] {
+			if _, already := live[id]; already || e.completedGuards[id] || !e.allowsGuard(id) {
 				return
 			}
 			if instance := e.guardInstances[ArenaNPC+netcode.ActorID(id-1)]; instance.Defeat == 0 && instance.RespawnAt != 0 {
@@ -435,6 +430,15 @@ func (r *expeditionResidency) updateGuards(e *expedition, active map[netcode.Chu
 	}
 	r.status.ActiveGuards = len(live)
 	return nil
+}
+
+func (r *expeditionResidency) recordParkedGuard(id uint32, point exploration.Point, home, cell netcode.ChunkID) {
+	if home != cell {
+		if r.parked[cell] == nil {
+			r.parked[cell] = make(map[uint32]exploration.Point)
+		}
+		r.parked[cell][id], r.displaced[id] = point, cell
+	}
 }
 
 func (r *expeditionResidency) unparkGuard(id uint32) {

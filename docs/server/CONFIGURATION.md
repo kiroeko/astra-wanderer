@@ -287,6 +287,8 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 任务节点用 `defeats` 指定击杀数量。`guard_spawns` 选择同地图 `guard_spawn_keys` 中的出生点，省略时该地图所有贡献击杀都可计入。任务要等地图机关时，使用 `world_objects` 列出所需的机关键。
 
+具有 `room_variant` 的专用探索任务可用 `stage_guard_spawns` 明确各节点启用的出生点，取值来自该地图的 `guard_spawn_keys`。任一节点配置出生点后，全任务启用阶段筛选。省略列表的节点为空场景。配置了击杀目标的节点需要启用相应出生点，若再使用 `guard_spawns`，取值应包含在该节点启用的出生点里。[任务阶段与模拟](GAMEPLAY_DESIGN.md#任务来源和玩家目标)
+
 `gameplay.objectives` 配置通行证和成就。`kind` 支持 `battle_pass` 和 `achievement`。`event` 支持 `guard_defeat`、`collection_claim`、`world_object_activate` 和 `quest_complete`，`map` 和 `source` 可筛选地图和出生点、资源点、机关或任务键。`starts_at` 和 `ends_at` 采用 RFC 3339，开始时间包含在区间里，结束时间排除。新赛季使用新目标键。客户端从 `GET /v1/player-save/objectives` 读取条件、计数及是否处于生效期。
 
 ```json

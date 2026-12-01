@@ -24,18 +24,20 @@ const (
 )
 
 type expeditionCheckpoint struct {
-	Format      uint32
-	Map         string
-	Rate        uint32
-	Tick        netcode.Tick
-	Seats       []expeditionCheckpointSeat
-	Completed   []uint32                    `json:",omitempty"`
-	Loaded      bool                        `json:",omitempty"`
-	Hits        []expeditionCheckpointHits  `json:",omitempty"`
-	Guards      []expeditionCheckpointGuard `json:",omitempty"`
-	Residency   *expeditionResidencyImage   `json:",omitempty"`
-	Mechanisms  *expeditionMechanismImage   `json:",omitempty"`
-	Projectiles expeditionProjectileImage
+	Format             uint32
+	Map                string
+	Rate               uint32
+	Tick               netcode.Tick
+	Seats              []expeditionCheckpointSeat
+	Completed          []uint32                    `json:",omitempty"`
+	Loaded             bool                        `json:",omitempty"`
+	GuardStage         *combat.GuardStage          `json:",omitempty"`
+	GuardStageRevision uint64                      `json:",omitempty"`
+	Hits               []expeditionCheckpointHits  `json:",omitempty"`
+	Guards             []expeditionCheckpointGuard `json:",omitempty"`
+	Residency          *expeditionResidencyImage   `json:",omitempty"`
+	Mechanisms         *expeditionMechanismImage   `json:",omitempty"`
+	Projectiles        expeditionProjectileImage
 }
 
 type expeditionCheckpointSeat struct {
@@ -64,6 +66,7 @@ var _ netcode.ReplayCheckpointWorld = (*expedition)(nil)
 func (e *expedition) SaveReplayState() ([]byte, error) {
 	saved := expeditionCheckpoint{Format: 1, Map: e.layout.Key, Rate: e.rate, Tick: e.tick,
 		Seats: make([]expeditionCheckpointSeat, len(e.players)), Loaded: e.worldEncounterStateLoaded,
+		GuardStage: e.guardStage, GuardStageRevision: e.guardStageRevision,
 		Residency: e.residency.checkpoint(), Mechanisms: e.worldObjects.checkpoint(), Projectiles: e.projectiles.checkpoint()}
 	for index, id := range e.players {
 		profile := e.profiles[index]
@@ -151,6 +154,10 @@ func (e *expedition) RestoreReplayState(data []byte) error {
 	}
 	defer next.Close()
 	next.tick, next.worldEncounterStateLoaded = saved.Tick, saved.Loaded
+	if !next.validGuardStage(saved.GuardStage) {
+		return errors.New("invalid guard stage in expedition checkpoint")
+	}
+	next.guardStage, next.guardStageRevision = saved.GuardStage, saved.GuardStageRevision
 	if err := next.restoreExpeditionActors(saved); err != nil {
 		return err
 	}
@@ -181,7 +188,7 @@ func (e *expedition) RestoreReplayState(data []byte) error {
 	for _, npc := range next.npcs[:next.last.npcCount] {
 		guard := next.actorID(npc.code)
 		instance := next.guardInstances[guard]
-		if !next.checkpointGuard(guard) || instance.Defeat != 0 && npc.fighter.health > 0 ||
+		if !next.checkpointGuard(guard) || !next.allowsGuard(uint32(guard-ArenaNPC)+1) || instance.Defeat != 0 && npc.fighter.health > 0 ||
 			instance.Defeat == 0 && instance.RespawnAt != 0 {
 			return errors.New("unknown native guard in expedition checkpoint")
 		}
@@ -212,6 +219,9 @@ func (e *expedition) restoreExpeditionActors(saved expeditionCheckpoint) error {
 		}
 		if err := profile.Validate(); err != nil {
 			return fmt.Errorf("invalid expedition checkpoint seat attributes: %w", err)
+		}
+		if !e.validGuardStage(seat.Activity.GuardStage) {
+			return errors.New("invalid seat guard stage in expedition checkpoint")
 		}
 		players[seat.Actor] = seat.Actor != 0
 		e.players[index], e.revisions[index] = seat.Actor, seat.Revision

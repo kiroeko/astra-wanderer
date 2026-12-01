@@ -45,7 +45,8 @@ func (catalog questCatalog) recordDefeats(ctx context.Context, tx *sql.Tx, rewar
 		for _, quest := range catalog {
 			for _, step := range quest.Steps {
 				if step.Mode != rewards.MapKey || step.Defeats == 0 ||
-					len(step.GuardSpawns) != 0 && !slices.Contains(step.GuardSpawns, defeat.Spawn) {
+					len(step.GuardSpawns) != 0 && !slices.Contains(step.GuardSpawns, defeat.Spawn) ||
+					len(step.StageGuards) != 0 && !slices.Contains(step.StageGuards, defeat.Spawn) {
 					continue
 				}
 				_, err := tx.ExecContext(ctx, `WITH eligible AS (

@@ -48,6 +48,23 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	}
 	work := t.TempDir()
 	config := filepath.Join(work, "config.json")
+	const stageMap, stageQuest = "guard-stage-variant", "guard-stage-quest"
+	layouts, err := exploration.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	layouts = append(layouts, exploration.Layout{Key: stageMap, Name: "Staged quest map", Capacity: 1,
+		Bounds: exploration.Rect{Min: exploration.Point{X: -3000, Z: -3000}, Max: exploration.Point{X: 3000, Z: 3000}},
+		Guards: []exploration.Point{{X: 950, Z: 100}, {X: 1170, Z: 120}}, GuardSpawnKeys: []string{"before", "after"},
+		DetectionRange: 100})
+	layoutData, err := json.Marshal(map[string]any{"format_version": 1, "maps": layouts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	layoutPath := filepath.Join(work, "maps.json")
+	if err := os.WriteFile(layoutPath, layoutData, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	quests := []game.QuestDefinition{
 		{Key: "first-steps", Name: "Tutorial", Kind: "main", AutoAccept: true, Required: true,
 			Area: &game.QuestArea{Mode: "expedition", Bounds: exploration.Rect{
@@ -57,13 +74,17 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 			Entry: &game.QuestEntry{Trigger: "interact", Location: &game.QuestEntryLocation{Mode: "expedition",
 				Position: netcode.SpatialPosition{X: -1500, Z: -11000}, Radius: 500, Interaction: "stone-guide"}},
 			Steps: []game.QuestStep{{Key: "return", Text: "Resume", Mode: "forest-chamber", Scene: "chamber", Dialogue: "second"}}},
+		{Key: stageQuest, Name: "Guard stages", Kind: "side", RoomVariant: stageMap, Steps: []game.QuestStep{
+			{Key: "before", Text: "First scene", Mode: stageMap, Scene: "scene", Dialogue: "before", StageGuards: []string{"before"}},
+			{Key: "after", Text: "Second scene", Mode: stageMap, Scene: "scene", Dialogue: "after", StageGuards: []string{"after"}},
+		}},
 	}
 	payload, err := json.Marshal(map[string]any{
 		"format_version": 1,
 		"database":       map[string]string{"dsn": dsn},
-		"host": map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true, "dll": dll,
+		"host": map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true, "dll": dll, "exploration_config": layoutPath,
 			"cluster_key": rand.Text() + rand.Text(), "effect_journal_directory": filepath.Join(work, "effects")},
-		"gameplay": map[string]any{"enabled_modes": []string{"arena", "expedition", "forest-chamber"},
+		"gameplay": map[string]any{"enabled_modes": []string{"arena", "expedition", "forest-chamber", stageMap},
 			"worlds": map[string]game.WorldPolicy{"arena": {Lifetime: game.WorldTemporary}}, "quests": quests,
 			"player_progression": game.PlayerProgressRules{ExperienceThresholds: []int64{0, 1, 2}, WorldUnlockLevels: []int{1, 2, 3}}},
 	})
@@ -497,4 +518,35 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	}) {
 		t.Fatalf("new GNS session did not resume the saved child position and health: %v", resumedPacket)
 	}
+	t.Run("quest guard stages", func(t *testing.T) {
+		stagePlayer, stageSave := player()
+		questPath := "/v1/quests/" + stageQuest
+		put(questPath, stagePlayer.AccessToken, "", http.StatusOK)
+		var stageGrant admission.Grant
+		call(questPath+"/enter-world", stagePlayer.AccessToken, map[string]string{"character_id": stageSave.ProtagonistID}, &stageGrant, http.StatusOK)
+		stageLink, _, joined := connect(stageGrant, nil)
+		defer stageLink.Close()
+		exactGuard := func(actors []*wire.Actor, id netcode.ActorID) bool {
+			var guards []uint32
+			for _, actor := range actors {
+				if actor.Id >= uint32(combat.FirstGuardActor) {
+					guards = append(guards, actor.Id)
+				}
+			}
+			return slices.Equal(guards, []uint32{uint32(id)})
+		}
+		if stageGrant.Room.Mode != stageMap || !exactGuard(joined.GetWelcome().GetBaseline().GetActors(), combat.FirstGuardActor) {
+			t.Fatalf("first quest stage admitted the wrong guard set: %v", joined)
+		}
+		actions := "/v1/rooms/" + stageGrant.Room.ID + "/quests/" + stageQuest + "/steps/"
+		character := `{"character_id":"` + stageSave.ProtagonistID + `"}`
+		put(actions+"before/dialogue", stagePlayer.AccessToken, character, http.StatusOK)
+		put(actions+"before/complete", stagePlayer.AccessToken, character, http.StatusOK)
+		waitForUDP(t, ctx, stageLink, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message }, func(packet *wire.Packet) bool {
+			return exactGuard(packet.GetSnapshot().GetActors(), combat.FirstGuardActor+1)
+		})
+		put(actions+"after/dialogue", stagePlayer.AccessToken, character, http.StatusOK)
+		put(actions+"after/complete", stagePlayer.AccessToken, character, http.StatusOK)
+		awaitDisposed(stageGrant.Room.ID)
+	})
 }

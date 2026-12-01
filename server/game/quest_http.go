@@ -254,6 +254,7 @@ func (s *Service) changeRoomQuestTx(ctx context.Context, tx *sql.Tx, account, st
 		return QuestView{}, policy, errQuestActivity
 	}
 	cursor := cursors[quest.Key]
+	previousStage := active.guardStage(cursors[active.Key].Step, s.layouts[member.Mode])
 	if cursor.Key == "" {
 		if action != enterQuest || quest.entryTrigger() == questEnterManual {
 			return QuestView{}, policy, postgres.ErrNotFound
@@ -281,12 +282,16 @@ func (s *Service) changeRoomQuestTx(ctx context.Context, tx *sql.Tx, account, st
 	}
 	cursors[quest.Key] = updated
 	next, _ := s.quests.entered(cursors)
+	stage := next.guardStage(cursors[next.Key].Step, s.layouts[member.Mode])
 	changed := active.Key != next.Key && (active.Area != nil || next.Area != nil)
+	changed = changed || (stage != nil || previousStage != nil) &&
+		(stage == nil || previousStage == nil || !slices.Equal(previousStage.Enabled, stage.Enabled))
 	if changed {
 		_, err = tx.ExecContext(ctx, `UPDATE player_saves SET quest_revision=quest_revision+1 WHERE account_id=$1`, account)
 	}
-	if err == nil && (changed || quest.Area != nil) {
+	if err == nil && (changed || quest.Area != nil || stage != nil) {
 		err = tx.QueryRowContext(ctx, `SELECT quest_revision FROM player_saves WHERE account_id=$1`, account).Scan(&policy.Revision)
+		policy.GuardStage = stage
 		if next.Area != nil && next.Area.Mode == member.Mode {
 			policy.Bounds = next.Area.motionBounds()
 			policy.LockCharacterSwitch = next.Required

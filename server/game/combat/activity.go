@@ -24,6 +24,22 @@ type ActivityPolicy struct {
 	Revision            uint64          `json:"revision"`
 	Bounds              *ActivityBounds `json:"bounds,omitempty"`
 	LockCharacterSwitch bool            `json:"lock_character_switch,omitempty"`
+	GuardStage          *GuardStage     `json:"guard_stage,omitempty"`
+}
+
+// GuardStage names the stable spawn IDs enabled in the current private quest
+// room. A present stage with no spawns is a room without active guards.
+type GuardStage struct {
+	Enabled []byte `json:"enabled"`
+}
+
+func (stage GuardStage) Valid() bool {
+	return len(stage.Enabled) <= netcode.MaxRoomSignalBytes/2 && (len(stage.Enabled) == 0 || stage.Enabled[len(stage.Enabled)-1] != 0)
+}
+
+func (stage GuardStage) Allows(spawn uint32) bool {
+	index := spawn - 1
+	return uint64(index/8) < uint64(len(stage.Enabled)) && stage.Enabled[index/8]&(1<<(index%8)) != 0
 }
 
 type ActivityUpdate struct {

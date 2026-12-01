@@ -192,6 +192,7 @@ public:
     void wake_npc(Combatant id, Position spawn);
     // A pending melee impact keeps its source and target resident until it resolves.
     [[nodiscard]] bool sleep_npc(Combatant id);
+    void park_npc(Combatant id);
     // Discard one defeated incarnation. Keep its active slot only when requested.
     [[nodiscard]] bool reset_defeated_npc(Combatant id, Position spawn, bool keep_awake);
     [[nodiscard]] std::span<const Combatant> active_npcs() const noexcept;

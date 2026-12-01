@@ -99,6 +99,9 @@ func (p PlayerProfile) Validate() error {
 	if p.Activity != nil && p.Activity.Bounds != nil && !p.Activity.Bounds.Valid() {
 		return errors.New("invalid actor activity bounds")
 	}
+	if p.Activity != nil && p.Activity.GuardStage != nil && !p.Activity.GuardStage.Valid() {
+		return errors.New("invalid actor guard stage")
+	}
 	if err := ValidateProjectileActions(p.ProjectileActions); err != nil {
 		return err
 	}

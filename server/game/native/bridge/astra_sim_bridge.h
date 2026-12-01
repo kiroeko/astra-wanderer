@@ -150,6 +150,7 @@ ASTRA_SIM_API int32_t astra_expedition_set_protected_areas(void* handle, const A
 ASTRA_SIM_API int32_t astra_expedition_wake_npc(void* handle, uint32_t code, int32_t x, int32_t z);
 // A return value of 1 defers sleep until an in-flight combat action finishes.
 ASTRA_SIM_API int32_t astra_expedition_sleep_npc(void* handle, uint32_t code);
+ASTRA_SIM_API int32_t astra_expedition_park_npc(void* handle, uint32_t code);
 // Discard a defeated NPC. Zero keeps its active slot; one releases it or discards dormant state.
 ASTRA_SIM_API int32_t astra_expedition_reset_npc(void* handle, uint32_t code, int32_t x, int32_t z, uint32_t keep_awake);
 // Apply authority damage after a completed simulation step and before reading its final frame.
