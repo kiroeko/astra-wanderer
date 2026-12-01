@@ -208,7 +208,7 @@ internal static class ExpeditionSoak
         internal int Snapshots, MovementChanges, Hits;
         internal ulong Acknowledgements;
         internal readonly List<double> RttSamples = [];
-        private readonly string _email = $"{Guid.NewGuid():N}@example.test", _password = Guid.NewGuid().ToString("N");
+        private readonly string _username = Guid.NewGuid().ToString("N"), _password = Guid.NewGuid().ToString("N");
         private ulong _ack, _pongs;
         private Position? _lastPosition;
         private double _nextTry;
@@ -216,8 +216,8 @@ internal static class ExpeditionSoak
         internal async Task Register(CancellationToken stop)
         {
             var name = $"Explorer {index + 1}";
-            await Api.RegisterAsync(_email, name, _password, stop);
-            await Api.LoginAsync(_email, _password, stop);
+            await Api.RegisterAsync(_username, name, _password, stop: stop);
+            await Api.LoginAsync(_username, _password, stop);
             Character = (await Api.CreateCharacterAsync(name, "vanguard", stop)).Id;
         }
 
@@ -298,7 +298,7 @@ internal static class ExpeditionSoak
         internal async Task VerifySave(string? loginOrigin, Position expected, CancellationToken stop)
         {
             using var restored = loginOrigin == null ? null : new BackendClient(loginOrigin);
-            if (restored != null) await restored.LoginAsync(_email, _password, stop);
+            if (restored != null) await restored.LoginAsync(_username, _password, stop);
             var reader = restored ?? Api;
             var character = (await reader.CharactersAsync(stop)).Single();
             var inventory = await reader.InventoryAsync(Character, stop);

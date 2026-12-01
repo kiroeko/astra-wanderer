@@ -17,6 +17,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresSettlementAndTradeAreAtomic(t *testing.T) {
@@ -25,7 +26,7 @@ func TestPostgresSettlementAndTradeAreAtomic(t *testing.T) {
 	defer cancel()
 	create := func(name string) Character {
 		t.Helper()
-		account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", name, rand.Text(), Player)
+		account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: name, Password: rand.Text()}, Player)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -153,7 +154,7 @@ func TestPostgresRewardOutboxRecoversAcrossRestart(t *testing.T) {
 	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "结算测试", rand.Text(), Player)
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: "结算测试", Password: rand.Text()}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +242,7 @@ func TestPostgresAssetGrantAndNotificationRollback(t *testing.T) {
 	defer cancel()
 	operator := roomTestSession(t, ctx, first, Admin, "operator")
 	access, _ := tokenHash(operator.AccessToken)
-	account, err := peer.CreateAccount(ctx, rand.Text()+"@example.test", "Reward recipient", rand.Text(), Player)
+	account, err := peer.CreateAccount(ctx, identity.PasswordRegistration{Username: rand.Text(), DisplayName: "Reward recipient", Password: rand.Text()}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}

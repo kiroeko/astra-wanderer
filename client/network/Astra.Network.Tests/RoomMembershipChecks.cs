@@ -8,7 +8,7 @@ internal static class RoomMembershipChecks
         var stop = budget.Token;
         GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
         using var creator = new BackendClient(firstOrigin);
-        var (email, password, owner) = await RegisterAsync(creator, "Owner", stop);
+        var (username, password, owner) = await RegisterAsync(creator, "Owner", stop: stop);
         var room = await creator.CreateRoomAsync("SDK membership", "arena", true, stop);
         try
         {
@@ -19,8 +19,8 @@ internal static class RoomMembershipChecks
                 throw new InvalidDataException("Membership fixture needs two distinct participating hosts.");
             using var viewer = new BackendClient(authority == first ? secondOrigin : firstOrigin);
             using var other = new BackendClient(authority.ToString());
-            await viewer.LoginAsync(email, password, stop);
-            var (_, _, peer) = await RegisterAsync(other, "Peer", stop);
+            await viewer.LoginAsync(username, password, stop);
+            var (_, _, peer) = await RegisterAsync(other, "Peer", stop: stop);
             var grant = await viewer.ReserveAsync(room.Id, owner.Id, stop);
             try
             {
@@ -68,14 +68,14 @@ internal static class RoomMembershipChecks
         Console.WriteLine("Managed room membership verified through a different HTTP host with two actual GNS clients.");
     }
 
-    private static async Task<(string Email, string Password, BackendCharacter Character)> RegisterAsync(
+    private static async Task<(string Username, string Password, BackendCharacter Character)> RegisterAsync(
         BackendClient client, string name, CancellationToken stop)
     {
-        var email = $"room-roster-{Guid.NewGuid():N}@example.test";
+        var username = Guid.NewGuid().ToString("N");
         var password = Guid.NewGuid().ToString("N");
-        await client.RegisterAsync(email, name, password, stop);
-        await client.LoginAsync(email, password, stop);
-        return (email, password, await client.CreateCharacterAsync(name, "vanguard", stop));
+        await client.RegisterAsync(username, name, password, stop: stop);
+        await client.LoginAsync(username, password, stop);
+        return (username, password, await client.CreateCharacterAsync(name, "vanguard", stop));
     }
 
     private static async Task<T> Next<T>(IAsyncEnumerator<BackendRoomMembershipUpdate> events)

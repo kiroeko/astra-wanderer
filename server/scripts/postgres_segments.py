@@ -10,7 +10,7 @@ def check_segments(entry, host, admin, *, request, expect_http):
     suffix = secrets.token_hex(6)
 
     def register(origin, name):
-        identity = {"email": f"{name}@example.test", "password": secrets.token_hex(24)}
+        identity = {"username": f"{name}", "password": secrets.token_hex(24)}
         account = request(origin, "/v1/accounts", dict(identity, display_name=name))
         token = request(origin, "/v1/sessions", identity)["access_token"]
         return account, token

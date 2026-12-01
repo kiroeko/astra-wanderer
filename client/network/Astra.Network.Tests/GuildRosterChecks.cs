@@ -39,9 +39,9 @@ internal static class GuildRosterChecks
 
     private static async Task LogInAsync(BackendClient client, string name, CancellationToken stop)
     {
-        var email = $"guild-members-{Guid.NewGuid():N}@example.test";
+        var username = Guid.NewGuid().ToString("N");
         var password = Guid.NewGuid().ToString("N");
-        await client.RegisterAsync(email, name, password, stop);
-        await client.LoginAsync(email, password, stop);
+        await client.RegisterAsync(username, name, password, stop: stop);
+        await client.LoginAsync(username, password, stop);
     }
 }

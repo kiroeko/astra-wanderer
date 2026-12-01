@@ -14,13 +14,14 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresPersonalLootGridVisibilityAndPickup(t *testing.T) {
 	store := testStore(t)
 	service := &Service{Store: store}
 	ctx := t.Context()
-	account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "旅人", rand.Text(), backend.Player)
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: "旅人", Password: rand.Text()}, backend.Player)
 	if err != nil {
 		t.Fatal(err)
 	}

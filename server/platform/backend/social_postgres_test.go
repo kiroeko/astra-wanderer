@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresFriendChatAndNotificationVisibility(t *testing.T) {
@@ -21,11 +22,11 @@ func TestPostgresFriendChatAndNotificationVisibility(t *testing.T) {
 	defer cancel()
 	newUser := func(name string) Identity {
 		t.Helper()
-		email, password := strings.ToLower(rand.Text())+"@example.test", rand.Text()
-		if _, err := store.CreateAccount(ctx, email, name, password, Player); err != nil {
+		username, password := strings.ToLower(rand.Text()), rand.Text()
+		if _, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: username, DisplayName: name, Password: password}, Player); err != nil {
 			t.Fatal(err)
 		}
-		user, err := store.Login(ctx, email, password)
+		user, err := store.Login(ctx, username, password)
 		if err != nil {
 			t.Fatal(err)
 		}

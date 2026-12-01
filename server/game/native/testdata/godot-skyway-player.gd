@@ -14,7 +14,7 @@ func run():
     root.add_child(game)
     var lobby = game.get_node("Interface/BackendLobby")
     lobby.get_node("%Origin").text = OS.get_environment("ASTRA_SKYWAY_HOST")
-    lobby.get_node("%Email").text = OS.get_environment("ASTRA_SKYWAY_EMAIL")
+    lobby.get_node("%Username").text = OS.get_environment("ASTRA_SKYWAY_USERNAME")
     lobby.get_node("%Password").text = OS.get_environment("ASTRA_SKYWAY_PASSWORD")
     lobby.show()
     if role == "upload" and cached_reports() != 1:

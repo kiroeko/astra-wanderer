@@ -19,7 +19,7 @@ const (
 
 type Account struct {
 	ID              string `json:"id"`
-	Email           string `json:"email"`
+	Email           string `json:"-"`
 	Username        string `json:"username,omitempty"`
 	DisplayName     string `json:"display_name"`
 	Role            Role   `json:"role"`

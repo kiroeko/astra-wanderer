@@ -89,8 +89,8 @@ def check_release(directory, native, env, database, package):
             if (report["server_sha256"], report["native_sha256"], report["client_manifests"], report["release"]) != (
                     sha256(server), native_digest, [digest], release) or not report["mode_fingerprints"]:
                 raise RuntimeError("Cross-host operator read lost the verified release inventory.")
-            email, password = "release-fixture@example.test", secrets.token_hex(20)
-            login = {"email": email, "password": password}
+            username, password = "release-fixture", secrets.token_hex(20)
+            login = {"username": username, "password": password}
             call(entry, "/v1/accounts", {**login, "display_name": "Release tester"}, digest)
             require_mismatch(lambda: call(entry, "/v1/sessions", login, None))
             token = call(entry, "/v1/sessions", login, digest)["access_token"]
@@ -203,7 +203,7 @@ def check_release_matrix(directory, env, database, pairs):
             if rejected.returncode == 0 or "client_release_mismatch" not in rejected.stderr:
                 raise RuntimeError(f"Release {label} accepted the other actual client: {rejected.stdout}{rejected.stderr}")
 
-            login = {"email": f"release-matrix-{label}-{secrets.token_hex(4)}@example.test", "password": secrets.token_hex(20)}
+            login = {"username": f"release-matrix-{label}-{secrets.token_hex(4)}", "password": secrets.token_hex(20)}
             name = f"Release matrix {label}"
             call(entry, "/v1/accounts", {**login, "display_name": name}, current.manifest_digest)
             require_mismatch(lambda: call(entry, "/v1/sessions", login, alternate.manifest_digest))

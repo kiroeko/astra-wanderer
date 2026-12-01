@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/application/playeraccounts"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
@@ -30,7 +31,6 @@ type operatorAccountDirectory struct {
 
 type AccountDetails struct {
 	AccountSummary
-	Email           string `json:"email,omitempty"`
 	EmailVerified   *bool  `json:"email_verified,omitempty"`
 	Username        string `json:"username,omitempty"`
 	ACLTemplate     string `json:"acl_template,omitempty"`
@@ -47,6 +47,8 @@ const operatorAccountColumns = `a.id, a.display_name, a.role, a.guest, a.banned_
 func (a *API) registerOperatorAccountRoutes() {
 	const path = "/v1/admin/accounts"
 	a.operator("GET "+path, "accounts.read", a.listOperatorAccounts)
+	a.operator("POST "+path, playeraccounts.Permission, a.provisionOperatorPlayer)
+	a.operator("GET "+path+"/starter-templates", playeraccounts.Permission, a.listOperatorStarterTemplates)
 	a.operator("POST "+path+"/lookup", "accounts.read", a.lookupOperatorAccounts)
 	a.operator("GET "+path+"/{account}", "accounts.read", a.operatorAccountDetail)
 	a.operator("PATCH "+path+"/{account}/profile", accountProfileWritePermission, a.updateOperatorAccountDisplayName)
@@ -97,7 +99,7 @@ func readOperatorAccountPage(ctx context.Context, tx *sql.Tx, search, after, sco
 	rows, err := tx.QueryContext(ctx, `SELECT `+operatorAccountColumns+` FROM accounts a
 		WHERE a.deletion_requested_at IS NULL AND a.id > $1 AND ($2::text = '' OR a.id = $2
 			OR strpos(lower(a.display_name COLLATE "und-x-icu"), lower($2 COLLATE "und-x-icu")) > 0
-			OR ($3 AND (a.email = lower($2 COLLATE "C") OR a.username = lower($2 COLLATE "C"))))
+			OR ($3 AND a.username = lower($2 COLLATE "C")))
 		ORDER BY a.id LIMIT $4`, after, search, searchIdentity, limit+1)
 	if err != nil {
 		return operatorAccountDirectory{}, err

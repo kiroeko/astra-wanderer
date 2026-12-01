@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
@@ -29,16 +30,16 @@ func TestPostgresOperatorACLAcrossHosts(t *testing.T) {
 	first, second := operatorTestHost(t, store, nil), operatorTestHost(t, peer, nil)
 	newLogin := func(role Role) (Account, Session, Session) {
 		t.Helper()
-		email, password := strings.ToLower(rand.Text())+"@example.test", rand.Text()
-		account, err := store.CreateAccount(ctx, email, "ACL fixture", password, role)
+		username, password := strings.ToLower(rand.Text()), rand.Text()
+		account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: username, DisplayName: "ACL fixture", Password: password}, role)
 		if err != nil {
 			t.Fatal(err)
 		}
-		operator, err := peer.login(ctx, email, password, "operator")
+		operator, err := peer.login(ctx, username, password, "operator")
 		if err != nil {
 			t.Fatal(err)
 		}
-		game, err := store.Login(ctx, email, password)
+		game, err := store.Login(ctx, username, password)
 		if err != nil {
 			t.Fatal(err)
 		}

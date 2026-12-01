@@ -50,7 +50,7 @@ Astra 装配额外的渠道解绑、实时房间清退与领域清理。跨宿�
   "database_dsn": "postgres://app:replace-password@127.0.0.1:5432/time_trial?sslmode=disable",
   "listen": "127.0.0.1:7081",
   "operator": {
-    "email": "operator@example.test",
+    "username": "operator",
     "display_name": "Sprint Operator",
     "password": "replace-with-a-local-operator-password"
   }
@@ -68,7 +68,7 @@ go -C server/examples run ./cmd/timetrial serve -config ../configs/timetrial.loc
 
 ```powershell
 $api = 'http://127.0.0.1:7081'
-$login = @{ email = 'runner@example.test'; password = [Guid]::NewGuid().ToString('N') }
+$login = @{ username = 'runner'; password = [Guid]::NewGuid().ToString('N') }
 $account = Invoke-RestMethod "$api/v1/accounts" -Method Post -ContentType application/json `
   -Body ($login + @{ display_name = 'Runner' } | ConvertTo-Json)
 $session = Invoke-RestMethod "$api/v1/sessions" -Method Post -ContentType application/json `

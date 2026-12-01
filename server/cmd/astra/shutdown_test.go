@@ -24,6 +24,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/hostlifecycle"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -142,11 +143,11 @@ func TestHostShutdownPhases(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	email, password := rand.Text()+"@example.test", rand.Text()
-	if _, err := observer.CreateAccount(ctx, email, "Shutdown test", password, backend.Player); err != nil {
+	username, password := rand.Text(), rand.Text()
+	if _, err := observer.CreateAccount(ctx, identity.PasswordRegistration{Username: username, DisplayName: "Shutdown test", Password: password}, backend.Player); err != nil {
 		t.Fatal(err)
 	}
-	user, err := observer.Login(ctx, email, password)
+	user, err := observer.Login(ctx, username, password)
 	if err != nil {
 		t.Fatal(err)
 	}

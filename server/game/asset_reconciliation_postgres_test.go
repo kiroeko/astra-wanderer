@@ -13,6 +13,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
@@ -23,7 +24,7 @@ func TestPostgresFarmSerializesAssetsWithReconciliation(t *testing.T) {
 	if err := RegisterFarmConfig(ctx, store.Configs); err != nil {
 		t.Fatal(err)
 	}
-	account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "Harvest fixture", rand.Text(), backend.Player)
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: "Harvest fixture", Password: rand.Text()}, backend.Player)
 	if err != nil {
 		t.Fatal(err)
 	}

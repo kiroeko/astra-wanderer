@@ -103,8 +103,8 @@ export function useOperatorSession() {
     finally { replace(null); }
   }, [api, replace]);
 
-  async function requestPasswordReset(email) {
-    await send('/v1/accounts/password-reset/requests', { method: 'POST', body: { email } });
+  async function requestPasswordReset(username) {
+    await send('/v1/accounts/password-reset/requests', { method: 'POST', body: { username } });
   }
 
   async function resetPassword(code, password) {

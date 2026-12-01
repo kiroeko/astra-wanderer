@@ -5,6 +5,7 @@ import { AccountRelations } from './AccountRelations.jsx';
 import { AccountReconciliation, CharacterAssets } from './AccountCharacters.jsx';
 import { AccountDataActions, AccountDeletionTracker } from './AccountDataActions.jsx';
 import { AccountArchiveImport } from './AccountArchiveImport.jsx';
+import { AccountProvision } from './AccountProvision.jsx';
 import { AccountSaveSlots } from './AccountSaveSlots.jsx';
 import { AccountGameLogins } from './AccountGameLogins.jsx';
 import { AccountSecurity } from './AccountSecurity.jsx';
@@ -84,7 +85,7 @@ function AccountProfile({ account, manageable, can, action, reload }) {
     <dl className="key-values">
       {can('accounts.identity') && account.username && <div><dt>{t('staff.username')}</dt><dd>{account.username}</dd></div>}
       {account.guest && <div><dt>{t('account.type')}</dt><dd>{t('account.guest')}</dd></div>}
-      {can('accounts.identity') && account.email && <div><dt>{t('account.email')}</dt><dd>{account.email} · {t(account.email_verified ? 'account.verified' : 'account.unverified')}</dd></div>}
+      {can('accounts.identity') && account.email_verified !== undefined && <div><dt>{t('account.email')}</dt><dd>{t(account.email_verified ? 'account.verified' : 'account.unverified')}</dd></div>}
       <div><dt>{t('account.role')}</dt><dd>{roleLevel[account.role] === undefined ? account.role : t('role.' + account.role)}</dd></div>
       <div><dt>{t('account.created')}</dt><dd>{time(account.created_at)}</dd></div>
     </dl>
@@ -162,6 +163,7 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
   const [search, setSearch] = useState('');
   const [profileRefresh, setProfileRefresh] = useState(0);
   const [archiveTarget, setArchiveTarget] = useState(null);
+  const [showProvision, setShowProvision] = useState(false);
   const pager = usePager();
   const detailFocus = useDetailFocus(activeId);
   const previousAccount = useRef(activeId);
@@ -170,6 +172,7 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
   const showACL = can('acl.manage');
   const canDelete = can('accounts.delete');
   const canImport = can('accounts.import');
+  const canProvision = can('accounts.create');
   const revision = `${refreshKey}/${profileRefresh}`;
   const directory = usePage(api, queryPath(accountsPath, { search, after: pager.cursor }), revision);
   const path = activeId ? accountsPath + '/' + encoded(activeId) : null;
@@ -218,6 +221,8 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
   }
 
   return <>
+    {canProvision && showProvision && !activeId && <AccountProvision api={api} accountsPath={accountsPath} action={profileAction}
+      onClose={() => setShowProvision(false)} onCreated={(id) => { setShowProvision(false); viewAccount(id); }} />}
     {canDelete && deletionTracking && <AccountDeletionTracker api={api} accountsPath={accountsPath} tracking={deletionTracking}
       onTrack={setDeletionTracking} onClose={() => setDeletionTracking(null)} />}
     {canImport && archiveTarget && (!archiveTarget.account || archiveTarget.account.id === activeId) && <AccountArchiveImport key={archiveTarget.account?.id ?? 'new-account'}
@@ -228,8 +233,11 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
       }} />}
     <div className="account-directory" hidden={Boolean(activeId)}>
     <Card title={t('account.directory')} focusRef={detailFocus.directory} accessibleName={t('account.directory')}
-      action={(canImport || canDelete && !deletionTracking) && <div className="button-row">
-      {canImport && <button className="secondary" onClick={() => setArchiveTarget({})}>{t('account.newFromArchive')}</button>}
+      action={(canProvision || canImport || canDelete && !deletionTracking) && <div className="button-row">
+      {canProvision && !showProvision && <button className="primary"
+        onClick={() => { setArchiveTarget(null); setShowProvision(true); }}>{t('account.provision')}</button>}
+      {canImport && <button className="secondary"
+        onClick={() => { setShowProvision(false); setArchiveTarget({}); }}>{t('account.newFromArchive')}</button>}
       {canDelete && !deletionTracking && <button className="secondary" onClick={() => setDeletionTracking({})}>{t('account.deletionProgress')}</button>}
     </div>}>
       <form className="details account-search" onSubmit={(event) => {

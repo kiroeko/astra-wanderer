@@ -8,9 +8,9 @@ internal static class SpatialChecks
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var stop = deadline.Token;
         using var api = new BackendClient(host);
-        var account = $"{Guid.NewGuid():N}@example.test";
+        var account = $"{Guid.NewGuid():N}";
         var password = Guid.NewGuid().ToString("N");
-        await api.RegisterAsync(account, "Spatial witness", password, stop);
+        await api.RegisterAsync(account, "Spatial witness", password, stop: stop);
         await api.LoginAsync(account, password, stop);
         var character = await api.CreateCharacterAsync("Spatial witness", "vanguard", stop);
         var room = await api.CreateRoomAsync("Spatial placement", "skyway", false, stop);

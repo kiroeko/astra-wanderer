@@ -12,18 +12,20 @@ import (
 
 // EnsurePasswordAdminTx provisions the administrator selected by a service
 // installer. Retrying with the original credentials keeps the existing record.
-// An occupied email or changed credential requires explicit operator action.
-func EnsurePasswordAdminTx(ctx context.Context, tx *sql.Tx, passwords *credentials.Passwords, email, name, password string) error {
-	email, valid := NormalizeEmail(email)
+// An occupied username or changed credential requires explicit operator action.
+func EnsurePasswordAdminTx(ctx context.Context, tx *sql.Tx, passwords *credentials.Passwords, username, name, password string) error {
+	username, valid := NormalizeUsername(username)
 	if !valid || !credentials.ValidPassword(password) {
 		return ErrInvalidAccount
 	}
 	var role Role
 	var hash []byte
-	err := tx.QueryRowContext(ctx, `SELECT role, password_hash FROM accounts WHERE email = $1 AND deletion_requested_at IS NULL FOR UPDATE`, email).
+	err := tx.QueryRowContext(ctx, `SELECT role, password_hash FROM accounts WHERE username = $1 AND deletion_requested_at IS NULL FOR UPDATE`, username).
 		Scan(&role, &hash)
 	if errors.Is(err, sql.ErrNoRows) {
-		_, err := CreatePasswordAccount(ctx, tx, passwords, email, name, password, Admin)
+		_, err := CreatePasswordAccount(ctx, tx, passwords, PasswordRegistration{
+			Username: username, DisplayName: name, Password: password,
+		}, Admin)
 		return err
 	}
 	if err != nil {

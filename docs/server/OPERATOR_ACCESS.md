@@ -4,11 +4,13 @@
 
 已分配的模板在任何宿主对下一次请求生效，包括使用已经签发的运营凭证。只读权限与修改、删除权限分别授予。管理员保留角色变更、二次验证策略、密码重置、资产补发和模板管理权限。账号降级为玩家后，已有绑定保留，管理员可显式清理。运营权限只接受运营会话，游戏会话使用自己的独立授权。
 
-账号目录和基础详情用 `accounts.read`，最低角色为版主。登录邮箱和用户名用 `accounts.identity`，好友关系查询和解除分别用 `accounts.social.read` 与 `accounts.social.write`，这三项最低角色均为运营。[账号和社交权限](SOCIAL.md#运营账号和社交关系)
+账号目录和基础详情用 `accounts.read`，最低角色为版主。用户名和邮箱验证状态用 `accounts.identity`，好友关系查询和解除分别用 `accounts.social.read` 与 `accounts.social.write`，这三项最低角色均为运营。[账号和社交权限](SOCIAL.md#运营账号和社交关系)
 
 编辑玩家显示名使用 `accounts.profile.write`，最低角色为运营。权限模板可单独授予，与查看登录标识的权限相互独立。[资料编辑与修订](ACCOUNTS.md#公开资料编辑)
 
 玩家归档用 `accounts.export`。提交注销和查询进度用 `accounts.delete`。两项最低角色均为管理员，并要求运营会话。[运营账号归档与注销](ACCOUNTS.md#运营导出与注销)
+
+开通试玩账号与初始角色使用 `accounts.create`，最低角色为管理员。[注册和试玩开通](ACCOUNTS.md#注册和试玩开通)
 
 预览归档、覆盖玩家自有数据以及创建新账号使用 `accounts.import`，最低角色为管理员。[归档导入](ACCOUNTS.md#导入账号归档)
 

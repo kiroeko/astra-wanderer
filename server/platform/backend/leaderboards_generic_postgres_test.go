@@ -16,6 +16,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -103,8 +104,8 @@ func TestPostgresPublicRankLookupAcrossHosts(t *testing.T) {
 func TestPostgresScoreboardPagingTiesAndAuthorityDeletion(t *testing.T) {
 	store := testPostgresStore(t)
 	ctx := t.Context()
-	email, password := rand.Text()+"@example.test", rand.Text()
-	account, err := store.CreateAccount(ctx, email, "Rank test", password, Player)
+	username, password := rand.Text(), rand.Text()
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: username, DisplayName: "Rank test", Password: password}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +188,7 @@ func TestPostgresScoreboardPagingTiesAndAuthorityDeletion(t *testing.T) {
 					}
 				}
 			}
-			checkPostgresScoreboardHTTP(t, store, email, password, board, wanted[0])
+			checkPostgresScoreboardHTTP(t, store, username, password, board, wanted[0])
 			removed, err := store.Scoreboards.DeleteEntry(ctx, board.ID, wanted[0], "remove.first")
 			if err != nil || !removed {
 				t.Fatalf("remove score: %v, %v", removed, err)
@@ -222,10 +223,10 @@ func TestPostgresScoreboardPagingTiesAndAuthorityDeletion(t *testing.T) {
 	}
 }
 
-func checkPostgresScoreboardHTTP(t *testing.T, store *Store, email, password string, board scoreboards.Board, first string) {
+func checkPostgresScoreboardHTTP(t *testing.T, store *Store, username, password string, board scoreboards.Board, first string) {
 	t.Helper()
 	ctx := t.Context()
-	session, err := store.Login(ctx, email, password)
+	session, err := store.Login(ctx, username, password)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +287,7 @@ func newScoreboardHTTPTestAPI(t *testing.T, store *Store, host string, resets *s
 func TestPostgresScoreboardRulesAndConcurrentRetry(t *testing.T) {
 	store, peer := testPostgresStore(t), testPostgresStore(t)
 	ctx := t.Context()
-	account, err := store.CreateAccount(ctx, rand.Text()+"@example.test", "Score test", rand.Text(), Player)
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: rand.Text(), DisplayName: "Score test", Password: rand.Text()}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}

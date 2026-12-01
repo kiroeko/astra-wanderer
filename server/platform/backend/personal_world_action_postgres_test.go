@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -22,7 +23,7 @@ func TestPostgresPersonalActionFencesCancelledAndRevokedSeats(t *testing.T) {
 	}
 	newAccount := func() Account {
 		t.Helper()
-		account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "Explorer", rand.Text(), Player)
+		account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: "Explorer", Password: rand.Text()}, Player)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
@@ -34,8 +35,8 @@ func TestPostgresOperatorInvitationsAndRevocationAcrossHosts(t *testing.T) {
 	}
 	first, second, withoutKey := operatorTestHost(t, store, mfa), operatorTestHost(t, peer, mfa), operatorTestHost(t, peer, nil)
 	address := func() string { return strings.ToLower(rand.Text()) + "@example.test" }
-	admin, adminPassword := address(), rand.Text()
-	if _, err := store.CreateAccount(ctx, admin, "Staff admin", adminPassword, Admin); err != nil {
+	admin, adminPassword := rand.Text(), rand.Text()
+	if _, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: admin, DisplayName: "Staff admin", Password: adminPassword}, Admin); err != nil {
 		t.Fatal(err)
 	}
 	adminSession, err := store.login(ctx, admin, adminPassword, "operator")
@@ -149,7 +150,7 @@ func TestPostgresOperatorInvitationsAndRevocationAcrossHosts(t *testing.T) {
 	credentials := map[string]string{"identifier": input.Username, "password": password}
 	request(first, "POST", login, "", credentials, 403, nil)
 	var game Session
-	request(second, "POST", "/v1/sessions", "", map[string]string{"email": input.Email, "password": password}, 201, &game)
+	request(second, "POST", "/v1/sessions", "", map[string]string{"username": input.Username, "password": password}, 201, &game)
 	var details staff.Member
 	request(first, "GET", staffPath+"/"+game.ID, adminSession.AccessToken, nil, 200, &details)
 	if !details.MFARequired || details.MFAEnabled || details.ACLTemplate != template.Key || details.Role != Moderator ||
@@ -195,7 +196,7 @@ func TestPostgresOperatorInvitationsAndRevocationAcrossHosts(t *testing.T) {
 	request(second, "DELETE", invites+"/"+pending.Invitation.ID, adminSession.AccessToken, nil, 204, nil)
 	request(first, "POST", redeem, "", accept(pending.Code), 400, nil)
 	request(first, "POST", invites, adminSession.AccessToken, input, 201, &pending)
-	if _, err := peer.CreateAccount(ctx, input.Email, "Existing player", rand.Text(), Player); err != nil {
+	if _, err := peer.CreateAccount(ctx, identity.PasswordRegistration{Username: rand.Text(), Email: input.Email, DisplayName: "Existing player", Password: rand.Text()}, Player); err != nil {
 		t.Fatal(err)
 	}
 	request(second, "POST", redeem, "", accept(pending.Code), 409, nil)

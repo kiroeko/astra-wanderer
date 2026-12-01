@@ -11,14 +11,15 @@ internal static class AccountDataChecks
         using var account = new BackendClient(entry);
         using var secondLogin = new BackendClient(worker);
         using var peer = new BackendClient(worker);
-        var email = $"data-owner-{Guid.NewGuid():N}@example.test";
-        var peerEmail = $"data-peer-{Guid.NewGuid():N}@example.test";
+        var username = Guid.NewGuid().ToString("N");
+        var email = $"{username}@example.test";
+        var peerUsername = Guid.NewGuid().ToString("N");
         var password = Guid.NewGuid().ToString("N");
-        await account.RegisterAsync(email, "Account export owner", password, stop);
-        await peer.RegisterAsync(peerEmail, "Account export peer", password, stop);
-        await account.LoginAsync(email, password, stop);
-        await secondLogin.LoginAsync(email, password, stop);
-        await peer.LoginAsync(peerEmail, password, stop);
+        await account.RegisterAsync(username, "Account export owner", password, email, stop);
+        await peer.RegisterAsync(peerUsername, "Account export peer", password, stop: stop);
+        await account.LoginAsync(username, password, stop);
+        await secondLogin.LoginAsync(username, password, stop);
+        await peer.LoginAsync(peerUsername, password, stop);
         var ownerId = account.Session!.Id;
         var peerId = peer.Session!.Id;
 
@@ -59,7 +60,7 @@ internal static class AccountDataChecks
         if (account.Session is not null)
             throw new InvalidOperationException("The deleting client retained its session.");
         await ExpectStatusAsync(secondLogin.ExportAccountDataAsync(password, stop), HttpStatusCode.Unauthorized);
-        await ExpectStatusAsync(secondLogin.LoginAsync(email, password, stop), HttpStatusCode.Unauthorized);
+        await ExpectStatusAsync(secondLogin.LoginAsync(username, password, stop), HttpStatusCode.Unauthorized);
         await ExpectStatusAsync(secondLogin.AccountDeletionAsync(BackendClient.CreateAccountDeletionKey(), stop), HttpStatusCode.NotFound);
         await WaitForDeletionAsync(secondLogin, deletionKey, pending, stop);
         var peerExport = await peer.ExportAccountDataAsync(password, stop);

@@ -76,7 +76,7 @@ export function StaffPanel({ members, invites, templates, ownId, canManageFactor
     <Card title={t('staff.pendingInvitations')}>
       <Table headers={['invitedAccount', 'role', 'expires', 'actions'].map((key) => t('staff.' + key))}
         rows={invites.invitations.map((invite) => <tr key={invite.id}>
-          <td><b>{invite.username}</b>{invite.email && <small>{invite.email}</small>}</td>
+          <td><b>{invite.username}</b></td>
           <td>{roleLevel[invite.role] === undefined ? invite.role : t('role.' + invite.role)}</td>
           <td>{time(invite.expires_at)}</td><td><button className="danger" onClick={() => action({
             title: { key: 'staff.revokeInvitation' }, target: invite.username,
@@ -88,7 +88,7 @@ export function StaffPanel({ members, invites, templates, ownId, canManageFactor
     <Card title={t('nav.staff')}>
       <Table headers={['account', 'role', 'template', 'factor', 'actions'].map((key) => t('staff.' + key))}
         rows={members.staff.map((member) => <tr key={member.id}>
-          <td><b>{member.display_name}</b>{member.username && <small>{member.username}</small>}{member.email && <small>{member.email}</small>}</td>
+          <td><b>{member.display_name}</b>{member.username && <small>{member.username}</small>}</td>
           <td>{roleLevel[member.role] === undefined ? member.role : t('role.' + member.role)}</td>
           <td>{member.acl_template || t('staff.defaultRoleTemplate')}</td>
           <td><StaffFactor member={member} /></td>

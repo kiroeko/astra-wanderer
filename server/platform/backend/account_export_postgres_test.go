@@ -22,7 +22,7 @@ func TestPostgresAccountExportOwnedData(t *testing.T) {
 
 	create := func(name, password, save string) (Account, Character) {
 		t.Helper()
-		account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", name, password, Player)
+		account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: rand.Text(), DisplayName: name, Password: password, Email: strings.ToLower(rand.Text()) + "@example.test"}, Player)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -42,7 +42,7 @@ func TestPostgresAccountExportOwnedData(t *testing.T) {
 	password := rand.Text()
 	owner, hero := create("Export owner", password, "owner-pet")
 	peer, peerHero := create("Export peer", rand.Text(), "peer-pet")
-	session, err := store.Login(ctx, owner.Email, password)
+	session, err := store.Login(ctx, owner.Username, password)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestPostgresAccountExportSnapshotAndLimits(t *testing.T) {
 	store, peer := testPostgresStore(t), testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	owner, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "Snapshot before", rand.Text(), Player)
+	owner, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: rand.Text(), DisplayName: "Snapshot before", Password: rand.Text(), Email: strings.ToLower(rand.Text()) + "@example.test"}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}

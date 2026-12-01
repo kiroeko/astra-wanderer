@@ -19,7 +19,7 @@ func TestPostgresOperatorAccountSearchPermissionsAndAudit(t *testing.T) {
 	defer cancel()
 	create := func(displayName string, role Role) Account {
 		t.Helper()
-		account, err := store.CreateAccount(ctx, rand.Text()+"@example.test", displayName, rand.Text(), role)
+		account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: rand.Text(), DisplayName: displayName, Password: rand.Text()}, role)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -71,7 +71,7 @@ func TestPostgresOperatorReissueWhileInvitationIsClaimed(t *testing.T) {
 	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	admin, err := store.CreateAccount(ctx, rand.Text()+"@example.test", "Issuer", rand.Text(), Admin)
+	admin, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: rand.Text(), DisplayName: "Issuer", Password: rand.Text()}, Admin)
 	if err != nil {
 		t.Fatal(err)
 	}

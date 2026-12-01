@@ -14,6 +14,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresRESTAuthenticationAndProfileHooks(t *testing.T) {
@@ -85,16 +86,16 @@ func TestPostgresRESTAuthenticationAndProfileHooks(t *testing.T) {
 	}
 	a, b := guestTestHost(t, primary, configure), guestTestHost(t, peer, configure)
 	b.Config.Handler.(*API).operations["accounts.update"].definition.Timeout = 55 * time.Millisecond
-	email, password := strings.ToLower(rand.Text())+"@example.test", rand.Text()
-	account, err := primary.CreateAccount(ctx, email, "Initial", password, Player)
+	username, password := strings.ToLower(rand.Text()), rand.Text()
+	account, err := primary.CreateAccount(ctx, identity.PasswordRegistration{Username: username, DisplayName: "Initial", Password: password}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}
-	loginBody := fmt.Sprintf(`{"email":%q,"password":%q}`, email, password)
+	loginBody := fmt.Sprintf(`{"username":%q,"password":%q}`, username, password)
 	rejectLogin.Store(true)
 	roomTestRequest(t, ctx, a, http.MethodPost, "/v1/sessions", "", loginBody, 403, nil)
 	rejectLogin.Store(false)
-	roomTestRequest(t, ctx, b, http.MethodPost, "/v1/sessions", "", fmt.Sprintf(`{"email":%q,"password":"wrong password"}`, email), 401, nil)
+	roomTestRequest(t, ctx, b, http.MethodPost, "/v1/sessions", "", fmt.Sprintf(`{"username":%q,"password":"wrong password"}`, username), 401, nil)
 	var session Session
 	roomTestRequest(t, ctx, b, http.MethodPost, "/v1/sessions", "", loginBody, 201, &session)
 	if logins.Load() != 1 || session.AccessToken == "" || session.RefreshToken == "" || afterLogin.ActorAccountID != account.ID ||
@@ -130,7 +131,7 @@ func TestPostgresRESTAuthenticationAndProfileHooks(t *testing.T) {
 	}
 	var updated Identity
 	patch("Name", before.ProfileRevision, 200, &updated)
-	if err := <-observed; err != nil || updated.DisplayName != "Checked Name" || updated.Email != email || updated.ProfileRevision == before.ProfileRevision {
+	if err := <-observed; err != nil || updated.DisplayName != "Checked Name" || updated.Username != username || updated.ProfileRevision == before.ProfileRevision {
 		t.Fatalf("incorrect committed profile: %+v %v", updated, err)
 	}
 	patch("Old revision", before.ProfileRevision, 409, nil)

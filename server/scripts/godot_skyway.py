@@ -20,7 +20,7 @@ def launch_args(godot, project, host, work, room, role, credentials, data_scope)
     appdata.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, APPDATA=str(appdata), ASTRA_SKYWAY_ROLE=role, ASTRA_SKYWAY_MARKS=str(work),
                ASTRA_SKYWAY_HOST=host, ASTRA_SKYWAY_ROOM=room,
-               ASTRA_SKYWAY_EMAIL=credentials["email"], ASTRA_SKYWAY_PASSWORD=credentials["password"])
+               ASTRA_SKYWAY_USERNAME=credentials["username"], ASTRA_SKYWAY_PASSWORD=credentials["password"])
     env.pop("ASTRA_SKYWAY_OPERATOR_TOKEN", None)
     return [godot, "--headless", "--path", project, "--max-fps", "90", "--script", TESTDATA / "godot-skyway-player.gd"], env
 
@@ -60,11 +60,15 @@ def run(godot: Path, host: str, work: Path) -> None:
     participants = {}
     room = None
     for role in ("upper", "lower"):
-        credentials = {"email": f"{secrets.token_hex(16)}@example.test", "password": secrets.token_hex(24)}
+        credentials = {"username": f"{secrets.token_hex(16)}", "password": secrets.token_hex(24)}
         name = f"Skyway {role}"
-        request(host, "/v1/accounts", dict(credentials, display_name=name))
+        created = request(host, "/v1/admin/accounts",
+                          dict(credentials, display_name=name, starter_template="vanguard", reason="Skyway playtest"),
+                          operator_token, request_key=secrets.token_hex(16))
         token = request(host, "/v1/sessions", credentials)["access_token"]
-        request(host, "/v1/characters", {"name": name, "template": "vanguard"}, token)
+        characters = request(host, "/v1/characters", token=token)
+        if [character["id"] for character in characters] != [created["character"]["id"]]:
+            raise RuntimeError("The provisioned account could not load its starter character")
         if room is None:
             room = request(host, "/v1/rooms", {"name": "Skyway scene stream", "mode": "skyway"}, token)
         participants[role] = credentials

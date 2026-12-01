@@ -23,15 +23,22 @@ func TestPostgresPasswordRecoveryConsumesCodeAndRevokesSessions(t *testing.T) {
 	peer := testPostgresStore(t)
 	const original = "test-account-password"
 	const replacement = "replacement-account-password"
-	account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "Recoverable", original, Admin)
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: rand.Text(), DisplayName: "Recoverable", Password: original, Email: strings.ToLower(rand.Text()) + "@example.test"}, Admin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	game, err := store.Login(ctx, account.Email, original)
+	if _, err := store.Login(ctx, account.Email, original); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("password login accepted a recovery address: %v", err)
+	}
+	game, err := store.Login(ctx, account.Username, original)
 	if err != nil {
 		t.Fatal(err)
 	}
-	operator, err := store.login(ctx, account.Email, original, "operator")
+	if reset, err := identity.StartPasswordReset(ctx, store.db, account.Username); err != nil || reset.Code != "" {
+		t.Fatalf("unverified email issued a reset code: %v", err)
+	}
+	verifyRecoveryEmail(t, ctx, store, game)
+	operator, err := store.login(ctx, account.Username, original, "operator")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +72,7 @@ func TestPostgresPasswordRecoveryConsumesCodeAndRevokesSessions(t *testing.T) {
 	}
 	requestCode := func() string {
 		t.Helper()
-		response := post(entry, "/requests", map[string]string{"email": strings.ToUpper(account.Email)})
+		response := post(entry, "/requests", map[string]string{"username": strings.ToUpper(account.Username)})
 		if response.Code != http.StatusNoContent || response.Body.Len() != 0 {
 			t.Fatalf("the request did not have the generic success response: %d", response.Code)
 		}
@@ -80,11 +87,11 @@ func TestPostgresPasswordRecoveryConsumesCodeAndRevokesSessions(t *testing.T) {
 			return ""
 		}
 	}
-	if response := post(entry, "/requests", map[string]string{"email": "missing@example.test"}); response.Code != 204 || response.Body.Len() != 0 {
-		t.Fatalf("unknown addresses received a different response: %d", response.Code)
+	if response := post(entry, "/requests", map[string]string{"username": rand.Text()}); response.Code != 204 || response.Body.Len() != 0 {
+		t.Fatalf("unknown username received a different response: %d", response.Code)
 	}
 	expired := requestCode()
-	if code, err := identity.StartPasswordReset(ctx, peer.db, account.Email); err != nil || code != "" {
+	if mail, err := identity.StartPasswordReset(ctx, peer.db, account.Username); err != nil || mail.Code != "" {
 		t.Fatalf("a second node bypassed the cooldown: %v", err)
 	}
 	if _, err := store.db.ExecContext(ctx, `UPDATE password_resets SET expires_at = statement_timestamp() - INTERVAL '1 second',
@@ -112,10 +119,21 @@ func TestPostgresPasswordRecoveryConsumesCodeAndRevokesSessions(t *testing.T) {
 			t.Fatalf("previous refresh token was still accepted: %v", err)
 		}
 	}
-	if _, err := store.Login(ctx, account.Email, original); !errors.Is(err, ErrUnauthorized) {
+	if _, err := store.Login(ctx, account.Username, original); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("old password was accepted: %v", err)
 	}
-	if _, err := peer.login(ctx, account.Email, replacement, "operator"); err != nil {
+	if _, err := peer.login(ctx, account.Username, replacement, "operator"); err != nil {
 		t.Fatalf("sign-in with the new password failed: %v", err)
+	}
+}
+
+func verifyRecoveryEmail(t *testing.T, ctx context.Context, store *Store, session Session) {
+	t.Helper()
+	code, err := identity.StartEmailVerification(ctx, store.db, session.ID, session.Email)
+	if err != nil || code == "" {
+		t.Fatalf("request a contact verification code: %v", err)
+	}
+	if err := identity.ConfirmEmailVerification(ctx, store.db, session.Identity, code); err != nil {
+		t.Fatal(err)
 	}
 }

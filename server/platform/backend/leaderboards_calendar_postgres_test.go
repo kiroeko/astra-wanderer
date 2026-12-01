@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresScoreboardCalendarBoundariesAndReceipts(t *testing.T) {
@@ -28,8 +29,8 @@ func TestPostgresScoreboardCalendarBoundariesAndReceipts(t *testing.T) {
 	newYear := time.Date(2025, time.January, 1, 0, 0, 0, 0, time.UTC)
 	january := newYear.Add(7*time.Hour + 15*time.Minute)
 	at(created)
-	email, password := rand.Text()+"@example.test", rand.Text()
-	account, err := writer.CreateAccount(ctx, email, "Calendar test", password, Player)
+	username, password := rand.Text(), rand.Text()
+	account, err := writer.CreateAccount(ctx, identity.PasswordRegistration{Username: username, DisplayName: "Calendar test", Password: password}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +141,7 @@ func TestPostgresScoreboardCalendarBoundariesAndReceipts(t *testing.T) {
 	if sdk := os.Getenv("ASTRA_CLIENT_TEST_DLL"); sdk != "" {
 		host := httptest.NewServer(newScoreboardHTTPTestAPI(t, reader, "calendar-sdk", nil))
 		defer host.Close()
-		command := exec.CommandContext(ctx, "dotnet", sdk, "scoreboard-calendar", host.URL, email, password, monthly.Key)
+		command := exec.CommandContext(ctx, "dotnet", sdk, "scoreboard-calendar", host.URL, username, password, monthly.Key)
 		if output, err := command.CombinedOutput(); err != nil {
 			t.Fatalf("calendar SDK acceptance: %v\n%s", err, output)
 		}

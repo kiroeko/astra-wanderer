@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
@@ -37,7 +38,7 @@ func TestPostgresGuestUpgradePreservesProgressAcrossHosts(t *testing.T) {
 	profilePath := "/v1/admin/accounts/" + created.ID
 	var profile operatorAccountProfile
 	guestTestRequest(t, ctx, right, http.MethodGet, profilePath, operator.AccessToken, nil, http.StatusOK, &profile)
-	if !profile.Account.Guest || profile.Account.Email != "" || profile.Account.EmailVerified != nil {
+	if !profile.Account.Guest || profile.Account.Username != "" || profile.Account.EmailVerified != nil {
 		t.Fatal("operator profile did not identify a guest with no email")
 	}
 	guestTestRequest(t, ctx, right, http.MethodPatch, profilePath+"/role", operator.AccessToken,
@@ -57,23 +58,23 @@ func TestPostgresGuestUpgradePreservesProgressAcrossHosts(t *testing.T) {
 	}
 	before := reserve()
 
-	email := strings.ToLower(rand.Text()) + "@example.test"
+	username := strings.ToLower(rand.Text())
 	password := rand.Text()
-	upgrade := map[string]string{"guest_key": key, "email": strings.ToUpper(email), "password": password}
+	upgrade := map[string]string{"guest_key": key, "username": strings.ToUpper(username), "password": password}
 	guestTestRequest(t, ctx, right, http.MethodPost, guestFixtureUpgrade, "", upgrade, http.StatusUnauthorized, nil)
 	guestTestRequest(t, ctx, right, http.MethodPost, guestFixtureUpgrade, created.AccessToken,
-		map[string]string{"guest_key": guestTestKey(), "email": email, "password": password}, http.StatusForbidden, nil)
-	occupied, err := rightStore.CreateAccount(ctx, rand.Text()+"@example.test", "Occupied address", rand.Text(), Player)
+		map[string]string{"guest_key": guestTestKey(), "username": username, "password": password}, http.StatusForbidden, nil)
+	occupied, err := rightStore.CreateAccount(ctx, identity.PasswordRegistration{Username: rand.Text(), DisplayName: "Occupied username", Password: rand.Text()}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}
 	guestTestRequest(t, ctx, right, http.MethodPost, guestFixtureUpgrade, created.AccessToken,
-		map[string]string{"guest_key": key, "email": strings.ToUpper(occupied.Email), "password": password}, http.StatusConflict, nil)
+		map[string]string{"guest_key": key, "username": strings.ToUpper(occupied.Username), "password": password}, http.StatusConflict, nil)
 	assertGuestFixture(t, ctx, right, resumed, character, object)
 
 	var converted Account
 	guestTestRequest(t, ctx, left, http.MethodPost, guestFixtureUpgrade, created.AccessToken, upgrade, http.StatusOK, &converted)
-	if converted.ID != created.ID || converted.Role != Player || converted.Email != email || converted.Guest ||
+	if converted.ID != created.ID || converted.Role != Player || converted.Username != username || converted.Guest ||
 		converted.DisplayName != created.DisplayName {
 		t.Fatalf("wrong upgraded account: %+v", converted)
 	}
@@ -83,19 +84,19 @@ func TestPostgresGuestUpgradePreservesProgressAcrossHosts(t *testing.T) {
 	}
 	var retained Identity
 	guestTestRequest(t, ctx, right, http.MethodGet, "/v1/accounts/me", created.AccessToken, nil, http.StatusOK, &retained)
-	if retained.ID != created.ID || retained.SessionID != created.SessionID || retained.Guest || retained.Email != email {
+	if retained.ID != created.ID || retained.SessionID != created.SessionID || retained.Guest || retained.Username != username {
 		t.Fatal("upgrade did not retain the authenticated session and expose its new identity")
 	}
 	var retried Account
 	guestTestRequest(t, ctx, right, http.MethodPost, guestFixtureUpgrade, created.AccessToken,
-		map[string]string{"guest_key": key, "email": email, "password": password}, http.StatusOK, &retried)
+		map[string]string{"guest_key": key, "username": username, "password": password}, http.StatusOK, &retried)
 	if retried != converted {
 		t.Fatal("cross-host retry did not return the original upgraded account")
 	}
 	guestTestRequest(t, ctx, right, http.MethodPost, guestFixtureUpgrade, created.AccessToken,
-		map[string]string{"guest_key": key, "email": email, "password": rand.Text()}, http.StatusConflict, nil)
+		map[string]string{"guest_key": key, "username": username, "password": rand.Text()}, http.StatusConflict, nil)
 	guestTestRequest(t, ctx, right, http.MethodPost, guestFixtureUpgrade, created.AccessToken,
-		map[string]string{"guest_key": key, "email": rand.Text() + "@example.test", "password": password}, http.StatusConflict, nil)
+		map[string]string{"guest_key": key, "username": rand.Text(), "password": password}, http.StatusConflict, nil)
 	guestTestRequest(t, ctx, right, http.MethodPost, guestFixtureLogin, "",
 		map[string]string{"guest_key": key}, http.StatusUnauthorized, nil)
 	guestTestRequest(t, ctx, right, http.MethodPost, guestFixtureLogin, "",
@@ -107,13 +108,13 @@ func TestPostgresGuestUpgradePreservesProgressAcrossHosts(t *testing.T) {
 	var refreshed Session
 	guestTestRequest(t, ctx, right, http.MethodPost, "/v1/sessions/refresh", "",
 		map[string]string{"refresh_token": created.RefreshToken}, http.StatusOK, &refreshed)
-	if refreshed.ID != created.ID || refreshed.SessionID != created.SessionID || refreshed.Guest || refreshed.Email != email {
+	if refreshed.ID != created.ID || refreshed.SessionID != created.SessionID || refreshed.Guest || refreshed.Username != username {
 		t.Fatal("upgrade did not preserve current refresh session")
 	}
 	assertGuestFixture(t, ctx, left, refreshed, character, object)
 	var loggedIn Session
 	guestTestRequest(t, ctx, right, http.MethodPost, "/v1/sessions", "",
-		map[string]string{"email": email, "password": password}, http.StatusCreated, &loggedIn)
+		map[string]string{"username": username, "password": password}, http.StatusCreated, &loggedIn)
 	if loggedIn.ID != created.ID || loggedIn.Guest || loggedIn.Role != Player {
 		t.Fatal("the newly bound password did not sign in to the original account")
 	}
@@ -147,7 +148,7 @@ func TestPostgresGuestBootstrapAcrossHosts(t *testing.T) {
 	guestTestRequest(t, ctx, left, http.MethodPost, guestFixtureLogin, "",
 		map[string]string{"guest_key": key, "display_name": "Banned guest"}, http.StatusUnauthorized, nil)
 	guestTestRequest(t, ctx, right, http.MethodPost, guestFixtureUpgrade, guest.AccessToken,
-		map[string]string{"guest_key": key, "email": rand.Text() + "@example.test", "password": rand.Text()}, http.StatusUnauthorized, nil)
+		map[string]string{"guest_key": key, "username": rand.Text(), "password": rand.Text()}, http.StatusUnauthorized, nil)
 
 	activeKey := guestTestKey()
 	active := startGuestFixture(t, ctx, right, activeKey, "Still eligible to upgrade")
@@ -162,7 +163,7 @@ func TestPostgresGuestBootstrapAcrossHosts(t *testing.T) {
 	}
 	var converted Account
 	guestTestRequest(t, ctx, disabled, http.MethodPost, guestFixtureUpgrade, active.AccessToken,
-		map[string]string{"guest_key": activeKey, "email": rand.Text() + "@example.test", "password": rand.Text()}, http.StatusOK, &converted)
+		map[string]string{"guest_key": activeKey, "username": rand.Text(), "password": rand.Text()}, http.StatusOK, &converted)
 	if converted.ID != active.ID || converted.Guest {
 		t.Fatal("disabling new guest sessions prevented an existing guest from upgrading")
 	}

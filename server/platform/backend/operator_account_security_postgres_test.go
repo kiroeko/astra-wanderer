@@ -17,6 +17,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/accesschanges"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
@@ -153,15 +154,15 @@ func TestPostgresOperatorGameAccessAcrossHosts(t *testing.T) {
 	staff := roomTestSession(t, ctx, store, Operator, "operator")
 	owner := roomTestSession(t, ctx, store, Player, "game")
 	password := rand.Text()
-	target, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "Support target", password, Moderator)
+	target, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: "Support target", Password: password}, Moderator)
 	if err != nil {
 		t.Fatal(err)
 	}
-	passwordSession, err := store.Login(ctx, target.Email, password)
+	passwordSession, err := store.Login(ctx, target.Username, password)
 	if err != nil {
 		t.Fatal(err)
 	}
-	operatorSession, err := store.login(ctx, target.Email, password, "operator")
+	operatorSession, err := store.login(ctx, target.Username, password, "operator")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,13 +312,13 @@ func TestPostgresOperatorGameAccessAcrossHosts(t *testing.T) {
 		_, err := tx.ExecContext(ctx, `WITH watermark AS (
 			UPDATE live_topics SET revision = revision + $2 WHERE topic = $1 RETURNING revision
 		), accounts_fixture AS (
-			INSERT INTO accounts (id, email, display_name, password_hash)
-			SELECT $3 || '-' || g, g || '+' || $4 || '@example.test', 'Unrelated account', ''::bytea
+			INSERT INTO accounts (id, username, display_name, password_hash)
+			SELECT $3 || '-' || g, md5($3 || '-' || g), 'Unrelated account', ''::bytea
 			FROM generate_series(1, $2::integer) AS g RETURNING id
 		)
 		INSERT INTO room_access_changes (account_id, revision)
 		SELECT f.id, watermark.revision - $2 + row_number() OVER (ORDER BY f.id)
-		FROM accounts_fixture f CROSS JOIN watermark`, accesschanges.Topic, accesschanges.SweepSize, rand.Text(), strings.ToLower(rand.Text()))
+		FROM accounts_fixture f CROSS JOIN watermark`, accesschanges.Topic, accesschanges.SweepSize, rand.Text())
 		return struct{}{}, err
 	}); err != nil {
 		t.Fatal(err)
@@ -371,7 +372,7 @@ func TestPostgresOperatorGameAccessAcrossHosts(t *testing.T) {
 	}
 	transport.expectDisconnect(t, ctx, 4)
 	var newLogin Session
-	roomTestRequest(t, ctx, worker, http.MethodPost, "/v1/sessions", "", fmt.Sprintf(`{"email":%q,"password":%q}`, target.Email, password),
+	roomTestRequest(t, ctx, worker, http.MethodPost, "/v1/sessions", "", fmt.Sprintf(`{"username":%q,"password":%q}`, target.Username, password),
 		http.StatusCreated, &newLogin)
 	var next admission.Grant
 	roomTestRequest(t, ctx, entry, http.MethodPost, joinPath, newLogin.AccessToken,

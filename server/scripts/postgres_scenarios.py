@@ -381,9 +381,9 @@ def check_https_credentials(exe: Path, native: Path, directory: Path, env: dict[
         except URLError as error:
             if not isinstance(error.reason, ssl.SSLCertVerificationError):
                 raise
-        email, password = "tls-credentials@example.test", secrets.token_hex(24)
-        request(origin, "/v1/accounts", {"email": email, "display_name": "TLS fixture", "password": password}, tls=trust)
-        token = request(origin, "/v1/sessions", {"email": email, "password": password}, tls=trust)["access_token"]
+        username, password = "tls-credentials", secrets.token_hex(24)
+        request(origin, "/v1/accounts", {"username": username, "display_name": "TLS fixture", "password": password}, tls=trust)
+        token = request(origin, "/v1/sessions", {"username": username, "password": password}, tls=trust)["access_token"]
         dll = ctypes.CDLL(str(native))
         dll.astra_net_certificate_request.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]
         dll.astra_net_set_certificate.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.c_uint32]
@@ -408,11 +408,11 @@ def check_https_credentials(exe: Path, native: Path, directory: Path, env: dict[
     print("Verified HTTPS trust, authenticated certificate issuance and native installation.")
 
 
-def create_player(origin, name):
-    email = f"{name}@example.test"
+def create_player(origin, name, *, username=None):
+    username = username or name
     password = secrets.token_hex(24)
-    request(origin, "/v1/accounts", {"email": email, "password": password, "display_name": name})
-    session = request(origin, "/v1/sessions", {"email": email, "password": password})["access_token"]
+    request(origin, "/v1/accounts", {"username": username, "password": password, "display_name": name})
+    session = request(origin, "/v1/sessions", {"username": username, "password": password})["access_token"]
     return session, request(origin, "/v1/characters", {"name": name, "template": "vanguard"}, session)
 
 
@@ -486,9 +486,9 @@ def check_lease_failover(directory: Path, native: Path, env: dict[str, str], pos
 
 def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str], admin_username: str,
                 admin_password: str, database_now) -> None:
-    smoke_email, smoke_password = "godot-smoke@example.test", secrets.token_hex(24)
-    account = request(origin, "/v1/accounts", {"email": smoke_email, "password": smoke_password, "display_name": "Smoke Player"})
-    session = request(origin, "/v1/sessions", {"email": smoke_email, "password": smoke_password})["access_token"]
+    smoke_username, smoke_password = "godot-smoke", secrets.token_hex(24)
+    account = request(origin, "/v1/accounts", {"username": smoke_username, "password": smoke_password, "display_name": "Smoke Player"})
+    session = request(origin, "/v1/sessions", {"username": smoke_username, "password": smoke_password})["access_token"]
     character = request(origin, "/v1/characters", {"name": "Smoke Character", "template": "vanguard"}, session)
     peer, other = create_player(origin, "godot-peer")
     request(origin, f"/v1/social/friends/{account['id']}/request", token=peer, method="POST")
@@ -515,7 +515,7 @@ def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str]
     game = SERVER.parent / "client/game"
     subprocess.run(["dotnet", "build", game / "Astra.Game.csproj", "--nologo"], check=True, timeout=45)
     env = dict(env, ASTRA_SMOKE_ORIGIN=origin, ASTRA_NATIVE_DLL=str(native),
-               ASTRA_SMOKE_EMAIL=smoke_email, ASTRA_SMOKE_PASSWORD=smoke_password)
+               ASTRA_SMOKE_USERNAME=smoke_username, ASTRA_SMOKE_PASSWORD=smoke_password)
     subprocess.run([executable, "--headless", "--path", game, "--editor", "--import"],
                    check=True, timeout=45, capture_output=True)
     result = subprocess.run([executable, "--headless", "--path", game, "--script", SERVER / "scripts/godot-lobby-smoke.gd"],

@@ -92,16 +92,16 @@ func TestPostgresRESTGuestAndIdentityHooksAcrossHosts(t *testing.T) {
 		t.Fatalf("profile reply and observation describe different profiles: %+v %+v", profile, observed)
 	}
 
-	email, password := strings.ToLower(rand.Text())+"@example.test", rand.Text()
+	username, password := strings.ToLower(rand.Text()), rand.Text()
 	upgrade := func(key string) string {
-		return fmt.Sprintf(`{"guest_key":%q,"email":%q,"password":%q}`, key, email, password)
+		return fmt.Sprintf(`{"guest_key":%q,"username":%q,"password":%q}`, key, username, password)
 	}
 	roomTestRequest(t, ctx, a, http.MethodPost, guestFixtureUpgrade, resumed.AccessToken, upgrade(guestTestKey()), 403, nil)
 	roomTestRequest(t, ctx, a, http.MethodPost, guestFixtureUpgrade, resumed.AccessToken, upgrade(key), 200, nil)
 	var converted Identity
 	roomTestRequest(t, ctx, b, http.MethodGet, path, resumed.AccessToken, "", 200, &converted)
 	observed = lastAccount.Load()
-	if converted.ID != first.ID || converted.Email != email || converted.Guest || observed == nil ||
+	if converted.ID != first.ID || converted.Username != username || converted.Email != "" || converted.Guest || observed == nil ||
 		*observed != accountHookView(converted.Account) || afterUpgrade.Load() != 1 {
 		t.Fatalf("guest conversion hook saw an unverified proof or changed the account: %+v", converted)
 	}

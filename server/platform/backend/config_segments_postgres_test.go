@@ -221,7 +221,7 @@ func TestPostgresScheduledTargetedConfigStreamAndReset(t *testing.T) {
 	activate(scheduled.ID)
 	expect(guestStream, scheduled.ID, false, false)
 	// Real account upgrade moves the same ID out of the cohort on its next read.
-	if _, err := entry.upgradeGuest(ctx, guest.Identity, guestKey, strings.ToLower(rand.Text())+"@example.test", rand.Text()); err != nil {
+	if _, err := entry.upgradeGuest(ctx, guest.Identity, guestKey, rand.Text(), "", rand.Text()); err != nil {
 		t.Fatal(err)
 	}
 	var current configs.Release

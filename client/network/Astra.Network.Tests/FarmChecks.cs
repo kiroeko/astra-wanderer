@@ -3,8 +3,8 @@ using Astra.Network;
 
 internal static class FarmChecks
 {
-    private const string FirstEmail = "farm-first@example.test";
-    private const string SecondEmail = "farm-second@example.test";
+    private const string FirstUsername = "farm-first";
+    private const string SecondUsername = "farm-second";
     private const string TestPassword = "Local test farm credentials";
     private const string Plot = "1";
 
@@ -14,12 +14,12 @@ internal static class FarmChecks
         var stop = timeout.Token;
         using var owner = new BackendClient(source);
         using var visitor = new BackendClient(survivor);
-        var a = await Register(owner, FirstEmail, "农场玩家甲", stop);
-        var b = await Register(visitor, SecondEmail, "农场玩家乙", stop);
+        var a = await Register(owner, FirstUsername, "农场玩家甲", stop);
+        var b = await Register(visitor, SecondUsername, "农场玩家乙", stop);
         var room = await owner.CreateRoomAsync("跨节点农场", "farm", false, stop);
         Require(room.Node.Api == source && room.WorldId is not null, "The durable farm did not start on the test host.");
         using var otherEntry = new BackendClient(survivor);
-        await otherEntry.LoginAsync(FirstEmail, TestPassword, stop);
+        await otherEntry.LoginAsync(FirstUsername, TestPassword, stop);
         var duplicate = await otherEntry.CreateRoomAsync("打开原农场", "farm", false, stop);
         Require(duplicate.Id == room.Id && duplicate.WorldId == room.WorldId, "Another entry created a second live host for the farm.");
 
@@ -57,9 +57,9 @@ internal static class FarmChecks
         using var owner = new BackendClient(survivor);
         using var ownerAgain = new BackendClient(survivor);
         using var visitor = new BackendClient(survivor);
-        await owner.LoginAsync(FirstEmail, TestPassword, stop);
-        await ownerAgain.LoginAsync(FirstEmail, TestPassword, stop);
-        await visitor.LoginAsync(SecondEmail, TestPassword, stop);
+        await owner.LoginAsync(FirstUsername, TestPassword, stop);
+        await ownerAgain.LoginAsync(FirstUsername, TestPassword, stop);
+        await visitor.LoginAsync(SecondUsername, TestPassword, stop);
         var a = (await owner.CharactersAsync(stop)).Single();
         var b = (await visitor.CharactersAsync(stop)).Single();
         while ((await owner.RoomsAsync(stop)).Any(room => room.Id == saved.Room))
@@ -94,10 +94,10 @@ internal static class FarmChecks
         Console.WriteLine("Durable farm, record-ordered effects, host failure, offline growth and idempotent configured harvest verified.");
     }
 
-    private static async Task<BackendCharacter> Register(BackendClient backend, string email, string name, CancellationToken stop)
+    private static async Task<BackendCharacter> Register(BackendClient backend, string username, string name, CancellationToken stop)
     {
-        await backend.RegisterAsync(email, name, TestPassword, stop);
-        await backend.LoginAsync(email, TestPassword, stop);
+        await backend.RegisterAsync(username, name, TestPassword, stop: stop);
+        await backend.LoginAsync(username, TestPassword, stop);
         return await backend.CreateCharacterAsync(name, "vanguard", stop);
     }
 

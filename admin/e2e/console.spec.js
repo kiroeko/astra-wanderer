@@ -10,7 +10,7 @@ const tournament = (id, name) => ({
 const duelSeason = { id: '2', name: 'Duel season', ...dates };
 const permissionsForEvents = ['seasons.read', 'tournaments.read', 'tournaments.write', 'rankings.read'];
 
-async function mockOperatorAPI(page, { permissions = permissionsForEvents, reads: extraReads = [] } = {}) {
+async function mockOperatorAPI(page, { permissions = permissionsForEvents, reads: extraReads = [], writes = new Map() } = {}) {
   const reads = new Map([
     ['/v1/admin/access', () => ({ role: 'admin', permissions })],
     ['/v1/admin/modes', () => [
@@ -50,6 +50,8 @@ async function mockOperatorAPI(page, { permissions = permissionsForEvents, reads
     }
     const read = reads.get(url.pathname);
     if (request.method() === 'GET' && read) return route.fulfill({ json: read(url) });
+    const write = writes.get(request.method() + ' ' + url.pathname);
+    if (write) return route.fulfill(await write(request));
 
     unexpected.push(request.method() + ' ' + url.pathname);
     return route.fulfill({ status: 404, json: { code: 'not_found' } });
@@ -189,6 +191,42 @@ test('account tasks use separate sections and return to the same directory searc
   await page.getByRole('link', { name: 'Back to accounts' }).click();
   await expect(search).toHaveValue('Test player');
   await expect(page.getByRole('link', { name: 'View account', exact: true })).toBeFocused();
+  expect(unexpected).toEqual([]);
+});
+
+test('a playtest account can be opened by username with a starter and no email', async ({ page }) => {
+  const account = { id: 'playtest-1', username: 'skyway-player', display_name: 'Skyway pilot', role: 'player', created_at: dates.starts_at };
+  const submitted = [];
+  const unexpected = await mockOperatorAPI(page, {
+    permissions: ['accounts.read', 'accounts.identity', 'accounts.create'],
+    reads: [
+      ['/v1/admin/accounts', () => ({ accounts: [] })],
+      ['/v1/admin/accounts/starter-templates', () => [{ key: 'vanguard', name: 'Vanguard' }]],
+      ['/v1/admin/accounts/playtest-1', () => ({ account })],
+    ],
+    writes: new Map([['POST /v1/admin/accounts', async (request) => {
+      submitted.push({ body: request.postDataJSON(), key: await request.headerValue('Idempotency-Key') });
+      return { status: 201, json: { account, character: { id: 'starter-1' } } };
+    }]]),
+  });
+  await signIn(page, operator);
+  await openView(page, 'accounts');
+  await page.getByRole('button', { name: 'Create playtest account', exact: true }).click();
+  const form = page.locator('form').filter({ has: page.locator('select[name=starter_template]') });
+  await form.getByLabel('Username', { exact: true }).fill('Skyway-Player');
+  await form.getByLabel('Display name', { exact: true }).fill(account.display_name);
+  await form.getByLabel('Initial password', { exact: true }).fill('fixture-playtest-password');
+  await form.locator('input[name=reason]').fill('Two-player test');
+  await form.getByRole('button', { name: 'Create playtest account' }).click();
+  const confirmation = page.getByRole('dialog', { name: 'Create playtest account' });
+  await expect(confirmation.getByText('fixture-playtest-password', { exact: false })).toHaveCount(0);
+  await confirmation.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect(page.getByText('Playtest account skyway-player is ready.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Skyway pilot', exact: true })).toBeVisible();
+  expect(submitted).toEqual([{ key: expect.any(String), body: {
+    username: account.username, display_name: account.display_name, password: 'fixture-playtest-password',
+    starter_template: 'vanguard', email: '', reason: 'Two-player test',
+  } }]);
   expect(unexpected).toEqual([]);
 });
 

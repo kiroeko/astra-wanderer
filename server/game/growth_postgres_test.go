@@ -17,6 +17,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *testing.T) {
@@ -47,12 +48,12 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 	defer host.Close()
 	login := func() (account, token string) {
 		t.Helper()
-		email, password := strings.ToLower(rand.Text())+"@example.test", rand.Text()
-		created, err := store.CreateAccount(ctx, email, "Growth fixture", password, backend.Player)
+		username, password := strings.ToLower(rand.Text()), rand.Text()
+		created, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: username, DisplayName: "Growth fixture", Password: password}, backend.Player)
 		if err != nil {
 			t.Fatal(err)
 		}
-		session, err := store.Login(ctx, email, password)
+		session, err := store.Login(ctx, username, password)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -52,11 +52,11 @@ layout_mode = 2
 text = "http://127.0.0.1:7080"
 placeholder_text = "账号服务地址"
 
-[node name="Email" type="LineEdit" parent="Center/Card/Content/Login"]
+[node name="Username" type="LineEdit" parent="Center/Card/Content/Login"]
 unique_name_in_owner = true
 layout_mode = 2
-placeholder_text = "邮箱"
-max_length = 254
+placeholder_text = "用户名"
+max_length = 32
 
 [node name="Password" type="LineEdit" parent="Center/Card/Content/Login"]
 unique_name_in_owner = true
@@ -67,9 +67,17 @@ max_length = 256
 
 [node name="DisplayName" type="LineEdit" parent="Center/Card/Content/Login"]
 unique_name_in_owner = true
+visible = false
 layout_mode = 2
-placeholder_text = "昵称（注册时填写）"
+placeholder_text = "昵称"
 max_length = 32
+
+[node name="ContactEmail" type="LineEdit" parent="Center/Card/Content/Login"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+placeholder_text = "找回密码用邮箱（选填）"
+max_length = 254
 
 [node name="Actions" type="HBoxContainer" parent="Center/Card/Content/Login"]
 layout_mode = 2
@@ -82,9 +90,17 @@ text = "登录"
 
 [node name="Register" type="Button" parent="Center/Card/Content/Login/Actions"]
 unique_name_in_owner = true
+visible = false
 layout_mode = 2
 size_flags_horizontal = 3
 text = "注册"
+
+[node name="RegisterMode" type="Button" parent="Center/Card/Content/Login/Actions"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+toggle_mode = true
+text = "注册账号"
 
 [node name="OpenRecovery" type="Button" parent="Center/Card/Content/Login"]
 unique_name_in_owner = true
@@ -97,11 +113,11 @@ visible = false
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="RecoveryEmail" type="LineEdit" parent="Center/Card/Content/Recovery"]
+[node name="RecoveryUsername" type="LineEdit" parent="Center/Card/Content/Recovery"]
 unique_name_in_owner = true
 layout_mode = 2
-placeholder_text = "账号邮箱"
-max_length = 254
+placeholder_text = "用户名"
+max_length = 32
 
 [node name="SendResetCode" type="Button" parent="Center/Card/Content/Recovery"]
 unique_name_in_owner = true

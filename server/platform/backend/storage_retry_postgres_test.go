@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresStorageRetryChecksReadOnlyDependencies(t *testing.T) {
@@ -17,7 +19,7 @@ func TestPostgresStorageRetryChecksReadOnlyDependencies(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 			defer cancel()
 			collection := StorageCollection{Key: "retry-" + rand.Text()}
-			owner, err := store.CreateAccount(ctx, rand.Text()+"@example.test", "Retry Test", rand.Text(), Player)
+			owner, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: rand.Text(), DisplayName: "Retry Test", Password: rand.Text()}, Player)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -98,7 +100,7 @@ func TestPostgresStorageRetryStopsOnBusinessErrorAndExhaustion(t *testing.T) {
 	store, peer := testPostgresStore(t), testPostgresStore(t)
 	ctx := t.Context()
 	base := StorageCollection{Key: "retry-" + rand.Text()}
-	owner, err := store.CreateAccount(ctx, rand.Text()+"@example.test", "Retry Test", rand.Text(), Player)
+	owner, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: rand.Text(), DisplayName: "Retry Test", Password: rand.Text()}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}

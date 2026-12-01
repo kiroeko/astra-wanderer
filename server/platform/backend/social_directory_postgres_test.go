@@ -160,8 +160,8 @@ func TestPostgresSocialRelationDirectory(t *testing.T) {
 	prefix := "social-" + rand.Text() + "-"
 	const inboundCount = 145
 	if _, err := store.db.ExecContext(ctx, `WITH new_accounts AS (
-		INSERT INTO accounts (id, email, display_name, password_hash)
-		SELECT seed.id, seed.id || '@example.test', 'Page fixture', '\x'::bytea
+		INSERT INTO accounts (id, username, display_name, password_hash)
+		SELECT seed.id, md5(seed.id), 'Page fixture', '\x'::bytea
 		FROM (SELECT $1::text || lpad(n::text, 3, '0') AS id FROM generate_series(1, $3::int) n) seed
 		RETURNING id
 	)

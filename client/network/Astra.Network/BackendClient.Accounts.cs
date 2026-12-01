@@ -4,8 +4,9 @@ using System.Text.Json;
 
 namespace Astra.Network;
 
-public sealed record BackendAccount(string Id, string DisplayName, string Email, string Role, bool Guest = false)
+public sealed record BackendAccount(string Id, string DisplayName, string Role, bool Guest = false)
 {
+    public string? Username { get; init; }
     public required string ProfileRevision { get; init; }
     public override string ToString() => $"Backend account {Id}";
 }
@@ -64,10 +65,14 @@ public sealed partial class BackendClient
     public Task<BackendAccountDeletion> AccountDeletionAsync(string deletionKey, CancellationToken stop = default) =>
         SendAsync<BackendAccountDeletion>(HttpMethod.Get, "v1/account-deletions/current", null, deletionKey, stop);
 
-    /// <summary>Add an email and password to the active guest account while keeping its current session.</summary>
-    public Task<BackendAccount> UpgradeGuestAsync(string guestKey, string email, string password, CancellationToken stop = default) =>
-        AuthorizedAsync<BackendAccount>(HttpMethod.Post, "v1/accounts/guest/upgrade", new { GuestKey = guestKey, Email = email, Password = password }, stop,
-            updateSession: static (session, account) => session with { Guest = account.Guest, DisplayName = account.DisplayName });
+    /// <summary>Add a username and password to the active guest account while keeping its current session.</summary>
+    public Task<BackendAccount> UpgradeGuestAsync(string guestKey, string username, string password, string? email = null, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendAccount>(HttpMethod.Post, "v1/accounts/guest/upgrade",
+            new { GuestKey = guestKey, Username = username, Password = password, Email = email }, stop,
+            updateSession: static (session, account) => session with
+            {
+                Guest = account.Guest, Username = account.Username, DisplayName = account.DisplayName,
+            });
 
     public Task<BackendEmailVerification> EmailVerificationAsync(CancellationToken stop = default) =>
         AuthorizedAsync<BackendEmailVerification>(HttpMethod.Get, "v1/accounts/email-verification", null, stop);

@@ -26,18 +26,18 @@ func validName(name string) bool { return keys.ValidDisplayName(name) }
 
 func validPassword(password string) bool { return credentials.ValidPassword(password) }
 
-// CreateAccount creates an email-based account. The public registration route
+// CreateAccount creates a password account. The public registration route
 // always supplies Player for the role.
-func (s *Store) CreateAccount(ctx context.Context, email, displayName, password string, role Role) (Account, error) {
-	account, err := identity.CreatePasswordAccount(ctx, s.db, s.passwords, email, displayName, password, role)
+func (s *Store) CreateAccount(ctx context.Context, input identity.PasswordRegistration, role Role) (Account, error) {
+	account, err := identity.CreatePasswordAccount(ctx, s.db, s.passwords, input, role)
 	if errors.Is(err, identity.ErrInvalidAccount) {
 		return Account{}, ErrInvalid
 	}
 	return account, DuplicateRecord(err)
 }
 
-func (s *Store) Login(ctx context.Context, email, password string) (Session, error) {
-	return s.login(ctx, email, password, "game")
+func (s *Store) Login(ctx context.Context, username, password string) (Session, error) {
+	return s.login(ctx, username, password, "game")
 }
 
 func (s *Store) login(ctx context.Context, identifier, password, scope string) (Session, error) {

@@ -12,10 +12,10 @@ from postgres_operator_guilds import _wait_for_chat_revocation
 
 
 def check_operator_accounts(entry, worker, admin, *, request, expect_http, create_player):
-    alice, alice_character = create_player(entry, "account-parity-alice")
+    alice_username = "alice-login-fixture"
+    alice, alice_character = create_player(entry, "account-parity-alice", username=alice_username)
     bob, bob_character = create_player(worker, "account-parity-bob")
     first, second = alice_character["account_id"], bob_character["account_id"]
-    alice_email = "account-parity-alice@example.test"
     path = "/v1/admin/accounts"
     detail = f"{path}/{first}"
     filtered = path + "?" + urlencode({"search": "ACCOUNT-PARITY-", "limit": 1})
@@ -31,18 +31,18 @@ def check_operator_accounts(entry, worker, admin, *, request, expect_http, creat
     expect_http(404, lambda: request(worker, f"{path}/missing-account-parity", token=admin))
     expect_http(403, lambda: request(worker, detail, token=alice))
     result = request(worker, detail, token=admin)
-    if result["account"]["email"] != alice_email or result["characters"] != [alice_character] or \
+    if result["account"]["username"] != alice_username or "email" in result["account"] or result["characters"] != [alice_character] or \
             "password_hash" in result["account"] or "access_token" in result["account"]:
         raise RuntimeError("account detail did not combine only the authorized identity and roster")
 
-    moderator_email, password = "parity-readonly@example.test", secrets.token_hex(24)
-    moderator = request(entry, "/v1/accounts", {"email": moderator_email, "password": password,
+    moderator_username, password = "parity-readonly", secrets.token_hex(24)
+    moderator = request(entry, "/v1/accounts", {"username": moderator_username, "password": password,
                                                   "display_name": "Parity read-only moderator"})
     moderator_id = moderator["id"]
     request(entry, f"{path}/{moderator_id}/role", {"role": "moderator"}, admin, "PATCH")
-    moderator_session = request(worker, "/v1/admin/sessions", {"identifier": moderator_email,
+    moderator_session = request(worker, "/v1/admin/sessions", {"identifier": moderator_username,
                                                                "password": password})["access_token"]
-    identity_search = path + "?" + urlencode({"search": alice_email.upper()})
+    identity_search = path + "?" + urlencode({"search": alice_username.upper()})
     if [row["id"] for row in request(entry, identity_search, token=admin)["accounts"]] != [first] or \
             request(entry, identity_search, token=moderator_session)["accounts"]:
         raise RuntimeError("search by login identity ignored the independent permission")
@@ -100,7 +100,7 @@ def check_operator_accounts(entry, worker, admin, *, request, expect_http, creat
 
     findings = audits("inspect_account_relations")
     writes = audits("remove_account_relation")
-    if len(findings) != 4 or len(writes) != 2 or alice_email in json.dumps(findings + writes) or \
+    if len(findings) != 4 or len(writes) != 2 or alice_username in json.dumps(findings + writes) or \
             {event["details"]["request_key"] for event in writes} != {"account-relation-moderation", "account-remove-preserve-block"}:
         raise RuntimeError("audit contained private fields, duplicate receipts or missing reads")
     print("Operator account pagination, identity separation, relation audit and live revocation verified across hosts.")
@@ -190,13 +190,13 @@ def check_operator_account_import(entry, worker, admin, *, request, expect_http,
             not {"worlds", "asset_ledger", "notifications"}.issubset(preview["skipped"])):
         raise RuntimeError("archive preview lost restorable data or did not identify historical sections")
 
-    email, password = "operator-import-target@example.test", secrets.token_hex(24)
-    request(worker, "/v1/accounts", {"email": email, "password": password, "display_name": "Existing import target"})
+    username, password = "operator-import-target", secrets.token_hex(24)
+    request(worker, "/v1/accounts", {"username": username, "password": password, "display_name": "Existing import target"})
 
     def login(origin, identity, phrase):
-        return request(origin, "/v1/sessions", {"email": identity, "password": phrase})["access_token"]
+        return request(origin, "/v1/sessions", {"username": identity, "password": phrase})["access_token"]
 
-    target = login(worker, email, password)
+    target = login(worker, username, password)
     original_account = request(entry, "/v1/accounts/me", token=target)
     target_id = original_account["id"]
     include = request(worker, "/v1/characters",
@@ -229,9 +229,9 @@ def check_operator_account_import(entry, worker, admin, *, request, expect_http,
         raise RuntimeError("an existing import did not map its character to the target owner")
     if request(worker, restore_path, restore, admin, request_key=restore_key) != restored:
         raise RuntimeError("an existing import returned a different receipt on another host")
-    renewed = login(entry, email, password)
+    renewed = login(entry, username, password)
     profile = request(worker, "/v1/accounts/me", token=renewed)
-    if any(profile[field] != original_account[field] for field in ("id", "email", "display_name", "profile_revision")):
+    if any(profile[field] != original_account[field] for field in ("id", "username", "display_name", "profile_revision")):
         raise RuntimeError("overwriting the archive changed the existing account login or profile")
     characters = {row["id"]: row for row in request(worker, "/v1/characters", token=target)}
     saved = characters[include["id"]]
@@ -256,8 +256,9 @@ def check_operator_account_import(entry, worker, admin, *, request, expect_http,
             item_deltas != {"portable-mint": 2, "removed-stock": -6}):
         raise RuntimeError("overwrite did not restore absolute balances and account for net deltas")
 
-    fresh_email, fresh_password = "operator-new-from-archive@example.test", secrets.token_hex(24)
-    create = {"archive": archive, "email": fresh_email.upper(), "password": fresh_password,
+    fresh_username, fresh_password = "operator-new-from-archive", secrets.token_hex(24)
+    fresh_email = "operator-new-from-archive@example.test"
+    create = {"archive": archive, "username": fresh_username.upper(), "email": fresh_email, "password": fresh_password,
               "reason": "Create a player from an archive"}
     create_key = secrets.token_hex(16)
     created = request(worker, accounts + "/import", create, admin, request_key=create_key)
@@ -269,7 +270,7 @@ def check_operator_account_import(entry, worker, admin, *, request, expect_http,
     new_id, new_character = created["account_id"], created["characters"][character_id]
     if new_id in (source_id, target_id) or new_character in (character_id, include["id"]):
         raise RuntimeError("creating from an archive reused a source or destination identity")
-    new_player = login(entry, fresh_email, fresh_password)
+    new_player = login(entry, fresh_username, fresh_password)
     new_profile = request(worker, "/v1/accounts/me", token=new_player)
     if (new_profile["id"] != new_id or new_profile["display_name"] != archive["account"]["display_name"] or
             request(worker, preferences + "portable", token=new_player)["value"] != portable or

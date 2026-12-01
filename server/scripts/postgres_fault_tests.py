@@ -25,8 +25,8 @@ def seed_backup_probe(database):
     probe = "backup-" + secrets.token_hex(8)
     psql(database, f"""
         BEGIN;
-        INSERT INTO accounts (id, email, display_name, password_hash)
-        VALUES ('{probe}', '{probe}@example.test', '备份探针', decode('0001ff', 'hex'));
+        INSERT INTO accounts (id, username, display_name, password_hash)
+        VALUES ('{probe}', '{probe}', '备份探针', decode('0001ff', 'hex'));
         INSERT INTO characters (id, account_id, name, template_key, save_data, save_version)
         VALUES ('{probe}', '{probe}', '角色备份', 'vanguard', '{{"score":9007199254740993}}', 9223372036854775825);
         INSERT INTO wallets (character_id, currency_key, balance) VALUES ('{probe}', 'gold', 140), ('{probe}', 'backup-credit', 8);

@@ -23,15 +23,15 @@ internal static class AccountProfileChecks
         using var second = new BackendClient(worker);
         const string originalName = "Profile original";
         const string changedName = "星际领航员";
-        var email = $"profile-{Guid.NewGuid():N}@example.test";
+        var username = Guid.NewGuid().ToString("N");
         var password = Guid.NewGuid().ToString("N");
-        await first.RegisterAsync(email, originalName, password, stop);
-        await first.LoginAsync(email, password, stop);
-        await second.LoginAsync(email, password, stop);
+        await first.RegisterAsync(username, originalName, password, stop: stop);
+        await first.LoginAsync(username, password, stop);
+        await second.LoginAsync(username, password, stop);
         var originalFirstSession = first.Session!;
         var originalSecondSession = second.Session!;
         var original = await first.AccountAsync(stop);
-        if (original.Id != originalFirstSession.Id || original.DisplayName != originalName || original.Email != email ||
+        if (original.Id != originalFirstSession.Id || original.DisplayName != originalName || original.Username != username ||
             original.Guest || Revision(original) < 1 || await second.AccountAsync(stop) != original)
             throw new InvalidOperationException("The hosts did not agree on the account's initial profile revision.");
 
@@ -89,7 +89,7 @@ internal static class AccountProfileChecks
         await first.LoginGuestAsync(key, "Guest profile", stop);
         var session = first.Session!;
         var original = await first.AccountAsync(stop);
-        if (!original.Guest || original.Id != session.Id || original.Email.Length != 0)
+        if (!original.Guest || original.Id != session.Id || original.Username is not null)
             throw new InvalidOperationException("The guest had an invalid initial profile.");
         await second.LoginGuestAsync(key, stop: stop);
         var otherSession = second.Session!;

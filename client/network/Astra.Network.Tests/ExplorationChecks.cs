@@ -12,7 +12,7 @@ internal static partial class ExplorationChecks
         using var first = new BackendClient(host);
         using var second = new BackendClient(entrance);
         using var visitor = new BackendClient(entrance);
-        var (a, email, password) = await Create(first, "探险者甲", stop);
+        var (a, username, password) = await Create(first, "探险者甲", stop);
         var (b, _, _) = await Create(second, "探险者乙", stop);
         var (c, _, _) = await Create(visitor, "探险者丙", stop);
         var forest = await first.CreateRoomAsync("林地协作验收", "expedition", false, stop);
@@ -135,7 +135,7 @@ internal static partial class ExplorationChecks
         await first.LogoutAsync(stop);
 
         using var resumed = new BackendClient(entrance);
-        await resumed.LoginAsync(email, password, stop);
+        await resumed.LoginAsync(username, password, stop);
         var character = (await resumed.CharactersAsync(stop)).Single();
         var data = character.Save!.Data;
         var position = data.GetProperty("positions").GetProperty("expedition");
@@ -164,14 +164,14 @@ internal static partial class ExplorationChecks
         return client;
     }
 
-    private static async Task<(BackendCharacter Character, string Email, string Password)> Create(
+    private static async Task<(BackendCharacter Character, string Username, string Password)> Create(
         BackendClient backend, string name, CancellationToken stop)
     {
-        var email = $"{Guid.NewGuid():N}@example.test";
+        var username = Guid.NewGuid().ToString("N");
         var password = Guid.NewGuid().ToString("N");
-        await backend.RegisterAsync(email, name, password, stop);
-        await backend.LoginAsync(email, password, stop);
-        return (await backend.CreateCharacterAsync(name, "vanguard", stop), email, password);
+        await backend.RegisterAsync(username, name, password, stop: stop);
+        await backend.LoginAsync(username, password, stop);
+        return (await backend.CreateCharacterAsync(name, "vanguard", stop), username, password);
     }
 
     private static ActorState? Actor(GameClient client, uint id)

@@ -424,12 +424,12 @@ internal static partial class ExplorationChecks
 
         internal async Task Prepare(CancellationToken stop)
         {
-            var email = $"soak-{Guid.NewGuid():N}@example.test";
+            var username = Guid.NewGuid().ToString("N");
             var password = Guid.NewGuid().ToString("N");
             var name = $"Soak explorer {index + 1}";
-            await Api.RegisterAsync(email, name, password, stop);
-            await Api.LoginAsync(email, password, stop);
-            await _reader.LoginAsync(email, password, stop);
+            await Api.RegisterAsync(username, name, password, stop: stop);
+            await Api.LoginAsync(username, password, stop);
+            await _reader.LoginAsync(username, password, stop);
             Character = (await Api.CreateCharacterAsync(name, index == 0 ? "seam-alpha" : "seam-bravo", stop)).Id;
         }
 

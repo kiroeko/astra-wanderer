@@ -20,14 +20,14 @@ func (a *API) registerPasswordResetRoutes() {
 			return errResetUnavailable
 		}
 		var input struct {
-			Email string `json:"email"`
+			Username string `json:"username"`
 		}
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		if address, valid := identity.NormalizeEmail(input.Email); valid {
+		if username, valid := identity.NormalizeUsername(input.Username); valid {
 			select {
-			case a.resetRequests <- address:
+			case a.resetRequests <- username:
 			default:
 				return errRateLimited
 			}
@@ -64,8 +64,8 @@ func (a *API) RunAuthMaintenance(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case address := <-a.resetRequests:
-			a.deliverPasswordReset(ctx, address)
+		case username := <-a.resetRequests:
+			a.deliverPasswordReset(ctx, username)
 		case <-cleanup.C:
 			work, cancel := context.WithTimeout(ctx, time.Second)
 			err := identity.PruneExpiredPasswordResets(work, a.store.db)
@@ -78,15 +78,15 @@ func (a *API) RunAuthMaintenance(ctx context.Context) {
 	}
 }
 
-func (a *API) deliverPasswordReset(ctx context.Context, address string) {
+func (a *API) deliverPasswordReset(ctx context.Context, username string) {
 	work, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	code, err := identity.StartPasswordReset(work, a.store.db, address)
+	mail, err := identity.StartPasswordReset(work, a.store.db, username)
 	if err != nil {
 		a.logger.Warn("Could not prepare password reset")
 		return
 	}
-	if code != "" && a.resetSender(work, address, code) != nil {
+	if mail.Code != "" && a.resetSender(work, mail.Recipient, mail.Code) != nil {
 		a.logger.Warn("Could not deliver password reset")
 	}
 }

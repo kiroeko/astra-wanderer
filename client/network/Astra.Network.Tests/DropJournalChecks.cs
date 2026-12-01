@@ -89,8 +89,8 @@ internal static partial class ExplorationChecks
         ally.Disconnect();
         using var readerA = new BackendClient(restarted);
         using var readerB = new BackendClient(restarted);
-        await readerA.LoginAsync(a.Email, a.Password, stop);
-        await readerB.LoginAsync(b.Email, b.Password, stop);
+        await readerA.LoginAsync(a.Username, a.Password, stop);
+        await readerB.LoginAsync(b.Username, b.Password, stop);
         var newForest = await readerA.CreateRoomAsync("重启后的林地", "expedition", false, stop);
         Require(newForest.Id != forest.Id, "Recovery reused the original runtime room.");
         using var backA = Dial(readerA, await readerA.ReserveAsync(newForest.Id, a.Character.Id, stop));

@@ -124,8 +124,9 @@ func TestPostgresCommandProvisioning(t *testing.T) {
 		t.Fatalf("incorrect effective host pool: HTTP %d, %+v (%v)", report.Code, pool, err)
 	}
 	provision()
-	if again := login(primary.Email, primary.Password, http.StatusCreated); again.ID != withEmail.ID {
-		t.Fatal("provisioning retry changed the account or its configured email login")
+	login(primary.Email, primary.Password, http.StatusUnauthorized)
+	if again := login(primary.Username, primary.Password, http.StatusCreated); again.ID != withEmail.ID {
+		t.Fatal("provisioning retry changed the account or its configured username login")
 	}
 	for _, secret := range []string{dsn, primary.Username, primary.Password, primary.Email, secondary.Username, secondary.Password} {
 		if bytes.Contains(output.Bytes(), []byte(secret)) {

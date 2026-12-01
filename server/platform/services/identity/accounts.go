@@ -18,13 +18,20 @@ type accountWriter interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
-// CreatePasswordAccount creates an email login in the supplied database or
-// transaction. Public registration supplies Player. The host selects staff roles.
+type PasswordRegistration struct {
+	Username    string `json:"username"`
+	Email       string `json:"email,omitempty"`
+	DisplayName string `json:"display_name"`
+	Password    string `json:"password"`
+}
+
+// CreatePasswordAccount creates a username login in the supplied database or transaction.
 func CreatePasswordAccount(ctx context.Context, writer accountWriter, passwords *credentials.Passwords,
-	email, displayName, password string, role Role) (Account, error) {
-	email, valid := NormalizeEmail(email)
-	displayName = strings.TrimSpace(displayName)
-	if !valid || !keys.ValidDisplayName(displayName) || !credentials.ValidPassword(password) {
+	input PasswordRegistration, role Role) (Account, error) {
+	username, validUsername := NormalizeUsername(input.Username)
+	email, validEmail := NormalizeOptionalEmail(input.Email)
+	displayName := strings.TrimSpace(input.DisplayName)
+	if !validUsername || !validEmail || !keys.ValidDisplayName(displayName) || !credentials.ValidPassword(input.Password) {
 		return Account{}, ErrInvalidAccount
 	}
 	switch role {
@@ -32,11 +39,11 @@ func CreatePasswordAccount(ctx context.Context, writer accountWriter, passwords 
 	default:
 		return Account{}, ErrInvalidAccount
 	}
-	record, err := passwords.Record(ctx, password)
+	record, err := passwords.Record(ctx, input.Password)
 	if err != nil {
 		return Account{}, err
 	}
-	account := Account{ID: rand.Text(), Email: email, DisplayName: displayName, Role: role}
+	account := Account{ID: rand.Text(), Username: username, Email: email, DisplayName: displayName, Role: role}
 	return account, InsertAccount(ctx, writer, account, record, "", false)
 }
 

@@ -5,6 +5,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/sessions"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func (a *API) registerPasswordSessions() error {
@@ -12,16 +13,17 @@ func (a *API) registerPasswordSessions() error {
 		a.handle(pattern, a.rateAuth(handle))
 	}
 	return sessions.RegisterPassword(public, a.Protect, sessions.PasswordUseCases{
-		Create: func(ctx context.Context, input sessions.Registration) (Account, error) {
+		Create: func(ctx context.Context, input identity.PasswordRegistration) (Account, error) {
 			return runAccountREST(a, ctx, "accounts.create", OperationCaller{}, DisplayNameHookInput{input.DisplayName},
 				func(ctx context.Context, projected DisplayNameHookInput) (Account, error) {
-					return a.store.CreateAccount(ctx, input.Email, projected.DisplayName, input.Password, Player)
+					input.DisplayName = projected.DisplayName
+					return a.store.CreateAccount(ctx, input, Player)
 				})
 		},
-		Login: func(ctx context.Context, email, password string) (Session, error) {
+		Login: func(ctx context.Context, username, password string) (Session, error) {
 			return runSessionREST(a, ctx, "sessions.login", OperationCaller{}, EmptyOperationInput{},
 				func(ctx context.Context, _ EmptyOperationInput) (Session, error) {
-					return a.store.Login(ctx, email, password)
+					return a.store.Login(ctx, username, password)
 				})
 		},
 		Refresh: a.refreshSessionREST,

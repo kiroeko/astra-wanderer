@@ -36,9 +36,9 @@
 | `LinkFacebookInstantGame` | 按需 | [渠道绑定][identity]。 | 与 Instant Games 认证联验。 |
 | `LinkGameCenter` | 按需 | [渠道绑定][identity]。 | 与 Game Center 认证联验。 |
 | `LinkGoogle` | 按需 | [渠道绑定][identity]。 | 与 Google 认证联验。 |
-| `Unlink` | 已有 | [DELETE /v1/platforms/{provider}/identity][identity]解绑并撤销该渠道会话。 | Astra 本地邮箱登录保留。 |
+| `Unlink` | 已有 | [DELETE /v1/platforms/{provider}/identity][identity]解绑并撤销该渠道会话。 | Astra 本地用户名登录保留。 |
 | `UnlinkSteam` | 从属 | [渠道解绑][identity]接受 Steam。 | 关联会话撤销与 `Unlink` 联验。 |
-| `UnlinkEmail` | 缺失 | [密码找回][reset]保留原邮箱登录。 | 提供了可替代登录方式后再允许解除邮箱凭证。验收最后一种凭证保护。 |
+| `UnlinkEmail` | 缺失 | 邮箱用于验证及[密码找回][reset]。 | 后续有需求时，再在账号设置中增加更换或解除找回邮箱。 |
 | `UnlinkApple` | 按需 | [渠道解绑][identity]。 | 随 Apple 认证与绑定验收。 |
 | `UnlinkCustom` | 按需 | [渠道解绑][identity]。 | 随自有身份渠道验收。 |
 | `UnlinkDevice` | 部分 | 转正事务退役游客凭据并撤销其他游戏会话。 | 若引入独立的多设备绑定，再验逐设备撤销与替代登录方式。[游客转正](../ACCOUNTS.md#游客登录和转正) |

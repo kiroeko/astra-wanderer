@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresLiveWakeTriggersCommitAndThrottlePresence(t *testing.T) {
@@ -97,20 +98,20 @@ func TestPostgresLiveWakeTriggersCommitAndThrottlePresence(t *testing.T) {
 		}
 	}
 
-	account, err := store.CreateAccount(ctx, rand.Text()+"@example.test", "Presence awake", rand.Text(), Player)
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: rand.Text(), DisplayName: "Presence awake", Password: rand.Text()}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := store.CreateAccount(ctx, rand.Text()+"@example.test", "Presence peer", rand.Text(), Player)
+	other, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: rand.Text(), DisplayName: "Presence peer", Password: rand.Text()}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}
 	password := rand.Text()
-	target, err := store.CreateAccount(ctx, rand.Text()+"@example.test", "Presence subscribed", password, Player)
+	target, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: rand.Text(), DisplayName: "Presence subscribed", Password: password}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := store.Login(ctx, target.Email, password)
+	session, err := store.Login(ctx, target.Username, password)
 	if err != nil {
 		t.Fatal(err)
 	}

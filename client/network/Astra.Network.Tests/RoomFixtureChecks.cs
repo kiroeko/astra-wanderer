@@ -12,10 +12,10 @@ internal static class RoomFixtureChecks
         var stop = budget.Token;
         GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
         using var api = new BackendClient(origin);
-        var email = $"room-fixture-{Guid.NewGuid():N}@example.test";
+        var username = Guid.NewGuid().ToString("N");
         var password = Guid.NewGuid().ToString("N");
-        await api.RegisterAsync(email, "Fixture", password, stop);
-        await api.LoginAsync(email, password, stop);
+        await api.RegisterAsync(username, "Fixture", password, stop: stop);
+        await api.LoginAsync(username, password, stop);
         var character = await api.CreateCharacterAsync("Fixture", "vanguard", stop);
 
         foreach (var mode in new[] { "arena", "farm" })

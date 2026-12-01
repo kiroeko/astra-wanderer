@@ -7,7 +7,7 @@ internal static class PersonalPuzzleChecks
     private const string Chest = "gate-chest";
     private const int DoorX = 1_300;
 
-    private sealed record Account(string Email, string Password, string Character);
+    private sealed record Account(string Username, string Password, string Character);
     private sealed record Fixture(string Origin, Account Owner, Account Guest);
 
     internal static async Task RunAsync()
@@ -18,8 +18,8 @@ internal static class PersonalPuzzleChecks
         using var owner = new BackendClient(fixture.Origin);
         using var guest = new BackendClient(fixture.Origin);
         GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
-        await owner.LoginAsync(fixture.Owner.Email, fixture.Owner.Password, stop);
-        await guest.LoginAsync(fixture.Guest.Email, fixture.Guest.Password, stop);
+        await owner.LoginAsync(fixture.Owner.Username, fixture.Owner.Password, stop);
+        await guest.LoginAsync(fixture.Guest.Username, fixture.Guest.Password, stop);
 
         var original = await owner.OpenPersonalWorldAsync("expedition", fixture.Owner.Character, stop);
         var world = original.Room.WorldId!;

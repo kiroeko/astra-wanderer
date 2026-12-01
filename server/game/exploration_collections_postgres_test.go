@@ -13,6 +13,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresPrivateCollectionClaimsFollowTheCharacterAndWorld(t *testing.T) {
@@ -27,7 +28,7 @@ func TestPostgresPrivateCollectionClaimsFollowTheCharacterAndWorld(t *testing.T)
 	service := Service{Store: store, layouts: map[string]*exploration.Layout{layout.Key: layout}}
 	newCharacter := func(name string) backend.Character {
 		t.Helper()
-		account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", name, rand.Text(), backend.Player)
+		account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: name, Password: rand.Text()}, backend.Player)
 		if err != nil {
 			t.Fatal(err)
 		}

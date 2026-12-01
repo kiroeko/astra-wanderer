@@ -20,6 +20,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
@@ -29,11 +30,11 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 	service := &Service{Store: store}
 	ctx, stop := context.WithTimeout(t.Context(), 15*time.Second)
 	defer stop()
-	owner, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "房主", rand.Text(), backend.Player)
+	owner, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: "房主", Password: rand.Text()}, backend.Player)
 	if err != nil {
 		t.Fatal(err)
 	}
-	visitor, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "访客", rand.Text(), backend.Player)
+	visitor, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: "访客", Password: rand.Text()}, backend.Player)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +171,7 @@ func TestPostgresRetiredWorldResultSkipsDepartingRecipient(t *testing.T) {
 	defer cancel()
 	createRecipient := func(name string) backend.Character {
 		t.Helper()
-		account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", name, rand.Text(), backend.Player)
+		account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: name, Password: rand.Text()}, backend.Player)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -236,7 +237,7 @@ func TestPostgresCriticalEncounterCompletionAndWorldScopedRewards(t *testing.T) 
 	ctx := t.Context()
 	newPlayer := func() (backend.Account, backend.Character) {
 		t.Helper()
-		account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "旅人", rand.Text(), backend.Player)
+		account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: "旅人", Password: rand.Text()}, backend.Player)
 		if err != nil {
 			t.Fatal(err)
 		}

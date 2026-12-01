@@ -21,6 +21,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -70,8 +71,8 @@ func TestPostgresManagedArenaRecoversAcrossSignedProductionHosts(t *testing.T) {
 	for i, damage := range [ArenaPlayerCapacity]int{60, 12} {
 		player := &players[i]
 		player.Lead = i == 0
-		player.Email, player.Password = strings.ToLower(rand.Text())+"@example.test", rand.Text()
-		account, err := store.CreateAccount(ctx, player.Email, "Recovery fighter", player.Password, backend.Player)
+		player.Username, player.Password = strings.ToLower(rand.Text()), rand.Text()
+		account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: player.Username, DisplayName: "Recovery fighter", Password: player.Password}, backend.Player)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -83,7 +84,7 @@ func TestPostgresManagedArenaRecoversAcrossSignedProductionHosts(t *testing.T) {
 		player.Character = characters[i].ID
 	}
 
-	session, err := store.Login(ctx, players[0].Email, players[0].Password)
+	session, err := store.Login(ctx, players[0].Username, players[0].Password)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,8 +184,8 @@ func TestPostgresManagedArenaRecoversAcrossSignedProductionHosts(t *testing.T) {
 }
 
 type productionArenaParticipant struct {
-	Origin, Room, Character, Email, Password string
-	Lead                                     bool
+	Origin, Room, Character, Username, Password string
+	Lead                                        bool
 }
 
 type productionArenaClient struct {

@@ -57,15 +57,14 @@ func TestPostgresProvisionAdministrators(t *testing.T) {
 			t.Fatalf("username refresh failed: %+v %v", refreshed.Account, err)
 		}
 	}
-	emailSession, err := store.loginOperator(ctx, nil, definitions[1].Email, definitions[1].Password, "")
-	if err != nil || emailSession.Account != first.accounts[1] {
-		t.Fatalf("configured email login failed: %+v %v", emailSession.Account, err)
+	if _, err := store.loginOperator(ctx, nil, definitions[1].Email, definitions[1].Password, ""); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("operator sign-in accepted a contact email: %v", err)
 	}
-	if _, err := store.Login(ctx, definitions[0].Username, definitions[0].Password); !errors.Is(err, ErrUnauthorized) {
-		t.Fatalf("a staff username should not be a game credential: %v", err)
+	if session, err := store.Login(ctx, definitions[0].Username, definitions[0].Password); err != nil || session.Scope != "game" {
+		t.Fatalf("expected a game-scoped session from the username login: %v", err)
 	}
-	if code, err := identity.StartPasswordReset(ctx, store.db, ""); err != nil || code != "" {
-		t.Fatalf("an absent email matched a password recovery account: %q %v", code, err)
+	if code, err := identity.StartPasswordReset(ctx, store.db, ""); err != nil || code.Code != "" {
+		t.Fatalf("an absent username matched a password recovery account: %v", err)
 	}
 	newAccount := AdministratorDefinition{Username: rand.Text(), DisplayName: "New admin", Password: rand.Text()}
 	changed := definitions[1]

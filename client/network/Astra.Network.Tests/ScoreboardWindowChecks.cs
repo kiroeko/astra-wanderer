@@ -2,15 +2,15 @@ using Astra.Network;
 
 internal static class ScoreboardWindowChecks
 {
-    public static async Task RunAsync(string entrance, string worker, string email, string password,
+    public static async Task RunAsync(string entrance, string worker, string username, string password,
         string key, string leader, string runnerUp)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var stop = timeout.Token;
         using var first = new BackendClient(entrance);
         using var second = new BackendClient(worker);
-        await first.LoginAsync(email, password, stop);
-        await second.LoginAsync(email, password, stop);
+        await first.LoginAsync(username, password, stop);
+        await second.LoginAsync(username, password, stop);
 
         var history = await first.ScoreboardWindowsAsync(key, limit: 1, stop: stop);
         if (history.Board.ResetSeconds != 10 || history.Board.ResetOffsetSeconds != 3 || history.Board.MaxSubmissions != 2 ||
@@ -49,12 +49,12 @@ internal static class ScoreboardWindowChecks
             throw new InvalidOperationException("Previous-window scores leaked into the current board.");
     }
 
-    public static async Task RunCalendarAsync(string host, string email, string password, string key)
+    public static async Task RunCalendarAsync(string host, string username, string password, string key)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var stop = timeout.Token;
         using var client = new BackendClient(host);
-        await client.LoginAsync(email, password, stop);
+        await client.LoginAsync(username, password, stop);
 
         var history = await client.ScoreboardWindowsAsync(key, limit: 1, stop: stop);
         var january = new DateTimeOffset(2025, 1, 1, 7, 15, 0, TimeSpan.Zero);

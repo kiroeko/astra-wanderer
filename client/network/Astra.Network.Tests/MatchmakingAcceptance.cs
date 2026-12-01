@@ -30,10 +30,10 @@ internal static class MatchmakingAcceptance
 
         var parties = await Task.WhenAll(PrepareParty(0), PrepareParty(partySize));
         using var solo = new BackendClient(origin);
-        var email = $"{Guid.NewGuid():N}@example.test";
+        var username = Guid.NewGuid().ToString("N");
         var password = Guid.NewGuid().ToString("N");
-        await solo.RegisterAsync(email, "Solo explorer", password, stop);
-        await solo.LoginAsync(email, password, stop);
+        await solo.RegisterAsync(username, "Solo explorer", password, stop: stop);
+        await solo.LoginAsync(username, password, stop);
         var template = (await solo.TemplatesAsync(stop)).First();
         var spare = await solo.CreateCharacterAsync("Solo explorer", template.Key, stop);
 

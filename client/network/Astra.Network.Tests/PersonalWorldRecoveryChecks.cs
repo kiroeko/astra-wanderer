@@ -12,7 +12,7 @@ internal static class PersonalWorldRecoveryChecks
     private const string Prize = "rally-mark";
     private const string Supply = "rally-supply";
 
-    private sealed record Account(string Email, string Password, string Character);
+    private sealed record Account(string Username, string Password, string Character);
     private sealed record Fixture(string Origin, string Source, string Survivor, Account[] Players, Account Outsider, bool ResumeAuthority = false);
 
     internal static async Task RunAsync()
@@ -30,8 +30,8 @@ internal static class PersonalWorldRecoveryChecks
         try
         {
             for (var i = 0; i < accounts.Length; i++)
-                await apis[i].LoginAsync(accounts[i].Email, accounts[i].Password, stop);
-            await outsider.LoginAsync(fixture.Outsider.Email, fixture.Outsider.Password, stop);
+                await apis[i].LoginAsync(accounts[i].Username, accounts[i].Password, stop);
+            await outsider.LoginAsync(fixture.Outsider.Username, fixture.Outsider.Password, stop);
 
             var original = new BackendGrant[accounts.Length];
             var first = original[0] = await apis[0].OpenPersonalWorldAsync("expedition", accounts[0].Character, stop);

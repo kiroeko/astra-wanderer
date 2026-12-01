@@ -5,7 +5,6 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
@@ -43,16 +42,11 @@ func readOperatorPasswordState(ctx context.Context, tx *sql.Tx, account string) 
 func WithOperatorPassword[T any](ctx context.Context, db *sql.DB, passwords *credentials.Passwords, identifier, password string,
 	authorize func(*sql.Tx, Account, []byte, time.Time) (T, error)) (T, error) {
 	var zero T
-	byUsername := !strings.ContainsRune(identifier, '@')
-	normalize := NormalizeEmail
-	if byUsername {
-		normalize = NormalizeUsername
-	}
-	identifier, ok := normalize(identifier)
+	username, ok := NormalizeUsername(identifier)
 	if !ok || len(password) == 0 || len(password) > 256 {
 		return zero, ErrUnauthorized
 	}
-	account, expected, allowed, err := readPasswordCredential(ctx, db, identifier, byUsername)
+	account, expected, allowed, err := readPasswordCredential(ctx, db, username)
 	if err != nil {
 		return zero, err
 	}

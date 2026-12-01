@@ -19,7 +19,7 @@ func run():
     root.add_child(probe)
     var lobby = game.get_node("Interface/BackendLobby")
     lobby.get_node("%Origin").text = OS.get_environment("ASTRA_SEAM_HOST")
-    lobby.get_node("%Email").text = OS.get_environment("ASTRA_SEAM_EMAIL")
+    lobby.get_node("%Username").text = OS.get_environment("ASTRA_SEAM_USERNAME")
     lobby.get_node("%Password").text = OS.get_environment("ASTRA_SEAM_PASSWORD")
     lobby.show()
     lobby.get_node("%SignIn").pressed.emit()

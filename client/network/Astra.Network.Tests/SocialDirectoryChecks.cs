@@ -67,10 +67,10 @@ internal static class SocialDirectoryChecks
 
     private static async Task<string> LoginAsync(BackendClient client, string displayName, CancellationToken stop)
     {
-        var email = $"social-sdk-{Guid.NewGuid():N}@example.test";
+        var username = Guid.NewGuid().ToString("N");
         var password = Guid.NewGuid().ToString("N");
-        await client.RegisterAsync(email, displayName, password, stop);
-        await client.LoginAsync(email, password, stop);
+        await client.RegisterAsync(username, displayName, password, stop: stop);
+        await client.LoginAsync(username, password, stop);
         return client.Session!.Id;
     }
 }

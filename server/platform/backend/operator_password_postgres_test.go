@@ -36,7 +36,7 @@ func TestPostgresOperatorPasswordPolicyAcrossHosts(t *testing.T) {
 	create := func(role Role) (Account, string) {
 		t.Helper()
 		password := rand.Text()
-		account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "Password policy test", password, role)
+		account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: "Password policy test", Password: password}, role)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -44,7 +44,7 @@ func TestPostgresOperatorPasswordPolicyAcrossHosts(t *testing.T) {
 	}
 	target, oldPassword := create(Operator)
 	admin, adminPassword := create(Admin)
-	adminPlayerScope, err := store.Login(ctx, admin.Email, adminPassword)
+	adminPlayerScope, err := store.Login(ctx, admin.Username, adminPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,11 +63,11 @@ func TestPostgresOperatorPasswordPolicyAcrossHosts(t *testing.T) {
 		return map[string]string{"identifier": identifier, "password": password}
 	}
 	const login, enroll = "/v1/admin/sessions", "/v1/admin/mfa/enrollment"
-	oldCredentials := credentials(target.Email, oldPassword)
-	badCredentials := credentials(strings.ToUpper(target.Email), "wrong")
+	oldCredentials := credentials(target.Username, oldPassword)
+	badCredentials := credentials(strings.ToUpper(target.Username), "wrong")
 	var oldOperator, adminSession, gameSession Session
 	request(first, login, "", oldCredentials, 201, &oldOperator)
-	request(second, login, "", credentials(admin.Email, adminPassword), 201, &adminSession)
+	request(second, login, "", credentials(admin.Username, adminPassword), 201, &adminSession)
 	for range 4 {
 		request(first, login, "", badCredentials, 401, nil)
 	}
@@ -75,7 +75,7 @@ func TestPostgresOperatorPasswordPolicyAcrossHosts(t *testing.T) {
 	request(second, login, "", oldCredentials, 429, nil)
 	request(first, enroll, "", oldCredentials, 429, nil)
 	request(second, login, "", badCredentials, 401, nil)
-	request(second, "/v1/sessions", "", map[string]string{"email": target.Email, "password": oldPassword}, 201, &gameSession)
+	request(second, "/v1/sessions", "", map[string]string{"username": target.Username, "password": oldPassword}, 201, &gameSession)
 	if _, err := peer.Authenticate(ctx, oldOperator.AccessToken); err != nil {
 		t.Fatal("failed sign-in revoked an existing operator session", err)
 	}
@@ -159,7 +159,7 @@ func TestPostgresOperatorPasswordPolicyAcrossHosts(t *testing.T) {
 		t.Fatal("game session survived replacement of the shared password", err)
 	}
 	request(second, login, "", oldCredentials, 401, nil)
-	request(first, login, "", credentials(target.Email, newPassword), 201, nil)
+	request(first, login, "", credentials(target.Username, newPassword), 201, nil)
 	var audited int
 	err = peer.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE target = $1 AND outcome = 'success'
 		AND action IN ('issue_operator_password_reset', 'redeem_operator_password_reset')`, target.ID).Scan(&audited)

@@ -46,8 +46,8 @@ func routes(store *backend.Store, rooms *backend.Rooms, matches *backend.Matchma
 		})
 	}
 	if err := sessions.RegisterPassword(public, player, sessions.PasswordUseCases{
-		Create: func(ctx context.Context, input sessions.Registration) (identity.Account, error) {
-			return store.CreateAccount(ctx, input.Email, input.DisplayName, input.Password, identity.Player)
+		Create: func(ctx context.Context, input identity.PasswordRegistration) (identity.Account, error) {
+			return store.CreateAccount(ctx, input, identity.Player)
 		}, Login: store.Login, Refresh: store.Refresh, Logout: store.Logout,
 	}, nil); err != nil {
 		return nil, err

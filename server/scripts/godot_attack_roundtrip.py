@@ -195,13 +195,13 @@ def udp_string(address):
 
 
 def create_trace_seat(origin, seat):
-    email = f"trace-{seat}-{secrets.token_hex(5)}@example.test"
+    username = f"trace-{seat}-{secrets.token_hex(5)}"
     password = secrets.token_hex(24)
-    login = {"email": email, "password": password}
+    login = {"username": username, "password": password}
     request(origin, "/v1/accounts", {**login, "display_name": f"Trace {seat}"})
     session = request(origin, "/v1/sessions", login)["access_token"]
     request(origin, "/v1/characters", {"name": f"Trace {seat}", "template": "vanguard"}, session)
-    return (email, password), session
+    return (username, password), session
 
 
 @contextmanager
@@ -210,8 +210,8 @@ def trace_client(godot, seat, trial, origin, room, credentials, env):
     trace = trial / f"{seat}.jsonl"
     log = trial / f"{seat}.log"
     ready = trial / f"{seat}.ready"
-    email, password = credentials
-    config = dict(env, ASTRA_SMOKE_ORIGIN=origin, ASTRA_SMOKE_EMAIL=email, ASTRA_SMOKE_PASSWORD=password,
+    username, password = credentials
+    config = dict(env, ASTRA_SMOKE_ORIGIN=origin, ASTRA_SMOKE_USERNAME=username, ASTRA_SMOKE_PASSWORD=password,
                   ASTRA_TRACE_SEAT=seat, ASTRA_TRACE_ROOM=room, ASTRA_TRACE_READY_FILE=str(ready),
                   ASTRA_TRACE_START_FILE=str(trial / "start"))
     with log.open("wb") as stream:

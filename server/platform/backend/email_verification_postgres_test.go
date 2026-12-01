@@ -121,8 +121,8 @@ func TestPostgresEmailVerificationAcrossHosts(t *testing.T) {
 	var full, limited operatorAccountProfile
 	roomTestRequest(t, ctx, disabled, http.MethodGet, profilePath, operator.AccessToken, "", http.StatusOK, &full)
 	roomTestRequest(t, ctx, peer, http.MethodGet, profilePath, moderator.AccessToken, "", http.StatusOK, &limited)
-	if full.Account.Email != owner.Email || full.Account.EmailVerified == nil || !*full.Account.EmailVerified ||
-		limited.Account.Email != "" || limited.Account.EmailVerified != nil {
+	if full.Account.EmailVerified == nil || !*full.Account.EmailVerified ||
+		limited.Account.EmailVerified != nil {
 		t.Fatal("operator profile exposed or hid verification outside the account identity permission")
 	}
 	if code, err := identity.StartEmailVerification(ctx, peerStore.db, owner.ID, owner.Email); err != nil || code != "" {

@@ -74,7 +74,7 @@ export function Login({ login, requestPasswordReset, resetPassword, resetOperato
       <div className="login-icon"><ShieldCheck size={25} /></div><h1>{t("auth.signIn")}</h1>
       {changed && <p className="notice success" role="status">{t(changed)}</p>}
       <label>{t("auth.username")}<input name="identifier" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false}
-        maxLength={254} required onChange={() => setNeedsCode(false)} /></label>
+        maxLength={32} required onChange={() => setNeedsCode(false)} /></label>
       <label>{t("auth.password")}<input name="password" type="password" autoComplete="current-password" required /></label>
       {needsCode && <label>{t("auth.authenticatorOrRecovery")}<input name="code" autoComplete="one-time-code" required /></label>}
       {error && <p className="notice error" role="alert"><CircleAlert size={17} />{errorText(error)}</p>}
@@ -104,10 +104,10 @@ function PasswordRecovery({ invitation, request, reset, close, finish, switchToO
   return <div className="login-form">
     <h1>{invitation ? t('auth.redeem') : request ? t('auth.emailReset') : t('auth.adminReset')}</h1>
     {request && <form className="recovery-fields" onSubmit={(event) => submit(event, async (fields) => {
-      await request(String(fields.get('email')).trim());
+      await request(String(fields.get('username')).trim());
       setNotice({ key: 'auth.resetSent' });
     })}>
-      <label>{t("auth.email")}<input name="email" type="email" autoComplete="username" required /></label>
+      <label>{t("auth.username")}<input name="username" maxLength={32} autoComplete="username" required /></label>
       <button className="secondary" disabled={busy}>{t("auth.sendCode")}</button>
     </form>}
     <form className="recovery-fields" onSubmit={(event) => submit(event, async (fields) => {

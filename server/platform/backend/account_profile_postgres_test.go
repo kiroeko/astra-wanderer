@@ -51,7 +51,7 @@ func TestPostgresAccountProfileWritersShareRevision(t *testing.T) {
 		Account accountProfileFixture `json:"account"`
 	}
 	guestTestRequest(t, ctx, worker, http.MethodGet, detailPath, staffSession.AccessToken, nil, http.StatusOK, &detail)
-	if initial.ID != player.ID || initial.Email == "" || initial.ProfileRevision == "" ||
+	if initial.ID != player.ID || initial.Email != "" || initial.ProfileRevision == "" ||
 		detail.Account.ID != player.ID || detail.Account.ProfileRevision != initial.ProfileRevision || detail.Account.Email != "" {
 		t.Fatal("the two profile readers disagree on identity, field access or revision")
 	}

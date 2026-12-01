@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -77,11 +78,11 @@ func roomTestHostsOnStoresWithOptions(t *testing.T, ctx context.Context, entrySt
 
 func roomTestSession(t *testing.T, ctx context.Context, store *Store, role Role, scope string) Session {
 	t.Helper()
-	email, password := strings.ToLower(rand.Text())+"@example.test", rand.Text()
-	if _, err := store.CreateAccount(ctx, email, "Listing fixture", password, role); err != nil {
+	username, password := strings.ToLower(rand.Text()), rand.Text()
+	if _, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: username, Email: username + "@example.test", DisplayName: "Listing fixture", Password: password}, role); err != nil {
 		t.Fatal(err)
 	}
-	session, err := store.login(ctx, email, password, scope)
+	session, err := store.login(ctx, username, password, scope)
 	if err != nil {
 		t.Fatal(err)
 	}

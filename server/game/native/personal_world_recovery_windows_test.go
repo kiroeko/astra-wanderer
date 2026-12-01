@@ -20,6 +20,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresPersonalWorldRalliesEightPlayersAcrossSignedProductionHosts(t *testing.T) {
@@ -140,7 +141,7 @@ func testPostgresGodotPersonalWorldAfterHostExit(t *testing.T, resumeAuthority b
 		t.Fatal(err)
 	}
 	client := exec.CommandContext(ctx, godot, "--headless", "--path", filepath.Join(work, "scene"), "--script", script)
-	client.Env = append(os.Environ(), "ASTRA_RALLY_ORIGIN="+front, "ASTRA_RALLY_EMAIL="+player.Email,
+	client.Env = append(os.Environ(), "ASTRA_RALLY_ORIGIN="+front, "ASTRA_RALLY_USERNAME="+player.Username,
 		"ASTRA_RALLY_PASSWORD="+player.Password, "ASTRA_RALLY_READY="+ready)
 	if resumeAuthority {
 		client.Env = append(client.Env, "ASTRA_RALLY_SAME_ROOM=1")
@@ -284,12 +285,12 @@ func personalRecoveryProxy(t *testing.T, origin string) (string, func(string)) {
 	return front.URL, pointAt
 }
 
-type personalRecoveryPlayer struct{ Email, Password, Character string }
+type personalRecoveryPlayer struct{ Username, Password, Character string }
 
 func createPersonalRecoveryPlayer(t *testing.T, ctx context.Context, store *backend.Store) personalRecoveryPlayer {
 	t.Helper()
-	player := personalRecoveryPlayer{Email: strings.ToLower(rand.Text()) + "@example.test", Password: rand.Text()}
-	account, err := store.CreateAccount(ctx, player.Email, "Rally Explorer", player.Password, backend.Player)
+	player := personalRecoveryPlayer{Username: strings.ToLower(rand.Text()), Password: rand.Text()}
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: player.Username, DisplayName: "Rally Explorer", Password: player.Password}, backend.Player)
 	if err != nil {
 		t.Fatal(err)
 	}

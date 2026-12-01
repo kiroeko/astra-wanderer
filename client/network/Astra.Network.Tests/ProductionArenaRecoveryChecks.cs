@@ -11,7 +11,7 @@ internal static class ProductionArenaRecoveryChecks
     private const uint AttackBuff = 2;
     private const uint AttackBuffStatus = 1;
 
-    private sealed record Participant(string Origin, string Room, string Character, string Email, string Password, bool Lead);
+    private sealed record Participant(string Origin, string Room, string Character, string Username, string Password, bool Lead);
 
     internal static void Run()
     {
@@ -20,7 +20,7 @@ internal static class ProductionArenaRecoveryChecks
         using var api = new BackendClient(player.Origin);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var stop = timeout.Token;
-        api.LoginAsync(player.Email, player.Password, stop).GetAwaiter().GetResult();
+        api.LoginAsync(player.Username, player.Password, stop).GetAwaiter().GetResult();
         var grant = api.ReserveAsync(player.Room, player.Character, stop).GetAwaiter().GetResult();
         var source = grant.Room.Node;
         Require(!source.DirectIp && !string.IsNullOrEmpty(source.UdpIdentity) && source.Api != player.Origin &&

@@ -43,7 +43,7 @@
 | `RegisterBeforeAuthenticateApple`、`RegisterAfterAuthenticateApple` | 按需 | `AuthenticateApple` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeAuthenticateCustom`、`RegisterAfterAuthenticateCustom` | 按需 | `AuthenticateCustom` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeAuthenticateDevice`、`RegisterAfterAuthenticateDevice` | 已有 | 可配置的 `sessions.guest` 验证游客密钥并在恢复后观察同一账号。逐设备事后绑定走独立采用决定。[身份回归][rest-identity] |
-| `RegisterBeforeAuthenticateEmail`、`RegisterAfterAuthenticateEmail` | 已有 | `accounts.create` 与 `sessions.login` 分别承载注册和邮箱登录，凭据在原认证流程验证。[认证回归][rest-core] |
+| `RegisterBeforeAuthenticateEmail`、`RegisterAfterAuthenticateEmail` | 已有 | `accounts.create` 与 `sessions.login` 分别承载注册和用户名登录，凭据在原认证流程验证。[认证回归][rest-core] |
 | `RegisterBeforeAuthenticateFacebook`、`RegisterAfterAuthenticateFacebook` | 按需 | `AuthenticateFacebook` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeAuthenticateFacebookInstantGame`、`RegisterAfterAuthenticateFacebookInstantGame` | 按需 | `AuthenticateFacebookInstantGame` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeAuthenticateGameCenter`、`RegisterAfterAuthenticateGameCenter` | 按需 | `AuthenticateGameCenter` 接入对应渠道后，验证该操作的前后置钩子。 |
@@ -114,7 +114,7 @@
 | `RegisterBeforeUnlinkCustom`、`RegisterAfterUnlinkCustom` | 按需 | `UnlinkCustom` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeUnlink`、`RegisterAfterUnlink` | 已有 | 启用的提供方经 `accounts.platform_unlink` 复核最后登录手段及凭据。[覆盖表][rest] |
 | `RegisterBeforeUnlinkDevice`、`RegisterAfterUnlinkDevice` | 按项目方案 | 游客转正撤下原密钥。当前账号模型使用该事务完成退役。[身份回归][rest-identity] |
-| `RegisterBeforeUnlinkEmail`、`RegisterAfterUnlinkEmail` | 按项目方案 | 邮箱账号保留邮箱登录方式。账号可按已启用的身份提供方规则管理外部绑定。 [覆盖表][rest] |
+| `RegisterBeforeUnlinkEmail`、`RegisterAfterUnlinkEmail` | 按项目方案 | 本地账号使用用户名登录。账号可按已启用的身份提供方规则管理外部绑定。 [覆盖表][rest] |
 | `RegisterBeforeUnlinkFacebook`、`RegisterAfterUnlinkFacebook` | 按需 | `UnlinkFacebook` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeUnlinkFacebookInstantGame`、`RegisterAfterUnlinkFacebookInstantGame` | 按需 | `UnlinkFacebookInstantGame` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeUnlinkGameCenter`、`RegisterAfterUnlinkGameCenter` | 按需 | `UnlinkGameCenter` 接入对应渠道后，验证该操作的前后置钩子。 |
@@ -143,7 +143,7 @@
 
 | 上游方法 | 状态 | Astra 接入点与独立验收 |
 | --- | --- | --- |
-| `Authenticate`、`AuthenticateEmail`、`AuthenticateSteam` | 部分 | [账号][auth] 有邮箱注册、登录和渠道登录。验收统一提供方调用能拿到账号 ID 与是否新建，同一提供方标识并发首登只建一次。 |
+| `Authenticate`、`AuthenticateEmail`、`AuthenticateSteam` | 部分 | [账号][auth] 有用户名注册、登录和渠道登录。验收统一提供方调用能拿到账号 ID 与是否新建，同一提供方标识并发首登只建一次。 |
 | `AuthenticateApple`、`AuthenticateCustom`、`AuthenticateDevice`、`AuthenticateFacebook`、`AuthenticateFacebookInstantGame`、`AuthenticateGameCenter`、`AuthenticateGoogle` | 按需 | 根据终端和发行渠道决定。已接入的各个渠道分别验初登、账号绑定、撤销和重放。 |
 | `AuthenticateTokenGenerate` | 架构选择 | [登录和刷新][auth] 统一签发并撤销与会话表关联的凭据。玩法通过具名操作和准入参数传递调用上下文。独立签发方或逐会话寿命随认证渠道评估。 |
 | `AccountGetId`、`AccountsGetId` | 等价 | 受信 Go 和运营按稳定账号 ID 批查，保持首次顺序并跳过缺失或正在删除的账号。凭据和设备标识独立于账号资料，运营身份字段按 ACL 裁切。[批查协议](../ACCOUNTS.md#按-id-批量读取账号) · [上游账号投影](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/runtime_go_nakama.go#L510) |

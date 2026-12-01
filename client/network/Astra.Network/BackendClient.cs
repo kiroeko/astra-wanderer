@@ -9,6 +9,7 @@ public sealed record BackendSession(string Id, string DisplayName, string Access
     DateTimeOffset AccessExpires)
 {
     public bool Guest { get; init; }
+    public string? Username { get; init; }
     public override string ToString() => $"Backend account {Id}";
 }
 
@@ -97,15 +98,16 @@ public sealed partial class BackendClient : IDisposable
     public async Task CheckReleaseAsync(CancellationToken stop = default) =>
         await SendAsync<object>(HttpMethod.Get, "v1/client/release", null, null, stop);
 
-    public async Task RegisterAsync(string email, string name, string password, CancellationToken stop = default) =>
-        await SendAsync<JsonElement>(HttpMethod.Post, "v1/accounts", new { Email = email, DisplayName = name, Password = password }, null, stop);
+    public async Task RegisterAsync(string username, string name, string password, string? email = null, CancellationToken stop = default) =>
+        await SendAsync<JsonElement>(HttpMethod.Post, "v1/accounts",
+            new { Username = username, DisplayName = name, Password = password, Email = email }, null, stop);
 
-    public async Task LoginAsync(string email, string password, CancellationToken stop = default)
+    public async Task LoginAsync(string username, string password, CancellationToken stop = default)
     {
         await _sessionLock.WaitAsync(stop);
         try
         {
-            Session = await SendAsync<BackendSession>(HttpMethod.Post, "v1/sessions", new { Email = email, Password = password }, null, stop);
+            Session = await SendAsync<BackendSession>(HttpMethod.Post, "v1/sessions", new { Username = username, Password = password }, null, stop);
         }
         finally { _sessionLock.Release(); }
     }

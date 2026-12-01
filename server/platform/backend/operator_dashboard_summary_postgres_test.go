@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -22,7 +23,7 @@ func TestPostgresDashboardSummaryBoundsRemoteRoomPreviews(t *testing.T) {
 	player, _ := roomTestPlayer(t, ctx, store)
 	var roomIDs []string
 	for index := range overviewRoomLimit + 4 {
-		owner, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "Overview owner", rand.Text(), Player)
+		owner, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: "Overview owner", Password: rand.Text()}, Player)
 		if err != nil {
 			t.Fatal(err)
 		}

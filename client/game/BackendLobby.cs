@@ -14,7 +14,8 @@ public partial class BackendLobby : Control
     private Control _login = null!;
     private Control _worlds = null!;
     private LineEdit _origin = null!;
-    private LineEdit _email = null!;
+    private LineEdit _username = null!;
+    private LineEdit _contactEmail = null!;
     private LineEdit _password = null!;
     private LineEdit _displayName = null!;
     private LineEdit _characterName = null!;
@@ -40,7 +41,8 @@ public partial class BackendLobby : Control
         _login = GetNode<Control>("%Login");
         _worlds = GetNode<Control>("%Worlds");
         _origin = GetNode<LineEdit>("%Origin");
-        _email = GetNode<LineEdit>("%Email");
+        _username = GetNode<LineEdit>("%Username");
+        _contactEmail = GetNode<LineEdit>("%ContactEmail");
         _password = GetNode<LineEdit>("%Password");
         _displayName = GetNode<LineEdit>("%DisplayName");
         _characterName = GetNode<LineEdit>("%CharacterName");
@@ -54,15 +56,28 @@ public partial class BackendLobby : Control
         _message = GetNode<Label>("%Message");
         var login = GetNode<Button>("%SignIn");
         var register = GetNode<Button>("%Register");
+        var registerMode = GetNode<Button>("%RegisterMode");
+        var recovery = GetNode<Button>("%OpenRecovery");
         var createCharacter = GetNode<Button>("%CreateCharacter");
         var createRoom = GetNode<Button>("%CreateRoom");
         var refresh = GetNode<Button>("%Refresh");
         var join = GetNode<Button>("%Join");
         _back = GetNode<Button>("%Back");
         _logout = GetNode<Button>("%Logout");
-        _buttons = [login, register, createCharacter, createRoom, refresh, join, _back, _logout];
+        _buttons = [login, register, registerMode, createCharacter, createRoom, refresh, join, _back, _logout];
         login.Pressed += () => Run(stop => SignInAsync(false, stop));
         register.Pressed += () => Run(stop => SignInAsync(true, stop));
+        registerMode.Toggled += enabled =>
+        {
+            _displayName.Visible = enabled;
+            _contactEmail.Visible = enabled;
+            register.Visible = enabled;
+            login.Visible = !enabled;
+            recovery.Visible = !enabled;
+            registerMode.Text = enabled ? "返回登录" : "注册账号";
+            if (!enabled)
+                _contactEmail.Clear();
+        };
         createCharacter.Pressed += () => Run(CreateCharacterAsync);
         createRoom.Pressed += () => Run(CreateRoomAsync);
         refresh.Pressed += () => Run(stop => RefreshAsync(stop));
@@ -196,14 +211,15 @@ public partial class BackendLobby : Control
         ResetCommunity();
         ResetPersonalWorlds();
         ResetGrowth();
-        var email = _email.Text;
+        var username = _username.Text.Trim();
         var password = _password.Text;
         var displayName = _displayName.Text;
         try
         {
             if (register)
-                await next.RegisterAsync(email, displayName, password, stop);
-            await next.LoginAsync(email, password, stop);
+                await next.RegisterAsync(username, displayName, password, _contactEmail.Text.Trim(), stop);
+            await next.LoginAsync(username, password, stop);
+            GetNode<Button>("%RegisterMode").ButtonPressed = false;
             BindPoseReports(next);
         }
         finally

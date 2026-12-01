@@ -24,6 +24,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
@@ -130,10 +131,10 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 		}
 	}
 	newPlayer := func(name string) (backend.Session, backend.Character) {
-		email, password := strings.ToLower(rand.Text())+"@example.test", rand.Text()
-		call("POST", "/v1/accounts", "", map[string]string{"email": email, "password": password, "display_name": name}, nil, 201)
+		username, password := strings.ToLower(rand.Text()), rand.Text()
+		call("POST", "/v1/accounts", "", map[string]string{"username": username, "password": password, "display_name": name}, nil, 201)
 		var session backend.Session
-		call("POST", "/v1/sessions", "", map[string]string{"email": email, "password": password}, &session, 201)
+		call("POST", "/v1/sessions", "", map[string]string{"username": username, "password": password}, &session, 201)
 		var character backend.Character
 		call("POST", "/v1/characters", session.AccessToken, map[string]string{"name": name, "template": "vanguard"}, &character, 201)
 		return session, character
@@ -141,13 +142,13 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 	a, first := newPlayer("玛琳")
 	b, second := newPlayer("领航员")
 	c, third := newPlayer("观众")
-	adminEmail, adminPassword := strings.ToLower(rand.Text())+"@example.test", rand.Text()
-	if _, err := store.CreateAccount(ctx, adminEmail, "运营", adminPassword, backend.Admin); err != nil {
+	adminUsername, adminPassword := strings.ToLower(rand.Text()), rand.Text()
+	if _, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: adminUsername, DisplayName: "运营", Password: adminPassword}, backend.Admin); err != nil {
 		t.Fatal(err)
 	}
 	var operator backend.Session
-	credentials := map[string]string{"email": adminEmail, "password": adminPassword}
-	call("POST", "/v1/admin/sessions", "", map[string]string{"identifier": adminEmail, "password": adminPassword}, &operator, 201)
+	credentials := map[string]string{"username": adminUsername, "password": adminPassword}
+	call("POST", "/v1/admin/sessions", "", map[string]string{"identifier": adminUsername, "password": adminPassword}, &operator, 201)
 	call("GET", "/v1/admin/dashboard", a.AccessToken, nil, nil, 403)
 	call("GET", "/v1/characters", operator.AccessToken, nil, nil, 403)
 	var gameAdmin backend.Session

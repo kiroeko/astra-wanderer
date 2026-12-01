@@ -127,7 +127,7 @@ func unlinkPlatformInTx(ctx context.Context, tx *sql.Tx, account, provider, expe
 		return 0, err
 	}
 	var alternate bool
-	if err := tx.QueryRowContext(ctx, `SELECT guest OR (email <> '' AND octet_length(password_hash) = $3)
+	if err := tx.QueryRowContext(ctx, `SELECT guest OR (username <> '' AND octet_length(password_hash) = $3)
 		OR EXISTS (SELECT 1 FROM platform_identities p WHERE p.account_id = accounts.id AND p.provider_key <> $2)
 		FROM accounts WHERE id = $1`, account, provider, credentials.RecordSize).Scan(&alternate); err != nil {
 		return 0, err

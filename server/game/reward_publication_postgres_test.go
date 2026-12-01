@@ -16,6 +16,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -87,7 +88,7 @@ func TestPostgresPublishedVictorySurvivesProcessLoss(t *testing.T) {
 	var characters []backend.Character
 	var ids []string
 	for _, name := range []string{"甲", "乙"} {
-		account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", name, rand.Text(), backend.Player)
+		account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: name, Password: rand.Text()}, backend.Player)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -166,7 +167,7 @@ func TestPostgresPublishedGuardDropsSurviveProcessLoss(t *testing.T) {
 	store := testStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "守卫", rand.Text(), backend.Player)
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: "守卫", Password: rand.Text()}, backend.Player)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +251,7 @@ func runDefeatCrashHost(t *testing.T, name string, ids []string, guard bool) {
 func TestPostgresGuardDropsCommitAsOneBatch(t *testing.T) {
 	store := testStore(t)
 	ctx := t.Context()
-	account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "守卫", rand.Text(), backend.Player)
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: "守卫", Password: rand.Text()}, backend.Player)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +365,7 @@ func TestPostgresGuardDropsCommitAsOneBatch(t *testing.T) {
 func TestPostgresGuardDropsReplayForDeletedCharacter(t *testing.T) {
 	store := testStore(t)
 	ctx := t.Context()
-	account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "守卫", rand.Text(), backend.Player)
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: "守卫", Password: rand.Text()}, backend.Player)
 	if err != nil {
 		t.Fatal(err)
 	}

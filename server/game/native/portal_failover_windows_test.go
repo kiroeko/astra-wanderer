@@ -19,6 +19,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
@@ -61,12 +62,12 @@ func TestPostgresExplorerReentersAfterProductionPortalHostLoss(t *testing.T) {
 	original, source := startProductionRecoveryHost(t, ctx, bin, config, work, rand.Text())
 	survivor, _ := startProductionRecoveryHost(t, ctx, bin, config, work, rand.Text())
 
-	email, password := strings.ToLower(rand.Text())+"@example.test", rand.Text()
-	account, err := store.CreateAccount(ctx, email, "Portal explorer", password, backend.Player)
+	username, password := strings.ToLower(rand.Text()), rand.Text()
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: username, DisplayName: "Portal explorer", Password: password}, backend.Player)
 	if err != nil {
 		t.Fatal(err)
 	}
-	login, err := store.Login(ctx, email, password)
+	login, err := store.Login(ctx, username, password)
 	if err != nil {
 		t.Fatal(err)
 	}

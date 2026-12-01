@@ -38,7 +38,7 @@ func readAccountDetails(ctx context.Context, db interface {
 		return accounts, nil
 	}
 	rows, err := db.QueryContext(ctx, `SELECT `+operatorAccountColumns+`,
-		CASE WHEN $2 THEN a.email ELSE '' END, CASE WHEN $2 THEN a.username ELSE '' END,
+		CASE WHEN $2 THEN a.username ELSE '' END,
 		CASE WHEN $2 AND a.email <> '' THEN EXISTS (SELECT 1 FROM account_email_verifications v
 			WHERE v.account_id = a.id AND v.email = a.email AND v.verified_at IS NOT NULL) END,
 		CASE WHEN $3 THEN COALESCE(a.operator_acl_key, '') ELSE '' END, a.profile_revision::text
@@ -53,7 +53,7 @@ func readAccountDetails(ctx context.Context, db interface {
 	for rows.Next() {
 		var item AccountDetails
 		if err := rows.Scan(&item.ID, &item.DisplayName, &item.Role, &item.Guest, &item.BannedUntil, &item.CreatedAt, &item.Online,
-			&item.Email, &item.Username, &item.EmailVerified, &item.ACLTemplate, &item.ProfileRevision); err != nil {
+			&item.Username, &item.EmailVerified, &item.ACLTemplate, &item.ProfileRevision); err != nil {
 			return nil, err
 		}
 		accounts = append(accounts, item)

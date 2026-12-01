@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T) {
@@ -21,7 +22,7 @@ func TestPostgresTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T
 	at := testPostgresRankClock(t, ctx, first, second)
 	base := time.Date(2025, time.March, 1, 0, 0, 0, 0, time.UTC)
 	at(base)
-	winner, email, password := tournamentSeriesTestCharacter(t, ctx, first, "First winner")
+	winner, username, password := tournamentSeriesTestCharacter(t, ctx, first, "First winner")
 	challenger, _, _ := tournamentSeriesTestCharacter(t, ctx, second, "Second winner")
 	end := base.Add(time.Hour)
 	definition := tournaments.SeriesDefinition{Key: "fixed-" + rand.Text(), Mode: "fixed-mode-" + rand.Text(), Name: "Recurring event",
@@ -143,7 +144,7 @@ func TestPostgresTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T
 	if sdk := os.Getenv("ASTRA_CLIENT_TEST_DLL"); sdk != "" {
 		host := httptest.NewServer(newScoreboardHTTPTestAPI(t, second, "tournament-series-sdk", nil))
 		defer host.Close()
-		command := exec.CommandContext(ctx, "dotnet", sdk, "tournament-series", host.URL, email, password, series.Key, one.ID, two.ID)
+		command := exec.CommandContext(ctx, "dotnet", sdk, "tournament-series", host.URL, username, password, series.Key, one.ID, two.ID)
 		if output, err := command.CombinedOutput(); err != nil {
 			t.Fatalf("tournament SDK acceptance: %v\n%s", err, output)
 		}
@@ -210,8 +211,8 @@ func TestPostgresTournamentSeriesCalendarCutoffAndHistory(t *testing.T) {
 
 func tournamentSeriesTestCharacter(t *testing.T, ctx context.Context, store *Store, name string) (Character, string, string) {
 	t.Helper()
-	email, password := rand.Text()+"@example.test", rand.Text()
-	account, err := store.CreateAccount(ctx, email, name, password, Player)
+	username, password := rand.Text(), rand.Text()
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: username, DisplayName: name, Password: password}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +220,7 @@ func tournamentSeriesTestCharacter(t *testing.T, ctx context.Context, store *Sto
 	if err != nil {
 		t.Fatal(err)
 	}
-	return character, email, password
+	return character, username, password
 }
 
 func tournamentSeriesTestInstance(t *testing.T, ctx context.Context, store *Store, series tournaments.Series, when time.Time) tournaments.Instance {

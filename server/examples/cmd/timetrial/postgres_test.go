@@ -62,7 +62,7 @@ func TestPostgresTimeTrialStartsFromEmptyDatabase(t *testing.T) {
 	if err := schema.Install(ctx, db, scoreboards.SchemaV1()); err == nil || len(tables()) != 0 {
 		t.Fatalf("install without account dependency must roll back: %v", err)
 	}
-	adminLogin := passwordAccount{Email: "operator@example.test", DisplayName: "Sprint operator", Password: rand.Text()}
+	adminLogin := passwordAccount{Username: "operator", DisplayName: "Sprint operator", Password: rand.Text()}
 	config, err := json.Marshal(settings{DatabaseDSN: dsn, Listen: "127.0.0.1:0", Operator: adminLogin})
 	if err != nil {
 		t.Fatal(err)
@@ -150,20 +150,20 @@ func TestPostgresTimeTrialStartsFromEmptyDatabase(t *testing.T) {
 			}
 		}
 	}
-	register := func(email, name string) identity.Session {
+	register := func(username, name string) identity.Session {
 		t.Helper()
 		password := rand.Text()
 		var account identity.Account
-		request("POST", "/v1/accounts", "", "", passwordAccount{Email: email, DisplayName: name, Password: password}, 201, &account)
+		request("POST", "/v1/accounts", "", "", passwordAccount{Username: username, DisplayName: name, Password: password}, 201, &account)
 		var session identity.Session
-		request("POST", "/v1/sessions", "", "", loginInput{Email: email, Password: password}, 201, &session)
+		request("POST", "/v1/sessions", "", "", loginInput{Username: username, Password: password}, 201, &session)
 		if session.ID != account.ID || session.Scope != "game" || session.AccessToken == "" {
 			t.Fatalf("unexpected login for account %s", account.ID)
 		}
 		return session
 	}
-	a := register("a@example.test", "Runner A")
-	b := register("b@example.test", "Runner B")
+	a := register("runner-a", "Runner A")
+	b := register("runner-b", "Runner B")
 	refresh := map[string]string{"refresh_token": b.RefreshToken}
 	var renewed identity.Session
 	request("POST", "/v1/sessions/refresh", "", "", refresh, 200, &renewed)
@@ -174,11 +174,11 @@ func TestPostgresTimeTrialStartsFromEmptyDatabase(t *testing.T) {
 	request("GET", "/v1/scoreboards", b.AccessToken, "", nil, 401, nil)
 	b = renewed
 	var admin identity.Session
-	request("POST", "/v1/admin/sessions", "", "", loginInput{Email: adminLogin.Email, Password: adminLogin.Password}, 201, &admin)
+	request("POST", "/v1/admin/sessions", "", "", loginInput{Username: adminLogin.Username, Password: adminLogin.Password}, 201, &admin)
 	if _, err := db.ExecContext(ctx, `UPDATE accounts SET operator_mfa_required = TRUE WHERE id = $1`, admin.ID); err != nil {
 		t.Fatal(err)
 	}
-	request("POST", "/v1/admin/sessions", "", "", loginInput{Email: adminLogin.Email, Password: adminLogin.Password}, 403, nil)
+	request("POST", "/v1/admin/sessions", "", "", loginInput{Username: adminLogin.Username, Password: adminLogin.Password}, 403, nil)
 	request("GET", "/v1/rooms", a.AccessToken, "", nil, 404, nil)
 	request("GET", "/v1/characters", a.AccessToken, "", nil, 404, nil)
 	request("GET", "/v1/admin/scoreboards", a.AccessToken, "", nil, 403, nil)

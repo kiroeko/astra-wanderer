@@ -486,7 +486,7 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
     var stop = timeout.Token;
     using var first = new BackendClient(roomHost ?? origin);
     using var second = new BackendClient(origin);
-    var (firstCharacter, firstEmail, firstPassword) = await SignIn(first, "玛琳");
+    var (firstCharacter, firstUsername, firstPassword) = await SignIn(first, "玛琳");
     var (secondCharacter, _, _) = await SignIn(second, "领航员");
     var firstAccount = first.Session!.Id;
     var secondAccount = second.Session!.Id;
@@ -672,7 +672,7 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
     {
         // Start at the other API and UDP host with a new login session.
         using var login = new BackendClient(origin);
-        await login.LoginAsync(firstEmail, firstPassword, stop);
+        await login.LoginAsync(firstUsername, firstPassword, stop);
         var restored = (await login.CharactersAsync(stop)).Single(item => item.Id == firstCharacter.Id);
         Check(restored.Revision > firstCharacter.Revision && restored.Save?.FormatVersion == 1,
             "The departing actor's position did not create a new save revision.");
@@ -714,17 +714,17 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
         client.Update(movement);
     }
 
-    async Task<(BackendCharacter Character, string Email, string Password)> SignIn(BackendClient backend, string name)
+    async Task<(BackendCharacter Character, string Username, string Password)> SignIn(BackendClient backend, string name)
     {
-        var email = $"{Guid.NewGuid():N}@example.test";
+        var username = Guid.NewGuid().ToString("N");
         var password = Guid.NewGuid().ToString("N");
-        await backend.RegisterAsync(email, name, password, stop);
-        await backend.LoginAsync(email, password, stop);
+        await backend.RegisterAsync(username, name, password, stop: stop);
+        await backend.LoginAsync(username, password, stop);
         var template = (await backend.TemplatesAsync(stop)).First(template => !template.RequiresAcquisition);
         var character = await backend.CreateCharacterAsync(name, template.Key, stop);
         Check((await backend.CharactersAsync(stop)).Any(item => item.Id == character.Id && item.Revision == 1),
             "The created character was absent from the account.");
-        return (character, email, password);
+        return (character, username, password);
     }
 
     async Task WaitForClients()
@@ -746,11 +746,11 @@ static async Task CheckCertifiedAsync(string origin, string workerOrigin)
     var stop = timeout.Token;
     using var entry = new BackendClient(origin);
     using var worker = new BackendClient(workerOrigin);
-    var email = $"{Guid.NewGuid():N}@example.test";
+    var username = Guid.NewGuid().ToString("N");
     var password = Guid.NewGuid().ToString("N");
-    await entry.RegisterAsync(email, "证书测试", password, stop);
-    await entry.LoginAsync(email, password, stop);
-    await worker.LoginAsync(email, password, stop);
+    await entry.RegisterAsync(username, "证书测试", password, stop: stop);
+    await entry.LoginAsync(username, password, stop);
+    await worker.LoginAsync(username, password, stop);
     var character = await entry.CreateCharacterAsync("证书测试", "vanguard", stop);
     var room = await worker.CreateRoomAsync("签名 UDP", "expedition", false, stop);
     var grant = await entry.ReserveAsync(room.Id, character.Id, stop);

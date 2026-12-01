@@ -16,6 +16,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
@@ -71,7 +72,7 @@ func (f *receiptWorld) UpdateEditableMemberWorld(ctx context.Context, _ string, 
 func TestPostgresGameplayReceiptsRollBackAndReplay(t *testing.T) {
 	store := testStore(t)
 	ctx := t.Context()
-	account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "Receipt fixture", rand.Text(), backend.Player)
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: "Receipt fixture", Password: rand.Text()}, backend.Player)
 	if err != nil {
 		t.Fatal(err)
 	}

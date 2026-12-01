@@ -123,8 +123,8 @@ func TestPostgresAnnouncementBroadcastResumesFromBoundedBatch(t *testing.T) {
 	ctx := t.Context()
 	admin := roomTestSession(t, ctx, store, Admin, "operator")
 	prefix := strings.ToLower(rand.Text()) + "-"
-	if _, err := store.db.ExecContext(ctx, `INSERT INTO accounts (id, email, display_name, password_hash)
-		SELECT $1 || n::text, $1 || n::text || '@example.test', '测试账号', '\x00'::bytea
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO accounts (id, username, display_name, password_hash)
+		SELECT $1 || n::text, md5($1 || n::text), '测试账号', '\x00'::bytea
 		FROM generate_series(1, $2) n`, prefix, 2*expectedAnnouncementBatch); err != nil {
 		t.Fatal(err)
 	}

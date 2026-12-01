@@ -7,10 +7,10 @@ internal static class GameplayRuleChecks
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
         var stop = timeout.Token;
         using var api = new BackendClient(origin);
-        var email = $"{Guid.NewGuid():N}@example.test";
+        var username = Guid.NewGuid().ToString("N");
         var password = Guid.NewGuid().ToString("N");
-        await api.RegisterAsync(email, "Pilot", password, stop);
-        await api.LoginAsync(email, password, stop);
+        await api.RegisterAsync(username, "Pilot", password, stop: stop);
+        await api.LoginAsync(username, password, stop);
         if (await api.ModesAsync(stop) is not [{ Key: "arena" }] ||
             await api.TemplatesAsync(stop) is not [{ Key: "pilot", Name: "Pilot" }])
             throw new InvalidOperationException("The configured mode or template catalogue was not served.");

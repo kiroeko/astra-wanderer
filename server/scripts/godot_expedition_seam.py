@@ -23,23 +23,23 @@ def run(godot: Path, host: str, work: Path) -> None:
     participants = []
     room = None
     for role, template in [("a", "seam-alpha"), ("b", "seam-bravo")]:
-        email, password = f"{secrets.token_hex(16)}@example.test", secrets.token_hex(24)
-        credentials = {"email": email, "password": password}
+        username, password = f"{secrets.token_hex(16)}", secrets.token_hex(24)
+        credentials = {"username": username, "password": password}
         name = f"Godot explorer {role.upper()}"
         request(host, "/v1/accounts", dict(credentials, display_name=name))
         session = request(host, "/v1/sessions", credentials)["access_token"]
         character = request(host, "/v1/characters", {"name": name, "template": template}, session)
         if room is None:
             room = request(host, "/v1/rooms", {"name": "Same-room Godot seam", "mode": "expedition"}, session)
-        participants.append((role, email, password, character["id"]))
+        participants.append((role, username, password, character["id"]))
 
     players = []
     try:
         with ExitStack() as files:
-            for role, email, password, _ in participants:
+            for role, username, password, _ in participants:
                 log = work / f"godot-{role}.log"
                 environment = dict(os.environ, ASTRA_SEAM_ROLE=role, ASTRA_SEAM_MARKS=str(work),
-                                   ASTRA_SEAM_HOST=host, ASTRA_SEAM_EMAIL=email, ASTRA_SEAM_PASSWORD=password,
+                                   ASTRA_SEAM_HOST=host, ASTRA_SEAM_USERNAME=username, ASTRA_SEAM_PASSWORD=password,
                                    ASTRA_SEAM_ROOM=room["id"])
                 process = subprocess.Popen([*engine, "--script", TESTDATA / "godot-seam-player.gd"],
                                            env=environment, stdout=files.enter_context(log.open("wb")),

@@ -28,9 +28,9 @@ type GamePlan struct {
 type PrepareGameRestore func(json.RawMessage, []string) (GamePlan, error)
 
 type Request struct {
-	Target, Key, Reason string
-	Email, Password     string
-	ArchiveHash         [32]byte
+	Target, Key, Reason       string
+	Username, Email, Password string
+	ArchiveHash               [32]byte
 }
 
 type Receipt struct {
@@ -61,18 +61,19 @@ func Apply(ctx context.Context, db *sql.DB, passwords *credentials.Passwords, ac
 	action, auditKey := "restore_player_account", request.Target
 	accounts := []string{actor.ID}
 	if request.Target == "" {
-		email, valid := identity.NormalizeEmail(request.Email)
-		if !valid || !credentials.ValidPassword(request.Password) || !keys.ValidDisplayName(snapshot.DisplayName) {
+		username, validUsername := identity.NormalizeUsername(request.Username)
+		email, validEmail := identity.NormalizeOptionalEmail(request.Email)
+		if !validUsername || !validEmail || !credentials.ValidPassword(request.Password) || !keys.ValidDisplayName(snapshot.DisplayName) {
 			return empty, postgres.ErrInvalid
 		}
-		request.Email = email
+		request.Username, request.Email = username, email
 		action, auditKey = "create_player_from_archive", "new-account"
 		salt := sha256.Sum256([]byte("account-import:" + actor.ID + ":" + request.Key))
 		digest, err := passwords.Fingerprint(ctx, request.Password, salt)
 		if err != nil {
 			return empty, err
 		}
-		private = append(digest, []byte(request.Email)...)
+		private = append(digest, []byte(request.Username+"\x00"+request.Email)...)
 	} else {
 		accounts = append(accounts, request.Target)
 		slices.Sort(accounts)
@@ -148,12 +149,10 @@ func Apply(ctx context.Context, db *sql.DB, passwords *credentials.Passwords, ac
 func restoreTarget(ctx context.Context, tx *sql.Tx, passwords *credentials.Passwords, request Request, displayName string,
 	checkActivity func(context.Context, *sql.Tx, string) error) (string, error) {
 	if request.Target == "" {
-		record, err := passwords.Record(ctx, request.Password)
-		if err != nil {
-			return "", err
-		}
-		account := identity.Account{ID: rand.Text(), DisplayName: displayName, Email: request.Email, Role: identity.Player}
-		return account.ID, postgres.DuplicateRecord(identity.InsertAccount(ctx, tx, account, record, "", false))
+		account, err := identity.CreatePasswordAccount(ctx, tx, passwords, identity.PasswordRegistration{
+			Username: request.Username, Email: request.Email, DisplayName: displayName, Password: request.Password,
+		}, identity.Player)
+		return account.ID, postgres.DuplicateRecord(err)
 	}
 	var role identity.Role
 	if err := tx.QueryRowContext(ctx, `SELECT role FROM accounts WHERE id = $1`, request.Target).Scan(&role); err != nil {

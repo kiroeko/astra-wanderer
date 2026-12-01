@@ -25,7 +25,7 @@ import (
 )
 
 type passwordAccount struct {
-	Email       string `json:"email"`
+	Username    string `json:"username"`
 	DisplayName string `json:"display_name"`
 	Password    string `json:"password"`
 }
@@ -138,7 +138,7 @@ func initialize(ctx context.Context, db *sql.DB, passwords *credentials.Password
 	if err := schema.InstallTx(ctx, tx, components()...); err != nil {
 		return scoreboards.Board{}, err
 	}
-	if err := identity.EnsurePasswordAdminTx(ctx, tx, passwords, operator.Email, operator.DisplayName, operator.Password); err != nil {
+	if err := identity.EnsurePasswordAdminTx(ctx, tx, passwords, operator.Username, operator.DisplayName, operator.Password); err != nil {
 		return scoreboards.Board{}, err
 	}
 	board, err := scoreboards.CreateTx(ctx, tx, raceBoard())

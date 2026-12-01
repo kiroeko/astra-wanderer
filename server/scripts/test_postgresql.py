@@ -55,6 +55,8 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresStandaloneInventoryAndTrading/retiring_account_blocks_exchange"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresWorldWriteRejectsRevokedSession"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresSchemaComponentDependencies"),
+    (f"{SERVER_MODULE}/platform/backend", "TestPostgresAdministratorOpensPlayableUsernameAccount"),
+    (f"{SERVER_MODULE}/platform/backend", "TestPostgresPasswordRecoveryConsumesCodeAndRevokesSessions"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresClientAnalyticsBatches"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresClientAnalyticsBackpressure"),
 } | {(f"{SERVER_MODULE}/platform/backend", test) for test in PLATFORM_ASSEMBLIES.values()}

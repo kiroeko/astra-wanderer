@@ -17,6 +17,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/hostlifecycle"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
 )
@@ -37,7 +38,7 @@ func TestPostgresClusterPublishesOnlyPreparedHosts(t *testing.T) {
 	if err := game.Migrate(t.Context(), observer); err != nil {
 		t.Fatal(err)
 	}
-	owner, err := observer.CreateAccount(t.Context(), rand.Text()+"@example.test", "Placement owner", rand.Text(), backend.Player)
+	owner, err := observer.CreateAccount(t.Context(), identity.PasswordRegistration{Username: rand.Text(), DisplayName: "Placement owner", Password: rand.Text()}, backend.Player)
 	if err != nil {
 		t.Fatal(err)
 	}

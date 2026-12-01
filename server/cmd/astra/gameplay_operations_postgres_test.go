@@ -17,6 +17,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresGameOperationsReadEffectiveRules(t *testing.T) {
@@ -37,11 +38,11 @@ func TestPostgresGameOperationsReadEffectiveRules(t *testing.T) {
 	if err := game.RegisterFarmConfig(ctx, store.Configs); err != nil {
 		t.Fatal(err)
 	}
-	email, password := strings.ToLower(rand.Text())+"@example.test", rand.Text()
-	if _, err := store.CreateAccount(ctx, email, "Operation fixture", password, backend.Player); err != nil {
+	username, password := strings.ToLower(rand.Text()), rand.Text()
+	if _, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: username, DisplayName: "Operation fixture", Password: password}, backend.Player); err != nil {
 		t.Fatal(err)
 	}
-	session, err := store.Login(ctx, email, password)
+	session, err := store.Login(ctx, username, password)
 	if err != nil {
 		t.Fatal(err)
 	}

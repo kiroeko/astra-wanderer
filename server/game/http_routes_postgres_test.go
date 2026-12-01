@@ -9,16 +9,17 @@ import (
 	"testing"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresGameRouteGroupsAuthenticateBeforeDispatch(t *testing.T) {
 	store := testStore(t)
 	ctx := t.Context()
-	email, password := strings.ToLower(rand.Text())+"@example.test", rand.Text()
-	if _, err := store.CreateAccount(ctx, email, "Route fixture", password, backend.Player); err != nil {
+	username, password := strings.ToLower(rand.Text()), rand.Text()
+	if _, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: username, DisplayName: "Route fixture", Password: password}, backend.Player); err != nil {
 		t.Fatal(err)
 	}
-	session, err := store.Login(ctx, email, password)
+	session, err := store.Login(ctx, username, password)
 	if err != nil {
 		t.Fatal(err)
 	}

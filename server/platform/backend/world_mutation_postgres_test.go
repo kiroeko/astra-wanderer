@@ -15,6 +15,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
@@ -265,7 +266,7 @@ func (w observedWorldSave) Step(input netcode.TickInput, history netcode.History
 func TestPostgresWorldMutationFencesHostAndRollsBackEffects(t *testing.T) {
 	store := testPostgresStore(t)
 	ctx := t.Context()
-	owner, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "World owner", rand.Text(), Player)
+	owner, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: "World owner", Password: rand.Text()}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}

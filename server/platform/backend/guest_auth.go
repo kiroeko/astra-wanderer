@@ -43,10 +43,11 @@ func (s *Store) guestSession(ctx context.Context, key, displayName string) (Sess
 	})
 }
 
-func (s *Store) upgradeGuest(ctx context.Context, user Identity, key, email, password string) (Account, error) {
+func (s *Store) upgradeGuest(ctx context.Context, user Identity, key, username, email, password string) (Account, error) {
 	hash, validKey := tokenHash(key)
-	email, validEmail := identity.NormalizeEmail(email)
-	if !validKey || !validEmail || !validPassword(password) {
+	username, validUsername := identity.NormalizeUsername(username)
+	email, validEmail := identity.NormalizeOptionalEmail(email)
+	if !validKey || !validUsername || !validEmail || !validPassword(password) {
 		return Account{}, ErrInvalid
 	}
 	return InTx(ctx, s, func(tx *sql.Tx) (Account, error) {
@@ -69,7 +70,7 @@ func (s *Store) upgradeGuest(ctx context.Context, user Identity, key, email, pas
 			return Account{}, ErrForbidden
 		}
 		if !account.Guest {
-			if account.Email != email {
+			if account.Username != username || account.Email != email {
 				return Account{}, ErrConflict
 			}
 			matches, err := s.passwords.Matches(ctx, password, passwordHash)
@@ -85,7 +86,8 @@ func (s *Store) upgradeGuest(ctx context.Context, user Identity, key, email, pas
 		if err != nil {
 			return Account{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET email = $2, password_hash = $3 WHERE id = $1`, user.ID, email, record); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET username = $2, email = $3, password_hash = $4 WHERE id = $1`,
+			user.ID, username, email, record); err != nil {
 			return Account{}, DuplicateRecord(err)
 		}
 		// Keep this session and the account ID so a client can upgrade while in a room.
@@ -94,7 +96,7 @@ func (s *Store) upgradeGuest(ctx context.Context, user Identity, key, email, pas
 			WHERE account_id = $1 AND id <> $2 AND scope = 'game' AND revoked_at IS NULL`, user.ID, user.SessionID); err != nil {
 			return Account{}, err
 		}
-		account.Email, account.Guest = email, false
+		account.Username, account.Email, account.Guest = username, email, false
 		return account, nil
 	})
 }
@@ -128,6 +130,7 @@ func (a *API) registerGuestRoutes() {
 		}
 		var input struct {
 			GuestKey string `json:"guest_key"`
+			Username string `json:"username"`
 			Email    string `json:"email"`
 			Password string `json:"password"`
 		}
@@ -136,7 +139,7 @@ func (a *API) registerGuestRoutes() {
 		}
 		account, err := runAccountREST(a, r.Context(), "accounts.guest_upgrade", gameOperationCaller(user), EmptyOperationInput{},
 			func(ctx context.Context, _ EmptyOperationInput) (Account, error) {
-				return a.store.upgradeGuest(ctx, user, input.GuestKey, input.Email, input.Password)
+				return a.store.upgradeGuest(ctx, user, input.GuestKey, input.Username, input.Email, input.Password)
 			})
 		return Respond(w, account, err)
 	}))

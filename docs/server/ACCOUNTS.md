@@ -2,21 +2,34 @@
 
 玩家账号、角色、存档及资产都以 PostgreSQL 中的稳定账号 ID 或角色 ID 关联。登录和绑定在通用服务端执行，玩法层使用已经授权的账号及角色。玩家 HTTP 会话仍使用相同的访问令牌、刷新令牌与 `game` 范围。[账号与角色接口](BACKEND.md#账号角色和入房)
 
+## 注册和试玩开通
+
+玩家使用用户名和密码登录。用户名去掉首尾空白并统一为小写，允许 3 至 32 个英文字母、数字、下划线、点或连字符。游戏内显示昵称。邮箱可以在注册或开通时选填，验证归属后可用来收取密码重置码。运营人员按权限查看用户名和验证状态。
+
+| 请求 | 输入 | 结果 |
+| --- | --- | --- |
+| `POST /v1/accounts` | `username`、`display_name`、`password`，可选 `email` | 注册玩家账号。随后可以登录，并从可用模板创建角色。 |
+| `POST /v1/sessions` | `username`、`password` | 签发游戏会话。 |
+| `GET /v1/admin/accounts/starter-templates` | `accounts.create` | 返回可直接创建的初始角色模板。 |
+| `POST /v1/admin/accounts` | `accounts.create`、注册字段、`starter_template`、`reason` 和 `Idempotency-Key` 请求头 | 原子创建玩家账号、初始角色存档和审计，返回 `account` 与 `character`。 |
+
+试玩时，管理员在「账号 → 开通试玩账号」填写昵称、用户名、初始密码，选择可用的初始角色。把游戏服务地址、用户名和初始密码交给玩家。玩家登录后可选择已准备好的角色加入房间。开通重试沿用原请求键时返回原回执。模板和初始数据来自玩法目录，身份模块负责账号规则。[试玩开通验收](../../server/platform/backend/operator_account_provision_postgres_test.go)
+
 ## 按 ID 批量读取账号
 
 受信 Go 服务可调用 `Store.LookupAccounts`。运营接口 `POST /v1/admin/accounts/lookup` 要求 `accounts.read`，请求为 `{"account_ids":["id-a","id-b"]}`。每次最多传 64 个 ID，结果 `accounts` 按第一次出现的顺序去重，跳过不存在或进入删除流程的账号。封禁账号仍可查询，空列表返回空数组。
 
-有 `accounts.identity` 的运营账号可以看到邮箱、用户名及适用的邮箱验证状态。有 `acl.manage` 时可以看到账号的运营权限模板。密码、令牌和第三方身份凭据均不返回。[双宿主 PostgreSQL 验证](../../server/platform/backend/account_lookup_postgres_test.go)
+有 `accounts.identity` 的运营账号可以看到用户名及适用的邮箱验证状态。有 `acl.manage` 时可以看到账号的运营权限模板。[双宿主 PostgreSQL 验证](../../server/platform/backend/account_lookup_postgres_test.go)
 
 ## 公开资料编辑
 
-当前公开资料字段为 `display_name`。显示名会去掉首尾空白，限 1 至 32 个 Unicode 字符，可以同名。登录邮箱、用户名和密码使用各自的身份流程。玩法可继续用公开资料存档集合保存自定义字段。
+当前公开资料字段为 `display_name`。显示名会去掉首尾空白，限 1 至 32 个 Unicode 字符，可以同名。玩法可继续用公开资料存档集合保存自定义字段。
 
 | 请求 | 入参 | 结果 |
 | --- | --- | --- |
 | `GET /v1/accounts/me` | 当前游戏会话 | 返回账号资料和十进制字符串 `profile_revision`。C# SDK 使用 `AccountAsync`。 |
 | `PATCH /v1/accounts/me` | `display_name`、上次读取的 `profile_revision` 作为 `revision` | 返回同一账号的最新资料与修订。C# SDK 使用 `UpdateDisplayNameAsync`。 |
-| `GET /v1/admin/accounts/{account}` | `accounts.read` | 账号详情包含 `profile_revision`。登录邮箱和用户名仍按 `accounts.identity` 授权。 |
+| `GET /v1/admin/accounts/{account}` | `accounts.read` | 账号详情包含 `profile_revision`。用户名和邮箱验证状态按 `accounts.identity` 授权。 |
 | `PATCH /v1/admin/accounts/{account}/profile` | `accounts.profile.write`、`display_name`、`revision`、`reason` 及 `Idempotency-Key` 请求头 | 返回 `account_id`、`display_name` 和 `profile_revision`，每个操作写入一条审计。正式玩家、游客和已封禁的玩家均可作为目标。 |
 
 玩家编辑、运营编辑和玩法的 `MultiUpdate` 使用同一个资料修订。显示名变化时修订递增，同名写入保持原修订。旧修订返回 409，重新读取后再确认修改。运营可以用原请求键重试并得到原回执。已有游戏和房间会话可以继续使用。[跨宿主并发及审计回归](../../server/platform/backend/account_profile_postgres_test.go)
@@ -29,11 +42,11 @@
 | --- | --- | --- |
 | `POST /v1/sessions/guest` | `guest_key`，可选 `display_name` | HTTP 201，返回玩家会话及 `guest: true`。填写昵称时允许首次创号，省略或留空时只尝试恢复。关闭游客入口的宿主返回 `503 guest_auth_unavailable`。 |
 | `GET /v1/accounts/me` | 当前玩家访问令牌 | 游客账号带 `guest: true`。 |
-| `POST /v1/accounts/guest/upgrade` | 当前玩家访问令牌和 `guest_key`、`email`、`password` | HTTP 200，返回原账号的正式资料。已有游客会话可在游客登录入口关闭期间转正。 |
+| `POST /v1/accounts/guest/upgrade` | 当前玩家访问令牌和 `guest_key`、`username`、`password`，可选 `email` | HTTP 200，返回原账号的正式资料。已有游客会话可在游客登录入口关闭期间转正。 |
 
 SDK 的 `LoginGuestAsync` 可以在另一宿主用原密钥登录。相同密钥并发首次登录时，数据库只会创建一个账号，也不会覆盖首次保存的昵称。有效但未知的密钥在只尝试恢复时返回 401。
 
-`UpgradeGuestAsync` 在一个事务中绑定规范化邮箱、保存密码并撤销同账号其他 HTTP 游戏会话。账号 ID、当前访问及刷新令牌和原房间预留仍可使用，角色、存档及资产沿用原归属。已经签发的 UDP 凭据按房间准入和到期规则处理。旧游客凭据退出登录用途后也无法用来创建新账号。当前会话用同一密钥、邮箱和密码重试时获得同一账号。地址被占用或提交了不同的转正资料时返回 409。只持有当前访问令牌并缺少正确游客密钥的请求不能绑定。转正后通过现有邮箱和密码登录可跨设备访问原账号。
+`UpgradeGuestAsync` 在一个事务中保存用户名、密码和选填的邮箱，并撤销同账号其他 HTTP 游戏会话。账号 ID、当前访问及刷新令牌和原房间预留仍可使用，角色、存档及资产沿用原归属。已经签发的 UDP 凭据按房间准入和到期规则处理。旧游客凭据退出登录用途后也无法用来创建新账号。当前会话用同一密钥和相同资料重试时获得同一账号。用户名或邮箱被占用时返回 409。转正后可用用户名和密码跨设备访问原账号。
 
 ## 邮箱所有权验证
 
@@ -47,7 +60,7 @@ SDK 的 `LoginGuestAsync` 可以在另一宿主用原密钥登录。相同密钥
 
 三个接口都要求当前玩家会话。每个地址的发送间隔为一分钟，验证码有效期为 20 分钟，同一账号只接受最新的一条。发件节点和确认节点可以不同。确认成功后，在验证码有效期内可以安全重试并保留首次确认时间。邮箱地址改变时旧验证码和旧确认状态立即失效。验证码和游客凭据都以摘要存储。
 
-运营账号详情对具有 `accounts.identity` 的人员展示邮箱及验证状态。游客状态可在运营账号列表查看。邮箱投递使用测试发送器验证收件人和验证码，真实 SMTP 中继由部署配置提供。[双宿主游客验收](../../server/platform/backend/guest_auth_postgres_test.go) · [跨宿主验证邮件](../../server/platform/backend/email_verification_postgres_test.go) · [Windows C# 联测](../../server/scripts/postgres_scenarios.py)
+Godot 登录后在「玩家面板 → 账号」验证邮箱。运营详情只展示邮箱验证状态。邮箱投递使用测试发送器验证收件人和验证码，真实 SMTP 中继由部署配置提供。[双宿主游客验收](../../server/platform/backend/guest_auth_postgres_test.go) · [跨宿主验证邮件](../../server/platform/backend/email_verification_postgres_test.go) · [Windows C# 联测](../../server/scripts/postgres_scenarios.py)
 
 ## 自助导出与删除
 
@@ -103,7 +116,7 @@ SDK 的 `LoginGuestAsync` 可以在另一宿主用原密钥登录。相同密钥
 | --- | --- | --- |
 | `POST /v1/admin/accounts/import/preview` | `archive` | 校验格式、注册的角色模板、存档规则、权限和资产数量，返回各章节数量。 |
 | `POST /v1/admin/accounts/{account}/import` | `archive`、`reason`、与路径一致的 `confirm_account_id` | 覆盖指定玩家的自有存档集合及匹配角色的可恢复数据。目标仍有房间、席位或进行中的匹配时返回 `409 account_import_active`。 |
-| `POST /v1/admin/accounts/import` | `archive`、`reason`、新的 `email` 与 `password` | 创建可直接用该邮箱和密码登录的新玩家。账号、角色和农场使用新的 ID。 |
+| `POST /v1/admin/accounts/import` | `archive`、`reason`、新的 `username` 与 `password`，可选 `email` | 创建可用用户名和密码登录的新玩家。账号、角色和农场使用新的 ID。 |
 
 两个写入接口均使用 `Idempotency-Key`，返回目标账号 ID、归档角色到目标角色的 ID 映射，以及已恢复的存档对象和云存档槽数量。原请求可跨宿主重试。更换归档、原因或新账号凭据后复用原键会返回 409。审计保留操作者、目标、原因、归档摘要和数量。
 

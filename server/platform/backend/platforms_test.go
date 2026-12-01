@@ -15,6 +15,7 @@ import (
 
 	commerceapp "github.com/kiroeko/astra-wanderer/server/platform/application/commerce"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestSteamVerifierRejectsIncompleteOrRefundedOrders(t *testing.T) {
@@ -91,7 +92,7 @@ func TestPostgresPlatformIdentityAndExactlyOnceRedemption(t *testing.T) {
 	defer cancel()
 	makeCharacter := func(name string) Character {
 		t.Helper()
-		account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", name, rand.Text(), Player)
+		account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: name, Password: rand.Text()}, Player)
 		if err != nil {
 			t.Fatal(err)
 		}

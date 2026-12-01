@@ -8,8 +8,8 @@ internal static class MatchConfirmationChecks
         var stop = timeout.Token;
         using var first = new BackendClient(entry);
         using var second = new BackendClient(worker);
-        var a = await RegisterAsync(first, "entry", stop);
-        var b = await RegisterAsync(second, "worker", stop);
+        var a = await RegisterAsync(first, "entry", stop: stop);
+        var b = await RegisterAsync(second, "worker", stop: stop);
 
         var options = new BackendMatchOptions(Region: "match-confirm-smoke", MinPlayers: 2);
         var queued = await first.MatchAsync("arena", "", a.Id, options: options, stop: stop);
@@ -35,10 +35,10 @@ internal static class MatchConfirmationChecks
 
     private static async Task<BackendCharacter> RegisterAsync(BackendClient backend, string node, CancellationToken stop)
     {
-        var email = $"match-confirm-{node}@example.test";
+        var username = Guid.NewGuid().ToString("N");
         var password = Guid.NewGuid().ToString("N");
-        await backend.RegisterAsync(email, node, password, stop);
-        await backend.LoginAsync(email, password, stop);
+        await backend.RegisterAsync(username, node, password, stop: stop);
+        await backend.LoginAsync(username, password, stop);
         return await backend.CreateCharacterAsync(node, "vanguard", stop);
     }
 }

@@ -9,13 +9,13 @@ CREATE TABLE operator_acl_templates (
 
 CREATE TABLE accounts (
     id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
-    email VARCHAR(254) COLLATE "C" NOT NULL CHECK (octet_length(email) = char_length(email)),
+    email VARCHAR(254) COLLATE "C" NOT NULL DEFAULT '' CHECK (octet_length(email) = char_length(email)),
     username VARCHAR(32) COLLATE "C" NOT NULL DEFAULT '' CHECK (username = '' OR username ~ '^[a-z0-9_.-]{3,32}$'),
     display_name VARCHAR(32) NOT NULL,
     profile_revision BIGINT NOT NULL DEFAULT 1 CHECK (profile_revision > 0),
     password_hash BYTEA NOT NULL CHECK (octet_length(password_hash) <= 128),
     guest_key_hash BYTEA UNIQUE CHECK (octet_length(guest_key_hash) = 32),
-    guest BOOLEAN GENERATED ALWAYS AS (guest_key_hash IS NOT NULL AND email = '') STORED,
+    guest BOOLEAN GENERATED ALWAYS AS (guest_key_hash IS NOT NULL AND username = '') STORED,
     operator_mfa_required BOOLEAN NOT NULL DEFAULT FALSE,
     operator_password_failures SMALLINT NOT NULL DEFAULT 0 CHECK (operator_password_failures BETWEEN 0 AND 255),
     operator_password_window TIMESTAMPTZ(6) NULL,
@@ -28,10 +28,10 @@ CREATE TABLE accounts (
     created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     FOREIGN KEY (operator_acl_key) REFERENCES operator_acl_templates(template_key),
     CHECK (role IN ('player', 'moderator', 'operator', 'admin')),
-    CHECK (email <> '' OR username <> '' OR guest OR deletion_requested_at IS NOT NULL),
-    CHECK (NOT guest OR (role = 'player' AND username = '' AND octet_length(password_hash) = 0))
+    CHECK (username <> '' OR guest OR deletion_requested_at IS NOT NULL),
+    CHECK (NOT guest OR (role = 'player' AND email = '' AND octet_length(password_hash) = 0))
 );
-CREATE UNIQUE INDEX accounts_login_email ON accounts (email) WHERE email <> '';
+CREATE UNIQUE INDEX accounts_contact_email ON accounts (email) WHERE email <> '';
 CREATE UNIQUE INDEX accounts_login_username ON accounts (username) WHERE username <> '';
 CREATE INDEX accounts_staff ON accounts (role, id);
 CREATE INDEX accounts_creation_order ON accounts (created_at, id);

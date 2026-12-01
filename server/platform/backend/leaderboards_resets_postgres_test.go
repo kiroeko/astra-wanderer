@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresScoreboardResetDispatchIsFencedAndAtomic(t *testing.T) {
@@ -20,7 +21,7 @@ func TestPostgresScoreboardResetDispatchIsFencedAndAtomic(t *testing.T) {
 	advance := testPostgresRankClock(t, ctx, writer, peer)
 	boundary := time.Date(2025, time.February, 1, 0, 0, 0, 0, time.UTC)
 	advance(boundary.Add(-time.Second))
-	account, err := writer.CreateAccount(ctx, rand.Text()+"@example.test", "Settlement actor", rand.Text(), Player)
+	account, err := writer.CreateAccount(ctx, identity.PasswordRegistration{Username: rand.Text(), DisplayName: "Settlement actor", Password: rand.Text()}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +200,7 @@ func TestPostgresScoreboardResetCalendarRecoversAfterHostCancellation(t *testing
 	if err := first.Scoreboards.RegisterResetListener(ctx, board.ID, listenerKey); err != nil {
 		t.Fatal(err)
 	}
-	operator, err := first.CreateAccount(ctx, rand.Text()+"@example.test", "Reset actor", rand.Text(), Player)
+	operator, err := first.CreateAccount(ctx, identity.PasswordRegistration{Username: rand.Text(), DisplayName: "Reset actor", Password: rand.Text()}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}

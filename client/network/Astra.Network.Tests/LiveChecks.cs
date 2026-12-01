@@ -10,10 +10,10 @@ internal static class LiveChecks
         using var owner = new BackendClient(host);
         using var observer = new BackendClient(entry);
         using var outsider = new BackendClient(entry);
-        var observerEmail = $"live-{Guid.NewGuid():N}@example.test";
+        var observerUsername = Guid.NewGuid().ToString("N");
         var observerPassword = Guid.NewGuid().ToString("N");
         var a = await Register(owner, "目录房主", stop);
-        var b = await Register(observer, "目录访客", stop, observerEmail, observerPassword);
+        var b = await Register(observer, "目录访客", stop, observerUsername, observerPassword);
         var c = await Register(outsider, "目录旁观", stop);
         await using var directory = observer.LiveAsync(stop: stop).GetAsyncEnumerator(stop);
         await WaitFor(directory, BackendChange.Ready);
@@ -81,7 +81,7 @@ internal static class LiveChecks
             await Task.Delay(8, stop);
         }
         using var chatOrigin = new BackendClient(room.Node.Api == entry ? host : entry);
-        await chatOrigin.LoginAsync(observerEmail, observerPassword, stop);
+        await chatOrigin.LoginAsync(observerUsername, observerPassword, stop);
         await using var chat = chatOrigin.LiveAsync(new("room", room.Id, b.Id), stop).GetAsyncEnumerator(stop);
         await WaitFor(chat, BackendChange.Ready);
         await Expect("forbidden", async () =>
@@ -134,7 +134,7 @@ internal static class LiveChecks
         Require(waiting.State == "queued", "Expected a waiting match.");
         var retry = labels with { StringFilters = new Dictionary<string, string[]> { ["locale"] = ["zh"], ["role"] = ["fighter", "scout", "fighter"] } };
         using var otherObserver = new BackendClient(host);
-        await otherObserver.LoginAsync(observerEmail, observerPassword, stop);
+        await otherObserver.LoginAsync(observerUsername, observerPassword, stop);
         Require((await otherObserver.MatchAsync("arena", "", b.Id, stop: stop, options: retry)).Id == waiting.Id,
             "A reordered string filter created a different cross-host ticket.");
         await WaitFor(directory, BackendChange.Matchmaking);
@@ -261,12 +261,12 @@ internal static class LiveChecks
     }
 
     private static async Task<BackendCharacter> Register(BackendClient api, string name, CancellationToken stop,
-        string? email = null, string? password = null)
+        string? username = null, string? password = null)
     {
-        email ??= $"live-{Guid.NewGuid():N}@example.test";
+        username ??= Guid.NewGuid().ToString("N");
         password ??= Guid.NewGuid().ToString("N");
-        await api.RegisterAsync(email, name, password, stop);
-        await api.LoginAsync(email, password, stop);
+        await api.RegisterAsync(username, name, password, stop: stop);
+        await api.LoginAsync(username, password, stop);
         return await api.CreateCharacterAsync(name, "vanguard", stop);
     }
 

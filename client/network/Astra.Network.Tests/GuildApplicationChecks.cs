@@ -50,9 +50,9 @@ internal static class GuildApplicationChecks
 
     private static async Task LoginFreshAsync(BackendClient client, string displayName, CancellationToken stop)
     {
-        var email = $"guild-sdk-{Guid.NewGuid():N}@example.test";
+        var username = Guid.NewGuid().ToString("N");
         var password = Guid.NewGuid().ToString("N");
-        await client.RegisterAsync(email, displayName, password, stop);
-        await client.LoginAsync(email, password, stop);
+        await client.RegisterAsync(username, displayName, password, stop: stop);
+        await client.LoginAsync(username, password, stop);
     }
 }

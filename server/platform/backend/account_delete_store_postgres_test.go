@@ -11,6 +11,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
@@ -276,7 +277,7 @@ func TestPostgresAccountPurgePreservesSurvivingMatchGrant(t *testing.T) {
 func accountPurgeTestCharacter(t *testing.T, store *Store, name string) Character {
 	t.Helper()
 	ctx := t.Context()
-	account, err := store.CreateAccount(ctx, rand.Text()+"@example.test", name, rand.Text(), Player)
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: rand.Text(), DisplayName: name, Password: rand.Text()}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}

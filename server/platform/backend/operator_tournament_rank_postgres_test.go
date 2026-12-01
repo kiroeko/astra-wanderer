@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
@@ -23,11 +24,11 @@ func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
 	at(now)
 	newSession := func(role Role) Session {
 		t.Helper()
-		email, password := rand.Text()+"@example.test", rand.Text()
-		if _, err := store.CreateAccount(ctx, email, "Tournament operator", password, role); err != nil {
+		username, password := rand.Text(), rand.Text()
+		if _, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: username, DisplayName: "Tournament operator", Password: password}, role); err != nil {
 			t.Fatal(err)
 		}
-		session, err := store.login(ctx, email, password, "operator")
+		session, err := store.login(ctx, username, password, "operator")
 		if err != nil {
 			t.Fatal(err)
 		}

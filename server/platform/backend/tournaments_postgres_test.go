@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresTournamentWaitsForDurableResultsAndSettlesOnce(t *testing.T) {
@@ -19,7 +20,7 @@ func TestPostgresTournamentWaitsForDurableResultsAndSettlesOnce(t *testing.T) {
 	defer cancel()
 	create := func(role Role, name string) Character {
 		t.Helper()
-		account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", name, rand.Text(), role)
+		account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: name, Password: rand.Text()}, role)
 		if err != nil {
 			t.Fatal(err)
 		}

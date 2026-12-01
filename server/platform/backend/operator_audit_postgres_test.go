@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresOperatorAuditActorDirectoryAndFilters(t *testing.T) {
@@ -47,7 +49,7 @@ func TestPostgresOperatorAuditActorDirectoryAndFilters(t *testing.T) {
 	stem := "Audit " + strings.ToLower(rand.Text()[:8])
 	newAccount := func(display string) Account {
 		t.Helper()
-		account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", display, rand.Text(), Operator)
+		account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: display, Password: rand.Text()}, Operator)
 		if err != nil {
 			t.Fatal(err)
 		}

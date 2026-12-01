@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
@@ -18,16 +19,16 @@ func TestPostgresOperatorChatHistory(t *testing.T) {
 	first, second := operatorTestHost(t, store, nil), operatorTestHost(t, peer, nil)
 	newLogin := func(role Role) Session {
 		t.Helper()
-		email, password := rand.Text()+"@example.test", rand.Text()
-		if _, err := store.CreateAccount(ctx, email, "Chat fixture", password, role); err != nil {
+		username, password := rand.Text(), rand.Text()
+		if _, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: username, DisplayName: "Chat fixture", Password: password}, role); err != nil {
 			t.Fatal(err)
 		}
 		var session Session
 		var err error
 		if role == Player {
-			session, err = store.Login(ctx, email, password)
+			session, err = store.Login(ctx, username, password)
 		} else {
-			session, err = store.login(ctx, email, password, "operator")
+			session, err = store.login(ctx, username, password, "operator")
 		}
 		if err != nil {
 			t.Fatal(err)

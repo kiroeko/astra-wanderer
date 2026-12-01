@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
@@ -38,8 +39,8 @@ func TestPostgresRoomHostLeasesAndAtomicPlacement(t *testing.T) {
 	if err := publishTestCluster(ctx, duplicate, store, key, HostClusterOptions{}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("two incarnations own the same lease: %v", err)
 	}
-	email := strings.ToLower(rand.Text()) + "@example.test"
-	account, err := store.CreateAccount(ctx, email, "Cluster fixture", rand.Text(), Player)
+	username := strings.ToLower(rand.Text())
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: username, DisplayName: "Cluster fixture", Password: rand.Text()}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +151,7 @@ func TestPostgresRoomPublishReusesExpiredKeysBeforeSweeping(t *testing.T) {
 		}
 		t.Cleanup(func() { host.ReleaseHost(context.Background()) })
 	}
-	account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "Room recovery", rand.Text(), Player)
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: "Room recovery", Password: rand.Text()}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}

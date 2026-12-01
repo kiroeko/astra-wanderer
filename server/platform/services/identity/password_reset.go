@@ -14,26 +14,35 @@ var (
 	ErrInvalidPassword  = errors.New("invalid request")
 )
 
-func StartPasswordReset(ctx context.Context, db *sql.DB, email string) (string, error) {
-	return transact(ctx, db, func(tx *sql.Tx) (string, error) {
-		var account string
-		err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE email = $1 AND email <> '' FOR UPDATE`, email).Scan(&account)
+type PasswordResetMail struct {
+	Recipient string
+	Code      string
+}
+
+func StartPasswordReset(ctx context.Context, db *sql.DB, username string) (PasswordResetMail, error) {
+	return transact(ctx, db, func(tx *sql.Tx) (PasswordResetMail, error) {
+		var account, email string
+		err := tx.QueryRowContext(ctx, `SELECT id, email FROM accounts
+			WHERE username = $1 AND username <> '' AND email <> '' AND deletion_requested_at IS NULL
+			FOR UPDATE`, username).Scan(&account, &email)
 		if errors.Is(err, sql.ErrNoRows) {
-			return "", nil
+			return PasswordResetMail{}, nil
 		}
 		if err != nil {
-			return "", err
+			return PasswordResetMail{}, err
 		}
-		var recent bool
-		err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM password_resets WHERE account_id = $1
-			AND created_at > statement_timestamp() - INTERVAL '1 minute')`, account).Scan(&recent)
-		if err != nil || recent {
-			return "", err
+		var verified, recent bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM account_email_verifications
+				WHERE account_id = $1 AND email = $2 AND verified_at IS NOT NULL),
+			EXISTS (SELECT 1 FROM password_resets WHERE account_id = $1
+				AND created_at > statement_timestamp() - INTERVAL '1 minute')`, account, email).Scan(&verified, &recent)
+		if err != nil || !verified || recent {
+			return PasswordResetMail{}, err
 		}
 		code, hash := credentials.NewToken()
 		_, err = tx.ExecContext(ctx, `INSERT INTO password_resets (token_hash, account_id, expires_at)
 			VALUES ($1, $2, statement_timestamp() + INTERVAL '20 minutes')`, hash[:], account)
-		return code, err
+		return PasswordResetMail{Recipient: email, Code: code}, err
 	})
 }
 

@@ -39,6 +39,7 @@ type operatorAccountImportInput struct {
 	Archive          json.RawMessage `json:"archive"`
 	Reason           string          `json:"reason"`
 	ConfirmAccountID string          `json:"confirm_account_id,omitempty"`
+	Username         string          `json:"username,omitempty"`
 	Email            string          `json:"email,omitempty"`
 	Password         string          `json:"password,omitempty"`
 }
@@ -173,12 +174,13 @@ func (a *API) importOperatorAccount(w http.ResponseWriter, r *http.Request, acto
 		return ErrInvalid
 	}
 	if target == "" {
-		email, valid := identity.NormalizeEmail(input.Email)
-		if !valid || !validPassword(input.Password) || input.ConfirmAccountID != "" {
+		username, validUsername := identity.NormalizeUsername(input.Username)
+		email, validEmail := identity.NormalizeOptionalEmail(input.Email)
+		if !validUsername || !validEmail || !validPassword(input.Password) || input.ConfirmAccountID != "" {
 			return ErrInvalid
 		}
-		input.Email = email
-	} else if input.ConfirmAccountID != target || input.Email != "" || input.Password != "" {
+		input.Username, input.Email = username, email
+	} else if input.ConfirmAccountID != target || input.Username != "" || input.Email != "" || input.Password != "" {
 		return ErrInvalid
 	}
 	plan, game, _, err := a.describeAccountImport(input.Archive)
@@ -203,7 +205,8 @@ func (a *API) restoreOperatorAccount(ctx context.Context, actor Identity, access
 	input operatorAccountImportInput, plan accountImportPlan, game AccountImportGamePlan) (operatorAccountImportReceipt, error) {
 	return accountrestore.Apply(ctx, a.store.db, a.store.passwords, actor, access, GoldCurrency,
 		slices.Collect(maps.Keys(a.collections)), accountrestore.Request{
-			Target: target, Key: key, Reason: input.Reason, Email: input.Email, Password: input.Password, ArchiveHash: sha256.Sum256(input.Archive),
+			Target: target, Key: key, Reason: input.Reason, Username: input.Username, Email: input.Email,
+			Password: input.Password, ArchiveHash: sha256.Sum256(input.Archive),
 		}, plan.snapshot(), accountrestore.Effects{
 			LockActivity: a.lockAccountImportActivity, CheckActivity: a.checkAccountImportTarget, RestoreGame: game.Apply,
 		})

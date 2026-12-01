@@ -12,13 +12,14 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresPickupIntentBindsCanonicalDefeatAndSettlesOnce(t *testing.T) {
 	store := testStore(t)
 	ctx := t.Context()
 	service := &Service{Store: store}
-	account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "旅人", rand.Text(), backend.Player)
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: "旅人", Password: rand.Text()}, backend.Player)
 	if err != nil {
 		t.Fatal(err)
 	}

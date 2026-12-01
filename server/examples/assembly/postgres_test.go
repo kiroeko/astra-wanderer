@@ -129,11 +129,11 @@ func newRoutes(t *testing.T, db *sql.DB, passwords *credentials.Passwords) route
 		})
 	}
 	err := sessions.RegisterPassword(public, player, sessions.PasswordUseCases{
-		Create: func(ctx context.Context, input sessions.Registration) (identity.Account, error) {
-			return identity.CreatePasswordAccount(ctx, db, passwords, input.Email, input.DisplayName, input.Password, identity.Player)
+		Create: func(ctx context.Context, input identity.PasswordRegistration) (identity.Account, error) {
+			return identity.CreatePasswordAccount(ctx, db, passwords, input, identity.Player)
 		},
-		Login: func(ctx context.Context, email, password string) (identity.Session, error) {
-			return identity.LoginGamePassword(ctx, db, passwords, email, password)
+		Login: func(ctx context.Context, username, password string) (identity.Session, error) {
+			return identity.LoginGamePassword(ctx, db, passwords, username, password)
 		},
 		Refresh: func(ctx context.Context, token string) (identity.Session, error) {
 			return identity.Refresh(ctx, db, token)
@@ -212,15 +212,15 @@ const testPassword = "standalone-test-only-password"
 
 func (c testClient) login(t *testing.T, name string) identity.Session {
 	t.Helper()
-	email := name + "@example.test"
-	credentials, err := json.Marshal(sessions.Registration{Email: email, DisplayName: name, Password: testPassword})
+	username := name
+	credentials, err := json.Marshal(identity.PasswordRegistration{Username: username, DisplayName: name, Password: testPassword})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var account identity.Account
 	c.request(t, http.MethodPost, "/v1/accounts", "", string(credentials), http.StatusCreated, &account)
 	var session identity.Session
-	c.request(t, http.MethodPost, "/v1/sessions", "", `{"email":"`+email+`","password":"`+testPassword+`"}`, http.StatusCreated, &session)
+	c.request(t, http.MethodPost, "/v1/sessions", "", `{"username":"`+username+`","password":"`+testPassword+`"}`, http.StatusCreated, &session)
 	if session.ID != account.ID || session.AccessToken == "" {
 		t.Fatal("session does not identify the registered account")
 	}
@@ -229,14 +229,14 @@ func (c testClient) login(t *testing.T, name string) identity.Session {
 
 func operatorSession(t *testing.T, ctx context.Context, db *sql.DB, passwords *credentials.Passwords) identity.Session {
 	t.Helper()
-	const email = "operator@example.test"
+	const username = "operator"
 	_, err := postgres.InTx(ctx, db, func(tx *sql.Tx) (struct{}, error) {
-		return struct{}{}, identity.EnsurePasswordAdminTx(ctx, tx, passwords, email, "Operator", testPassword)
+		return struct{}{}, identity.EnsurePasswordAdminTx(ctx, tx, passwords, username, "Operator", testPassword)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := identity.LoginPasswordOnlyOperator(ctx, db, passwords, email, testPassword)
+	session, err := identity.LoginPasswordOnlyOperator(ctx, db, passwords, username, testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}

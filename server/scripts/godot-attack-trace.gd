@@ -16,7 +16,7 @@ func run():
     root.add_child(game)
     var lobby = game.get_node("Interface/BackendLobby")
     lobby.get_node("%Origin").text = OS.get_environment("ASTRA_SMOKE_ORIGIN")
-    lobby.get_node("%Email").text = OS.get_environment("ASTRA_SMOKE_EMAIL")
+    lobby.get_node("%Username").text = OS.get_environment("ASTRA_SMOKE_USERNAME")
     lobby.get_node("%Password").text = OS.get_environment("ASTRA_SMOKE_PASSWORD")
     lobby.show()
     lobby.get_node("%SignIn").pressed.emit()

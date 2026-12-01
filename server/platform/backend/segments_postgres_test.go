@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
@@ -27,9 +28,9 @@ func TestPostgresAccountSegmentDirectoryAcrossHosts(t *testing.T) {
 	seed := func(suffix, name, role string, hoursAgo int) string {
 		t.Helper()
 		id := prefix + suffix
-		if _, err := writer.db.ExecContext(ctx, `INSERT INTO accounts (id,email,display_name,role,password_hash,created_at)
+		if _, err := writer.db.ExecContext(ctx, `INSERT INTO accounts (id,username,display_name,role,password_hash,created_at)
 			VALUES ($1,$2,$3,$4,''::bytea,statement_timestamp() - $5::int * interval '1 hour')`,
-			id, id+"@example.test", name, role, hoursAgo); err != nil {
+			id, strings.ToLower(rand.Text()), name, role, hoursAgo); err != nil {
 			t.Fatal(err)
 		}
 		return id

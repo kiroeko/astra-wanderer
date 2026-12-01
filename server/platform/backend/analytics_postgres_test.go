@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/analytics"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
@@ -32,7 +33,7 @@ func TestPostgresAnalyticsAcrossHosts(t *testing.T) {
 	if err := first.RegisterAnalyticsKinds(ctx, []string{roomCreatedAnalytics}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("reserved kind registration: %v", err)
 	}
-	account, err := first.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "Analytics fixture", rand.Text(), Player)
+	account, err := first.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: "Analytics fixture", Password: rand.Text()}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}

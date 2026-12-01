@@ -44,11 +44,11 @@ def check_operator_storage(entry, worker, operator, *, request, expect_http, cre
     expect_http(400, lambda: request(
         worker, page_path + "&" + urlencode({"owner_id": owner_id, "after": first["next"]}), token=operator))
 
-    reader_email, reader_password = f"{key}@example.test", secrets.token_hex(20)
-    reader = request(entry, "/v1/accounts", {"email": reader_email, "password": reader_password,
+    reader_username, reader_password = f"{key}", secrets.token_hex(20)
+    reader = request(entry, "/v1/accounts", {"username": reader_username, "password": reader_password,
                                              "display_name": "Storage reviewer"})
     request(entry, f"/v1/admin/accounts/{reader['id']}/role", {"role": "operator"}, operator, "PATCH")
-    reviewer = request(worker, "/v1/admin/sessions", {"identifier": reader_email, "password": reader_password})["access_token"]
+    reviewer = request(worker, "/v1/admin/sessions", {"identifier": reader_username, "password": reader_password})["access_token"]
     if request(entry, target, token=reviewer)["revision"] != written["revision"]:
         raise RuntimeError("A read-only operator could not inspect the stored revision.")
     edit = {"revision": written["revision"], "value": {"audio": {"volume": 64}, "marker": marker}, "reason": "修正音量"}

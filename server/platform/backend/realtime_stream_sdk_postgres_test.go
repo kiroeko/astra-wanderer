@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresRealtimeStreamsSDK(t *testing.T) {
@@ -21,8 +23,8 @@ func TestPostgresRealtimeStreamsSDK(t *testing.T) {
 	ctx, stop := context.WithTimeout(t.Context(), 24*time.Second)
 	defer stop()
 	_, host := chatPresenceFixtureHosts(t, ctx, entry, worker)
-	email, password := strings.ToLower(rand.Text())+"@example.test", rand.Text()
-	account, err := worker.CreateAccount(ctx, email, "流客户端", password, Player)
+	username, password := strings.ToLower(rand.Text()), rand.Text()
+	account, err := worker.CreateAccount(ctx, identity.PasswordRegistration{Username: username, DisplayName: "流客户端", Password: password}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +51,7 @@ func TestPostgresRealtimeStreamsSDK(t *testing.T) {
 			_ = process.Wait()
 		}
 	})
-	if err := json.NewEncoder(stdin).Encode([]string{host.URL, email, password, stream.ID}); err != nil {
+	if err := json.NewEncoder(stdin).Encode([]string{host.URL, username, password, stream.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if err := stdin.Close(); err != nil {

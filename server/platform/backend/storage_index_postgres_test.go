@@ -7,6 +7,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
 )
 
@@ -20,7 +21,7 @@ func TestPostgresStorageIndexBackfillAndUpdates(t *testing.T) {
 	store := testPostgresStore(t)
 	ctx := t.Context()
 	collection := StorageCollection{Key: "test-" + rand.Text()}
-	account, err := store.CreateAccount(ctx, rand.Text()+"@example.test", "寻路者", rand.Text(), Player)
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: rand.Text(), DisplayName: "寻路者", Password: rand.Text()}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}

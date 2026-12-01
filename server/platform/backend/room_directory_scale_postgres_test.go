@@ -162,8 +162,8 @@ func seedDirectoryScale(t *testing.T, ctx context.Context, store *Store, count i
 		sql  string
 		args []any
 	}{
-		{`INSERT INTO accounts(id, email, display_name, password_hash)
-			SELECT $1::text || 'a' || n, $1::text || 'a' || n || '@example.test', 'Scale fixture', ''::bytea
+		{`INSERT INTO accounts(id, username, display_name, password_hash)
+			SELECT $1::text || 'a' || n, md5($1::text || 'a' || n), 'Scale fixture', ''::bytea
 			FROM generate_series(0, $2::int - 1) AS n`, []any{prefix, (count + 3) / 4}},
 		{`INSERT INTO room_hosts(id, incarnation, api_origin, udp_endpoint, direct_ip, mode_keys, lease_until)
 			SELECT item->>'id', 'scale-fixture', item->>'api', item->>'udp', TRUE, $2::text[],

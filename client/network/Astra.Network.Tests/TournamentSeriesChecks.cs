@@ -2,12 +2,12 @@ using Astra.Network;
 
 internal static class TournamentSeriesChecks
 {
-    public static async Task RunAsync(string host, string email, string password, string key, string first, string second)
+    public static async Task RunAsync(string host, string username, string password, string key, string first, string second)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var stop = timeout.Token;
         using var client = new BackendClient(host);
-        await client.LoginAsync(email, password, stop);
+        await client.LoginAsync(username, password, stop);
 
         var series = (await client.TournamentSeriesAsync(stop: stop)).Single(item => item.Key == key);
         if (series is not { DurationSeconds: 12, ResetSeconds: 30, ResetOffsetSeconds: 5, EndsAt: not null })

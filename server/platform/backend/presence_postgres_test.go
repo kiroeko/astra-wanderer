@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresFollowedPresenceAcrossHosts(t *testing.T) {
@@ -148,15 +150,15 @@ func TestPostgresFollowedPresenceAcrossHosts(t *testing.T) {
 
 func presenceTestSessions(t *testing.T, ctx context.Context, store *Store) (Session, Session) {
 	t.Helper()
-	email, password := strings.ToLower(rand.Text())+"@example.test", rand.Text()
-	if _, err := store.CreateAccount(ctx, email, "Presence fixture", password, Player); err != nil {
+	username, password := strings.ToLower(rand.Text()), rand.Text()
+	if _, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: username, DisplayName: "Presence fixture", Password: password}, Player); err != nil {
 		t.Fatal(err)
 	}
-	first, err := store.Login(ctx, email, password)
+	first, err := store.Login(ctx, username, password)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := store.Login(ctx, email, password)
+	second, err := store.Login(ctx, username, password)
 	if err != nil {
 		t.Fatal(err)
 	}

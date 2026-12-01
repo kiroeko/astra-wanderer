@@ -17,11 +17,11 @@ internal static partial class ExplorationChecks
         var characters = new BackendCharacter[2];
         for (var i = 0; i < apis.Length; i++)
         {
-            var email = $"{Guid.NewGuid():N}@example.test";
+            var username = Guid.NewGuid().ToString("N");
             var password = Guid.NewGuid().ToString("N");
             var name = $"Seam explorer {i + 1}";
-            await apis[i].RegisterAsync(email, name, password, stop);
-            await apis[i].LoginAsync(email, password, stop);
+            await apis[i].RegisterAsync(username, name, password, stop: stop);
+            await apis[i].LoginAsync(username, password, stop);
             characters[i] = await apis[i].CreateCharacterAsync(name, i == 0 ? "seam-alpha" : "seam-bravo", stop);
         }
         var forest = await first.CreateRoomAsync("Same-room guard pursuit", "expedition", false, stop);

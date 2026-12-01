@@ -13,12 +13,13 @@ import (
 	"time"
 
 	economyapp "github.com/kiroeko/astra-wanderer/server/platform/application/economy"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresMultiUpdateRollsBackAndReplays(t *testing.T) {
 	store, peer := testPostgresStore(t), testPostgresStore(t)
 	ctx := t.Context()
-	account, err := store.CreateAccount(ctx, rand.Text()+"@example.test", "Before", rand.Text(), Player)
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: rand.Text(), DisplayName: "Before", Password: rand.Text()}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +162,7 @@ func TestPostgresMultiUpdateAndNotifyingRoomRewardsShareLockOrder(t *testing.T) 
 	store, peer := testPostgresStore(t), testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	account, err := store.CreateAccount(ctx, rand.Text()+"@example.test", "Before", rand.Text(), Player)
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: rand.Text(), DisplayName: "Before", Password: rand.Text()}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}

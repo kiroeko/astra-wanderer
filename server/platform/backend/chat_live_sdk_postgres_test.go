@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/livebus"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresChatLiveSDK(t *testing.T) {
@@ -24,8 +25,8 @@ func TestPostgresChatLiveSDK(t *testing.T) {
 	defer stop()
 	_, host := chatPresenceFixtureHosts(t, ctx, entry, worker)
 	writer := roomTestSession(t, ctx, entry, Player, "game")
-	email, password := strings.ToLower(rand.Text())+"@example.test", rand.Text()
-	player, err := entry.CreateAccount(ctx, email, "SDK channel fixture", password, Player)
+	username, password := strings.ToLower(rand.Text()), rand.Text()
+	player, err := entry.CreateAccount(ctx, identity.PasswordRegistration{Username: username, DisplayName: "SDK channel fixture", Password: password}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +42,7 @@ func TestPostgresChatLiveSDK(t *testing.T) {
 	}
 	process := exec.CommandContext(ctx, "dotnet", dll, "chat-delivery")
 	process.Stderr = os.Stderr
-	process.Stdin = strings.NewReader(encodeChatSDKInput(t, host.URL, email, password, writer.ID))
+	process.Stdin = strings.NewReader(encodeChatSDKInput(t, host.URL, username, password, writer.ID))
 	stdout, err := process.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

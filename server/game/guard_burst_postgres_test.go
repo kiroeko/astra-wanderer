@@ -18,6 +18,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 // Set ASTRA_TEST_DROP_BURST_ROUNDS to opt in. From the repository root:
@@ -35,7 +36,7 @@ func TestPostgresGuardDropBurst(t *testing.T) {
 	store := testStore(t)
 	service := &Service{Store: store}
 	ctx := t.Context()
-	account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "burst", rand.Text(), backend.Player)
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: "burst", Password: rand.Text()}, backend.Player)
 	if err != nil {
 		t.Fatal(err)
 	}

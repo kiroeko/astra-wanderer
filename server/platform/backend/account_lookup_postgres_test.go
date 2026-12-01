@@ -53,8 +53,8 @@ func TestPostgresTrustedAccountLookupAcrossHosts(t *testing.T) {
 	}
 	var private struct{ Accounts []AccountDetails }
 	roomTestRequest(t, ctx, worker, http.MethodPost, path, operator.AccessToken, string(encoded), 200, &private)
-	if len(private.Accounts) != 2 || private.Accounts[0].ID != second.ID || private.Accounts[0].Email != second.Email ||
-		private.Accounts[1].ID != first.ID || private.Accounts[1].Email != first.Email {
+	if len(private.Accounts) != 2 || private.Accounts[0].ID != second.ID || private.Accounts[0].Username != second.Username ||
+		private.Accounts[1].ID != first.ID || private.Accounts[1].Username != first.Username {
 		t.Fatalf("authorized batch order or identity differs: %+v", private.Accounts)
 	}
 

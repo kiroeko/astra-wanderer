@@ -121,7 +121,7 @@ python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --cluste
 
 游客登录、原账号升级与可选邮箱所有权验证见[玩家账号与邮箱](ACCOUNTS.md)。
 
-HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions` 登录，再以 `Authorization: Bearer <access_token>` 调用角色和房间接口。用 `GET /v1/templates` 查询可用角色模板，用 `POST /v1/characters` 创建并用 `GET /v1/characters` 选角色。`GET /v1/rooms` 列出房间，`POST /v1/rooms` 新建房间。`POST /v1/rooms/{room}/reservations` 接受 `character_id`，返回 UDP 地址、房间 ID 和 Base64URL 票据。UDP `Join.ticket` 使用解码后的原始字节。主动离房通过 `DELETE /v1/rooms/{room}/members/{character}`，断线则沿用 UDP 重连凭证。HTTP 可用性检查使用 `/healthz` 和 `/readyz`。持久化格式见 [数据协议](DATA.md)。
+HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用用户名和密码调用 `POST /v1/sessions` 登录，再以 `Authorization: Bearer <access_token>` 调用角色和房间接口。用 `GET /v1/templates` 查询可用角色模板，用 `POST /v1/characters` 创建并用 `GET /v1/characters` 选角色。`GET /v1/rooms` 列出房间，`POST /v1/rooms` 新建房间。`POST /v1/rooms/{room}/reservations` 接受 `character_id`，返回 UDP 地址、房间 ID 和 Base64URL 票据。UDP `Join.ticket` 使用解码后的原始字节。主动离房通过 `DELETE /v1/rooms/{room}/members/{character}`，断线则沿用 UDP 重连凭证。HTTP 可用性检查使用 `/healthz` 和 `/readyz`。持久化格式见 [数据协议](DATA.md)。
 
 房主可通过 `PATCH /v1/rooms/{room}/listing` 修改大厅目录，也可由运营调用 `PATCH /v1/admin/rooms/{room}/listing`。提交 `labels` 会替换标签，空对象会清空标签。可单独提交 `unlisted` 来改变发现范围。只接受模式声明的标签。更新由当前权威宿主处理，提交后其他节点的筛选使用新目录。重新提交原建房请求仍返回原房间的当前视图。
 
@@ -155,7 +155,7 @@ C# SDK 的 `WatchPublicRoomsAsync` 会把补丁合并为当前列表。Godot 公
 
 在接收账号请求的节点启动配置中启用 `smtp.enabled`，设置 `smtp.address` 与 `smtp.from`。使用有认证的邮件中继时同时配置 `smtp.user` 和 `smtp.password`。邮件中继需要支持 STARTTLS，证书须受系统信任。两个客户端的登录界面都有「找回密码」。
 
-`POST /v1/accounts/password-reset/requests` 接受 `email` 并返回通用受理响应。邮件异步发送，同账号发码有一分钟间隔。将邮件里的重置码与新密码提交到 `POST /v1/accounts/password-reset`。重置码 20 分钟有效，改密成功会撤销账号已有的游戏和运营 HTTP 会话。已经建立的 UDP 房间席位按房间生命周期回收。邮件发送开启前，找回请求会显示当前服务未开启。验收使用临时收件器，实际邮件由部署方配置的中继投递。
+`POST /v1/accounts/password-reset/requests` 接受 `username` 并返回通用受理响应。只有账号已验证当前找回邮箱时才异步发邮件，同账号发码有一分钟间隔。将邮件里的重置码与新密码提交到 `POST /v1/accounts/password-reset`。重置码 20 分钟有效，改密成功会撤销账号已有的游戏和运营 HTTP 会话。已经建立的 UDP 房间席位按房间生命周期回收。邮件发送开启前，找回请求会显示当前服务未开启。验收使用临时收件器，实际邮件由部署方配置的中继投递。
 
 ### 匹配、经济与社交
 
@@ -328,7 +328,7 @@ Go 世界在首次可处理的权威 tick 从 `TickInput.Termination` 读取 `ro
 
 ### 运营二次验证
 
-为接收运营登录的宿主配置验证器密钥后，可在 React 运营台登录页绑定验证器。运营账号填用户名或已设置的邮箱及密码，选择「绑定验证器」，把页面提供的密钥录入验证器 App，然后提交当期六位代码。开始绑定使用 `POST /v1/admin/mfa/enrollment`，提交 `identifier` 和 `password`。用返回的挑战和验证器代码提交 `POST /v1/admin/mfa/enrollment/confirm`。挑战五分钟内有效，只有最近开启的挑战可以确认。绑定时撤销该账号原有的运营会话，并返回八枚只展示一次的恢复码。[密钥配置](CONFIGURATION.md#宿主和传输) · [TOTP 标准](https://datatracker.ietf.org/doc/html/rfc6238)
+为接收运营登录的宿主配置验证器密钥后，可在 React 运营台登录页绑定验证器。运营账号填写用户名和密码，选择「绑定验证器」，把页面提供的密钥录入验证器 App，然后提交当期六位代码。开始绑定使用 `POST /v1/admin/mfa/enrollment`，提交 `identifier` 和 `password`。用返回的挑战和验证器代码提交 `POST /v1/admin/mfa/enrollment/confirm`。挑战五分钟内有效，只有最近开启的挑战可以确认。绑定时撤销该账号原有的运营会话，并返回八枚只展示一次的恢复码。[密钥配置](CONFIGURATION.md#宿主和传输) · [TOTP 标准](https://datatracker.ietf.org/doc/html/rfc6238)
 
 `POST /v1/admin/sessions` 接收 `identifier` 和 `password`。验证器已绑定时，`code` 填六位代码或一枚恢复码。同一验证器时间步和同一恢复码都只可成功使用一次。错误尝试按账号在各宿主间累计，五分钟内累计五次后暂停接收代码。种子加密保存，恢复码使用摘要保存。登录使用相同密钥的任一宿主均可验证。已绑定或被要求绑定的账号遇到未配置密钥的节点时，运营登录返回 503。
 

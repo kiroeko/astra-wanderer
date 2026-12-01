@@ -147,8 +147,8 @@ func TestPostgresSocialBatchQuotaRollback(t *testing.T) {
 		left, right = right, left
 	}
 	prefix := rand.Text() + "-"
-	_, err := store.db.ExecContext(ctx, `INSERT INTO accounts (id, email, display_name, password_hash)
-		SELECT $1 || n, $1 || n || '@example.test', 'Quota fixture', decode('00', 'hex')
+	_, err := store.db.ExecContext(ctx, `INSERT INTO accounts (id, username, display_name, password_hash)
+		SELECT $1 || n, md5($1 || n), 'Quota fixture', decode('00', 'hex')
 		FROM generate_series(1, 298) AS n`, prefix)
 	if err != nil {
 		t.Fatal(err)

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -18,11 +19,11 @@ func TestPostgresStorageBatchAuthorizationAndRollback(t *testing.T) {
 	ctx := t.Context()
 	newSession := func() Session {
 		t.Helper()
-		email, password := rand.Text()+"@example.test", rand.Text()
-		if _, err := store.CreateAccount(ctx, email, "Batch test", password, Player); err != nil {
+		username, password := rand.Text(), rand.Text()
+		if _, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: username, DisplayName: "Batch test", Password: password}, Player); err != nil {
 			t.Fatal(err)
 		}
-		session, err := store.Login(ctx, email, password)
+		session, err := store.Login(ctx, username, password)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresScoreboardWindowResetHistoryAndQuota(t *testing.T) {
@@ -23,8 +24,8 @@ func TestPostgresScoreboardWindowResetHistoryAndQuota(t *testing.T) {
 	boundary := time.Now().UTC().Truncate(10 * time.Second).Add(13 * time.Second)
 	started := boundary.Add(-time.Second)
 	at(started)
-	email, password := rand.Text()+"@example.test", rand.Text()
-	account, err := first.CreateAccount(ctx, email, "Window test", password, Player)
+	username, password := rand.Text(), rand.Text()
+	account, err := first.CreateAccount(ctx, identity.PasswordRegistration{Username: username, DisplayName: "Window test", Password: password}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +131,7 @@ func TestPostgresScoreboardWindowResetHistoryAndQuota(t *testing.T) {
 		t.Fatalf("inactive window was not represented: %+v, %v", empty, err)
 	}
 
-	session, err := first.Login(ctx, email, password)
+	session, err := first.Login(ctx, username, password)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +156,7 @@ func TestPostgresScoreboardWindowResetHistoryAndQuota(t *testing.T) {
 		t.Fatalf("host history response HTTP %d: %+v, %v", response.StatusCode, hostedHistory, err)
 	}
 	if sdk := os.Getenv("ASTRA_CLIENT_TEST_DLL"); sdk != "" {
-		command := exec.CommandContext(ctx, "dotnet", sdk, "scoreboard-window", entrance.URL, worker.URL, email, password,
+		command := exec.CommandContext(ctx, "dotnet", sdk, "scoreboard-window", entrance.URL, worker.URL, username, password,
 			board.Key, leader, runnerUp)
 		if output, err := command.CombinedOutput(); err != nil {
 			t.Fatalf("scoreboard SDK acceptance: %v\n%s", err, output)

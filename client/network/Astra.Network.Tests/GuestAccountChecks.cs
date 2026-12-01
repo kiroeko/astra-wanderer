@@ -17,8 +17,8 @@ internal static class GuestAccountChecks
         await guest.LoginGuestAsync(guestKey, "Guest explorer", stop);
         var original = guest.Session ?? throw new InvalidOperationException("Guest login did not establish a session.");
         var profile = await guest.AccountAsync(stop);
-        if (!original.Guest || !profile.Guest || profile.Id != original.Id || profile.Email.Length != 0)
-            throw new InvalidOperationException("The guest session and account did not describe the same email-free account.");
+        if (!original.Guest || !profile.Guest || profile.Id != original.Id || profile.Username is not null)
+            throw new InvalidOperationException("The guest session and account did not describe the same guest account.");
 
         await secondSession.LoginGuestAsync(guestKey, stop: stop);
         if (secondSession.Session is not { Guest: true } restored || restored.Id != original.Id || restored.AccessToken == original.AccessToken)
@@ -30,27 +30,28 @@ internal static class GuestAccountChecks
         var saved = await guest.WriteStorageAsync("preferences", "guest-upgrade",
             JsonSerializer.SerializeToElement(new { checkpoint = 7 }), stop: stop);
 
-        var taken = $"guest-taken-{Guid.NewGuid():N}@example.test";
-        var email = $"guest-proof-{Guid.NewGuid():N}@example.test";
+        var taken = Guid.NewGuid().ToString("N");
+        var username = Guid.NewGuid().ToString("N");
+        var email = $"{username}@example.test";
         var password = Guid.NewGuid().ToString("N");
-        await emailClient.RegisterAsync(taken, "Registered explorer", password, stop);
-        await ExpectStatusAsync(guest.UpgradeGuestAsync(guestKey, taken, password, stop), HttpStatusCode.Conflict);
+        await emailClient.RegisterAsync(taken, "Registered explorer", password, stop: stop);
+        await ExpectStatusAsync(guest.UpgradeGuestAsync(guestKey, taken, password, stop: stop), HttpStatusCode.Conflict);
         if (!(await guest.AccountAsync(stop)).Guest)
             throw new InvalidOperationException("An occupied address changed the guest account.");
 
-        var upgraded = await guest.UpgradeGuestAsync(guestKey, email, password, stop);
-        if (upgraded.Id != original.Id || upgraded.Email != email || upgraded.Guest || guest.Session is not { Guest: false } current ||
+        var upgraded = await guest.UpgradeGuestAsync(guestKey, username, password, email, stop);
+        if (upgraded.Id != original.Id || upgraded.Username != username || upgraded.Guest || guest.Session is not { Guest: false } current ||
             current.AccessToken != original.AccessToken || current.RefreshToken != original.RefreshToken)
             throw new InvalidOperationException("Upgrade did not preserve the account and active session.");
-        if (await guest.UpgradeGuestAsync(guestKey, email, password, stop) != upgraded)
+        if (await guest.UpgradeGuestAsync(guestKey, username, password, email, stop) != upgraded)
             throw new InvalidOperationException("Retrying the same upgrade changed the resulting account.");
         await ExpectStatusAsync(secondSession.AccountAsync(stop), HttpStatusCode.Unauthorized);
         await ExpectStatusAsync(secondSession.LoginGuestAsync(guestKey, stop: stop), HttpStatusCode.Unauthorized);
 
-        await emailClient.LoginAsync(email, password, stop);
+        await emailClient.LoginAsync(username, password, stop);
         if (emailClient.Session is not { Guest: false } emailSession || emailSession.Id != original.Id ||
             await emailClient.AccountAsync(stop) != upgraded)
-            throw new InvalidOperationException("Email sign-in on the other host did not reopen the original account.");
+            throw new InvalidOperationException("Username sign-in on the other host did not reopen the original account.");
         var loaded = (await emailClient.CharactersAsync(stop)).Single();
         var storage = await emailClient.ReadStorageAsync(saved.Collection, saved.Key, stop: stop);
         var assets = await emailClient.InventoryAsync(character.Id, stop);

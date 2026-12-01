@@ -14,7 +14,7 @@
 | `DELETE /v1/social/friends` | 批量解除好友或清理双方之间的待处理申请。解除本人屏蔽继续使用 `DELETE /v1/social/blocks/{account}`。 |
 | `POST /v1/social/blocks` | 批量设置屏蔽，同时清理相关好友关系和待处理申请。 |
 
-批量查询接收 1 至 64 个账号 ID，并按首次出现的顺序返回 `id`、`display_name` 和 `online`。重复 ID 只返回一次。双方任一方向有屏蔽时，该资料与不存在、正在注销、已封禁或运营账号一样会从结果中省略。登录邮箱、登录用户名和第三方标识属于私有身份数据。昵称搜索仍通过 `GET /v1/social/accounts?name=...`。C# 使用 `LookupPublicAccountsAsync`，受信 Go 使用 `Store.LookupPublicAccounts`。[双宿主验收](../../server/platform/backend/social_directory_postgres_test.go)
+批量查询接收 1 至 64 个账号 ID，并按首次出现的顺序返回 `id`、`display_name` 和 `online`。重复 ID 只返回一次。双方任一方向有屏蔽时，该资料与不存在、正在注销、已封禁或运营账号一样会从结果中省略。找回邮箱、用户名和第三方标识属于私有身份数据。昵称搜索仍通过 `GET /v1/social/accounts?name=...`。C# 使用 `LookupPublicAccountsAsync`，受信 Go 使用 `Store.LookupPublicAccounts`。[双宿主验收](../../server/platform/backend/social_directory_postgres_test.go)
 
 两种关系列表按账号 ID 顺序分页，`limit` 默认 32，可设为 1 至 100。用 `after` 传回 `next_cursor`，并保留原查询的账号和关系类型。每页读取请求时的数据库状态。关系接口返回 `relations`，每项包含 `account`、`state`、`created_at`，待处理申请还带 `request_id`。只有已接受的好友关系返回实际在线状态。推荐接口返回 `suggestions`，只提供账号 ID 和昵称用于发现，`online` 固定为 `false`。推荐排除本人、直接好友、互有申请或屏蔽的账号，以及当前遭全服封禁的账号。[关系查询实现](../../server/platform/backend/social_directory.go)
 
@@ -70,8 +70,8 @@ C# 使用 `ChatChannelLiveAsync`、`SendChatChannelAsync` 和 `BackendChatPresen
 
 | 请求 | 权限与行为 |
 | --- | --- |
-| `GET /v1/admin/accounts?search=&after=&limit=` | `accounts.read`。按账号 ID 顺序浏览，返回 `accounts` 和可选的 `next_cursor`。可用昵称片段或完整 ID 搜索。`accounts.identity` 允许按完整登录邮箱或用户名搜索。 |
-| `GET /v1/admin/accounts/{account}` | `accounts.read`。返回 `account`，持有 `accounts.identity` 时包含已设置的登录邮箱和用户名。`characters.read` 控制 `characters` 角色列表，`acl.manage` 控制权限模板字段。 |
+| `GET /v1/admin/accounts?search=&after=&limit=` | `accounts.read`。按账号 ID 顺序浏览，返回 `accounts` 和可选的 `next_cursor`。可用昵称片段或完整 ID 搜索。`accounts.identity` 允许按完整用户名搜索。 |
+| `GET /v1/admin/accounts/{account}` | `accounts.read`。返回 `account`，持有 `accounts.identity` 时包含用户名和已设置邮箱的验证状态。`characters.read` 控制 `characters` 角色列表，`acl.manage` 控制权限模板字段。 |
 | `GET /v1/admin/accounts/{account}/relations?state=friend&after=&limit=` | `accounts.social.read`。按选中账号和关系类型分页。查询审计记录账号 ID 和关系类型。 |
 | `DELETE /v1/admin/accounts/{account}/relations/{other}` | `accounts.social.write`。请求正文提交 `reason`，请求头带 `Idempotency-Key`。移除双方好友关系和待处理申请，保留玩家自己设置的屏蔽。 |
 

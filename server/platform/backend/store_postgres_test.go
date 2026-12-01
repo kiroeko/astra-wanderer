@@ -37,19 +37,19 @@ func TestPostgresAccountsSessionsAndCharacterSave(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 
-	email := strings.ToLower(rand.Text()) + "@example.test"
+	username := strings.ToLower(rand.Text())
 	password := rand.Text()
-	account, err := store.CreateAccount(ctx, email, "海军先锋", password, Player)
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: username, DisplayName: "海军先锋", Password: password}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateAccount(ctx, strings.ToUpper(email), "重复用户", password, Player); !errors.Is(err, ErrConflict) {
-		t.Fatalf("duplicate email: %v", err)
+	if _, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToUpper(username), DisplayName: "重复用户", Password: password}, Player); !errors.Is(err, ErrConflict) {
+		t.Fatalf("duplicate username: %v", err)
 	}
-	if _, err := store.Login(ctx, email, rand.Text()); !errors.Is(err, ErrUnauthorized) {
+	if _, err := store.Login(ctx, username, rand.Text()); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("incorrect password: %v", err)
 	}
-	session, err := store.Login(ctx, strings.ToUpper(email), password)
+	session, err := store.Login(ctx, strings.ToUpper(username), password)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,16 +120,16 @@ func TestPostgresPlatformLoginAndPasswordRecovery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	password, replacement := rand.Text(), rand.Text()
-	admin, err := store.CreateAccount(ctx, rand.Text()+"@example.test", "Provisioned", password, Admin)
+	admin, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: rand.Text(), DisplayName: "Provisioned", Password: password, Email: rand.Text() + "@example.test"}, Admin)
 	if err != nil || admin.Role != Admin {
 		t.Fatalf("provision admin: %v, %v", admin.Role, err)
 	}
-	original, err := store.Login(ctx, admin.Email, password)
+	original, err := store.Login(ctx, admin.Username, password)
 	if err != nil || original.Role != Admin || original.Scope != "game" ||
 		original.RefreshExpires.Sub(original.AccessExpires) != identity.RefreshLifetime-identity.AccessLifetime {
 		t.Fatalf("game session for provisioned admin: role=%s scope=%s, %v", original.Role, original.Scope, err)
 	}
-	other, err := store.CreateAccount(ctx, rand.Text()+"@example.test", "Other", rand.Text(), Player)
+	other, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: rand.Text(), DisplayName: "Other", Password: rand.Text()}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,16 +158,17 @@ func TestPostgresPlatformLoginAndPasswordRecovery(t *testing.T) {
 	if _, err := store.Authenticate(ctx, original.AccessToken); err != nil {
 		t.Fatalf("unlink also revoked unrelated password session: %v", err)
 	}
-	code, err := identity.StartPasswordReset(ctx, store.db, admin.Email)
-	if err != nil || code == "" {
+	verifyRecoveryEmail(t, ctx, store, original)
+	mail, err := identity.StartPasswordReset(ctx, store.db, admin.Username)
+	if err != nil || mail.Code == "" {
 		t.Fatalf("start password reset: %v", err)
 	}
-	if again, err := identity.StartPasswordReset(ctx, store.db, admin.Email); err != nil || again != "" {
+	if again, err := identity.StartPasswordReset(ctx, store.db, admin.Username); err != nil || again.Code != "" {
 		t.Fatalf("resend within the cooldown yielded a code: %v", err)
 	}
 	resetResults := make(chan error, 2)
 	for range 2 {
-		go func() { resetResults <- identity.ResetPassword(ctx, store.db, store.passwords, code, replacement) }()
+		go func() { resetResults <- identity.ResetPassword(ctx, store.db, store.passwords, mail.Code, replacement) }()
 	}
 	first, second := <-resetResults, <-resetResults
 	if first != nil {
@@ -179,10 +180,10 @@ func TestPostgresPlatformLoginAndPasswordRecovery(t *testing.T) {
 	if _, err := store.Authenticate(ctx, original.AccessToken); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("password reset left previous access token usable: %v", err)
 	}
-	if _, err := store.Login(ctx, admin.Email, password); !errors.Is(err, ErrUnauthorized) {
+	if _, err := store.Login(ctx, admin.Username, password); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("old password remained usable: %v", err)
 	}
-	if _, err := store.Login(ctx, admin.Email, replacement); err != nil {
+	if _, err := store.Login(ctx, admin.Username, replacement); err != nil {
 		t.Fatalf("replacement password: %v", err)
 	}
 }
@@ -191,7 +192,7 @@ func TestPostgresConcurrentCharacterLimitAndSave(t *testing.T) {
 	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	account, err := store.CreateAccount(ctx, rand.Text()+"@example.test", "Limit", rand.Text(), Player)
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: rand.Text(), DisplayName: "Limit", Password: rand.Text()}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}

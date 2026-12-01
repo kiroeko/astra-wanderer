@@ -17,10 +17,10 @@ internal static class ConfigLiveChecks
         var key = $"sdk-live-{Guid.NewGuid():N}";
         var unwatchedKey = $"unwatched-{Guid.NewGuid():N}";
         using var player = new BackendClient(worker);
-        var email = $"{key}@example.test";
+        var username = Guid.NewGuid().ToString("N");
         var password = Guid.NewGuid().ToString("N");
-        await player.RegisterAsync(email, "Config watcher", password, stop);
-        await player.LoginAsync(email, password, stop);
+        await player.RegisterAsync(username, "Config watcher", password, stop: stop);
+        await player.LoginAsync(username, password, stop);
         using var writer = new HttpClient { BaseAddress = new Uri(entry) };
         writer.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             Environment.GetEnvironmentVariable("ASTRA_TEST_OPERATOR_ACCESS") ?? throw new InvalidOperationException("Missing test operator session."));

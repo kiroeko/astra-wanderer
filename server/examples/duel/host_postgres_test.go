@@ -116,8 +116,8 @@ func TestPostgresHostedDuelFromEmptyDatabase(t *testing.T) {
 	}
 	register := func(name string) (identity.Session, characters.Profile) {
 		t.Helper()
-		login := map[string]string{"email": name + "@duel.example", "password": "duel-fixture-password"}
-		call("POST", "/v1/accounts", "", map[string]string{"email": login["email"], "password": login["password"], "display_name": name}, nil, 201)
+		login := map[string]string{"username": name, "password": "duel-fixture-password"}
+		call("POST", "/v1/accounts", "", map[string]string{"username": name, "password": login["password"], "display_name": name}, nil, 201)
 		var session identity.Session
 		call("POST", "/v1/sessions", "", login, &session, 201)
 		var character characters.Profile

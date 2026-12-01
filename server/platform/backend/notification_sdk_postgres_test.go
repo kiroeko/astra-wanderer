@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresBusinessNotificationsSDK(t *testing.T) {
@@ -23,8 +24,8 @@ func TestPostgresBusinessNotificationsSDK(t *testing.T) {
 	ctx, stop := context.WithTimeout(t.Context(), 22*time.Second)
 	defer stop()
 	_, host := chatPresenceFixtureHosts(t, ctx, entry, worker)
-	email, password := strings.ToLower(rand.Text())+"@example.test", rand.Text()
-	player, err := entry.CreateAccount(ctx, email, "Notification fixture", password, Player)
+	username, password := strings.ToLower(rand.Text()), rand.Text()
+	player, err := entry.CreateAccount(ctx, identity.PasswordRegistration{Username: username, DisplayName: "Notification fixture", Password: password}, Player)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +48,7 @@ func TestPostgresBusinessNotificationsSDK(t *testing.T) {
 			_ = process.Wait()
 		}
 	})
-	if err := json.NewEncoder(stdin).Encode([]string{host.URL, email, password}); err != nil {
+	if err := json.NewEncoder(stdin).Encode([]string{host.URL, username, password}); err != nil {
 		t.Fatal(err)
 	}
 	if err := stdin.Close(); err != nil {

@@ -45,6 +45,7 @@ public partial class BackendLobby
         BuildRankings();
         BuildGuilds();
         BuildTournaments();
+        BuildAccountEmail();
         _communityBack = AddControlButton((Container)_back.GetParent(), "返回房间列表",
             () => { _showCommunity = false; UpdatePanels(); }, "CommunityBack");
         _communityBack.Hide();
@@ -124,6 +125,7 @@ public partial class BackendLobby
         ShowNotice(-1);
         _wallet.Text = "";
         _ranks.Clear();
+        _emailVerificationCode.Clear();
         foreach (var picker in new[] { _chatPeer, _tradeFriend, _tradeBuyer, _itemPicker, _tradePicker })
             picker.Clear();
     }
@@ -136,6 +138,7 @@ public partial class BackendLobby
         ItemsTab => OpenItemsAsync(stop),
         GuildTab => RefreshGuildsAsync(stop),
         TournamentTab => RefreshTournamentsAsync(stop),
+        AccountTab => RefreshAccountEmailAsync(stop),
         _ => OpenRankingsAsync(stop),
     };
 

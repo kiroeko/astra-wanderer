@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
 )
 
@@ -83,7 +84,7 @@ func TestPostgresGameConfigContractIsSharedAndImmutable(t *testing.T) {
 
 func postgresConfigOperator(t *testing.T, store *Store) Identity {
 	t.Helper()
-	actor, err := store.CreateAccount(t.Context(), strings.ToLower(rand.Text())+"@example.test", "Config operator", rand.Text(), Operator)
+	actor, err := store.CreateAccount(t.Context(), identity.PasswordRegistration{Username: strings.ToLower(rand.Text()), DisplayName: "Config operator", Password: rand.Text()}, Operator)
 	if err != nil {
 		t.Fatal(err)
 	}

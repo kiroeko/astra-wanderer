@@ -425,8 +425,8 @@ func seedMatchLoad(t *testing.T, ctx context.Context, store *Store, mode string,
 	// rows. The load itself never needs sessions or password hashing.
 	_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
 		for _, query := range []string{
-			`INSERT INTO accounts (id, email, display_name, password_hash)
-			SELECT $1 || '-a-' || n, $1 || '-' || n || '@example.test', 'Queue load', '\x'::bytea
+			`INSERT INTO accounts (id, username, display_name, password_hash)
+			SELECT $1 || '-a-' || n, md5($1 || '-' || n), 'Queue load', '\x'::bytea
 			FROM generate_series(1, $2::integer) AS n`,
 			`INSERT INTO characters (id, account_id, name, template_key, save_data)
 			SELECT $1 || '-c-' || n, $1 || '-a-' || n, 'Queue load', 'fixture', '{}'::jsonb

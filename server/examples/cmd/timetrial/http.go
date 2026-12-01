@@ -39,8 +39,8 @@ func newRoutes(db *sql.DB, passwords *credentials.Passwords) (*http.ServeMux, er
 	}
 	if err := sessions.RegisterPassword(public, player, sessions.PasswordUseCases{
 		Create: s.register,
-		Login: func(ctx context.Context, email, password string) (identity.Session, error) {
-			return identity.LoginGamePassword(ctx, db, passwords, email, password)
+		Login: func(ctx context.Context, username, password string) (identity.Session, error) {
+			return identity.LoginGamePassword(ctx, db, passwords, username, password)
 		},
 		Refresh: func(ctx context.Context, token string) (identity.Session, error) {
 			return identity.Refresh(ctx, db, token)
@@ -57,13 +57,13 @@ func newRoutes(db *sql.DB, passwords *credentials.Passwords) (*http.ServeMux, er
 	return mux, nil
 }
 
-func (s trialHTTP) register(ctx context.Context, input sessions.Registration) (identity.Account, error) {
+func (s trialHTTP) register(ctx context.Context, input identity.PasswordRegistration) (identity.Account, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return identity.Account{}, err
 	}
 	defer tx.Rollback()
-	account, err := identity.CreatePasswordAccount(ctx, tx, s.passwords, input.Email, input.DisplayName, input.Password, identity.Player)
+	account, err := identity.CreatePasswordAccount(ctx, tx, s.passwords, input, identity.Player)
 	if err != nil {
 		return identity.Account{}, err
 	}
@@ -77,7 +77,7 @@ func (s trialHTTP) register(ctx context.Context, input sessions.Registration) (i
 }
 
 type loginInput struct {
-	Email    string `json:"email"`
+	Username string `json:"username"`
 	Password string `json:"password"`
 }
 
@@ -87,7 +87,7 @@ func (s trialHTTP) loginOperator(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ctx := r.Context()
-	session, err := identity.LoginPasswordOnlyOperator(ctx, s.db, s.passwords, input.Email, input.Password)
+	session, err := identity.LoginPasswordOnlyOperator(ctx, s.db, s.passwords, input.Username, input.Password)
 	return createdSession(w, session, err)
 }
 

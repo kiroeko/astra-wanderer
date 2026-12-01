@@ -9,8 +9,8 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 )
 
-func LoginGamePassword(ctx context.Context, db *sql.DB, passwords *credentials.Passwords, email, password string) (Session, error) {
-	account, record, err := verifyPassword(ctx, db, passwords, email, password)
+func LoginGamePassword(ctx context.Context, db *sql.DB, passwords *credentials.Passwords, username, password string) (Session, error) {
+	account, record, err := verifyPassword(ctx, db, passwords, username, password)
 	if err != nil {
 		return Session{}, err
 	}
@@ -19,7 +19,8 @@ func LoginGamePassword(ctx context.Context, db *sql.DB, passwords *credentials.P
 	return transact(ctx, db, func(tx *sql.Tx) (Session, error) {
 		var current string
 		err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = $1
-			AND password_hash = $2 AND role = $3 AND (banned_until IS NULL OR banned_until <= statement_timestamp())
+			AND password_hash = $2 AND role = $3 AND deletion_requested_at IS NULL
+			AND (banned_until IS NULL OR banned_until <= statement_timestamp())
 			FOR UPDATE`, account.ID, record, account.Role).Scan(&current)
 		if errors.Is(err, sql.ErrNoRows) {
 			return Session{}, ErrUnauthorized
@@ -31,12 +32,12 @@ func LoginGamePassword(ctx context.Context, db *sql.DB, passwords *credentials.P
 	})
 }
 
-func verifyPassword(ctx context.Context, db *sql.DB, passwords *credentials.Passwords, email, password string) (Account, []byte, error) {
-	email, ok := NormalizeEmail(email)
+func verifyPassword(ctx context.Context, db *sql.DB, passwords *credentials.Passwords, username, password string) (Account, []byte, error) {
+	username, ok := NormalizeUsername(username)
 	if !ok || !credentials.ValidPassword(password) {
 		return Account{}, nil, ErrUnauthorized
 	}
-	account, record, allowed, err := readPasswordCredential(ctx, db, email, false)
+	account, record, allowed, err := readPasswordCredential(ctx, db, username)
 	if err != nil {
 		return Account{}, nil, err
 	}
@@ -50,16 +51,13 @@ func verifyPassword(ctx context.Context, db *sql.DB, passwords *credentials.Pass
 	return account, record, nil
 }
 
-func readPasswordCredential(ctx context.Context, db *sql.DB, identifier string, byUsername bool) (Account, []byte, bool, error) {
+func readPasswordCredential(ctx context.Context, db *sql.DB, username string) (Account, []byte, bool, error) {
 	var account Account
 	var record []byte
 	var allowed bool
-	predicate := `email = $1 AND email <> ''`
-	if byUsername {
-		predicate = `username = $1 AND username <> ''`
-	}
 	err := db.QueryRowContext(ctx, `SELECT id, email, username, display_name, role, password_hash,
-		(banned_until IS NULL OR banned_until <= statement_timestamp()) FROM accounts WHERE `+predicate, identifier).Scan(
+		(deletion_requested_at IS NULL AND (banned_until IS NULL OR banned_until <= statement_timestamp()))
+		FROM accounts WHERE username = $1 AND username <> ''`, username).Scan(
 		&account.ID, &account.Email, &account.Username, &account.DisplayName, &account.Role, &record, &allowed)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Unknown credentials cost the same password derivation as known ones.

@@ -11,14 +11,8 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
-type Registration struct {
-	Email       string `json:"email"`
-	DisplayName string `json:"display_name"`
-	Password    string `json:"password"`
-}
-
 type PasswordUseCases struct {
-	Create  func(context.Context, Registration) (identity.Account, error)
+	Create  func(context.Context, identity.PasswordRegistration) (identity.Account, error)
 	Login   func(context.Context, string, string) (identity.Session, error)
 	Refresh func(context.Context, string) (identity.Session, error)
 	Logout  func(context.Context, identity.Identity) error
@@ -32,7 +26,7 @@ func RegisterPassword(public httpapi.Public, player httpapi.Player, use Password
 		return errors.New("password sessions require public and player policies and all session use cases")
 	}
 	public("POST /v1/accounts", func(w http.ResponseWriter, r *http.Request) error {
-		var input Registration
+		var input identity.PasswordRegistration
 		if err := httpjson.Read(w, r, &input); err != nil {
 			return err
 		}
@@ -50,13 +44,13 @@ func RegisterPassword(public httpapi.Public, player httpapi.Player, use Password
 			}
 		}
 		var input struct {
-			Email    string `json:"email"`
+			Username string `json:"username"`
 			Password string `json:"password"`
 		}
 		if err := httpjson.Read(w, r, &input); err != nil {
 			return err
 		}
-		session, err := use.Login(r.Context(), input.Email, input.Password)
+		session, err := use.Login(r.Context(), input.Username, input.Password)
 		if err != nil {
 			return err
 		}

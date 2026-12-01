@@ -97,14 +97,15 @@ export function AccountArchiveImport({ accountsPath, account, api, action, onClo
       }
       destination = { confirm_account_id: confirmed };
     } else {
+      const username = String(fields.get('username') ?? '').trim().toLowerCase();
       const email = String(fields.get('email') ?? '').trim();
       const password = String(fields.get('password') ?? '');
       const passwordBytes = new TextEncoder().encode(password).length;
-      if (!email || passwordBytes < 12 || passwordBytes > 256) {
+      if (!/^[a-z0-9_.-]{3,32}$/.test(username) || passwordBytes < 12 || passwordBytes > 256) {
         setError({ key: 'accountArchive.invalidCredentials' });
         return;
       }
-      destination = { email, password };
+      destination = { username, email, password };
     }
     const metadata = { reason, ...destination };
     const intent = JSON.stringify(metadata);
@@ -117,7 +118,7 @@ export function AccountArchiveImport({ accountsPath, account, api, action, onClo
       title: { key: account ? 'account.restoreArchive' : 'account.newFromArchive' },
       target: account
         ? { key: 'accountArchive.restoreTarget', values: { name: account.display_name, id: account.id } }
-        : { key: 'accountArchive.createTarget', values: { email: destination.email, name: preview.display_name,
+        : { key: 'accountArchive.createTarget', values: { username: destination.username, name: preview.display_name,
           ...archiveAmounts(preview, number) } },
       method: 'POST',
       path: account ? `${accountsPath}/${encodeURIComponent(account.id)}/import` : `${accountsPath}/import`,
@@ -175,7 +176,8 @@ export function AccountArchiveImport({ accountsPath, account, api, action, onClo
         <form className="inline-form" onSubmit={submit}>
           {account ? <label>{t('accountArchive.confirmAccount')}<input name="confirm_account_id" maxLength={64}
             autoComplete="off" spellCheck={false} required /></label> : <>
-            <label>{t('accountArchive.loginEmail')}<input name="email" type="email" maxLength={254} autoComplete="off" required /></label>
+            <label>{t('staff.username')}<input name="username" maxLength={32} autoComplete="off" required /></label>
+            <label>{t('account.recoveryEmailOptional')}<input name="email" type="email" maxLength={254} autoComplete="off" /></label>
             <label>{t('accountArchive.initialPassword')}
               <input name="password" type="password" maxLength={256} autoComplete="new-password" required /></label>
           </>}
