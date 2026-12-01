@@ -23,6 +23,7 @@ func activityRules(settings Settings) (map[string]game.ActivityRule, bool) {
 			Reward: &game.DungeonReward{Delivery: game.DungeonRewardStation,
 				Point: &game.DungeonRewardPoint{Position: exploration.Point{X: 3_400}, Radius: 850},
 				Grant: game.DungeonAssets{Item: assets.ItemStack{Key: "forest-trial-token", Quantity: 1}}},
+			Retry: &game.DungeonRetry{Cost: assets.ItemStack{Key: "forest-trial-token", Quantity: 1}, Attempts: 1},
 		}},
 	}, true
 }

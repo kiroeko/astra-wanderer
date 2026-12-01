@@ -62,13 +62,16 @@ func startDungeonRewardFixture(t *testing.T, ctx context.Context, dsn, dll strin
 		"host": map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true, "dll": dll,
 			"cluster_key": rand.Text() + rand.Text(), "exploration_config": mapFile, "effect_journal_directory": filepath.Join(work, "effects")},
 		"gameplay": map[string]any{
-			"enabled_modes": []string{"expedition", "trial-direct", "trial-station"},
+			"enabled_modes": []string{"expedition", "trial-direct", "trial-station", "trial-retry"},
 			"character_templates": []map[string]any{{"key": "vanguard", "name": "Dungeon test",
 				"initial": map[string]any{"level": 1, "attributes": map[string]int{"max_health": 10_000,
 					"move_units_per_tick": 125, "attack_damage": 250, "attack_range": 1_600}}}},
 			"activities": map[string]game.ActivityRule{
 				"trial-direct":  {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{Guards: []string{"warden"}, Reward: direct}},
 				"trial-station": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{Guards: []string{"warden"}, Reward: station}},
+				"trial-retry": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{
+					Retry: &game.DungeonRetry{Cost: assets.ItemStack{Key: "retry-stone", Quantity: 1}, Attempts: 1},
+				}},
 			},
 		},
 	})
@@ -343,7 +346,9 @@ const dungeonRewardFixtureMaps = `{"format_version":1,"maps":[
  {"key":"trial-direct","name":"Immediate Trial","capacity":2,"bounds":{"min":{"x":-5000,"z":-3000},"max":{"x":5000,"z":3000}},
   "camp":{"x":-1600,"z":0},"guards":[{"x":-900,"z":0},{"x":4300,"z":0}],"guard_spawn_keys":["warden","patrol"],"detection_range":600},
  {"key":"trial-station","name":"Exchange Trial","capacity":2,"bounds":{"min":{"x":-5000,"z":-3000},"max":{"x":5000,"z":3000}},
-  "camp":{"x":-1600,"z":0},"guards":[{"x":-900,"z":0},{"x":4300,"z":0}],"guard_spawn_keys":["warden","patrol"],"detection_range":600}]}`
+  "camp":{"x":-1600,"z":0},"guards":[{"x":-900,"z":0},{"x":4300,"z":0}],"guard_spawn_keys":["warden","patrol"],"detection_range":600},
+ {"key":"trial-retry","name":"Retry Trial","capacity":2,"bounds":{"min":{"x":-5000,"z":-3000},"max":{"x":5000,"z":3000}},
+  "camp":{"x":0,"z":0},"guards":[{"x":500,"z":0}],"detection_range":2400}]}`
 
 func TestPostgresGodotConfirmsDungeonExchange(t *testing.T) {
 	dsn, dll, godot := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL"), os.Getenv("ASTRA_TEST_GODOT_EXE")

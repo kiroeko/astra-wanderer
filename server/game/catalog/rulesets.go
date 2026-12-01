@@ -220,13 +220,22 @@ func describeExpedition(c *Catalog, _ Settings, declaration modeDeclaration, con
 	personalAdmission := game.PersonalPositionAdmission(c.templates, c.growth)
 	actions := append(native.ExpeditionActions(layout.ProjectileSkills()), netcode.ActionRegistration{
 		Kind: combat.SwitchFighterAction, Name: "switch-character", PayloadBytes: []int{1}})
+	actions = append(actions, netcode.ActionRegistration{
+		Kind: combat.AllyRevivalAction, Name: "revive-ally", PayloadBytes: []int{8}})
+	signals := []string{combat.ActivitySignal, combat.ReviveInPlaceSignal, combat.EditFormationSignal}
+	if len(layout.DungeonTargets) != 0 {
+		actions = slices.DeleteFunc(actions, func(action netcode.ActionRegistration) bool { return action.Kind == native.ArenaRestart })
+	}
+	if layout.DungeonRetries != 0 {
+		signals = append(signals, combat.DungeonRetrySignal)
+	}
 	return backend.Mode{Name: layout.Name, Parent: layout.Parent, PublicMap: public,
 		AdmissionData: admit, Checkpoint: checkpoint,
 		PersonalWorld: true, PersonalAdmission: func(character backend.Character, point *backend.PersonalPosition) ([]byte, error) {
 			return personalAdmission(character.Profile, point)
 		},
 		Options: netcode.RoomOptions{Initial: initial, Actions: actions,
-			SignalNames: []string{combat.ActivitySignal, combat.ReviveInPlaceSignal, combat.EditFormationSignal},
+			SignalNames: signals,
 			StateGraphs: []*netcode.StateGraph{exploration.WorldObjectsGraphSchema()}}}, nil
 }
 

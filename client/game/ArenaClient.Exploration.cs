@@ -34,6 +34,7 @@ public partial class ArenaClient
         SetCollectionNodes([]);
         ResetHomeFurniture();
         ResetDungeonReward();
+        ResetDungeonRun();
         _worldObjectView?.Dispose();
         _worldObjectView = _client is { } client && _managedGrant?.Map is { Spatial: null } ? WorldObjectsGraph.Bind(client) : null;
         if (_worldObjectView is { } view)
@@ -126,6 +127,7 @@ public partial class ArenaClient
             _homeDecorations = status.Home;
             _ground.SetFurniture(status.Home?.Furniture ?? []);
             SetDungeonCompletion(grant, status.Dungeon);
+            SetDungeonRun(grant, status.DungeonRun);
             _hud.UpdateExplorationProgress(status.Progress);
         }
         catch (Exception error) when (BackendLobby.IsBackendError(error))

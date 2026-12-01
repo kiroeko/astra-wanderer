@@ -16,6 +16,12 @@ type DungeonRule struct {
 	Entrances []DungeonEntrance `json:"entrances,omitempty"`
 	Guards    []string          `json:"guards,omitempty"`
 	Reward    *DungeonReward    `json:"reward,omitempty"`
+	Retry     *DungeonRetry     `json:"retry,omitempty"`
+}
+
+type DungeonRetry struct {
+	Cost     assets.ItemStack `json:"cost"`
+	Attempts uint16           `json:"attempts"`
 }
 
 type DungeonEntrance struct {
@@ -29,7 +35,12 @@ func (d *DungeonRule) clone() *DungeonRule {
 	if d == nil {
 		return nil
 	}
-	return &DungeonRule{Entrances: slices.Clone(d.Entrances), Guards: slices.Clone(d.Guards), Reward: d.Reward.clone()}
+	copy := &DungeonRule{Entrances: slices.Clone(d.Entrances), Guards: slices.Clone(d.Guards), Reward: d.Reward.clone()}
+	if d.Retry != nil {
+		retry := *d.Retry
+		copy.Retry = &retry
+	}
+	return copy
 }
 
 func (d DungeonRule) Entrance(key string) (DungeonEntrance, bool) {
@@ -74,6 +85,12 @@ func (d DungeonRule) Compile(layout *exploration.Layout, start PlayerStart, layo
 		}
 	}
 	compiled := *layout
+	if d.Retry != nil {
+		if !assets.ValidBundle(nil, d.Retry.Cost) || d.Retry.Attempts == 0 {
+			return nil, fmt.Errorf("dungeon retry requires a valid item cost and a positive number of retries")
+		}
+		compiled.DungeonRetries = d.Retry.Attempts
+	}
 	compiled.DungeonTargets = make([]uint32, 0, len(layout.Guards))
 	if len(d.Guards) == 0 {
 		for i := range layout.Guards {

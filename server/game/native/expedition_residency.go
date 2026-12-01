@@ -51,14 +51,18 @@ func (r *expeditionResidency) update(e *expedition, input netcode.TickInput) ([]
 	if err != nil {
 		return nil, err
 	}
-	if r.watched == nil {
-		r.watched = make(map[netcode.ChunkID]struct{})
+	if r.parked == nil {
+		if r.watched == nil {
+			r.watched = make(map[netcode.ChunkID]struct{})
+		}
 		r.parked = make(map[netcode.ChunkID]map[uint32]exploration.Point)
 		r.displaced = make(map[uint32]netcode.ChunkID)
 		r.loaded = make(map[exploration.CollisionTile][]exploration.CollisionBlocker)
 		r.pendingGuards = make(map[netcode.ChunkID]guardDemand)
-		r.pendingPortals = make(map[netcode.ChunkID]int)
-		r.publishedPortals = make(map[netcode.ChunkID]int)
+		if r.pendingPortals == nil {
+			r.pendingPortals = make(map[netcode.ChunkID]int)
+			r.publishedPortals = make(map[netcode.ChunkID]int)
+		}
 	}
 	for _, change := range input.ChunkChanges {
 		if change.Awake {

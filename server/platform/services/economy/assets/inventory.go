@@ -29,9 +29,11 @@ func ReadItems(ctx context.Context, query assetReader, character string) ([]Item
 }
 
 // ReadItemQuantity treats a missing stack as zero.
-func ReadItemQuantity(ctx context.Context, tx *sql.Tx, character, key string) (int64, error) {
+func ReadItemQuantity(ctx context.Context, query interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, character, key string) (int64, error) {
 	var quantity int64
-	err := tx.QueryRowContext(ctx, `SELECT quantity FROM item_stacks WHERE character_id = $1 AND item_key = $2`, character, key).Scan(&quantity)
+	err := query.QueryRowContext(ctx, `SELECT quantity FROM item_stacks WHERE character_id = $1 AND item_key = $2`, character, key).Scan(&quantity)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}

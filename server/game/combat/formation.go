@@ -62,6 +62,7 @@ type FormationProgress struct {
 	Slots   []string          `json:"slots"`
 	Health  map[string]int32  `json:"health"`
 	Control *FormationControl `json:"control,omitempty"`
+	Dungeon *DungeonProgress  `json:"dungeon,omitempty"`
 }
 
 type FormationControl struct {

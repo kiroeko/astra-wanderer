@@ -77,6 +77,22 @@ CREATE TABLE dungeon_reward_claims (
 
 CREATE INDEX dungeon_reward_character ON dungeon_reward_claims (character_id, room_id);
 
+CREATE TABLE dungeon_retries (
+    room_id VARCHAR(64) COLLATE "C" NOT NULL,
+    room_epoch CHAR(16) COLLATE "C" NOT NULL CHECK (room_epoch ~ '^[0-9a-f]{16}$'),
+    attempt INTEGER NOT NULL CHECK (attempt BETWEEN 1 AND 65535),
+    decision_id CHAR(64) COLLATE "C" NOT NULL UNIQUE CHECK (decision_id ~ '^[0-9a-f]{64}$'),
+    character_id VARCHAR(64) COLLATE "C" REFERENCES characters(id) ON DELETE SET NULL,
+    item_key VARCHAR(64) COLLATE "C" NOT NULL,
+    quantity BIGINT NOT NULL CHECK (quantity > 0),
+    state VARCHAR(8) COLLATE "C" NOT NULL CHECK (state IN ('pending', 'applied', 'refunded', 'void')),
+    check_after TIMESTAMPTZ(6) NOT NULL,
+    PRIMARY KEY (room_id, room_epoch, attempt)
+);
+
+CREATE INDEX dungeon_retry_pending ON dungeon_retries (check_after) WHERE state='pending';
+CREATE INDEX dungeon_retry_character ON dungeon_retries (character_id);
+
 CREATE TABLE dungeon_parties (
     id VARCHAR(64) COLLATE "C" PRIMARY KEY,
     owner_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,

@@ -13,10 +13,14 @@ import (
 type dungeonCombatState struct {
 	Defeated  map[uint32]struct{}
 	ClearedAt netcode.Tick
+	Finisher  netcode.ActorID
+	Phase     combat.DungeonPhase
+	Attempt   uint32
+	LastRetry string `json:",omitempty"`
 }
 
 func validDungeonTargets(layout *exploration.Layout) bool {
-	if layout == nil {
+	if layout == nil || len(layout.DungeonTargets) == 0 && layout.DungeonRetries != 0 {
 		return false
 	}
 	var previous uint32
@@ -29,12 +33,31 @@ func validDungeonTargets(layout *exploration.Layout) bool {
 	return true
 }
 
-func (state *dungeonCombatState) valid(targets []uint32, tick netcode.Tick) bool {
+func (state *dungeonCombatState) valid(targets []uint32, retries uint16, tick netcode.Tick) bool {
 	if len(targets) == 0 {
 		return state == nil
 	}
 	if state == nil || state.Defeated == nil || state.ClearedAt > tick ||
-		(state.ClearedAt != 0) != (len(targets) == len(state.Defeated)) {
+		state.Attempt == 0 || state.Attempt > uint32(retries)+1 ||
+		state.Attempt == 1 && state.LastRetry != "" ||
+		state.Attempt > 1 && !validDungeonDecisionID(state.LastRetry) {
+		return false
+	}
+	allDefeated := len(targets) == len(state.Defeated)
+	switch state.Phase {
+	case combat.DungeonCleared:
+		if state.ClearedAt == 0 || !allDefeated {
+			return false
+		}
+	case combat.DungeonFighting:
+		if state.ClearedAt != 0 || allDefeated {
+			return false
+		}
+	case combat.DungeonFailed, combat.DungeonReviving:
+		if state.ClearedAt != 0 {
+			return false
+		}
+	default:
 		return false
 	}
 	for target := range state.Defeated {
@@ -47,7 +70,7 @@ func (state *dungeonCombatState) valid(targets []uint32, tick netcode.Tick) bool
 
 func (w *formationExpedition) progressDungeon(tick netcode.Tick, frame *netcode.Frame) {
 	state := w.dungeon
-	if state == nil || state.ClearedAt != 0 {
+	if state == nil || state.frozen() || state.Phase == combat.DungeonCleared {
 		return
 	}
 	targets := w.layout.DungeonTargets
@@ -59,11 +82,25 @@ func (w *formationExpedition) progressDungeon(tick netcode.Tick, frame *netcode.
 		if _, required := slices.BinarySearch(targets, target); !required {
 			continue
 		}
-		state.Defeated[target] = struct{}{}
-		if len(state.Defeated) == len(targets) {
-			state.ClearedAt = tick
-			frame.Events = append(frame.Events, netcode.WorldEvent{Kind: combat.DungeonClearedEvent, Source: event.Source})
-			return
+		if _, done := state.Defeated[target]; !done {
+			state.Defeated[target] = struct{}{}
+			state.Finisher = event.Source
 		}
 	}
+	if present, alive, revival := w.dungeonRecovery(); present && !alive {
+		state.Phase = combat.DungeonFailed
+		if revival {
+			state.Phase = combat.DungeonReviving
+		}
+		return
+	}
+	state.Phase = combat.DungeonFighting
+	if len(state.Defeated) == len(targets) {
+		state.ClearedAt, state.Phase = tick, combat.DungeonCleared
+		frame.Events = append(frame.Events, netcode.WorldEvent{Kind: combat.DungeonClearedEvent, Source: state.Finisher})
+	}
+}
+
+func (state *dungeonCombatState) frozen() bool {
+	return state != nil && state.Phase == combat.DungeonFailed
 }

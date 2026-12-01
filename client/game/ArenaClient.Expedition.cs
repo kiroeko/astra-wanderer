@@ -31,6 +31,7 @@ public partial class ArenaClient
         var playerCount = 1;
         var nearestDistance = double.PositiveInfinity;
         ActorState? target = null;
+        ArenaFighter? spectated = null;
         foreach (var state in client.LatestActors)
         {
             if (state.Id == client.ActorId)
@@ -53,7 +54,11 @@ public partial class ArenaClient
             if (!enemy)
             {
                 if (!state.Withdrawing)
+                {
                     playerCount++;
+                    if (state.Health > 0 && spectated is null)
+                        spectated = fighter;
+                }
                 continue;
             }
             if (state.Health <= 0)
@@ -82,8 +87,23 @@ public partial class ArenaClient
         _sessionFinished = local.State.Health <= 0;
         var awaitingSwitch = local.State.AwaitingFormationSwitch;
         var outcome = awaitingSwitch ? "正在切换角色…" : _restartPending ? "正在返回营地…" : "队伍已倒下";
-        _hud.UpdateOutcome(_sessionFinished ? outcome : null, _sessionFinished && !awaitingSwitch, _restartPending);
-        _camera.Position = _player.Position - new Vector2(0, 20);
+        if (_dungeonRun is { } run)
+        {
+            var failed = run.Phase == "failed";
+            _sessionFinished |= failed;
+            var pending = _requestingDungeonRetry || _paidDungeonRetry == run.Attempt;
+            outcome = pending ? "正在准备再战…" : failed ? "挑战失败" :
+                awaitingSwitch ? "正在切换角色…" : run.Phase == "reviving" ? "等待复活效果结算…" : "队伍已倒下 · 观战";
+            _hud.UpdateOutcome(_sessionFinished ? outcome : null, failed && (run.Retry is not null || pending), pending, "再战  [R]");
+        }
+        else
+        {
+            _hud.UpdateOutcome(_sessionFinished ? outcome : null, _sessionFinished && !awaitingSwitch, _restartPending);
+        }
+        var focus = _sessionFinished && !awaitingSwitch && _dungeonRun?.Phase != "failed" && _dungeonRun is not null
+            ? spectated?.Position ?? _player.Position
+            : _player.Position;
+        _camera.Position = focus - new Vector2(0, 20);
         if (respawned)
             _camera.ResetSmoothing();
         _hud.UpdateRoomStatus(client.RoundTripMilliseconds, playerCount);

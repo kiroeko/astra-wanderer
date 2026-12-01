@@ -9,9 +9,11 @@ import (
 	"log/slog"
 	"net/netip"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/native"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
@@ -102,6 +104,18 @@ func (r *roomRuntime) open(settings *serveSettings, address netip.AddrPort, stor
 		return nil, fmt.Errorf("open durable effect journal: %w", err)
 	}
 	modes := settings.catalog.Modes(library, r.rewards, r.effects)
+	for i := range modes {
+		mode := &modes[i]
+		if slices.Contains(mode.Options.SignalNames, combat.DungeonRetrySignal) {
+			commit := mode.Options.CommitEvents
+			mode.Options.CommitEvents = func(ctx context.Context, batch netcode.RoomEvents) error {
+				if err := service.CommitDungeonRetry(ctx, batch); err != nil {
+					return err
+				}
+				return commit(ctx, batch)
+			}
+		}
+	}
 	r.analytics, err = backend.OpenRoomAnalytics(store, host.effectJournalPath()+".analytics", host.Node, nil)
 	if err != nil {
 		slog.Warn("Room analytics journal unavailable", "error", err)

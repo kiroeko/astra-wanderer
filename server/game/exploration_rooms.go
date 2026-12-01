@@ -61,8 +61,15 @@ func (s *Service) explorationStatus(ctx context.Context, room string, caller ide
 			if err != nil {
 				return ExplorationStatus{}, err
 			}
-			completion, err := readDungeonCompletion(ctx, s.Store.DB(), place.room, place.mapKey, place.epoch, profile.ID)
-			return ExplorationStatus{Progress: progress, Drops: []Loot{}, Nodes: []CollectionNodeView{}, Dungeon: completion}, err
+			status := ExplorationStatus{Progress: progress, Drops: []Loot{}, Nodes: []CollectionNodeView{}}
+			status.DungeonRun, err = s.dungeonRunView(ctx, place.member.Actor, profile.ID, activity.Dungeon)
+			if err != nil {
+				return ExplorationStatus{}, err
+			}
+			if status.DungeonRun != nil && status.DungeonRun.Phase == combat.DungeonCleared {
+				status.Dungeon, err = readDungeonCompletion(ctx, s.Store.DB(), place.room, place.mapKey, place.epoch, profile.ID)
+			}
+			return status, err
 		}
 	}
 	status, err := s.nearbyLoot(ctx, place, profile, place.member.Actor, grid)

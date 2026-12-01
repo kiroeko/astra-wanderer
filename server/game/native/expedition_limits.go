@@ -47,5 +47,8 @@ func ExpeditionEventBudget(seats, maxActors int, layout *exploration.Layout) (in
 	if len(layout.RevivalPoints) != 0 {
 		private = 1
 	}
+	if layout.DungeonRetries != 0 {
+		private++
+	}
 	return immediate + flights + private, nil
 }

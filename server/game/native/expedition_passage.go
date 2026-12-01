@@ -20,8 +20,8 @@ func (e *expedition) CaptureSeatTransfer(actor netcode.ActorID) ([]byte, error) 
 	}
 	fighter := e.fighters[seat]
 	state := combat.PassageCombat{Health: fighter.health, TickRate: e.rate}
-	if fighter.readyTick > e.tick {
-		state.MeleeWait = uint32(fighter.readyTick - e.tick)
+	if ready := e.absoluteNativeTick(fighter.readyTick); ready > e.tick {
+		state.MeleeWait = uint32(ready - e.tick)
 	}
 	for action, states := range e.projectiles.states {
 		if ready := states[seat].ready; ready > e.tick {

@@ -63,11 +63,19 @@ func (w *formationExpedition) RestoreReplayState(data []byte) error {
 	if err := w.expedition.RestoreReplayState(state.Combat); err != nil {
 		return err
 	}
-	if !state.Dungeon.valid(w.layout.DungeonTargets, w.tick) {
+	if !state.Dungeon.valid(w.layout.DungeonTargets, w.layout.DungeonRetries, w.tick) {
 		return errors.New("invalid dungeon progress in the formation checkpoint")
+	}
+	if state.Dungeon != nil && state.Dungeon.Attempt != w.guardGeneration+1 {
+		return errors.New("dungeon attempt does not match its native combat checkpoint")
 	}
 	w.dungeon = state.Dungeon
 	for _, form := range w.forms {
+		for _, fighter := range form.Fighters {
+			if !w.validRevival(fighter) {
+				return errors.New("invalid revival effect in the formation checkpoint")
+			}
+		}
 		if beacon := form.Recovery; beacon != nil {
 			if _, found := w.layout.Revival(beacon.Point); !found || beacon.NextPulse <= w.tick ||
 				beacon.NextPulse-w.tick > netcode.Tick(w.rate) {

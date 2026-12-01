@@ -21,6 +21,9 @@ type formationFighter struct {
 	ExitAfter    netcode.Tick
 	ParkedAt     netcode.Tick
 	ControlTicks uint64
+	Revival      *pendingRevival `json:",omitempty"`
+	SelfRevived  bool            `json:",omitempty"`
+	NextRevival  netcode.Tick    `json:",omitempty"`
 }
 
 type formationSeat struct {
@@ -54,7 +57,7 @@ func (lib *Library) NewFormationExpedition(layout *exploration.Layout) (netcode.
 	}
 	formations := &formationExpedition{expedition: world.(*expedition), forms: make(map[netcode.ActorID]*formationSeat), next: firstFormationActor}
 	if len(layout.DungeonTargets) != 0 {
-		formations.dungeon = &dungeonCombatState{Defeated: make(map[uint32]struct{})}
+		formations.dungeon = &dungeonCombatState{Defeated: make(map[uint32]struct{}), Phase: combat.DungeonFighting, Attempt: 1}
 	}
 	return formations, nil
 }
@@ -159,7 +162,7 @@ func (w *formationExpedition) parkBodies(input *netcode.TickInput) error {
 		form := w.forms[seat]
 		for _, id := range slices.Sorted(maps.Keys(form.Fighters)) {
 			body := form.Fighters[id]
-			if body.Actor == 0 || body.ExitAfter == 0 || input.Tick < body.ExitAfter || w.hasPendingEffects(body.Actor) {
+			if body.Actor == 0 || body.ExitAfter == 0 || input.Tick < body.ExitAfter || body.Revival != nil || w.hasPendingEffects(body.Actor) {
 				continue
 			}
 			if err := w.parkBody(input, body); err != nil {
@@ -194,7 +197,7 @@ func (w *formationExpedition) hasPendingEffects(actor netcode.ActorID) bool {
 	if index < 0 {
 		return false
 	}
-	if w.fighters[index].impactTick > w.tick {
+	if w.absoluteNativeTick(w.fighters[index].impactTick) > w.tick {
 		return true
 	}
 	for _, states := range w.projectiles.states {
@@ -276,17 +279,25 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 	if err := w.switchDefeatedBodies(&translated, input.Players); err != nil {
 		return netcode.Frame{}, err
 	}
-	signalIndices, results, err := w.stageFormationSignals(input, &translated)
+	var restart netcode.Frame
+	signalIndices, results, err := w.stageFormationSignals(input, &translated, &restart)
 	if err != nil {
 		return netcode.Frame{}, err
 	}
 	applied := make([]bool, len(input.Commands))
 	commandIndices := make([]int, 0, len(input.Commands))
 	for i, command := range input.Commands {
+		if w.dungeon.frozen() || w.dungeon != nil && command.Kind == ArenaRestart {
+			continue
+		}
 		form := w.forms[command.Actor]
 		if form != nil {
 			body := form.Fighters[form.Active]
 			if command.ControlledActor != body.Actor {
+				continue
+			}
+			if command.Kind == combat.AllyRevivalAction {
+				applied[i] = w.castAllyRevival(input.Tick, command, body)
 				continue
 			}
 			if command.Kind == combat.SwitchFighterAction {
@@ -305,6 +316,9 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 		translated.Commands = append(translated.Commands, command)
 	}
 	for _, player := range input.Players {
+		if w.dungeon.frozen() || len(restart.Events) != 0 {
+			player.Move = netcode.Direction{}
+		}
 		if form := w.forms[player.Actor]; form != nil {
 			player.Actor = form.Fighters[form.Active].Actor
 		}
@@ -341,7 +355,12 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 		}
 	}
 	frame.SignalResults = results
+	frame.RegionChanges = append(frame.RegionChanges, restart.RegionChanges...)
+	frame.Events = append(frame.Events, restart.Events...)
 	if err := w.recoverAtBeacons(input.Players, &frame); err != nil {
+		return netcode.Frame{}, err
+	}
+	if err := w.settleRevival(input.Tick, &frame); err != nil {
 		return netcode.Frame{}, err
 	}
 	w.sampleControl(input.Players)
@@ -382,6 +401,9 @@ func (w *formationExpedition) projectFormation(frame *netcode.Frame) {
 	for seat, form := range w.forms {
 		progress := combat.FormationProgress{ID: form.ID, Active: form.Active, Slots: form.Slots,
 			Health: make(map[string]int32, len(form.Fighters))}
+		if w.dungeon != nil {
+			progress.Dungeon = &combat.DungeonProgress{Attempt: w.dungeon.Attempt, Phase: w.dungeon.Phase}
+		}
 		for id, fighter := range form.Fighters {
 			if fighter.ControlTicks != 0 {
 				if progress.Control == nil {

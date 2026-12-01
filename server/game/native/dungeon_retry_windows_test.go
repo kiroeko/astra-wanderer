@@ -1,0 +1,180 @@
+//go:build windows && amd64
+
+package native
+
+import (
+	"context"
+	"crypto/rand"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
+)
+
+func stageDungeonRetryPilot(t *testing.T, fixture dungeonRewardFixture) dungeonRewardPilot {
+	t.Helper()
+	pilot := fixture.createPilot(t)
+	ctx := fixture.ctx
+	characters, err := fixture.store.Characters(ctx, pilot.session.ID)
+	if err != nil || len(characters) != 1 {
+		t.Fatalf("read retry pilot: %+v (%v)", characters, err)
+	}
+	if err := fixture.store.SaveCharacter(ctx, pilot.session.ID, pilot.character, characters[0].Revision,
+		[]byte(`{"level":1,"attributes":{"max_health":1,"attack_damage":250,"attack_range":1600}}`)); err != nil {
+		t.Fatal(err)
+	}
+	bag, err := assets.NewRepository(fixture.store.DB(), assets.GoldCurrency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bag.CreditReward(ctx, pilot.character, "fixture", rand.Text(), nil, assets.ItemStack{Key: "retry-stone", Quantity: 1}); err != nil {
+		t.Fatal(err)
+	}
+	return pilot
+}
+
+func TestPostgresDungeonRetryUsesSameRoomAndOnePayment(t *testing.T) {
+	dsn, dll := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
+	if dsn == "" || dll == "" {
+		t.Skip("requires PostgreSQL and the combined C++ and GNS bridge")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	fixture := startDungeonRewardFixture(t, ctx, dsn, dll)
+	a, b := stageDungeonRetryPilot(t, fixture), stageDungeonRetryPilot(t, fixture)
+	for _, pilot := range []dungeonRewardPilot{a, b} {
+		fixture.call(t, http.MethodPost, "/v1/activities/trial-retry/enter", pilot.session.AccessToken,
+			map[string]string{"play": "multiplayer"}, nil, http.StatusOK)
+	}
+	ticket := func(pilot dungeonRewardPilot) admission.Grant {
+		t.Helper()
+		var match matchmaking.Status
+		awaitRecovery(t, ctx, func() bool {
+			fixture.call(t, http.MethodGet, "/v1/matchmaking/current", pilot.session.AccessToken, nil, &match, http.StatusOK)
+			return match.Grant != nil
+		})
+		return *match.Grant
+	}
+	first, second := ticket(a), ticket(b)
+	client := testSockets(t)
+	transport, _, welcome := joinCampaignFixture(t, ctx, client, first, nil)
+	guestTransport, _, guest := joinCampaignFixture(t, ctx, client, second, nil)
+	if first.Room.ID != second.Room.ID || welcome.GetBaseline().GetEpoch() != guest.GetBaseline().GetEpoch() {
+		t.Fatal("players did not enter the same challenge instance")
+	}
+
+	base := "/v1/rooms/" + first.Room.ID
+	for _, pilot := range []dungeonRewardPilot{a, b} {
+		awaitRecovery(t, ctx, func() bool {
+			var status game.ExplorationStatus
+			fixture.call(t, http.MethodGet, base+"/exploration?character_id="+pilot.character, pilot.session.AccessToken, nil, &status, http.StatusOK)
+			return status.DungeonRun != nil && status.DungeonRun.Phase == combat.DungeonFailed && status.DungeonRun.Retry != nil
+		})
+	}
+	type outcome struct {
+		pilot   dungeonRewardPilot
+		code    int
+		result  game.DungeonRetryReceipt
+		failure error
+	}
+	results := make(chan outcome, 2)
+	for _, pilot := range []dungeonRewardPilot{a, b} {
+		go func() {
+			result := outcome{pilot: pilot}
+			result.code, result.failure = fixture.request(http.MethodPut, base+"/dungeon-retry", pilot.session.AccessToken,
+				map[string]any{"character_id": pilot.character, "attempt": 1}, &result.result)
+			results <- result
+		}()
+	}
+	winner, loser := <-results, <-results
+	if winner.code != http.StatusOK {
+		winner, loser = loser, winner
+	}
+	if winner.code != http.StatusOK || winner.result.State != "applied" || loser.code != http.StatusConflict ||
+		loser.failure == nil || !strings.Contains(loser.failure.Error(), "dungeon_retry_taken") {
+		t.Fatalf("exactly one real confirmation should start the room: %+v / %+v", winner.result, loser.failure)
+	}
+	var repeated game.DungeonRetryReceipt
+	fixture.call(t, http.MethodPut, base+"/dungeon-retry", winner.pilot.session.AccessToken,
+		map[string]any{"character_id": winner.pilot.character, "attempt": 1}, &repeated, http.StatusOK)
+	if repeated != winner.result {
+		t.Fatalf("same player retry did not return the original decision: %+v", repeated)
+	}
+	for _, connection := range []struct {
+		base     *wire.Welcome
+		endpoint *gns.Endpoint
+	}{
+		{welcome, transport},
+		{guest, guestTransport},
+	} {
+		before := controlledFixtureActor(connection.base.Baseline)
+		if before == nil {
+			t.Fatal("missing initial fighter in production baseline")
+		}
+		waitForUDP(t, ctx, connection.endpoint, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message },
+			func(packet *wire.Packet) bool {
+				frame := packet.GetSnapshot()
+				after := controlledFixtureActor(frame)
+				return after != nil && frame.Epoch == connection.base.Baseline.Epoch &&
+					after.Id != before.Id && after.X == before.X && after.Z == before.Z
+			})
+	}
+	for _, pilot := range []dungeonRewardPilot{a, b} {
+		var status game.ExplorationStatus
+		fixture.call(t, http.MethodGet, base+"/exploration?character_id="+pilot.character, pilot.session.AccessToken, nil, &status, http.StatusOK)
+		if status.DungeonRun == nil || status.DungeonRun.Attempt != 2 || status.Dungeon != nil || status.DungeonRun.Retry != nil {
+			t.Fatalf("restarted room exposes a wrong attempt or reward: %+v", status)
+		}
+	}
+	for _, result := range []outcome{winner, loser} {
+		bag, err := fixture.store.Inventory(ctx, result.pilot.session.ID, result.pilot.character)
+		var expected int64
+		if result.code != http.StatusOK {
+			expected = 1
+		}
+		if err != nil || itemQuantity(bag.Items, "retry-stone") != expected {
+			t.Fatalf("paid retry inventory disagrees with its receipt: %+v (%v)", bag.Items, err)
+		}
+	}
+}
+
+func TestPostgresGodotConfirmsDungeonRetry(t *testing.T) {
+	dsn, dll, godot := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL"), os.Getenv("ASTRA_TEST_GODOT_EXE")
+	if dsn == "" || dll == "" || godot == "" {
+		t.Skip("requires PostgreSQL, GNS and the Godot .NET executable")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
+	defer cancel()
+	fixture := startDungeonRewardFixture(t, ctx, dsn, dll)
+	pilot := stageDungeonRetryPilot(t, fixture)
+	fixture.call(t, http.MethodDelete, "/v1/sessions/current", pilot.session.AccessToken, nil, nil, http.StatusNoContent)
+	if output, err := exec.CommandContext(ctx, "python", "-B", "../../scripts/prepare_godot_fixture.py", godot, fixture.work).CombinedOutput(); err != nil {
+		t.Fatalf("prepare the Godot dungeon retry: %v\n%s", err, output)
+	}
+	script, err := filepath.Abs("testdata/godot-dungeon-retry.gd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := exec.CommandContext(ctx, godot, "--headless", "--path", filepath.Join(fixture.work, "scene"), "--max-fps", "90", "--script", script)
+	run.Env = append(os.Environ(), "ASTRA_RETRY_ORIGIN="+fixture.origin, "ASTRA_RETRY_USERNAME="+pilot.username, "ASTRA_RETRY_PASSWORD="+pilot.password)
+	output, err := run.CombinedOutput()
+	if err != nil || !strings.Contains(string(output), "DUNGEON_RETRY_GODOT_PASS") {
+		t.Fatalf("Godot did not present and confirm a single item spend: %v\n%s", err, output)
+	}
+	bag, err := fixture.store.Inventory(ctx, pilot.session.ID, pilot.character)
+	if err != nil || itemQuantity(bag.Items, "retry-stone") != 0 {
+		t.Fatalf("expected exactly one consumed retry stone: %+v (%v)", bag.Items, err)
+	}
+}
