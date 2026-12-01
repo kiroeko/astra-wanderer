@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
@@ -52,6 +53,19 @@ func (e *expedition) applyGuardResets(input []netcode.RoomSignal) ([]netcode.Roo
 	output := make([]netcode.RoomSignalResult, len(input))
 	changed := len(due) > 0
 	for index, signal := range input {
+		if signal.Name == combat.ReviveInPlaceSignal {
+			applied, err := e.reviveInPlace(signal.Payload)
+			if err != nil {
+				return nil, err
+			}
+			output[index].Rejected = !applied
+			changed = changed || applied
+			continue
+		}
+		if signal.Name == combat.ActivitySignal {
+			output[index].Rejected = !e.updateActivity(signal.Payload)
+			continue
+		}
 		if signal.Name != exploration.EncounterResetSignal {
 			output[index].Rejected = true
 			continue

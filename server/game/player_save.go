@@ -12,23 +12,38 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
-)
-
-const (
-	IntroStage       = "arrival"
-	ExplorationStage = "exploration"
 )
 
 // PlayerSave identifies the player's one campaign, its protagonist and owned
 // world. Character growth, assets and social links stay in their own stores.
 type PlayerSave struct {
-	ProtagonistID string                  `json:"protagonist_id"`
-	WorldID       string                  `json:"world_id"`
-	WorldMode     string                  `json:"world_mode"`
-	WorldLevel    int                     `json:"world_level"`
-	StoryStage    string                  `json:"story_stage"`
-	Position      worlds.PersonalPosition `json:"position"`
+	ProtagonistID     string                  `json:"protagonist_id"`
+	WorldID           string                  `json:"world_id"`
+	WorldMode         string                  `json:"world_mode"`
+	WorldLevel        int                     `json:"world_level"`
+	ResumeCharacterID string                  `json:"resume_character_id"`
+	Position          worlds.PersonalPosition `json:"position"`
+	SafePosition      worlds.PersonalPosition `json:"safe_position"`
+	Away              bool                    `json:"away"`
+	Health            *int32                  `json:"health,omitempty"`
+	RevivalPoint      string                  `json:"revival_point,omitempty"`
+	Reviving          bool                    `json:"reviving,omitempty"`
+	RevivalRoom       string                  `json:"revival_room,omitempty"`
+	revivalActor      uint32
+	revivalRevision   uint32
+	RequiredQuest     *QuestView     `json:"required_quest,omitempty"`
+	ActiveQuests      []QuestView    `json:"active_quests,omitempty"`
+	Dialogue          *QuestDialogue `json:"dialogue,omitempty"`
+}
+
+type QuestDialogue struct {
+	Quest string `json:"quest"`
+	Step  string `json:"step"`
+	Mode  string `json:"mode"`
+	Scene string `json:"scene"`
+	Node  string `json:"node"`
 }
 
 // PlayerStart is the validated game content used whenever a player registers.
@@ -36,16 +51,18 @@ type PlayerStart struct {
 	template characters.Template
 	mode     string
 	position worlds.PersonalPosition
+	quests   questCatalog
 }
 
 type PlayerStartDefinition struct {
 	Template string                  `json:"character_template"`
 	World    string                  `json:"world"`
 	Position worlds.PersonalPosition `json:"position"`
+	Quests   []QuestDefinition       `json:"quests"`
 }
 
 func (start PlayerStart) Definition() PlayerStartDefinition {
-	return PlayerStartDefinition{Template: start.template.Key, World: start.mode, Position: start.position}
+	return PlayerStartDefinition{Template: start.template.Key, World: start.mode, Position: start.position, Quests: cloneQuests(start.quests)}
 }
 
 func NewPlayerStart(templates TemplateCatalog, templateKey string, layout exploration.Layout) (PlayerStart, error) {
@@ -61,7 +78,7 @@ func NewPlayerStart(templates TemplateCatalog, templateKey string, layout explor
 		return PlayerStart{}, fmt.Errorf("starting world %q must be a personal map with a walkable starting point", layout.Key)
 	}
 	return PlayerStart{template: spec.public(), mode: layout.Key,
-		position: worlds.PersonalPosition{X: spawn.X, Z: spawn.Z}}, nil
+		position: worlds.PersonalPosition{X: spawn.X, Z: spawn.Z}, quests: defaultQuests(layout, spawn)}, nil
 }
 
 func (start PlayerStart) Initialize(ctx context.Context, tx *sql.Tx, account identity.Account) (characters.Profile, error) {
@@ -76,20 +93,37 @@ func (start PlayerStart) Initialize(ctx context.Context, tx *sql.Tx, account ide
 	if err := worlds.WritePersonalPosition(ctx, tx, world.ID, character.ID, start.mode, start.position); err != nil {
 		return characters.Profile{}, err
 	}
-	err = writePlayerSave(ctx, tx, account.ID, PlayerSave{
-		ProtagonistID: character.ID, WorldID: world.ID, WorldLevel: 1, StoryStage: IntroStage,
-	})
-	return character, err
+	if err := writePlayerSave(ctx, tx, account.ID, PlayerSave{ProtagonistID: character.ID, WorldID: world.ID, WorldLevel: 1,
+		ResumeCharacterID: character.ID, SafePosition: start.position}); err != nil {
+		return characters.Profile{}, err
+	}
+	for _, quest := range start.quests {
+		if quest.AutoAccept {
+			if err := acceptQuest(ctx, tx, account.ID, quest); err != nil {
+				return characters.Profile{}, err
+			}
+			if quest.Required {
+				if err := setQuestParticipation(ctx, tx, account.ID, quest.Key, true); err != nil {
+					return characters.Profile{}, err
+				}
+			}
+		}
+	}
+	return character, nil
 }
 
 func writePlayerSave(ctx context.Context, tx *sql.Tx, account string, save PlayerSave) error {
-	result, err := tx.ExecContext(ctx, `INSERT INTO player_saves (account_id, protagonist_id, world_id, world_level, story_stage)
-		SELECT c.account_id,c.id,w.id,$4,$5 FROM characters c JOIN world_states w ON w.owner_id=c.account_id
+	result, err := tx.ExecContext(ctx, `INSERT INTO player_saves (account_id,protagonist_id,world_id,world_level,
+		resume_character_id,away,safe_x,safe_y,safe_z,revival_point)
+		SELECT c.account_id,c.id,w.id,$4,resume.id,$6,$7,$8,$9,$10 FROM characters c JOIN world_states w ON w.owner_id=c.account_id
+		JOIN characters resume ON resume.account_id=c.account_id AND resume.id=$5
 		WHERE c.id=$2 AND c.account_id=$1 AND w.id=$3 AND w.personal
 		ON CONFLICT (account_id) DO UPDATE
-		SET protagonist_id=EXCLUDED.protagonist_id, world_id=EXCLUDED.world_id,
-		    world_level=EXCLUDED.world_level, story_stage=EXCLUDED.story_stage`,
-		account, save.ProtagonistID, save.WorldID, save.WorldLevel, save.StoryStage)
+		SET protagonist_id=EXCLUDED.protagonist_id, world_id=EXCLUDED.world_id, world_level=EXCLUDED.world_level,
+		    resume_character_id=EXCLUDED.resume_character_id,away=EXCLUDED.away,
+		    safe_x=EXCLUDED.safe_x,safe_y=EXCLUDED.safe_y,safe_z=EXCLUDED.safe_z,revival_point=EXCLUDED.revival_point`,
+		account, save.ProtagonistID, save.WorldID, save.WorldLevel, save.ResumeCharacterID, save.Away,
+		save.SafePosition.X, save.SafePosition.Y, save.SafePosition.Z, save.RevivalPoint)
 	return postgres.ChangedRevision(result, err)
 }
 
@@ -97,40 +131,58 @@ func readPlayerSave(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, account string) (PlayerSave, error) {
 	var save PlayerSave
-	err := db.QueryRowContext(ctx, `SELECT s.protagonist_id,s.world_id,w.mode_key,s.world_level,s.story_stage,p.x,p.y,p.z
+	err := db.QueryRowContext(ctx, `SELECT s.protagonist_id,s.world_id,w.mode_key,s.world_level,
+		COALESCE(s.resume_character_id,s.protagonist_id),s.away,s.safe_x,s.safe_y,s.safe_z,s.revival_point,v.health,r.account_id IS NOT NULL,
+		COALESCE(r.room_id,''),COALESCE(r.actor_id,0),COALESCE(r.motion_revision,0),
+		COALESCE(r.x,CASE WHEN s.away THEN s.safe_x ELSE COALESCE(p.x,s.safe_x) END),
+		COALESCE(r.y,CASE WHEN s.away THEN s.safe_y ELSE COALESCE(p.y,s.safe_y) END),
+		COALESCE(r.z,CASE WHEN s.away THEN s.safe_z ELSE COALESCE(p.z,s.safe_z) END)
 		FROM player_saves s JOIN world_states w ON w.id=s.world_id
-		JOIN personal_world_positions p ON p.world_id=w.id AND p.mode_key=w.mode_key AND p.character_id=s.protagonist_id
+		LEFT JOIN personal_world_positions p ON p.world_id=w.id AND p.mode_key=w.mode_key AND p.character_id=COALESCE(s.resume_character_id,s.protagonist_id)
+		LEFT JOIN player_character_vitals v ON v.character_id=COALESCE(s.resume_character_id,s.protagonist_id)
+		LEFT JOIN player_revival_resume r ON r.account_id=s.account_id
 		WHERE s.account_id=$1`, account).Scan(&save.ProtagonistID, &save.WorldID, &save.WorldMode,
-		&save.WorldLevel, &save.StoryStage, &save.Position.X, &save.Position.Y, &save.Position.Z)
+		&save.WorldLevel, &save.ResumeCharacterID, &save.Away, &save.SafePosition.X, &save.SafePosition.Y,
+		&save.SafePosition.Z, &save.RevivalPoint, &save.Health, &save.Reviving, &save.RevivalRoom, &save.revivalActor, &save.revivalRevision,
+		&save.Position.X, &save.Position.Y, &save.Position.Z)
 	return save, err
 }
 
 func (s *Service) registerPlayerSave(routes PlayerRoutes) {
 	routes.Protect("GET /v1/player-save", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
-		save, err := readPlayerSave(r.Context(), s.Store.DB(), user.ID)
+		save, err := s.playerSaveView(r.Context(), user.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return postgres.ErrNotFound
 		}
 		return httpjson.OK(w, save, err)
 	})
-	routes.Protect("PUT /v1/player-save/intro", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
-		ctx := r.Context()
-		save, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (PlayerSave, error) {
-			if err := identity.LockAccounts(ctx, tx, user.ID); err != nil {
-				return PlayerSave{}, err
-			}
-			if err := identity.LockGameSession(ctx, tx, user); err != nil {
-				return PlayerSave{}, err
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET story_stage=$2
-				WHERE account_id=$1 AND story_stage=$3`, user.ID, ExplorationStage, IntroStage); err != nil {
-				return PlayerSave{}, err
-			}
-			return readPlayerSave(ctx, tx, user.ID)
-		})
-		if errors.Is(err, sql.ErrNoRows) {
-			return postgres.ErrNotFound
+	routes.Protect("POST /v1/player-save/continue", s.continuePlayer)
+}
+
+func (s *Service) continuePlayer(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
+	ctx := r.Context()
+	save, err := s.playerSaveView(ctx, user.ID)
+	if postgres.IsMissing(err) {
+		return postgres.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	enter, mode, character := s.OpenOwnedWorld, save.WorldMode, save.ResumeCharacterID
+	if save.RequiredQuest != nil {
+		character = save.ProtagonistID
+	} else if save.Dialogue != nil && !save.Reviving {
+		mode = save.Dialogue.Mode
+		if mode != save.WorldMode {
+			enter = s.OpenActivityRoom
 		}
-		return httpjson.OK(w, save, err)
-	})
+	}
+	if enter == nil {
+		return postgres.ErrNotFound
+	}
+	grant, err := enter(ctx, user, character, mode)
+	return httpjson.OK(w, struct {
+		Grant    admission.Grant `json:"grant"`
+		Dialogue *QuestDialogue  `json:"dialogue,omitempty"`
+	}{Grant: grant, Dialogue: save.Dialogue}, err)
 }

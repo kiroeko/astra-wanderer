@@ -111,6 +111,11 @@ func (lib *Library) restoreExpeditionPlayer(handle uintptr, seat int, health int
 	return int32(status)
 }
 
+func (lib *Library) setExpeditionProtectedAreas(handle uintptr, areas []exploration.Rect) int32 {
+	status, _, _ := lib.expeditionSetProtectedAreas.Call(handle, uintptr(unsafe.Pointer(unsafe.SliceData(areas))), uintptr(len(areas)))
+	return int32(status)
+}
+
 func (lib *Library) readExpedition(handle uintptr, frame *expeditionFrame,
 	fighters []fighterView, applied []uint32, npcs []expeditionNPC, events []arenaEvent) int32 {
 	status, _, _ := lib.expeditionState.Call(handle, uintptr(unsafe.Pointer(frame)),

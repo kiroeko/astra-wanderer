@@ -50,20 +50,34 @@ func (a *API) openOwnPersonalWorld(w http.ResponseWriter, r *http.Request, user 
 	if err != nil {
 		return err
 	}
-	mode := a.rooms.modes[r.PathValue("mode")]
-	if !mode.PersonalWorld || mode.Parent != "" {
-		return ErrNotFound
-	}
-	saved, err := a.store.openPersonalWorld(r.Context(), user.ID, mode.Key)
-	if err != nil {
-		return err
-	}
-	world, err := a.store.personalWorld(r.Context(), saved.ID, user.ID)
-	if err != nil {
-		return err
-	}
-	grant, err := a.rooms.joinPersonalWorld(r.Context(), world, user, character, "")
+	grant, err := a.rooms.openOwnedWorld(r.Context(), user, character, r.PathValue("mode"))
 	return Respond(w, grant, err)
+}
+
+// OpenOwnedWorld opens the caller's saved world using the usual visit and seat rules.
+func (r *Rooms) OpenOwnedWorld(ctx context.Context, user Identity, character, mode string) (admission.Grant, error) {
+	profile, err := r.store.Character(ctx, user.ID, character)
+	if err != nil {
+		return admission.Grant{}, err
+	}
+	profile.roomAccess = roomAccessFor(user)
+	return r.openOwnedWorld(ctx, user, profile, mode)
+}
+
+func (r *Rooms) openOwnedWorld(ctx context.Context, user Identity, character Character, modeKey string) (admission.Grant, error) {
+	mode := r.modes[modeKey]
+	if !mode.PersonalWorld || mode.Parent != "" {
+		return admission.Grant{}, ErrNotFound
+	}
+	saved, err := r.store.openPersonalWorld(ctx, user.ID, mode.Key)
+	if err != nil {
+		return admission.Grant{}, err
+	}
+	world, err := r.store.personalWorld(ctx, saved.ID, user.ID)
+	if err != nil {
+		return admission.Grant{}, err
+	}
+	return r.joinPersonalWorld(ctx, world, user, character, "")
 }
 
 func (a *API) visitPersonalWorld(w http.ResponseWriter, r *http.Request, user Identity) error {

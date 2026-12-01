@@ -637,11 +637,40 @@ public partial class ArenaClient : Node2D
 
     private void RequestRestart()
     {
+        if (_sessionFinished && !_restartPending && !_lobby.Visible && !_traversing &&
+            _managedGrant is { Room.Personal: true, Map.Spatial: null } grant)
+        {
+            ReviveCampaign(grant);
+            return;
+        }
         if (_sessionFinished && !_restartPending && !_lobby.Visible && !_traversing && TryQueueRoundAction(ArenaAction.Restart))
         {
             _restartPending = true;
             _player.SetRespawnPending(IsExpedition);
             _hud.UpdateOutcome(IsExpedition ? "正在返回营地…" : "正在重开…", true, true);
+        }
+    }
+
+    private async void ReviveCampaign(BackendGrant grant)
+    {
+        _restartPending = true;
+        try
+        {
+            var newGrant = await _lobby.ReviveAsync(grant);
+            if (newGrant is not null && !_exiting && ReferenceEquals(grant, _managedGrant))
+                await JoinManagedAsync(newGrant, _managedCharacterName);
+        }
+        catch (BackendException error)
+        {
+            _hud.ShowFeedback(error.Code == "roster_still_alive" ? "还有存活角色，请返回大厅切换角色" : "复活请求未完成，请重试");
+        }
+        catch (HttpRequestException)
+        {
+            _hud.ShowFeedback("无法联系服务器，请重试");
+        }
+        finally
+        {
+            _restartPending = false;
         }
     }
 

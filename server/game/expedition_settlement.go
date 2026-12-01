@@ -88,7 +88,7 @@ func (s *Service) PersistPersonalExpeditionResult(ctx context.Context, message o
 		}
 	}
 	denied, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) ([]netcode.ActorID, error) {
-		return result.persist(ctx, tx)
+		return result.persist(ctx, tx, s.quests)
 	})
 	if err != nil || len(denied) == 0 {
 		return err
@@ -101,20 +101,20 @@ func (s *Service) PersistPersonalExpeditionResult(ctx context.Context, message o
 		exploration.EncounterResetPayload(ordinary.Tick, denied))
 }
 
-func (result personalExpeditionResult) persist(ctx context.Context, tx *sql.Tx) ([]netcode.ActorID, error) {
+func (result personalExpeditionResult) persist(ctx context.Context, tx *sql.Tx, quests questCatalog) ([]netcode.ActorID, error) {
 	ordinary := result.Ordinary
 	var denied []netcode.ActorID
 	_, err := result.Source.SettleTx(ctx, tx, ordinary.Epoch, ordinary.Tick, len(result.Critical) > 0,
 		func(saved worlds.Snapshot) (bool, error) {
 			var applied bool
 			var err error
-			denied, applied, err = result.writeOutcomes(ctx, tx, saved)
+			denied, applied, err = result.writeOutcomes(ctx, tx, saved, quests)
 			return applied, err
 		})
 	return denied, err
 }
 
-func (result personalExpeditionResult) writeOutcomes(ctx context.Context, tx *sql.Tx, saved worlds.Snapshot) ([]netcode.ActorID, bool, error) {
+func (result personalExpeditionResult) writeOutcomes(ctx context.Context, tx *sql.Tx, saved worlds.Snapshot, quests questCatalog) ([]netcode.ActorID, bool, error) {
 	ordinary := result.Ordinary
 	var projection encounterProjection
 	var err error
@@ -160,8 +160,16 @@ func (result personalExpeditionResult) writeOutcomes(ctx context.Context, tx *sq
 		if err := commitCriticalEncounters(ctx, tx, saved, ordinary.MapKey, batch, accepted, projection); err != nil {
 			return nil, false, err
 		}
+		for _, encounter := range accepted {
+			if err := quests.recordDefeats(ctx, tx, encounter.Rewards); err != nil {
+				return nil, false, err
+			}
+		}
 	}
 	if err := insertPersonalEncounterDrops(ctx, tx, pendingGuardDrops(ordinary)); err != nil {
+		return nil, false, err
+	}
+	if err := quests.recordDefeats(ctx, tx, ordinary); err != nil {
 		return nil, false, err
 	}
 	return declined, len(accepted) > 0 || len(ordinary.Drops) > 0, nil

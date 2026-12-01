@@ -14,6 +14,7 @@ public partial class ArenaGround : Node2D
     private BackendCollectionNode[] _collections = [];
     private BackendLoot[] _loot = [];
     private Position[] _lootPreviews = [];
+    private BackendQuestReach? _questGoal;
 
     internal void SetExpedition(bool active, BackendMap? map)
     {
@@ -25,6 +26,15 @@ public partial class ArenaGround : Node2D
         _collections = [];
         _loot = [];
         _lootPreviews = [];
+        _questGoal = null;
+        QueueRedraw();
+    }
+
+    internal void SetQuestGoal(BackendQuestReach? goal)
+    {
+        if (_questGoal == goal)
+            return;
+        _questGoal = goal;
         QueueRedraw();
     }
 
@@ -78,6 +88,14 @@ public partial class ArenaGround : Node2D
                 DrawMap(map);
             else
                 DrawExpedition();
+            if (_questGoal is { } goal)
+            {
+                var center = ArenaClient.Project(goal.Position.X, goal.Position.Z);
+                var tint = new Color("#ffe5a1");
+                DrawCircle(center, 18, new Color("#48462e"));
+                DrawArc(center, 15, 0, MathF.Tau, 32, tint, 3, true);
+                DrawCircle(center, 4, tint);
+            }
             return;
         }
         DrawRect(new Rect2(-9600, -9600, 19200, 19200), new Color(0.77f, 0.72f, 0.59f));

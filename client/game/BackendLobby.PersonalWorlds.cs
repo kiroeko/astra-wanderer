@@ -110,24 +110,39 @@ public partial class BackendLobby
         EnterPersonalWorld(grant, character, stop);
     }
 
-    internal bool ShouldPlayArrival(BackendGrant grant) =>
-        _playerSave is { StoryStage: "arrival" } save && grant.Room.WorldId == save.WorldId &&
-        grant.Room.Mode == save.WorldMode && grant.CharacterId == save.ProtagonistId;
+    internal BackendQuest? StartingQuest(BackendGrant grant) =>
+        _playerSave is { RequiredQuest: { } quest } save && grant.Room.WorldId == save.WorldId &&
+        grant.Room.Mode == save.WorldMode && grant.CharacterId == save.ProtagonistId ? quest : null;
 
-    internal async Task CompleteArrivalAsync(BackendGrant grant)
+    internal bool ShouldPlayArrival(BackendGrant grant) => StartingQuest(grant)?.Current?.Scene == "arrival";
+
+    internal async Task<BackendGrant?> ReviveAsync(BackendGrant grant)
     {
-        if (_backend is not { } backend || !ShouldPlayArrival(grant))
-            return;
+        var backend = _backend!;
+        var save = await backend.ReviveAsync(grant, _lifetime.Token);
+        _playerSave = save;
+        if (save.RevivalRoom == grant.Room.Id)
+            return null;
+        return (await backend.ContinuePlayerAsync(_lifetime.Token)).Grant;
+    }
+
+    internal async Task<bool> UpdateStartingQuestAsync(BackendGrant grant, bool beginDialogue)
+    {
+        if (_backend is not { } backend || StartingQuest(grant) is not { Current: { } step } quest)
+            return false;
         try
         {
-            var save = await backend.CompleteArrivalAsync(_lifetime.Token);
-            if (ReferenceEquals(backend, _backend))
-                _playerSave = save;
+            var updated = beginDialogue
+                ? await backend.BeginQuestDialogueAsync(grant, quest.Key, step.Key, _lifetime.Token)
+                : await backend.CompleteQuestStepAsync(grant, quest.Key, step.Key, _lifetime.Token);
+            if (!ReferenceEquals(backend, _backend) || _playerSave is null)
+                return false;
+            _playerSave = _playerSave with { RequiredQuest = updated.Status == "completed" ? null : updated };
+            return true;
         }
         catch (Exception error) when (IsBackendError(error))
         {
-            if (!_lifetime.IsCancellationRequested)
-                GD.PushWarning("Could not save the opening scene as viewed.");
+            return false;
         }
     }
 

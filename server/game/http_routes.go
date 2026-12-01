@@ -28,6 +28,8 @@ type GameplayRoutes interface {
 
 func (s *Service) RegisterRoutes(routes GameplayRoutes) {
 	s.registerPlayerSave(routes)
+	s.registerQuests(routes)
+	s.registerRevival(routes)
 	s.RegisterFarmRoutes(routes)
 	s.RegisterExplorationRoutes(routes)
 	s.RegisterWorldObjectRoutes(routes)

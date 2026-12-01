@@ -94,12 +94,14 @@ func TestPostgresGodotFirstPlayerArrival(t *testing.T) {
 		t.Fatalf("login to the existing save: HTTP %d, %v", code, err)
 	}
 	var save struct {
-		Stage    string `json:"story_stage"`
+		RequiredQuest *struct {
+			Current struct{ Key string }
+		} `json:"required_quest"`
 		Position struct{ X, Y, Z int32 }
 	}
 	code, err = nativeRecoveryHTTP(ctx, host+"/v1/player-save", session.AccessToken, nil, &save)
-	if err != nil || code != http.StatusOK || save.Stage != "exploration" || save.Position.X != -1500 || save.Position.Z != -11000 {
-		t.Fatalf("expected the saved authored position and completed opening: %+v, HTTP %d, %v", save, code, err)
+	if err != nil || code != http.StatusOK || save.RequiredQuest != nil || save.Position.X != -1500 || save.Position.Z <= -10500 {
+		t.Fatalf("expected a completed tutorial and a save beyond the opening spawn: %+v, HTTP %d, %v", save, code, err)
 	}
 }
 

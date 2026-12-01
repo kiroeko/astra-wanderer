@@ -14,9 +14,9 @@
 | `POST /v1/sessions` | `username`、`password` | 签发游戏会话。 |
 | `POST /v1/admin/accounts` | `accounts.create`、注册字段、`reason` 和 `Idempotency-Key` 请求头 | 执行相同的初始化并写入审计，返回 `account` 与主角 `character`。 |
 | `GET /v1/player-save` | 当前游戏会话 | 返回本账号的主角 ID、世界 ID、世界等级、进度和主角在主地图的保存位置。 |
-| `PUT /v1/player-save/intro` | 当前游戏会话 | 幂等记录开场完成，返回更新后的玩家存档摘要。 |
+| `GET /v1/quests` | 当前游戏会话 | 返回接取和参与状态、当前节点和完成记录。新角色创建时自动接取并进入新手教程。 |
 
-试玩时，管理员在「账号 → 开通试玩账号」填写昵称、用户名和初始密码，再把游戏服务地址和凭据交给玩家。玩家登录后选「进入我的世界」。主角模板和出生点由玩法目录提供，开通重试沿用原请求键时返回原回执。[玩家存档的数据归属](DATA.md#玩家存档) · [注册与存档验收](../../server/game/player_save_postgres_test.go)
+试玩时，管理员在「账号 → 开通试玩账号」填写昵称、用户名和初始密码，再把游戏服务地址和凭据交给玩家。首次登录自动进入教程。主角模板和出生点由玩法目录提供，开通重试沿用原请求键时返回原回执。[玩家存档的数据归属](DATA.md#玩家存档) · [教程和任务状态](../gameplay/PLAYER_PROGRESSION.md) · [注册与存档验收](../../server/game/player_save_postgres_test.go)
 
 ## 按 ID 批量读取账号
 

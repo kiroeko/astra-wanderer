@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
 	"github.com/kiroeko/astra-wanderer/server/game/native"
@@ -211,6 +212,7 @@ func describeExpedition(c *Catalog, _ Settings, declaration modeDeclaration, con
 			return personalAdmission(character.Profile, point)
 		},
 		Options: netcode.RoomOptions{Initial: initial, Actions: native.ExpeditionActions(layout.ProjectileSkills()),
+			SignalNames: []string{combat.ActivitySignal, combat.ReviveInPlaceSignal},
 			StateGraphs: []*netcode.StateGraph{exploration.WorldObjectsGraphSchema()}}}, nil
 }
 
@@ -219,7 +221,7 @@ func bindExpeditionEffects(mode *backend.Mode, declaration modeDeclaration, _ *b
 	mode.PendingRoomResults = func(room string) (bool, []netcode.Tick) { return game.PendingPersonalExpeditionResults(effects, room) }
 	mode.PreparePersonalRoom = func(_ context.Context, personal backend.PersonalRoom, options netcode.RoomOptions) (netcode.RoomOptions, error) {
 		options.CommitEvents = game.PersonalExpeditionResults(personal.ResultSource(), effects.Submit, native.ArenaDefeatedEvent, native.ArenaNPC, layout)
-		options.SignalNames = slices.Clone(declaration.personalSignals)
+		options.SignalNames = append(slices.Clone(options.SignalNames), declaration.personalSignals...)
 		if options.Recovery != nil {
 			options.Recovery.RetrySignals = len(options.SignalNames) != 0
 			options.Recovery.ReadyToCapture = func() bool { return !effects.PendingScope(personal.RoomID) }

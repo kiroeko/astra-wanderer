@@ -128,7 +128,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 	result := personalExpeditionResult{Source: source, Ordinary: rewards, Critical: []encounterResult{declined}}
 	verifyDecline := func() {
 		t.Helper()
-		denied, err := backend.InTx(ctx, store, func(tx *sql.Tx) ([]netcode.ActorID, error) { return result.persist(ctx, tx) })
+		denied, err := backend.InTx(ctx, store, func(tx *sql.Tx) ([]netcode.ActorID, error) { return result.persist(ctx, tx, nil) })
 		if err != nil || !slices.Equal(denied, []netcode.ActorID{guard}) {
 			t.Fatalf("revocation should request a retryable native correction: %v (%v)", denied, err)
 		}
@@ -157,7 +157,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 	}
 	result = personalExpeditionResult{Source: source, Ordinary: rewards, Critical: []encounterResult{last}}
 	for range 2 {
-		if denied, err := backend.InTx(ctx, store, func(tx *sql.Tx) ([]netcode.ActorID, error) { return result.persist(ctx, tx) }); err != nil || len(denied) != 0 {
+		if denied, err := backend.InTx(ctx, store, func(tx *sql.Tx) ([]netcode.ActorID, error) { return result.persist(ctx, tx, nil) }); err != nil || len(denied) != 0 {
 			t.Fatalf("publish retired encounter without a live room: %v (%v)", denied, err)
 		}
 	}
@@ -281,7 +281,7 @@ func TestPostgresCriticalEncounterCompletionAndWorldScopedRewards(t *testing.T) 
 			Critical: []encounterResult{result},
 		}
 		_, err = backend.InTx(ctx, store, func(tx *sql.Tx) ([]netcode.ActorID, error) {
-			return deliver.persist(ctx, tx)
+			return deliver.persist(ctx, tx, nil)
 		})
 		return err
 	}

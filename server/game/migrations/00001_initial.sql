@@ -5,10 +5,62 @@ CREATE TABLE player_saves (
     protagonist_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
     world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
     world_level INTEGER NOT NULL CHECK (world_level >= 1),
-    story_stage VARCHAR(16) COLLATE "C" NOT NULL CHECK (story_stage IN ('arrival','exploration'))
+    resume_character_id VARCHAR(64) COLLATE "C" REFERENCES characters(id) ON DELETE SET NULL,
+    away BOOLEAN NOT NULL DEFAULT FALSE,
+    safe_x INTEGER NOT NULL,
+    safe_y INTEGER NOT NULL,
+    safe_z INTEGER NOT NULL,
+    revival_point VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
+    quest_revision BIGINT NOT NULL DEFAULT 0 CHECK (quest_revision >= 0)
 );
 CREATE INDEX player_saves_protagonist_fk ON player_saves (protagonist_id);
 CREATE INDEX player_saves_world_fk ON player_saves (world_id);
+CREATE INDEX player_saves_resume_character_fk ON player_saves (resume_character_id);
+
+CREATE TABLE player_character_vitals (
+    character_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
+    health INTEGER NOT NULL CHECK (health BETWEEN 0 AND 1000000)
+);
+
+CREATE TABLE player_revival_unlocks (
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,
+    point_key VARCHAR(64) COLLATE "C" NOT NULL,
+    PRIMARY KEY (account_id, point_key)
+);
+
+CREATE TABLE player_revival_resume (
+    account_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES player_saves(account_id) ON DELETE CASCADE,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    z INTEGER NOT NULL,
+    room_id VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
+    actor_id BIGINT NOT NULL DEFAULT 0,
+    motion_revision BIGINT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE player_quests (
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,
+    quest_key VARCHAR(64) COLLATE "C" NOT NULL,
+    step_key VARCHAR(64) COLLATE "C" NOT NULL,
+    entered BOOLEAN NOT NULL DEFAULT FALSE,
+    completed BOOLEAN NOT NULL DEFAULT FALSE,
+    playing BOOLEAN NOT NULL DEFAULT FALSE,
+    objective_count INTEGER NOT NULL DEFAULT 0 CHECK (objective_count BETWEEN 0 AND 10000),
+    step_since TIMESTAMPTZ(6) NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (account_id, quest_key),
+    CHECK (NOT (completed AND entered)),
+    CHECK (NOT playing OR entered)
+);
+CREATE UNIQUE INDEX player_quests_dialogue ON player_quests (account_id) WHERE playing;
+
+CREATE TABLE player_quest_defeats (
+    account_id VARCHAR(64) COLLATE "C" NOT NULL,
+    quest_key VARCHAR(64) COLLATE "C" NOT NULL,
+    step_key VARCHAR(64) COLLATE "C" NOT NULL,
+    event_key VARCHAR(64) COLLATE "C" NOT NULL,
+    PRIMARY KEY (account_id, quest_key, step_key, event_key),
+    FOREIGN KEY (account_id, quest_key) REFERENCES player_quests(account_id, quest_key) ON DELETE CASCADE
+);
 
 CREATE TABLE character_growth_actions (
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,

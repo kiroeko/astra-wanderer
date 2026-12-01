@@ -1,0 +1,244 @@
+package game
+
+import (
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
+)
+
+func progressionFixture(t *testing.T, store *backend.Store) (*Service, characters.Profile, PlayerSave) {
+	t.Helper()
+	ctx := t.Context()
+	templates, err := NewTemplateCatalog([]TemplateSpec{{Key: "starter", Name: "Hero", Initial: json.RawMessage(`{"level":1}`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	layouts, err := exploration.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byKey := make(map[string]*exploration.Layout, len(layouts))
+	for i := range layouts {
+		byKey[layouts[i].Key] = &layouts[i]
+	}
+	start, err := NewPlayerStart(templates, "starter", *byKey["expedition"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	definitions := append(cloneQuests(start.quests), QuestDefinition{Key: "npc-test", Name: "NPC test", Kind: "main",
+		Steps: []QuestStep{{Key: "first", Text: "First line", Mode: "expedition", Scene: "npc", Dialogue: "first"},
+			{Key: "second", Text: "Second line", Mode: "expedition", Scene: "npc", Dialogue: "second"}}},
+		QuestDefinition{Key: "private-test", Name: "Private test", Kind: "side", Abandonable: true, RoomVariant: "skyway",
+			Steps: []QuestStep{{Key: "line", Text: "Private line", Mode: "skyway", Scene: "private", Dialogue: "line"}}})
+	start, err = start.WithQuests(definitions, byKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{
+		Username: strings.ToLower(rand.Text()), Password: rand.Text(), DisplayName: "Pathfinder",
+	}, backend.Player)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (characters.Profile, error) {
+		return start.Initialize(ctx, tx, account)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := NewService(store, store.Configs, byKey, DefaultGrowthRules(), templates, start)
+	save, err := service.playerSaveView(ctx, account.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return service, profile, save
+}
+
+func TestPostgresQuestNodesAndDefeatsSurviveReentry(t *testing.T) {
+	store := testStore(t)
+	s, profile, save := progressionFixture(t, store)
+	ctx := t.Context()
+	actor := combat.WithView(netcode.ActorState{ID: 1, X: save.Position.X, Z: save.Position.Z}, &combat.View{Health: 100, MaxHealth: 200})
+	observation := RoomObservation{ID: "home", WorldID: save.WorldID, Mode: save.WorldMode, Personal: true, Actor: actor, HasActor: true}
+	action := func(quest, step string, op questAction, expected error) {
+		t.Helper()
+		definition, _ := s.quests.find(quest)
+		_, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (questCursor, error) {
+			cursors, err := readQuestCursors(ctx, tx, profile.AccountID)
+			if err != nil {
+				return questCursor{}, err
+			}
+			return applyQuestAction(ctx, tx, profile.AccountID, step, op, observation, definition, cursors[quest])
+		})
+		if !errors.Is(err, expected) {
+			t.Fatalf("%s/%s action %d: %v, expected %v", quest, step, op, err, expected)
+		}
+	}
+	read := func() PlayerSave {
+		t.Helper()
+		fresh, err := s.playerSaveView(ctx, profile.AccountID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fresh
+	}
+	if _, err := s.PreparePlayerAdmission(ctx, directory.RoomView{CreateRoom: directory.CreateRoom{Mode: "arena"}}, profile, nil); !errors.Is(err, errQuestActivity) {
+		t.Fatalf("unfinished tutorial permitted entering the arena: %v", err)
+	}
+	tutorial := save.RequiredQuest.Key
+	action(tutorial, "", exitQuest, identity.ErrForbidden)
+	action(tutorial, "waypoint", completeQuestStep, postgres.ErrConflict)
+	action(tutorial, "opening", startQuestDialogue, nil)
+	if fresh := read(); fresh.Dialogue == nil || fresh.Dialogue.Node != "arrival" {
+		t.Fatalf("tutorial did not resume its open dialogue: %+v", fresh.Dialogue)
+	}
+	action(tutorial, "opening", completeQuestStep, nil)
+	action(tutorial, "waypoint", completeQuestStep, errQuestObjective)
+	goal := read().RequiredQuest.Current.Reach.Position
+	observation.Actor.X, observation.Actor.Z = goal.X, goal.Z
+	action(tutorial, "waypoint", completeQuestStep, nil)
+	action(tutorial, "waypoint", completeQuestStep, nil)
+	if fresh := read(); fresh.RequiredQuest != nil || fresh.Dialogue != nil || len(fresh.ActiveQuests) != 0 {
+		t.Fatalf("tutorial completion did not enable quest-free exploration: %+v", fresh)
+	}
+	accept := func(key string) {
+		t.Helper()
+		definition, _ := s.quests.find(key)
+		_, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
+			return struct{}{}, acceptQuest(ctx, tx, profile.AccountID, definition)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	accept("local-patrol")
+	accept("npc-test")
+	if fresh := read(); len(fresh.ActiveQuests) != 0 {
+		t.Fatalf("accepting tasks entered them: %+v", fresh.ActiveQuests)
+	}
+	action("local-patrol", "", enterQuest, nil)
+	action("npc-test", "", enterQuest, nil)
+	action("npc-test", "first", startQuestDialogue, nil)
+	action("npc-test", "first", completeQuestStep, nil)
+	action("npc-test", "second", startQuestDialogue, nil)
+	if fresh := read(); len(fresh.ActiveQuests) != 2 || fresh.Dialogue == nil || fresh.Dialogue.Node != "second" {
+		t.Fatalf("parallel quests or second dialogue lost: %+v", fresh)
+	}
+	action("local-patrol", "guards", completeQuestStep, errQuestObjective)
+	countDefeat := func(tick netcode.Tick, occurredAt time.Time) {
+		t.Helper()
+		_, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
+			return struct{}{}, s.quests.recordDefeats(ctx, tx, exploration.GuardRewards{Room: "home", MapKey: save.WorldMode,
+				Epoch: 1, Tick: tick, OccurredAt: occurredAt, Drops: []exploration.PersonalDrop{{Character: profile.ID, Guard: 20}}})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	countDefeat(1, time.Now().Add(-time.Hour))
+	for tick := netcode.Tick(2); tick <= 10; tick++ {
+		countDefeat(tick, time.Now())
+		countDefeat(tick, time.Now())
+	}
+	action("local-patrol", "guards", completeQuestStep, errQuestObjective)
+	countDefeat(11, time.Now())
+	action("local-patrol", "guards", completeQuestStep, nil)
+	action("npc-test", "second", completeQuestStep, nil)
+
+	private := directory.RoomView{Owner: profile.AccountID, CreateRoom: directory.CreateRoom{Mode: "skyway", Unlisted: true}}
+	if _, err := s.PreparePlayerAdmission(ctx, private, profile, nil); !errors.Is(err, errQuestActivity) {
+		t.Fatalf("unaccepted activity admitted into the private variant: %v", err)
+	}
+	accept("private-test")
+	if _, err := s.PreparePlayerAdmission(ctx, private, profile, nil); err != nil {
+		t.Fatal(err)
+	}
+	observation.Mode, observation.Personal = private.Mode, false
+	action("private-test", "", exitQuest, nil)
+	if fresh := read(); len(fresh.ActiveQuests) != 0 {
+		t.Fatalf("leaving a variant kept its scope active: %+v", fresh)
+	}
+}
+
+func TestPostgresPlayerSafeReturnHealthAndRosterRevival(t *testing.T) {
+	store := testStore(t)
+	s, profile, initial := progressionFixture(t, store)
+	ctx := t.Context()
+	home := directory.RoomView{ID: "home", WorldID: initial.WorldID, Owner: profile.AccountID,
+		CreateRoom: directory.CreateRoom{Mode: initial.WorldMode, Personal: true}}
+	child := home
+	child.ID, child.Mode = "child", "forest-chamber"
+	checkpoint := func(room directory.RoomView, character characters.Profile, point worlds.PersonalPosition, health int32) {
+		t.Helper()
+		actor := combat.WithView(netcode.ActorState{ID: 1, X: point.X, Y: point.Y, Z: point.Z}, &combat.View{Health: health, MaxHealth: 200})
+		_, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
+			if err := worlds.WritePersonalPosition(ctx, tx, room.WorldID, character.ID, room.Mode, point); err != nil {
+				return struct{}{}, err
+			}
+			return struct{}{}, s.SavePlayerActor(ctx, tx, room, character, actor, true)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() PlayerSave {
+		t.Helper()
+		save, err := readPlayerSave(ctx, store.DB(), profile.AccountID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return save
+	}
+	safe := worlds.PersonalPosition{X: -2200, Z: -10200}
+	last := worlds.PersonalPosition{X: -2500, Z: -13600}
+	checkpoint(home, profile, safe, 83)
+	checkpoint(home, profile, last, 71)
+	if save := read(); save.Position != last || save.SafePosition != safe || save.Health == nil || *save.Health != 71 || save.Away {
+		t.Fatalf("normal logout: %+v", save)
+	}
+	checkpoint(child, profile, worlds.PersonalPosition{X: 800, Z: 700}, 49)
+	if save := read(); save.Position != safe || !save.Away || save.Health == nil || *save.Health != 49 {
+		t.Fatalf("away logout: %+v", save)
+	}
+	data, err := s.restorePlayerActor(ctx, home, profile, []byte(`{}`))
+	var restored combat.PlayerProfile
+	if err != nil || json.Unmarshal(data, &restored) != nil || restored.Spawn == nil || restored.Spawn.X != safe.X ||
+		restored.Health == nil || *restored.Health != 49 || restored.Passage != nil {
+		t.Fatalf("restore safe point and HP without passage effects: %s, %v", data, err)
+	}
+	checkpoint(home, profile, last, 0)
+	if save := read(); !save.Reviving || save.Position != last || save.Health != nil {
+		t.Fatalf("no waypoint should revive in place: %+v", save)
+	}
+	checkpoint(home, profile, last, 200)
+	second, err := store.CreateCharacter(ctx, profile.AccountID, "Other pilot", profile.Template, profile.Save.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkpoint(home, profile, last, 0)
+	if save := read(); save.Reviving || save.Health == nil || *save.Health != 0 {
+		t.Fatalf("a living roster member should prevent full revival: %+v", save)
+	}
+	if _, err := store.DB().ExecContext(ctx, `UPDATE player_saves SET revival_point='southern-lookout' WHERE account_id=$1`, profile.AccountID); err != nil {
+		t.Fatal(err)
+	}
+	checkpoint(child, second.Profile, worlds.PersonalPosition{X: 100, Z: 400}, 0)
+	if save := read(); !save.Reviving || save.ResumeCharacterID != second.ID || save.Position != (worlds.PersonalPosition{X: 1100, Z: -8800}) ||
+		save.SafePosition != safe {
+		t.Fatalf("expected the last unlocked point after full defeat: %+v", save)
+	}
+}

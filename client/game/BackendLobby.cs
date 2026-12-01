@@ -226,6 +226,13 @@ public partial class BackendLobby : Control
         }
         await next.HeartbeatAsync(stop);
         await RefreshAsync(stop);
+        if (_playerSave is { } save && (save.RequiredQuest is not null || save.Dialogue is not null || save.Reviving))
+        {
+            var entry = await next.ContinuePlayerAsync(stop);
+            var character = _characterList.FirstOrDefault(character => character.Id == entry.Grant.CharacterId);
+            if (character is not null)
+                EnterPersonalWorld(entry.Grant, character, stop);
+        }
         UploadPoseReports();
     }
 
@@ -241,7 +248,7 @@ public partial class BackendLobby : Control
         stop.ThrowIfCancellationRequested();
         _playerSave = save;
         _modeList = modes;
-        SetCharacters(characters, selectedCharacter ?? save.ProtagonistId);
+        SetCharacters(characters, selectedCharacter ?? save.ResumeCharacterId);
         SetRooms(rooms, selectedRoom);
         SetOptions(_modes, modes.Select(item => $"{item.Name ?? ModeName(item.Key)} · {item.Capacity} 人"),
             Array.FindIndex(modes, item => item.Key == mode), "暂无玩法");

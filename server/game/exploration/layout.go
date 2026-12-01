@@ -61,6 +61,8 @@ type Layout struct {
 	Bounds                      Rect                  `json:"bounds"`
 	Camp                        Point                 `json:"camp"`
 	PlayerStart                 *Point                `json:"player_start,omitempty"`
+	SafeReturns                 []Rect                `json:"safe_returns,omitempty"`
+	RevivalPoints               []RevivalPoint        `json:"revival_points,omitempty"`
 	Blockers                    []Rect                `json:"blockers"`
 	Guards                      []Point               `json:"guards"`
 	CriticalEncounters          []CriticalEncounter   `json:"critical_encounters,omitempty"`
@@ -285,6 +287,9 @@ func (m Layout) compileCollision() (*CollisionCatalog, error) {
 	}
 	if m.PlayerStart != nil && (m.Parent != "" || !collision.Walkable(0, *m.PlayerStart)) {
 		return nil, fmt.Errorf("invalid player start in %q", m.Key)
+	}
+	if err := m.validateRecovery(collision); err != nil {
+		return nil, err
 	}
 	keys := make(map[string]bool, len(m.Portals))
 	for _, p := range m.Portals {

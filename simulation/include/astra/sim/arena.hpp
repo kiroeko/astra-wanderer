@@ -198,6 +198,7 @@ public:
     [[nodiscard]] std::size_t last_npc_steps() const noexcept;
     [[nodiscard]] std::size_t last_movement_blockers_tested() const noexcept;
     void set_collision_blocks(std::span<const ArenaBounds> blocks, std::int32_t cell_size = 8'000);
+    void set_protected_areas(std::span<const ArenaBounds> areas);
     // Apply a server-resolved projectile hit after the melee step at the same tick.
     [[nodiscard]] bool damage_npc(Combatant owner, Combatant target, std::int32_t damage);
     [[nodiscard]] Position camp() const noexcept;

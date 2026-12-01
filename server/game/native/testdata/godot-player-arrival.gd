@@ -10,20 +10,12 @@ func run():
     lobby.get_node("%Origin").text = OS.get_environment("ASTRA_ARRIVAL_ORIGIN")
     lobby.get_node("%Username").text = OS.get_environment("ASTRA_ARRIVAL_USERNAME")
     lobby.get_node("%Password").text = OS.get_environment("ASTRA_ARRIVAL_PASSWORD")
-    lobby.show()
-    lobby.get_node("%SignIn").pressed.emit()
-    if not await until(func(): return lobby.get_node("%Worlds").visible):
-        fail("New player sign-in failed: " + lobby.get_node("%Message").text)
-        return
-    if lobby.get_node("%Characters").item_count != 1:
-        fail("The save did not load the initialized protagonist.")
-        return
-
     var camera = game.get_node("Camera")
     var normal_zoom = camera.zoom
-    lobby.get_node("%EnterPlayerWorld").pressed.emit()
+    lobby.show()
+    lobby.get_node("%SignIn").pressed.emit()
     if not await until(func(): return camera.zoom.x < normal_zoom.x * 0.8):
-        fail("The first world entry did not start the opening camera.")
+        fail("Sign-in did not enter the required quest: " + lobby.get_node("%Message").text)
         return
     if not await until(func(): return camera.zoom.is_equal_approx(normal_zoom)):
         fail("The opening camera did not return to the player.")
@@ -33,6 +25,18 @@ func run():
         fail("The protagonist did not spawn at the authored starting position.")
         return
 
+    var hud = game.get_node("Interface/HUD")
+    Input.action_press("arena_down")
+    var finished = await until(func(): return "新手教程已完成" in hud.get_node("%Feedback").text)
+    Input.action_release("arena_down")
+    if not finished:
+        fail("The authoritative waypoint did not complete the required quest.")
+        return
+
+    hud.get_node("%Leave").pressed.emit()
+    if not await until(func(): return lobby.visible):
+        fail("The completed tutorial did not release and save its seat.")
+        return
     await create_timer(0.5).timeout
     print("PLAYER_ARRIVAL_GODOT_PASS")
     quit(0)

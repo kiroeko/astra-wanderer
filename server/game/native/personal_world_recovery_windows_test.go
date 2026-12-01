@@ -141,7 +141,8 @@ func testPostgresGodotPersonalWorldAfterHostExit(t *testing.T, resumeAuthority b
 	if err := store.SaveCharacter(ctx, account.ID, player.Character, roster[0].Revision, []byte(personalRecoveryCharacterSave)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.DB().ExecContext(ctx, `UPDATE player_saves SET story_stage='exploration' WHERE account_id=$1`, account.ID); err != nil {
+	if _, err := store.DB().ExecContext(ctx, `UPDATE player_quests SET step_key='waypoint', completed=TRUE, entered=FALSE, playing=FALSE
+		WHERE account_id=$1 AND quest_key='first-steps'`, account.ID); err != nil {
 		t.Fatal(err)
 	}
 	if output, err := exec.CommandContext(ctx, "python", "-B", "../../scripts/prepare_godot_fixture.py", godot, work).CombinedOutput(); err != nil {

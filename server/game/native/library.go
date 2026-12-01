@@ -17,6 +17,7 @@ type Library struct {
 	expeditionSetPlayer, expeditionState, expeditionStep             nativeabi.Procedure
 	expeditionRestorePlayer                                          nativeabi.Procedure
 	expeditionCreateMap, expeditionSetCollision                      nativeabi.Procedure
+	expeditionSetProtectedAreas                                      nativeabi.Procedure
 	expeditionWake, expeditionSleep, expeditionDamage                nativeabi.Procedure
 	expeditionReset                                                  nativeabi.Procedure
 	mapMove                                                          nativeabi.Procedure
@@ -41,6 +42,7 @@ func Load(path string) (*Library, error) {
 		{Name: "astra_combat_read_attributes", Destination: &lib.combatAttributes},
 		{Name: "astra_expedition_create", Destination: &lib.expeditionCreateMap},
 		{Name: "astra_expedition_set_collision", Destination: &lib.expeditionSetCollision},
+		{Name: "astra_expedition_set_protected_areas", Destination: &lib.expeditionSetProtectedAreas},
 		{Name: "astra_expedition_wake_npc", Destination: &lib.expeditionWake},
 		{Name: "astra_expedition_sleep_npc", Destination: &lib.expeditionSleep},
 		{Name: "astra_expedition_reset_npc", Destination: &lib.expeditionReset},

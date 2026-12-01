@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -34,7 +35,9 @@ func TestPostgresRegistrationCreatesOneIndependentPlayerSave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	(&Service{Store: store}).registerPlayerSave(api)
+	service := &Service{Store: store, quests: start.quests}
+	service.registerPlayerSave(api)
+	service.registerQuests(api)
 	request := func(method, path, token string, body any) *httptest.ResponseRecorder {
 		data, _ := json.Marshal(body)
 		req := httptest.NewRequestWithContext(t.Context(), method, path, bytes.NewReader(data))
@@ -94,7 +97,8 @@ func TestPostgresRegistrationCreatesOneIndependentPlayerSave(t *testing.T) {
 	}
 	save, other := read(session), read(peer)
 	if session.ID != account.ID || save.WorldID == other.WorldID || save.ProtagonistID == other.ProtagonistID ||
-		save.WorldLevel != 1 || save.StoryStage != IntroStage || save.Position != start.Definition().Position {
+		save.WorldLevel != 1 || save.Position != start.Definition().Position || save.RequiredQuest == nil ||
+		save.RequiredQuest.Kind != "main" || save.RequiredQuest.Status != "entered" || save.RequiredQuest.Current.Key != "opening" {
 		t.Fatalf("incorrect starting saves: owner=%+v peer=%+v", save, other)
 	}
 	var roster []backend.Character
@@ -102,15 +106,9 @@ func TestPostgresRegistrationCreatesOneIndependentPlayerSave(t *testing.T) {
 	if len(roster) != 1 || roster[0].ID != save.ProtagonistID || roster[0].Template != start.Definition().Template {
 		t.Fatalf("incorrect starting roster: %+v", roster)
 	}
-	for range 2 {
-		var completed PlayerSave
-		decode(request(http.MethodPut, "/v1/player-save/intro", session.AccessToken, nil), http.StatusOK, &completed)
-		if completed.StoryStage != ExplorationStage || completed.WorldID != save.WorldID {
-			t.Fatalf("arrival modified the saved world: %+v", completed)
-		}
-	}
-	if latest := read(peer); latest != other {
-		t.Fatalf("one player's arrival changed another save: %+v", latest)
+	decode(request(http.MethodDelete, "/v1/quests/"+save.RequiredQuest.Key, session.AccessToken, nil), http.StatusForbidden, nil)
+	if latest := read(peer); !reflect.DeepEqual(latest, other) {
+		t.Fatalf("one player's quest command changed another save: %+v", latest)
 	}
 	for _, path := range []string{"/v1/save-slots", "/v1/admin/accounts/" + account.ID + "/save-slots", "/v1/sessions/guest"} {
 		method := http.MethodGet
@@ -128,7 +126,7 @@ func TestPostgresRegistrationCreatesOneIndependentPlayerSave(t *testing.T) {
 		SaveSlots json.RawMessage   `json:"save_slots"`
 	}
 	if err := json.Unmarshal(archive.Body.Bytes(), &data); err != nil || data.SaveSlots != nil || data.GameData.PlayerSave == nil ||
-		data.GameData.PlayerSave.StoryStage != ExplorationStage || data.GameData.PlayerSave.ProtagonistID != save.ProtagonistID {
+		len(data.GameData.PlayerSave.Quests) != 1 || !data.GameData.PlayerSave.Quests[0].Entered || data.GameData.PlayerSave.ProtagonistID != save.ProtagonistID {
 		t.Fatalf("export did not contain the one player save: %v", err)
 	}
 }

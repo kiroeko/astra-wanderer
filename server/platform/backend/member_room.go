@@ -265,7 +265,7 @@ func (r *Rooms) beginPassage(ctx context.Context, source placement, destination 
 		return admission.Grant{}, ErrNotFound
 	}
 	if source.progress != nil {
-		if err := r.checkpoint(ctx, source); err != nil {
+		if err := r.checkpoint(ctx, source, false); err != nil {
 			return admission.Grant{}, err
 		}
 	}
@@ -283,16 +283,19 @@ func (r *Rooms) beginPassage(ctx context.Context, source placement, destination 
 	} else {
 		data, err = mode.actorData(profile)
 	}
+	if err == nil && mode.PrepareAdmission != nil {
+		data, err = mode.PrepareAdmission(ctx, destination, profile, data)
+	}
 	if err != nil {
 		return admission.Grant{}, err
 	}
 	var progress *characterProgress
 	targetAdmission := netcode.Admission{Principal: character, ActorData: data, Reconnect: mode.reconnectRetention(profile),
 		HideMembership: mode.HideRoomMember != nil && mode.HideRoomMember(profile)}
-	if mode.Checkpoint != nil {
+	if mode.Checkpoint != nil || mode.SaveActor != nil {
 		targetAdmission.Checkpoint = new(netcode.ActorCheckpoint)
 		progress = &characterProgress{character: profile, actor: targetAdmission.Checkpoint, capture: mode.Checkpoint,
-			nextSave: time.Now().Add(checkpointInterval)}
+			save: mode.SaveActor, view: destination, nextSave: time.Now().Add(checkpointInterval)}
 		if destination.Personal {
 			progress.worldID, progress.modeKey = destination.WorldID, mode.Key
 		}

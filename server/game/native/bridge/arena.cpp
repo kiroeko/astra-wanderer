@@ -297,6 +297,27 @@ int32_t astra_expedition_set_collision(void* handle, const AstraMapRect* blocker
     }
 }
 
+int32_t astra_expedition_set_protected_areas(void* handle, const AstraMapRect* areas, uint32_t count) {
+    if (!handle || count > 128 || (count != 0 && !areas)) {
+        return -1;
+    }
+    try {
+        std::vector<ArenaBounds> bounds;
+        bounds.reserve(count);
+        for (uint32_t i = 0; i < count; ++i) {
+            const auto area = decode_rect(areas[i]);
+            if (!valid_rect(area)) {
+                return -1;
+            }
+            bounds.push_back(area);
+        }
+        static_cast<Arena*>(handle)->set_protected_areas(bounds);
+        return 0;
+    } catch (...) {
+        return -1;
+    }
+}
+
 int32_t astra_expedition_wake_npc(void* handle, uint32_t code, int32_t x, int32_t z) {
     if (!handle) {
         return -1;

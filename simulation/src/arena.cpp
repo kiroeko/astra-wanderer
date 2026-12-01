@@ -454,6 +454,7 @@ bool is_in_range(Position origin, Position target, std::int32_t radius) noexcept
 }
 
 struct Arena::State {
+    std::vector<ArenaBounds> protected_areas;
     explicit State(ArenaDescription description)
         : actors(std::move(description.attributes)), registry(actors.state_->registry),
           npc_tree(npc_behavior_tree(description.npc_behavior)),
@@ -904,6 +905,16 @@ struct Arena::State {
 
     void resolve_hit(Combatant source, Combatant target, std::int32_t damage) {
         const auto victim = entity_for(target);
+        if (!is_npc(target)) {
+            const auto position = registry.get<Position>(victim);
+            if (std::ranges::any_of(protected_areas, [&](const ArenaBounds& area) {
+                return position.x >= area.minimum.x && position.x <= area.maximum.x &&
+                    position.z >= area.minimum.z && position.z <= area.maximum.z;
+            })) {
+                events.push_back({CombatEventKind::attack_missed, tick, source, target});
+                return;
+            }
+        }
         auto& health = registry.get<Health>(victim);
         const bool was_alive = health.current > 0;
         damage = std::min(damage, health.current);
@@ -1191,6 +1202,7 @@ void Arena::restore_checkpoint(std::span<const std::uint8_t> bytes) {
         next->events.push_back({static_cast<CombatEventKind>(kind), next->tick, source, target, damage});
     }
     require(reader.remaining() == 0);
+    next->protected_areas = state_->protected_areas;
     state_ = std::move(next);
 }
 
@@ -1223,7 +1235,7 @@ void Arena::spawn_player(Combatant seat, const FighterConfig& config, std::optio
 
 void Arena::restore_player_passage(Combatant seat, std::int32_t health, Tick melee_wait) {
     const auto entity = state_->player_entity(seat);
-    if (entity == entt::null || health < 1 || melee_wait > std::numeric_limits<Tick>::max() - state_->tick) {
+    if (entity == entt::null || health < 0 || melee_wait > std::numeric_limits<Tick>::max() - state_->tick) {
         throw std::invalid_argument("Invalid player passage vitals.");
     }
     auto& attack = state_->registry.get<MeleeAttack>(entity);
@@ -1257,6 +1269,10 @@ std::size_t Arena::last_movement_blockers_tested() const noexcept {
 
 void Arena::set_collision_blocks(std::span<const ArenaBounds> blocks, std::int32_t cell_size) {
     state_->collision.replace(blocks, cell_size);
+}
+
+void Arena::set_protected_areas(std::span<const ArenaBounds> areas) {
+    state_->protected_areas.assign(areas.begin(), areas.end());
 }
 
 bool Arena::damage_npc(Combatant owner, Combatant target, std::int32_t damage) {

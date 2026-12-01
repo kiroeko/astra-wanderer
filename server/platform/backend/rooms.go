@@ -45,6 +45,9 @@ type Mode struct {
 	// PreferFilledRooms ranks available public quick-join rooms by held seats.
 	PreferFilledRooms bool
 	AdmissionData     func(Character) ([]byte, error)
+	// PrepareAdmission applies game policy to the computed actor data before
+	// a new seat or linked passage receives its ticket.
+	PrepareAdmission func(context.Context, roomdirectory.RoomView, Character, []byte) ([]byte, error)
 	// HideRoomMember is a trusted admission policy. A hidden seat still
 	// participates in gameplay but other players do not see it in the roster.
 	HideRoomMember func(Character) bool
@@ -60,6 +63,13 @@ type Mode struct {
 	PersonalAdmission  func(Character, *PersonalPosition) ([]byte, error)
 	// Checkpoint returns the updated save, or nil when nothing changed.
 	Checkpoint func(Character, netcode.ActorState) (json.RawMessage, error)
+	// SaveActor runs within the held seat's checkpoint transaction. The flag
+	// indicates the seat is being released, including after reconnect expiry.
+	SaveActor func(context.Context, *sql.Tx, roomdirectory.RoomView, Character, netcode.ActorState, bool) error
+	// RetireWhenEmpty releases an instance as soon as its last seat or held
+	// reconnect slot ends. Unoccupied rooms waiting for their first ticket keep
+	// the usual idle grace.
+	RetireWhenEmpty func(roomdirectory.CreateRoom) bool
 	// ReconnectRetention selects a trusted policy from the authoritative
 	// character at admission. Nil uses the mode's default reconnect grace.
 	ReconnectRetention func(Character) netcode.ReconnectRetention
@@ -89,6 +99,7 @@ type roomInstance struct {
 	parentRoom    string
 	worldID       string
 	idleSince     time.Time
+	used          bool
 }
 
 type placement struct {
@@ -105,6 +116,8 @@ type characterProgress struct {
 	character Character
 	actor     *netcode.ActorCheckpoint
 	capture   func(Character, netcode.ActorState) (json.RawMessage, error)
+	save      func(context.Context, *sql.Tx, roomdirectory.RoomView, Character, netcode.ActorState, bool) error
+	view      roomdirectory.RoomView
 	nextSave  time.Time
 	worldID   string
 	modeKey   string
@@ -729,8 +742,11 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 		}
 	}
 	admissions := make([]netcode.Admission, len(characters))
+	r.mu.RLock()
+	view := r.view(item)
+	r.mu.RUnlock()
 	for index, character := range characters {
-		admission, err := r.admission(ctx, mode, character, personal)
+		admission, err := r.admission(ctx, view, mode, character, personal)
 		if err != nil {
 			r.releaseAbsent(ctx, item.room, characters)
 			return nil, err
@@ -755,6 +771,12 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 			return nil, err
 		}
 	}
+	r.mu.Lock()
+	if current, ok := r.items[roomID]; ok && current.room == item.room {
+		current.used = true
+		r.items[roomID] = current
+	}
+	r.mu.Unlock()
 	return r.reservationGrants(item.room.Name(), mode, characters, reserved), nil
 }
 
@@ -790,9 +812,9 @@ func (r *Rooms) reservationGrants(roomID string, mode Mode, characters []Charact
 	return grants
 }
 
-func (r *Rooms) admission(ctx context.Context, mode Mode, character Character, personal *personalReservation) (netcode.Admission, error) {
+func (r *Rooms) admission(ctx context.Context, view roomdirectory.RoomView, mode Mode, character Character, personal *personalReservation) (netcode.Admission, error) {
 	admission := netcode.Admission{Principal: character.ID}
-	if mode.Checkpoint != nil {
+	if mode.Checkpoint != nil || mode.SaveActor != nil {
 		placed := r.placementOf(character.ID)
 		if placed.progress == nil {
 			if r.store == nil {
@@ -805,7 +827,7 @@ func (r *Rooms) admission(ctx context.Context, mode Mode, character Character, p
 				return netcode.Admission{}, err
 			}
 			placed.progress = &characterProgress{character: latest, actor: new(netcode.ActorCheckpoint),
-				capture: mode.Checkpoint, nextSave: time.Now().Add(checkpointInterval)}
+				capture: mode.Checkpoint, save: mode.SaveActor, view: view, nextSave: time.Now().Add(checkpointInterval)}
 			if personal != nil {
 				placed.progress.worldID, placed.progress.modeKey = personal.WorldID, mode.Key
 			}
@@ -826,6 +848,9 @@ func (r *Rooms) admission(ctx context.Context, mode Mode, character Character, p
 			admission.ActorData, err = mode.PersonalAdmission(character, point)
 		}
 	}
+	if err == nil && mode.PrepareAdmission != nil {
+		admission.ActorData, err = mode.PrepareAdmission(ctx, view, character, admission.ActorData)
+	}
 	admission.Reconnect = mode.reconnectRetention(character)
 	admission.HideMembership = mode.HideRoomMember != nil && mode.HideRoomMember(character)
 	return admission, err
@@ -840,7 +865,7 @@ func (r *Rooms) releaseSeat(ctx context.Context, roomID, character string) error
 		placed = r.placementOf(character)
 	}
 	if placed.progress != nil && r.LeaseActive() {
-		if err := r.checkpoint(ctx, placed); err != nil {
+		if err := r.checkpoint(ctx, placed, true); err != nil {
 			return err
 		}
 	}
@@ -1206,10 +1231,11 @@ func (r *Rooms) roomsDueToRetire(now time.Time) []string {
 			timeout = matchIdleTimeout
 		}
 		occupancy := item.room.Occupancy()
+		retireEmpty := r.modes[item.definition.Mode].RetireWhenEmpty
 		if occupied(occupancy) || parentsWithVisitors[id] {
 			item.idleSince = now
 			r.items[id] = item
-		} else if now.Sub(item.idleSince) >= timeout {
+		} else if item.used && retireEmpty != nil && retireEmpty(item.definition) || now.Sub(item.idleSince) >= timeout {
 			due = append(due, id)
 		}
 	}
@@ -1243,7 +1269,7 @@ func (r *Rooms) reapCharacter(ctx context.Context, id string, now time.Time) err
 	if placed.progress == nil || !r.LeaseActive() || now.Before(placed.progress.nextSave) {
 		return nil
 	}
-	if err := r.checkpoint(ctx, placed); err != nil {
+	if err := r.checkpoint(ctx, placed, false); err != nil {
 		return err
 	}
 	placed.progress.nextSave = now.Add(checkpointInterval)

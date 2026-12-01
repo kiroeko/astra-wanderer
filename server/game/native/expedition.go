@@ -48,6 +48,8 @@ type expedition struct {
 	players                   []netcode.ActorID
 	plannedSeats              []netcode.ActorID
 	profiles                  []nativePlayerProfile
+	activities                []combat.ActivityPolicy
+	campaign                  []bool
 	projectileGrants          [][]uint32
 	rangedDamageBonus         []int32
 	revisions                 []uint32
@@ -132,9 +134,25 @@ func (e *expedition) configureRuntime(seats, npcCapacity, eventCapacity int, rat
 	}
 	e.Close()
 	e.handle, e.rate = handle, rate
+	if len(e.layout.RevivalPoints) > 0 {
+		areas := make([]exploration.Rect, 0, len(e.layout.RevivalPoints))
+		for _, point := range e.layout.RevivalPoints {
+			x, z, radius := point.Position.X, point.Position.Z, point.Radius
+			areas = append(areas, exploration.Rect{
+				Min: exploration.Point{X: max(x-radius, e.layout.Bounds.Min.X), Z: max(z-radius, e.layout.Bounds.Min.Z)},
+				Max: exploration.Point{X: min(x+radius, e.layout.Bounds.Max.X), Z: min(z+radius, e.layout.Bounds.Max.Z)},
+			})
+		}
+		if e.lib.setExpeditionProtectedAreas(handle, areas) != 0 {
+			e.Close()
+			return errors.New("cannot configure expedition revival protection")
+		}
+	}
 	e.players = make([]netcode.ActorID, seats)
 	e.plannedSeats = make([]netcode.ActorID, seats)
 	e.profiles = make([]nativePlayerProfile, seats)
+	e.activities = make([]combat.ActivityPolicy, seats)
+	e.campaign = make([]bool, seats)
 	e.projectileGrants = make([][]uint32, seats)
 	e.rangedDamageBonus = make([]int32, seats)
 	e.revisions = make([]uint32, seats)
@@ -208,6 +226,8 @@ func (e *expedition) changeSeat(change netcode.SeatChange) error {
 		}
 		e.players[seat] = 0
 		e.profiles[seat] = nativePlayerProfile{}
+		e.activities[seat] = combat.ActivityPolicy{}
+		e.campaign[seat] = false
 		e.projectileGrants[seat] = nil
 		e.rangedDamageBonus[seat] = 0
 		e.projectiles.clearSeat(seat)
@@ -228,8 +248,14 @@ func (e *expedition) changeSeat(change netcode.SeatChange) error {
 		if err := e.restoreSeatTransfer(seat, *admission.Passage); err != nil {
 			return err
 		}
+	} else if admission.Health != nil && e.lib.restoreExpeditionPlayer(e.handle, seat, *admission.Health, 0) != 0 {
+		return errors.New("cannot restore saved expedition health")
 	}
 	e.players[seat], e.profiles[seat] = change.Actor, profile
+	e.campaign[seat] = admission.Campaign
+	if admission.Activity != nil {
+		e.activities[seat] = *admission.Activity
+	}
 	e.rangedDamageBonus[seat] = admission.RangedDamageBonus
 	e.fighters[seat] = fighterView{}
 	return nil
@@ -281,7 +307,8 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 		if seat < 0 || player.Actor == 0 {
 			return netcode.Frame{}, errors.New("unknown expedition player input")
 		}
-		commands[seat].x, commands[seat].z = player.Move.X, player.Move.Z
+		move := e.activityMovement(seat, player.Move)
+		commands[seat].x, commands[seat].z = move.X, move.Z
 	}
 	applied := make([]bool, len(input.Commands))
 	first := e.firstCommands
@@ -306,7 +333,7 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 			}
 		case ArenaRestart:
 			previous := e.fighters[seat]
-			if len(command.Payload) != roundRevisionBytes || previous.maxHealth == 0 || previous.health > 0 {
+			if e.campaign[seat] || len(command.Payload) != roundRevisionBytes || previous.maxHealth == 0 || previous.health > 0 {
 				continue
 			}
 			if err := e.respawn(seat); err != nil {
@@ -363,7 +390,12 @@ func (e *expedition) respawn(seat int) error {
 		return errors.New("cannot clear the defeated expedition actor")
 	}
 	profile := e.profiles[seat]
-	profile.fields &^= nativeProfilePosition
+	if e.activities[seat].Bounds != nil {
+		profile.x, profile.z = e.fighters[seat].x, e.fighters[seat].z
+		profile.fields |= nativeProfilePosition
+	} else {
+		profile.fields &^= nativeProfilePosition
+	}
 	e.fighters[seat] = fighterView{}
 	return e.spawn(seat, profile)
 }

@@ -2,6 +2,7 @@ package game
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ func (s *Service) PersistGuardDrops(ctx context.Context, m outbox.Message) error
 
 func (s *Service) PersistGuardDropBatch(ctx context.Context, messages []outbox.Message) error {
 	var pending []pendingDrop
+	var objectives []exploration.GuardRewards
 	for _, m := range messages {
 		if m.Kind != GuardDropKind || m.Version != 1 {
 			return fmt.Errorf("unsupported guard-drop kind %q or format %d", m.Kind, m.Version)
@@ -35,8 +37,22 @@ func (s *Service) PersistGuardDropBatch(ctx context.Context, messages []outbox.M
 			return errors.New("invalid guard-drop delivery")
 		}
 		pending = append(pending, pendingGuardDrops(rewards)...)
+		if s.quests.hasDefeatObjective(rewards.MapKey) {
+			objectives = append(objectives, rewards)
+		}
 	}
-	return s.stageDrops(ctx, pending)
+	if err := s.stageDrops(ctx, pending); err != nil || len(objectives) == 0 {
+		return err
+	}
+	_, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
+		for _, rewards := range objectives {
+			if err := s.quests.recordDefeats(ctx, tx, rewards); err != nil {
+				return struct{}{}, err
+			}
+		}
+		return struct{}{}, nil
+	})
+	return err
 }
 
 func pendingGuardDrops(rewards exploration.GuardRewards) []pendingDrop {

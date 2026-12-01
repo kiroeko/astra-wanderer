@@ -64,6 +64,14 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	if !foundStart {
 		return nil, fmt.Errorf("gameplay.starting_world %q is missing from the map catalog", startMode)
 	}
+	questLayouts := make(map[string]*exploration.Layout, len(layouts))
+	for i := range layouts {
+		questLayouts[layouts[i].Key] = &layouts[i]
+	}
+	start, err = start.WithQuests(settings.Quests, questLayouts)
+	if err != nil {
+		return nil, fmt.Errorf("gameplay.quests: %w", err)
+	}
 	configs, err := settings.roomConfigs(declarations, defaults, overrides, properties, stringProperties, confirmationSeconds, waitStages)
 	if err != nil {
 		return nil, err
@@ -153,7 +161,7 @@ func (c *Catalog) Templates() game.TemplateCatalog { return c.templates }
 func (c *Catalog) PlayerStart() game.PlayerStart { return c.start }
 
 func (c *Catalog) NewService(store game.GameplayPersistence, configs game.GameplayConfigs) *game.Service {
-	return game.NewService(store, configs, c.layouts, c.growth, c.templates)
+	return game.NewService(store, configs, c.layouts, c.growth, c.templates, c.start)
 }
 
 // Definitions adapts the same mode catalog for a matcher with no local simulation.

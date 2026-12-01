@@ -72,23 +72,29 @@ type settlementSignal func(context.Context, directory.PersonalResultSource, uint
 
 // Service wires this game's persistent operations to its host and content catalog.
 type Service struct {
-	Store            GameplayPersistence
-	Configs          GameplayConfigs
-	Exploration      ExplorationAccess
-	FarmWorld        FarmWorld
-	EditableWorld    EditableWorld
-	Passages         Passages
-	layouts          map[string]*exploration.Layout
-	growth           GrowthRules
-	templates        TemplateCatalog
-	settlementSignal atomic.Pointer[settlementSignal]
+	Store               GameplayPersistence
+	Configs             GameplayConfigs
+	Exploration         ExplorationAccess
+	FarmWorld           FarmWorld
+	EditableWorld       EditableWorld
+	Passages            Passages
+	layouts             map[string]*exploration.Layout
+	growth              GrowthRules
+	templates           TemplateCatalog
+	quests              questCatalog
+	SignalRoom          func(context.Context, string, string, []byte) ([]byte, error)
+	CloseQuestRoom      func(context.Context, string, string) error
+	ReleaseDefeatedSeat func(context.Context, string, identity.Identity, string, netcode.ActorID, uint32) error
+	OpenOwnedWorld      func(context.Context, identity.Identity, string, string) (admission.Grant, error)
+	OpenActivityRoom    func(context.Context, identity.Identity, string, string) (admission.Grant, error)
+	settlementSignal    atomic.Pointer[settlementSignal]
 }
 
 // NewService receives validated authored layouts from the release catalog.
 // The simulation and the gameplay service treat those compiled maps as immutable.
 func NewService(store GameplayPersistence, configs GameplayConfigs, layouts map[string]*exploration.Layout,
-	growth GrowthRules, templates TemplateCatalog) *Service {
-	return &Service{Store: store, Configs: configs, layouts: layouts, growth: growth, templates: templates}
+	growth GrowthRules, templates TemplateCatalog, start PlayerStart) *Service {
+	return &Service{Store: store, Configs: configs, layouts: layouts, growth: growth, templates: templates, quests: start.quests}
 }
 
 // BindSettlementSignal publishes the host's result notification to the running effect worker.

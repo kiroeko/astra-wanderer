@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"time"
 
@@ -24,7 +26,10 @@ type accountGameExport struct {
 
 type accountPlayerSaveExport struct {
 	PlayerSave
-	WorldState json.RawMessage `json:"world_state"`
+	WorldState     json.RawMessage  `json:"world_state"`
+	Quests         []questCursor    `json:"quests"`
+	Vitals         map[string]int32 `json:"vitals"`
+	RevivalUnlocks []string         `json:"revival_unlocks"`
 }
 
 type accountFarmExport struct {
@@ -49,7 +54,20 @@ func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.Ra
 		if err != nil {
 			return nil, fmt.Errorf("export player world: %w", err)
 		}
-		archive.PlayerSave = &accountPlayerSaveExport{PlayerSave: player, WorldState: world.Data}
+		cursors, err := readQuestCursors(ctx, tx, account)
+		if err != nil {
+			return nil, fmt.Errorf("export quest progress: %w", err)
+		}
+		quests := make([]questCursor, 0, len(cursors))
+		for _, key := range slices.Sorted(maps.Keys(cursors)) {
+			quests = append(quests, cursors[key])
+		}
+		player.Health = nil     // The archive preserves vitals for the entire roster below.
+		player.RevivalRoom = "" // A live seat belongs to the original host, not the archive.
+		archive.PlayerSave = &accountPlayerSaveExport{PlayerSave: player, WorldState: world.Data, Quests: quests}
+		if err := readAccountContinuity(ctx, tx, account, archive.PlayerSave); err != nil {
+			return nil, err
+		}
 	case !postgres.IsMissing(err):
 		return nil, fmt.Errorf("export player save: %w", err)
 	}
@@ -82,6 +100,44 @@ func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.Ra
 		return nil, fmt.Errorf("export farm world: %w", err)
 	}
 	return json.Marshal(archive)
+}
+
+func readAccountContinuity(ctx context.Context, tx *sql.Tx, account string, archive *accountPlayerSaveExport) error {
+	rows, err := tx.QueryContext(ctx, `SELECT v.character_id,v.health FROM player_character_vitals v
+		JOIN characters c ON c.id=v.character_id WHERE c.account_id=$1`, account)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	archive.Vitals = make(map[string]int32)
+	for rows.Next() {
+		var character string
+		var health int32
+		if err := rows.Scan(&character, &health); err != nil {
+			return err
+		}
+		archive.Vitals[character] = health
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	rows, err = tx.QueryContext(ctx, `SELECT point_key FROM player_revival_unlocks WHERE account_id=$1 ORDER BY point_key`, account)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	archive.RevivalUnlocks = make([]string, 0)
+	for rows.Next() {
+		var point string
+		if err := rows.Scan(&point); err != nil {
+			return err
+		}
+		archive.RevivalUnlocks = append(archive.RevivalUnlocks, point)
+	}
+	return rows.Err()
 }
 
 func exportGameRows(ctx context.Context, tx *sql.Tx, account string, remainingRows, remainingBytes *int,

@@ -146,6 +146,7 @@ typedef struct AstraMapRect {
 ASTRA_SIM_API void* astra_expedition_create(const AstraMapRect* bounds, const AstraMapPoint* camp,
     int32_t detection_range, uint32_t rate, uint32_t player_count);
 ASTRA_SIM_API int32_t astra_expedition_set_collision(void* handle, const AstraMapRect* blockers, uint32_t count, int32_t cell_size);
+ASTRA_SIM_API int32_t astra_expedition_set_protected_areas(void* handle, const AstraMapRect* areas, uint32_t count);
 ASTRA_SIM_API int32_t astra_expedition_wake_npc(void* handle, uint32_t code, int32_t x, int32_t z);
 // A return value of 1 defers sleep until an in-flight combat action finishes.
 ASTRA_SIM_API int32_t astra_expedition_sleep_npc(void* handle, uint32_t code);

@@ -182,7 +182,7 @@ func (r *Rooms) restoreRoom(ctx context.Context, candidate retainedRoomCheckpoin
 		}
 		return CommitIdempotent(ctx, checkpointTaskTimeout, func(work context.Context) error {
 			return r.directory.publishRecovery(work, claim, room, func(tx *sql.Tx, seats []recoverySeatAccess) error {
-				return r.prepareRecoveryPlacements(work, tx, mode, room, seats, placements, candidate.View.WorldID)
+				return r.prepareRecoveryPlacements(work, tx, mode, room, seats, placements, candidate.View)
 			})
 		})
 	}
@@ -194,19 +194,19 @@ func (r *Rooms) restoreRoom(ctx context.Context, candidate retainedRoomCheckpoin
 		r.setPlacement(id, placed)
 	}
 	r.items[candidate.Room] = roomInstance{control: newRoomControlGate(), room: room, owner: candidate.View.Owner, definition: candidate.View.CreateRoom,
-		createRequest: candidate.Original, requestID: candidate.RequestKey, matchRoom: candidate.MatchRoom, worldID: candidate.View.WorldID, idleSince: time.Now()}
+		createRequest: candidate.Original, requestID: candidate.RequestKey, matchRoom: candidate.MatchRoom, worldID: candidate.View.WorldID, idleSince: time.Now(), used: true}
 	return nil
 }
 
 func (r *Rooms) prepareRecoveryPlacements(ctx context.Context, tx *sql.Tx, mode Mode, room *netcode.Room,
-	seats []recoverySeatAccess, placements map[string]placement, world string) error {
+	seats []recoverySeatAccess, placements map[string]placement, view roomdirectory.RoomView) error {
 	for _, seat := range seats {
 		if r.placementOf(seat.Character).room != nil || r.bans[seat.Account].After(time.Now()) {
 			return ErrConflict
 		}
-		placed := placement{room: room, account: seat.Account, personalWorld: world,
+		placed := placement{room: room, account: seat.Account, personalWorld: view.WorldID,
 			access: admission.AccessState{Generation: seat.Generation, Session: seat.Session, Valid: true}}
-		if mode.Checkpoint != nil {
+		if mode.Checkpoint != nil || mode.SaveActor != nil {
 			character, err := ReadCharacterInTx(ctx, tx, seat.Account, seat.Character)
 			if err != nil {
 				return err
@@ -216,7 +216,10 @@ func (r *Rooms) prepareRecoveryPlacements(ctx context.Context, tx *sql.Tx, mode 
 				return err
 			}
 			placed.progress = &characterProgress{character: character, actor: progress,
-				capture: mode.Checkpoint, nextSave: time.Now().Add(checkpointInterval), worldID: world, modeKey: mode.Key}
+				capture: mode.Checkpoint, save: mode.SaveActor, view: view, nextSave: time.Now().Add(checkpointInterval), modeKey: mode.Key}
+			if view.Personal {
+				placed.progress.worldID = view.WorldID
+			}
 		}
 		placements[seat.Character] = placed
 	}

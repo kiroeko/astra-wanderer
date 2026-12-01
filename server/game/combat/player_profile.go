@@ -15,6 +15,9 @@ type PlayerProfile struct {
 	SpawnY     int32             `json:"spawn_y,omitempty"`
 	Attributes FighterAttributes `json:"attributes,omitzero"`
 	Passage    *PassageCombat    `json:"passage,omitempty"`
+	Activity   *ActivityPolicy   `json:"activity,omitempty"`
+	Health     *int32            `json:"health,omitempty"`
+	Campaign   bool              `json:"campaign,omitempty"`
 	// ProjectileActions comes from the admitted character's authored template.
 	ProjectileActions []uint32 `json:"projectile_actions,omitempty"`
 	RangedDamageBonus int32    `json:"ranged_damage_bonus,omitempty"`
@@ -82,6 +85,12 @@ func (a FighterAttributes) Effective() FighterAttributes {
 }
 
 func (p PlayerProfile) Validate() error {
+	if p.Health != nil && (*p.Health < 0 || *p.Health > 1_000_000) {
+		return errors.New("invalid saved health")
+	}
+	if p.Activity != nil && p.Activity.Bounds != nil && !p.Activity.Bounds.Valid() {
+		return errors.New("invalid actor activity bounds")
+	}
 	if err := ValidateProjectileActions(p.ProjectileActions); err != nil {
 		return err
 	}

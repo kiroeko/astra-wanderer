@@ -8,6 +8,8 @@ public partial class ArenaClient
     private const double ArrivalDuration = 2.6;
     private bool _showingArrival;
     private double _arrivalElapsed;
+    private double _questRetry;
+    private bool _questRequest;
     private Vector2 _gameZoom;
 
     private void BeginWorldArrival()
@@ -19,9 +21,30 @@ public partial class ArenaClient
 
     private void UpdateWorldArrival(double delta)
     {
-        if (!_showingArrival || _lobby.Visible || _client?.TryRenderLocal(out _) != true)
+        if (_lobby.Visible || _client?.TryRenderLocal(out var local) != true || _managedGrant is not { } grant ||
+            _lobby.StartingQuest(grant) is not { Current: { } step } quest)
             return;
 
+        _questRetry = Math.Max(0, _questRetry - delta);
+        if (step.Reach is { } goal)
+        {
+            _ground.SetQuestGoal(goal);
+            var x = local.State.Position.X - goal.Position.X;
+            var z = local.State.Position.Z - goal.Position.Z;
+            if ((long)x * x + (long)z * z <= (long)goal.Radius * goal.Radius)
+                TryStartingQuestUpdate(grant, beginDialogue: false);
+            else
+                _hud.ShowFeedback($"{quest.Name} · {step.Text}");
+            return;
+        }
+
+        if (!_showingArrival)
+            return;
+        if (!quest.Playing)
+        {
+            TryStartingQuestUpdate(grant, beginDialogue: true);
+            return;
+        }
         _arrivalElapsed += delta;
         var t = (float)Math.Clamp(_arrivalElapsed / ArrivalDuration, 0, 1);
         var blend = t * t * (3 - 2 * t);
@@ -30,9 +53,32 @@ public partial class ArenaClient
         if (_arrivalElapsed < ArrivalDuration)
             return;
 
-        ResetWorldArrival();
-        if (_managedGrant is { } grant)
-            _ = _lobby.CompleteArrivalAsync(grant);
+        TryStartingQuestUpdate(grant, beginDialogue: false);
+    }
+
+    private async void TryStartingQuestUpdate(BackendGrant grant, bool beginDialogue)
+    {
+        if (_questRequest || _questRetry > 0)
+            return;
+        _questRequest = true;
+        try
+        {
+            if (await _lobby.UpdateStartingQuestAsync(grant, beginDialogue) && ReferenceEquals(grant, _managedGrant) &&
+                !beginDialogue)
+            {
+                ResetWorldArrival();
+                if (_lobby.StartingQuest(grant) is null)
+                {
+                    _ground.SetQuestGoal(null);
+                    _hud.ShowFeedback("新手教程已完成，可以自由探索");
+                }
+            }
+        }
+        finally
+        {
+            _questRequest = false;
+            _questRetry = 0.3;
+        }
     }
 
     private void ResetWorldArrival()

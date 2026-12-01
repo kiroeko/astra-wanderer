@@ -49,7 +49,7 @@ func TestPostgresGameOperationsReadEffectiveRules(t *testing.T) {
 	service := game.NewService(store, store.Configs, map[string]*exploration.Layout{
 		"overland": {Key: "overland", Name: "Overland"},
 		"vault":    {Key: "vault", Name: "Vault", Parent: "overland"},
-	}, game.GrowthRules{}, game.TemplateCatalog{})
+	}, game.GrowthRules{}, game.TemplateCatalog{}, game.PlayerStart{})
 	scrapeToken := rand.Text() + rand.Text()
 	newHost := func(farmEnabled bool) *httptest.Server {
 		var metrics backend.ApplicationMetrics

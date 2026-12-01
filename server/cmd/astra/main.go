@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"flag"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/hostlifecycle"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory/rediscache"
@@ -288,6 +290,15 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		modes = settings.catalog.Definitions()
 		host.PublicUDP = ""
 	}
+	for i := range modes {
+		modes[i].PrepareAdmission = func(ctx context.Context, room roomdirectory.RoomView, character backend.Character, data []byte) ([]byte, error) {
+			return gameService.PreparePlayerAdmission(ctx, room, character.Profile, data)
+		}
+		modes[i].SaveActor = func(ctx context.Context, tx *sql.Tx, room roomdirectory.RoomView, character backend.Character, actor netcode.ActorState, departing bool) error {
+			return gameService.SavePlayerActor(ctx, tx, room, character.Profile, actor, departing)
+		}
+		modes[i].RetireWhenEmpty = gameService.RetireEmptyRoom
+	}
 	rooms, err := backend.NewRooms(room.network, roomdirectory.Node{
 		ID: host.Node, Role: host.Role, API: host.PublicAPI, UDP: host.PublicUDP, DirectIP: room.directIP, UDPIdentity: room.identity,
 	}, modes)
@@ -358,6 +369,13 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	gameService.FarmWorld = rooms
 	gameService.EditableWorld = gameplayHost
 	gameService.Passages = gameplayHost
+	gameService.SignalRoom = rooms.Signal
+	gameService.ReleaseDefeatedSeat = rooms.LeavePersonalMember
+	gameService.OpenOwnedWorld = rooms.OpenOwnedWorld
+	gameService.OpenActivityRoom = rooms.OpenUnlistedRoom
+	gameService.CloseQuestRoom = func(ctx context.Context, room, account string) error {
+		return rooms.Close(ctx, room, account, false)
+	}
 	gameService.BindSettlementSignal(rooms.SignalPersonalResult)
 	gameService.RegisterRoutes(api)
 	prepare, finishPrepare := context.WithTimeout(stop, time.Minute)
