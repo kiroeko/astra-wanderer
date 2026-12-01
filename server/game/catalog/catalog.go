@@ -89,6 +89,13 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	if err != nil {
 		return nil, fmt.Errorf("gameplay.worlds: %w", err)
 	}
+	scaling := exploration.DefaultEncounterScaling()
+	if settings.WorldCombat != nil {
+		scaling = *settings.WorldCombat
+	}
+	if err := scaling.Validate(); err != nil {
+		return nil, fmt.Errorf("gameplay.world_combat: %w", err)
+	}
 	configs, err := settings.roomConfigs(declarations, defaults, overrides, properties, stringProperties, confirmationSeconds, waitStages)
 	if err != nil {
 		return nil, err
@@ -120,6 +127,17 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			}
 			declaration.recordChanges = !defined || policy.RecordChanges
 			declaration.temporary = defined && policy.Lifetime == game.WorldTemporary
+			if defined && policy.Lifetime == game.WorldPermanent && !layout.Home && layout.Spatial == nil && len(layout.Guards) != 0 {
+				compiled := *layout
+				if compiled.EncounterScaling == nil {
+					compiled.EncounterScaling = &scaling
+				}
+				declaration.layout = &compiled
+				questLayouts[layout.Key] = &compiled
+				declaration.personalSignals = append(declaration.personalSignals, exploration.WorldRankSignal)
+			} else if layout.EncounterScaling != nil {
+				return nil, fmt.Errorf("map %q cannot use world combat scaling outside a permanent exploration map with guards", layout.Key)
+			}
 			if declaration.temporary {
 				for _, encounter := range layout.CriticalEncounters {
 					if encounter.Delivery == exploration.EncounterGround {

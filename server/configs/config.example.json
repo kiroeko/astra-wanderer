@@ -80,6 +80,13 @@
     "enabled_modes": ["arena", "farm", "expedition", "forest-chamber", "forest-home", "skyway"],
     "starting_character": "vanguard",
     "starting_world": "expedition",
+    "world_combat": {
+      "health_per_level": 25,
+      "damage_per_level": 15,
+      "drop_per_level": 50,
+      "health_per_extra_player": 30,
+      "damage_per_extra_player": 0
+    },
     "worlds": {
       "expedition": { "record_changes": true, "lifetime": "permanent" },
       "skyway": { "record_changes": false, "lifetime": "temporary" }

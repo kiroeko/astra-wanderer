@@ -74,6 +74,24 @@ func (r Repository) ActiveWorld(ctx context.Context, owner, mode string) (RoomVi
 	return ScanRoom(r.db.QueryRowContext(ctx, query, owner, mode))
 }
 
+func (r Repository) OwnedPersonalRooms(ctx context.Context, owner string) ([]RoomView, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT r.snapshot`+liveRoom+` AND r.owner_id=$1 AND EXISTS (
+		SELECT 1 FROM world_states w WHERE w.id=r.world_id AND w.personal AND w.retired_at IS NULL) ORDER BY r.id`, owner)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var views []RoomView
+	for rows.Next() {
+		view, err := ScanRoom(rows)
+		if err != nil {
+			return nil, err
+		}
+		views = append(views, view)
+	}
+	return views, rows.Err()
+}
+
 func (r Repository) HeldRoom(ctx context.Context, character string) (RoomView, error) {
 	return ScanRoom(r.db.QueryRowContext(ctx, "SELECT r.snapshot"+liveRoom+
 		" AND r.id = (SELECT room_id FROM hosted_seats WHERE character_id = $1)", character))

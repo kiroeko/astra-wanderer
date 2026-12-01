@@ -111,14 +111,14 @@ func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, app
 			// A flight belongs to the admission revision. The growth bonus stays
 			// fixed for that revision, including across checkpoint restoration.
 			damage := e.projectileDamage(arrow.seat, arrow.action)
-			switch status := e.lib.damageExpeditionNPC(e.handle, expeditionOwnerCode(arrow.seat), guard.code, damage); {
-			case status < 0:
-				return nil, nil, false, fmt.Errorf("apply expedition projectile %d to guard %d: native status %d", arrow.ID, guard.code, status)
-			case status == 0:
+			switch health := e.lib.damageExpeditionNPC(e.handle, expeditionOwnerCode(arrow.seat), guard.code, damage); {
+			case health >= 0:
 				damaged = true
-				guard.health = max(0, guard.health-damage)
-			default:
+				guard.health = health
+			case health == -2:
 				result.Stop, result.Target = projectile.Expired, 0
+			default:
+				return nil, nil, false, fmt.Errorf("apply expedition projectile %d to guard %d: native status %d", arrow.ID, guard.code, health)
 			}
 		}
 		if result.Stop == projectile.Flying {

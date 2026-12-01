@@ -45,9 +45,9 @@ func writeGuardRefreshes(ctx context.Context, tx *sql.Tx, world string, refreshe
 	return nil
 }
 
-// LoadGuardCooldowns runs at fresh room publication, after the retired result
+// loadGuardCooldowns runs at fresh room publication, after the retired result
 // barrier. The next instance records the remaining ticks as a replay input.
-func LoadGuardCooldowns(ctx context.Context, tx *sql.Tx, world string, layout *exploration.Layout, rate uint32) ([]byte, error) {
+func loadGuardCooldowns(ctx context.Context, tx *sql.Tx, world string, layout *exploration.Layout, rate uint32) ([]exploration.GuardCooldown, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT spawn_key,
 		ceil(EXTRACT(EPOCH FROM (ready_at-statement_timestamp()))*$3::integer)::bigint
 		FROM exploration_guard_refreshes WHERE world_id=$1 AND map_key=$2 AND ready_at>statement_timestamp()
@@ -78,5 +78,5 @@ func LoadGuardCooldowns(ctx context.Context, tx *sql.Tx, world string, layout *e
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return exploration.EncodeGuardCooldowns(cooldowns), nil
+	return cooldowns, nil
 }

@@ -21,6 +21,7 @@ message View {
   bool withdrawing = 15;
   // This body fell and another member can take control on the following tick.
   bool awaiting_formation_switch = 16;
+  uint32 guard_drop_quantity = 17;
 }
 
 message ProjectileSkillView {

@@ -13,8 +13,15 @@ public partial class ArenaClient
             map.NoGuardLootPreview?.Contains(guard) == true ||
             _guardLootPreviews.Values.Any(preview => preview.Guard == guard))
             return;
-        _guardLootPreviews.Add(sequence, new(sequence, guard, position, _client.Epoch, _client.LatestTick, expected));
-        RedrawLootPreviews();
+        foreach (var actor in _client.LatestActors)
+        {
+            if (actor.Id != guard || actor.GuardDropQuantity == 0)
+                continue;
+            var reward = expected with { Quantity = actor.GuardDropQuantity };
+            _guardLootPreviews.Add(sequence, new(sequence, guard, position, _client.Epoch, _client.LatestTick, reward));
+            RedrawLootPreviews();
+            return;
+        }
     }
 
     private void ObserveDefeatedGuard(WorldNotice notice)

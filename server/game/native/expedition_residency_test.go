@@ -282,8 +282,8 @@ func TestExpeditionSleepingGuardRestoresAuthoritativeHealthAndIdentity(t *testin
 	if intact < 2 || e.last.npcCount != 1 || e.last.npcSteps != 1 {
 		t.Fatalf("observer did not instantiate its guard: hp %d, active %d, steps %d", intact, e.last.npcCount, e.last.npcSteps)
 	}
-	if status := e.lib.damageExpeditionNPC(e.handle, 0, e.npcs[0].code, 1); status != 0 {
-		t.Fatalf("native damage failed: %d", status)
+	if health := e.lib.damageExpeditionNPC(e.handle, 0, e.npcs[0].code, 1); health < 0 {
+		t.Fatalf("native damage failed: %d", health)
 	}
 	residencyStep(t, e, netcode.TickInput{Players: enter.Players})
 	frame = residencyStep(t, e, leave)
@@ -301,8 +301,8 @@ func TestExpeditionSleepingGuardRestoresAuthoritativeHealthAndIdentity(t *testin
 	if hp := combat.ReadView(wounded).GetHealth(); hp != intact-1 || e.last.npcSteps != 1 {
 		t.Fatalf("return reset the same guard's damage: hp %d, originally %d, steps %d", hp, intact, e.last.npcSteps)
 	}
-	if status := e.lib.damageExpeditionNPC(e.handle, 0, e.npcs[0].code, intact); status != 0 {
-		t.Fatalf("native lethal damage failed: %d", status)
+	if health := e.lib.damageExpeditionNPC(e.handle, 0, e.npcs[0].code, intact); health != 0 {
+		t.Fatalf("native lethal damage failed: %d", health)
 	}
 	residencyStep(t, e, leave)
 	frame = residencyStep(t, e, enter)

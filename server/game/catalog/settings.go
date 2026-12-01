@@ -44,22 +44,23 @@ type RoomSettings struct {
 }
 
 type Settings struct {
-	EnabledModes        []string                     `json:"enabled_modes"`
-	SpecialRoomModes    []string                     `json:"special_room_modes,omitempty"`
-	Activities          map[string]game.ActivityRule `json:"activities,omitempty"`
-	PreferFilledRooms   []string                     `json:"prefer_filled_rooms,omitempty"`
-	CharacterTemplates  []CharacterTemplate          `json:"character_templates"`
-	StartingCharacter   string                       `json:"starting_character,omitempty"`
-	StartingWorld       string                       `json:"starting_world,omitempty"`
-	Quests              []game.QuestDefinition       `json:"quests,omitempty"`
-	Objectives          []game.ObjectiveDefinition   `json:"objectives,omitempty"`
-	PlayerProgression   *game.PlayerProgressRules    `json:"player_progression,omitempty"`
-	Worlds              map[string]game.WorldPolicy  `json:"worlds,omitempty"`
-	Growth              *game.GrowthRules            `json:"growth,omitempty"`
-	ArenaVictory        *backend.Payout              `json:"arena_victory"`
-	ArenaRecovery       bool                         `json:"arena_recovery"`
-	ExpeditionRecovery  bool                         `json:"expedition_recovery"`
-	CombatAttributeView []string                     `json:"combat_attribute_view,omitempty"`
+	EnabledModes        []string                      `json:"enabled_modes"`
+	SpecialRoomModes    []string                      `json:"special_room_modes,omitempty"`
+	Activities          map[string]game.ActivityRule  `json:"activities,omitempty"`
+	PreferFilledRooms   []string                      `json:"prefer_filled_rooms,omitempty"`
+	CharacterTemplates  []CharacterTemplate           `json:"character_templates"`
+	StartingCharacter   string                        `json:"starting_character,omitempty"`
+	StartingWorld       string                        `json:"starting_world,omitempty"`
+	Quests              []game.QuestDefinition        `json:"quests,omitempty"`
+	Objectives          []game.ObjectiveDefinition    `json:"objectives,omitempty"`
+	PlayerProgression   *game.PlayerProgressRules     `json:"player_progression,omitempty"`
+	WorldCombat         *exploration.EncounterScaling `json:"world_combat,omitempty"`
+	Worlds              map[string]game.WorldPolicy   `json:"worlds,omitempty"`
+	Growth              *game.GrowthRules             `json:"growth,omitempty"`
+	ArenaVictory        *backend.Payout               `json:"arena_victory"`
+	ArenaRecovery       bool                          `json:"arena_recovery"`
+	ExpeditionRecovery  bool                          `json:"expedition_recovery"`
+	CombatAttributeView []string                      `json:"combat_attribute_view,omitempty"`
 }
 
 type CharacterTemplate = game.TemplateSpec

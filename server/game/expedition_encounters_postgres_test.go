@@ -42,7 +42,7 @@ func TestPostgresOrdinaryGuardRefreshCommitsWithDrops(t *testing.T) {
 	batch := netcode.RoomEvents{Room: source.Room, Epoch: 1, Tick: 10, OccurredAt: death,
 		Members: []netcode.RoomMember{{Actor: 1, Principal: owner.ID}},
 		Events: []netcode.WorldEvent{exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: defeated, Target: guard},
-			layout.Guards[0], 1, []netcode.ActorID{1})}}
+			layout.Guards[0], 1, []netcode.ActorID{1}, 1)}}
 	if err := commit(ctx, batch); err != nil || message.Kind != PersonalExpeditionOrderedResultKind {
 		t.Fatalf("the cooldown and the award must enter the ordered result path: %v, %s", err, message.Kind)
 	}
@@ -110,7 +110,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 	batch := netcode.RoomEvents{Room: source.Room, Epoch: math.MaxUint64, Tick: 11, OccurredAt: time.Now().UTC(),
 		Members: []netcode.RoomMember{{Actor: 1, Principal: character.ID}},
 		Events: []netcode.WorldEvent{exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: kind, Target: guard},
-			exploration.Point{X: 300, Z: 500}, 1, []netcode.ActorID{1})}}
+			exploration.Point{X: 300, Z: 500}, 1, []netcode.ActorID{1}, 1)}}
 	ordinary := batch
 	ordinary.Events = nil
 	critical, err := resolveCriticalEncounter(source.World, exploration.CriticalEncounter{Key: "first-guard", Delivery: exploration.EncounterGround}, kind, &layout, batch)
@@ -320,7 +320,7 @@ func TestPostgresCriticalEncounterCompletionAndDirectRewards(t *testing.T) {
 	loot := &exploration.Layout{Key: mapKey, Drop: &rule}
 	batch := netcode.RoomEvents{Room: room, Epoch: math.MaxUint64, Tick: 10, OccurredAt: time.Now().UTC().Add(-24 * time.Hour),
 		Members: []netcode.RoomMember{{Actor: 1, Principal: player.ID}, {Actor: 2, Principal: second.ID}},
-		Events:  []netcode.WorldEvent{exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: defeat, Target: guard}, position, 1, []netcode.ActorID{1})}}
+		Events:  []netcode.WorldEvent{exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: defeat, Target: guard}, position, 1, []netcode.ActorID{1}, 1)}}
 	commit := func(batch netcode.RoomEvents) error {
 		t.Helper()
 		result, err := resolveCriticalEncounter(world, encounter, defeat, loot, batch)
@@ -374,7 +374,7 @@ func TestPostgresCriticalEncounterCompletionAndDirectRewards(t *testing.T) {
 
 	retry := batch
 	retry.Room, retry.Epoch, retry.Tick = replacement, 2, 20
-	retry.Events = []netcode.WorldEvent{exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: defeat, Target: guard}, position, 2, []netcode.ActorID{2})}
+	retry.Events = []netcode.WorldEvent{exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: defeat, Target: guard}, position, 2, []netcode.ActorID{2}, 1)}
 	if err := commit(retry); err != nil {
 		t.Fatal(err)
 	}

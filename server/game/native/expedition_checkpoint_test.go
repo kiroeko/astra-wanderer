@@ -36,7 +36,7 @@ func TestExpeditionCheckpointContinuesNativeAndRegionalState(t *testing.T) {
 		ChunkChanges: []netcode.ChunkChange{{Cell: farCell, Awake: true}},
 		WorldState:   &netcode.WorldStateInput{Revision: 1, Data: []byte(`{}`)}}
 	residencyStep(t, original, input)
-	if original.lib.damageExpeditionNPC(original.handle, expeditionOwnerCode(0), expeditionGuardCode(2), 8) != 0 {
+	if original.lib.damageExpeditionNPC(original.handle, expeditionOwnerCode(0), expeditionGuardCode(2), 8) < 0 {
 		t.Fatal("setup did not damage the far guard while it was awake")
 	}
 	input.Seats, input.WorldState = nil, nil

@@ -10,7 +10,7 @@ import (
 
 func TestGuardDefeatSeparatesPublicPositionAndPrivateEligibility(t *testing.T) {
 	point := Point{X: 5, Z: -2}
-	event := GuardDefeatEvent(netcode.WorldEvent{Kind: 4, Source: 3, Target: 99}, point, 3, []netcode.ActorID{1, 3})
+	event := GuardDefeatEvent(netcode.WorldEvent{Kind: 4, Source: 3, Target: 99}, point, 3, []netcode.ActorID{1, 3}, 1)
 	if !bytes.Equal(event.Payload, []byte{5, 0, 0, 0, 254, 255, 255, 255}) {
 		t.Fatalf("unexpected public defeat data %x", event.Payload)
 	}

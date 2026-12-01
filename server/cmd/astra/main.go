@@ -376,6 +376,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	gameService.PersonalWorld = gameplayHost
 	gameService.Passages = gameplayHost
 	gameService.SignalRoom = rooms.Signal
+	gameService.OwnedPersonalRooms = rooms.OwnedPersonalRooms
 	gameService.HasFormationSeat = rooms.HasAccountSeat
 	gameService.HasWorldGuests = rooms.HasWorldGuestsTx
 	gameService.ReleaseDefeatedSeat = rooms.LeavePersonalMember
@@ -403,12 +404,12 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	finishStartup()
 	// From here StartHost owns the transport, including failed startup.
 	room.network = nil
-	return supervise(stop, logger, server, listener, host, liveBus != nil, rooms, api, room.refreshUDP, gameService.PruneExpiredLoot, hooks, closeResources)
+	return supervise(stop, logger, server, listener, host, liveBus != nil, rooms, api, room.refreshUDP, gameService, hooks, closeResources)
 }
 
 func supervise(stop context.Context, logger *slog.Logger, server *http.Server, listener net.Listener,
 	host *hostSettings, redisConfigured bool, rooms *backend.Rooms, api *backend.API, refreshUDP func() error,
-	pruneLoot func(context.Context) error, hooks hostlifecycle.Hooks, closeResources func() error) error {
+	gameService *game.Service, hooks hostlifecycle.Hooks, closeResources func() error) error {
 	serveHTTP := server.Serve
 	if host.TLSCert != "" {
 		serveHTTP = func(l net.Listener) error { return server.ServeTLS(l, host.TLSCert, host.TLSKey) }
@@ -427,9 +428,14 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 	workers.Go(func() { api.RunLive(liveCtx) })
 	workers.Go(func() { api.Matchmaker().Run(matchCtx) })
 	workers.Go(func() { rooms.RunMaintenance(runCtx, logger) })
+	if host.Role.AllowsRooms() {
+		workers.Go(func() {
+			gameService.RunWorldCombatProjection(runCtx, func() []roomdirectory.RoomView { return rooms.List("", "", true) }, logger)
+		})
+	}
 	workers.Go(func() {
 		jobs.Periodic(runCtx, time.Minute, time.Second, nil, func(work context.Context) {
-			if err := pruneLoot(work); err != nil && runCtx.Err() == nil {
+			if err := gameService.PruneExpiredLoot(work); err != nil && runCtx.Err() == nil {
 				logger.Warn("Expired ground loot could not be cleaned up", "error", err)
 			}
 		})

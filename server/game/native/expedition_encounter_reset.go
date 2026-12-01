@@ -39,14 +39,18 @@ func (e *expedition) markGuardDefeat(guard netcode.ActorID) {
 	e.guardInstances[guard] = instance
 }
 
-func (e *expedition) initializeGuardCooldowns(data []byte) error {
-	if e.tick != 1 || e.guardRespawns == nil {
+func (e *expedition) initializeExpeditionStart(data []byte) error {
+	if e.tick != 1 {
 		return netcode.ErrInvalidWorldState
 	}
-	cooldowns, err := e.layout.DecodeGuardCooldowns(data, e.rate)
+	rank, cooldowns, err := e.layout.DecodeRoomStart(data, e.rate)
 	if err != nil {
 		return err
 	}
+	if e.layout.EncounterScaling == nil && rank.Level != 1 {
+		return netcode.ErrInvalidWorldState
+	}
+	e.worldRank = rank
 	for _, cooldown := range cooldowns {
 		guard := ArenaNPC + netcode.ActorID(cooldown.Spawn-1)
 		due := e.tick + netcode.Tick(cooldown.Ticks)
@@ -71,6 +75,10 @@ func (e *expedition) applyGuardResets(input []netcode.RoomSignal) ([]netcode.Roo
 	output := make([]netcode.RoomSignalResult, len(input))
 	changed := len(due) > 0
 	for index, signal := range input {
+		if signal.Name == exploration.WorldRankSignal {
+			output[index].Rejected = !e.updateWorldRank(signal.Payload)
+			continue
+		}
 		if signal.Name == combat.ReviveInPlaceSignal {
 			applied, err := e.reviveInPlace(signal.Payload)
 			if err != nil {

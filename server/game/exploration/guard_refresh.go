@@ -33,10 +33,10 @@ func (m Layout) validateGuardSpawnKeys() error {
 	return nil
 }
 
-// EncodeGuardCooldowns records the startup input for replay independently of
-// the authored layout or the checkpoint compatibility contract.
-func EncodeGuardCooldowns(cooldowns []GuardCooldown) []byte {
-	output := make([]byte, 0, 6*len(cooldowns))
+// EncodeRoomStart records the committed rank and the spawn cooldowns on the
+// first tick so replay can use the same input without reading persistence.
+func EncodeRoomStart(rank WorldRank, cooldowns []GuardCooldown) []byte {
+	output := rank.Encode()
 	for _, cooldown := range cooldowns {
 		output = binary.LittleEndian.AppendUint16(output, uint16(cooldown.Spawn))
 		output = binary.LittleEndian.AppendUint32(output, cooldown.Ticks)
@@ -44,9 +44,14 @@ func EncodeGuardCooldowns(cooldowns []GuardCooldown) []byte {
 	return output
 }
 
-func (m Layout) DecodeGuardCooldowns(data []byte, rate uint32) ([]GuardCooldown, error) {
-	if m.OrdinaryGuardRespawnSeconds == 0 || len(data)%6 != 0 || len(data)/6 > len(m.Guards) {
-		return nil, netcode.ErrInvalidWorldState
+func (m Layout) DecodeRoomStart(data []byte, rate uint32) (WorldRank, []GuardCooldown, error) {
+	if len(data) < worldRankBytes {
+		return WorldRank{}, nil, netcode.ErrInvalidWorldState
+	}
+	rank, valid := DecodeWorldRank(data[:worldRankBytes])
+	data = data[worldRankBytes:]
+	if !valid || m.OrdinaryGuardRespawnSeconds == 0 && len(data) != 0 || len(data)%6 != 0 || len(data)/6 > len(m.Guards) {
+		return WorldRank{}, nil, netcode.ErrInvalidWorldState
 	}
 	seen := make(map[uint32]bool, len(data)/6)
 	for _, encounter := range m.CriticalEncounters {
@@ -57,11 +62,11 @@ func (m Layout) DecodeGuardCooldowns(data []byte, rate uint32) ([]GuardCooldown,
 		spawn := uint32(binary.LittleEndian.Uint16(data))
 		ticks := binary.LittleEndian.Uint32(data[2:])
 		if spawn == 0 || int(spawn) > len(m.Guards) || seen[spawn] || ticks == 0 || ticks > MaxGuardRefreshSeconds*rate {
-			return nil, netcode.ErrInvalidWorldState
+			return WorldRank{}, nil, netcode.ErrInvalidWorldState
 		}
 		seen[spawn] = true
 		output = append(output, GuardCooldown{spawn, ticks})
 		data = data[6:]
 	}
-	return output, nil
+	return rank, output, nil
 }

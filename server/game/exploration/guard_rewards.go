@@ -66,27 +66,29 @@ func (m Layout) ResolveGuardRewards(batch netcode.RoomEvents, defeated uint32) (
 	result := GuardRewards{Room: batch.Room, MapKey: m.Key, Epoch: batch.Epoch, Tick: batch.Tick, OccurredAt: batch.OccurredAt.UTC(),
 		ExpiresAt: batch.OccurredAt.UTC().Add(LootLifetime)}
 	type seenDefeat struct {
-		position Point
-		finisher netcode.ActorID
-		credit   []string
+		position   Point
+		finisher   netcode.ActorID
+		worldLevel uint32
+		credit     []string
 	}
 	var seen map[netcode.ActorID]seenDefeat
 	for _, event := range batch.Events {
 		if event.Kind != defeated || (len(event.Payload) == 0 && len(event.ServerData) == 0) {
 			continue
 		}
-		position, finisher, contributors, ok := decodeGuardDefeat(event)
+		defeat, ok := decodeGuardDefeat(event)
 		if !ok {
 			return GuardRewards{}, errors.New("invalid exploration defeat payload")
 		}
 		var credited []string
 		for _, member := range batch.Members {
-			if member.Actor != 0 && slices.Contains(contributors, member.Actor) {
+			if member.Actor != 0 && slices.Contains(defeat.participants, member.Actor) {
 				credited = append(credited, member.Principal)
 			}
 		}
 		if existing, ok := seen[event.Target]; ok {
-			if existing.position != position || existing.finisher != finisher || !slices.Equal(existing.credit, credited) {
+			if existing.position != defeat.position || existing.finisher != defeat.finisher || existing.worldLevel != defeat.worldLevel ||
+				!slices.Equal(existing.credit, credited) {
 				return GuardRewards{}, ErrDropConflict
 			}
 			continue
@@ -94,21 +96,21 @@ func (m Layout) ResolveGuardRewards(batch netcode.RoomEvents, defeated uint32) (
 		if seen == nil {
 			seen = make(map[netcode.ActorID]seenDefeat)
 		}
-		seen[event.Target] = seenDefeat{position: position, finisher: finisher, credit: credited}
+		seen[event.Target] = seenDefeat{position: defeat.position, finisher: defeat.finisher, worldLevel: defeat.worldLevel, credit: credited}
 		result.Defeats = append(result.Defeats, GuardDefeat{Guard: event.Target, Spawn: m.guardSpawn(event.Target), Contributors: credited})
 		if m.Drop == nil {
 			continue
 		}
-		reward := *m.Drop
+		reward := m.GuardRewardAtLevel(*m.Drop, defeat.worldLevel)
 		for _, member := range batch.Members {
 			if member.Actor == 0 || member.State == netcode.MemberReserved ||
-				m.DropAudience == DropForFinisher && member.Actor != finisher {
+				m.DropAudience == DropForFinisher && member.Actor != defeat.finisher {
 				continue
 			}
 			character := member.Principal
 			key := fmt.Sprintf("%s/%d/%d/%d/%s", batch.Room, batch.Epoch, batch.Tick, event.Target, character)
 			digest := sha256.Sum256([]byte(key))
-			drop := PersonalDrop{ID: hex.EncodeToString(digest[:]), Character: character, Position: position, Reward: reward, Guard: event.Target}
+			drop := PersonalDrop{ID: hex.EncodeToString(digest[:]), Character: character, Position: defeat.position, Reward: reward, Guard: event.Target}
 			result.Drops = append(result.Drops, drop)
 		}
 	}

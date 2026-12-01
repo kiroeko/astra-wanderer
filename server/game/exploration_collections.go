@@ -129,6 +129,7 @@ func collectionTime(value sql.NullTime) *time.Time {
 
 func (s *Service) claimCollection(ctx context.Context, room string, caller identity.Identity, character, key string, generation int64) (CollectionReceipt, error) {
 	var receipt CollectionReceipt
+	var awardsExperience bool
 	err := s.Exploration.WithMember(room, caller, character, func(member ExplorationSeat) error {
 		place, grid, err := s.lootInteraction(member)
 		if err != nil {
@@ -142,6 +143,7 @@ func (s *Service) claimCollection(ctx context.Context, room string, caller ident
 		if !found {
 			return postgres.ErrNotFound
 		}
+		awardsExperience = node.PlayerXP > 0
 		catalog, err := layout.CollisionCatalog()
 		if err != nil {
 			return err
@@ -166,6 +168,9 @@ func (s *Service) claimCollection(ctx context.Context, room string, caller ident
 		})
 		return err
 	})
+	if err == nil && awardsExperience {
+		s.publishWorldCombatRank(ctx, caller.ID)
+	}
 	return receipt, err
 }
 

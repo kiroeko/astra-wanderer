@@ -70,6 +70,7 @@ type Layout struct {
 	GuardSpawnKeys              []string              `json:"guard_spawn_keys,omitempty"`
 	CriticalEncounters          []CriticalEncounter   `json:"critical_encounters,omitempty"`
 	OrdinaryGuardRespawnSeconds uint32                `json:"ordinary_guard_respawn_seconds,omitempty"`
+	EncounterScaling            *EncounterScaling     `json:"encounter_scaling,omitempty"`
 	DetectionRange              int32                 `json:"detection_range"`
 	Portals                     []Portal              `json:"portals"`
 	WorldObjects                []WorldObject         `json:"world_objects,omitempty"`
@@ -318,6 +319,11 @@ func (m Layout) compileCollision() (*CollisionCatalog, error) {
 	}
 	if !validDropAudience(m.DropAudience) || m.DropAudience != "" && m.Drop == nil || !validGuardDrop(m.Drop) {
 		return nil, fmt.Errorf("invalid drop in %q", m.Key)
+	}
+	if m.EncounterScaling != nil {
+		if err := m.EncounterScaling.Validate(); err != nil {
+			return nil, fmt.Errorf("exploration map %q: %w", m.Key, err)
+		}
 	}
 	if err := m.validateCriticalEncounters(); err != nil {
 		return nil, err

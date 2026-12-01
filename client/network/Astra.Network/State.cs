@@ -46,6 +46,7 @@ public readonly record struct ActorState(
     public string? CharacterTemplate { get; init; }
     public bool Withdrawing { get; init; }
     public bool AwaitingFormationSwitch { get; init; }
+    public uint GuardDropQuantity { get; init; }
     /// <summary>The input responsible for this actor, when the room supplies a prediction origin.</summary>
     public PredictionOrigin? Origin { get; init; }
 
@@ -222,6 +223,7 @@ internal sealed class SnapshotFrame(ulong tick, ActorState[] actors)
                 CharacterTemplate = fighter.CharacterTemplate.Length == 0 ? null : fighter.CharacterTemplate,
                 Withdrawing = fighter.Withdrawing,
                 AwaitingFormationSwitch = fighter.AwaitingFormationSwitch,
+                GuardDropQuantity = fighter.GuardDropQuantity,
             };
         }
         return new SnapshotFrame(snapshot.Tick, actors);

@@ -18,6 +18,7 @@ type Library struct {
 	expeditionRestorePlayer                                          nativeabi.Procedure
 	expeditionCreateMap, expeditionSetCollision                      nativeabi.Procedure
 	expeditionSetProtectedAreas                                      nativeabi.Procedure
+	expeditionEncounterStrength                                      nativeabi.Procedure
 	expeditionWake, expeditionSleep, expeditionDamage                nativeabi.Procedure
 	expeditionReset, expeditionPark                                  nativeabi.Procedure
 	mapMove                                                          nativeabi.Procedure
@@ -43,6 +44,7 @@ func Load(path string) (*Library, error) {
 		{Name: "astra_expedition_create", Destination: &lib.expeditionCreateMap},
 		{Name: "astra_expedition_set_collision", Destination: &lib.expeditionSetCollision},
 		{Name: "astra_expedition_set_protected_areas", Destination: &lib.expeditionSetProtectedAreas},
+		{Name: "astra_expedition_set_encounter_strength", Destination: &lib.expeditionEncounterStrength},
 		{Name: "astra_expedition_wake_npc", Destination: &lib.expeditionWake},
 		{Name: "astra_expedition_sleep_npc", Destination: &lib.expeditionSleep},
 		{Name: "astra_expedition_park_npc", Destination: &lib.expeditionPark},
@@ -62,9 +64,9 @@ func Load(path string) (*Library, error) {
 	if err != nil {
 		return nil, err
 	}
-	if version := nativeabi.ReadUint32(abi); version != 4 {
+	if version := nativeabi.ReadUint32(abi); version != 5 {
 		release()
-		return nil, fmt.Errorf("Astra simulation ABI %d, expected 4", version)
+		return nil, fmt.Errorf("Astra simulation ABI %d, expected 5", version)
 	}
 	if statusID := nativeabi.ReadUint32(attackBuffType); statusID != ArenaAttackBuffStatus {
 		release()

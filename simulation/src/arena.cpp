@@ -52,6 +52,7 @@ struct ActiveNpc {
     entt::entity entity;
     Position spawn;
     std::unique_ptr<bt::Runner> behavior;
+    EncounterStrength encounter;
 };
 
 struct DormantNpc {
@@ -59,6 +60,7 @@ struct DormantNpc {
     std::int32_t health;
     Tick ready_tick;
     std::unique_ptr<BuffSet> buffs;
+    EncounterStrength encounter;
 };
 
 constexpr bool is_npc(Combatant id) noexcept {
@@ -75,9 +77,35 @@ constexpr std::optional<std::size_t> player_slot(Combatant id) noexcept {
 static_assert(arena_player_slot_limit < arena_first_extra_npc_code);
 
 constexpr std::size_t streamed_checkpoint_bytes = 1024 * 1024;
-constexpr std::size_t dormant_checkpoint_bytes = 4 + 8 + 4 + 8 + 1;
-constexpr std::size_t active_npc_checkpoint_min_bytes = (4 + 8) + (1 + 8 + 4 + 4 + 4 + 8 + 1);
+constexpr std::size_t encounter_checkpoint_bytes = 12;
+constexpr std::size_t dormant_checkpoint_bytes = 4 + 8 + 4 + 8 + 1 + encounter_checkpoint_bytes;
+constexpr std::size_t active_npc_checkpoint_min_bytes = (4 + 8 + encounter_checkpoint_bytes) + (1 + 8 + 4 + 4 + 4 + 8 + 1);
 constexpr std::size_t combat_event_checkpoint_bytes = 1 + 4 + 4 + 4;
+
+bool valid_encounter_strength(EncounterStrength strength) noexcept {
+    if (strength.world_level == 0) {
+        return strength.health_percent == 100 && strength.damage_percent == 100;
+    }
+    return strength.world_level <= 256 && strength.health_percent >= 100 && strength.health_percent <= 100'000 &&
+        strength.damage_percent >= 100 && strength.damage_percent <= 100'000;
+}
+
+void write_encounter_strength(checkpoint::Writer& writer, EncounterStrength strength) {
+    writer.number(strength.world_level);
+    writer.number(strength.health_percent);
+    writer.number(strength.damage_percent);
+}
+
+EncounterStrength read_encounter_strength(checkpoint::Reader& reader) {
+    const EncounterStrength strength{reader.number<std::uint32_t>(), reader.number<std::uint32_t>(), reader.number<std::uint32_t>()};
+    checkpoint::require(valid_encounter_strength(strength));
+    return strength;
+}
+
+std::int32_t scale_encounter_base(std::int32_t base, std::uint32_t percent, NumericBounds bounds) noexcept {
+    return static_cast<std::int32_t>(std::clamp<std::int64_t>((std::int64_t{base} * percent + 50) / 100,
+        bounds.minimum, bounds.maximum));
+}
 
 std::int32_t clamp_to_int32(std::int64_t value) noexcept {
     return static_cast<std::int32_t>(std::clamp<std::int64_t>(
@@ -513,7 +541,7 @@ struct Arena::State {
         });
         const auto entity = configure_fighter(fighter);
         try {
-            active_npcs.emplace(id, ActiveNpc{entity, spawn, std::move(runner)});
+            active_npcs.emplace(id, ActiveNpc{entity, spawn, std::move(runner), {}});
         } catch (...) {
             registry.destroy(entity);
             throw;
@@ -536,6 +564,9 @@ struct Arena::State {
         const auto cold = dormant_npcs.find(id);
         if (cold == dormant_npcs.end()) {
             add_npc(id, fighter, spawn);
+            if (encounter_strength.world_level != 0) {
+                apply_encounter_strength(active_npcs.at(id), encounter_strength);
+            }
             return;
         }
         const auto& saved = cold->second;
@@ -545,9 +576,16 @@ struct Arena::State {
             auto& buffs = registry.get<BuffSet>(entity);
             buffs = std::move(*saved.buffs);
             buffs.advance_to(tick);
+        } else if (saved.encounter.world_level != 0) {
+            apply_encounter_strength(active_npcs.at(id), saved.encounter);
         }
         registry.get<Health>(entity).current = saved.health;
         clamp_health(entity);
+        auto& active = active_npcs.at(id);
+        active.encounter = saved.encounter;
+        if (active.encounter.world_level == 0 && encounter_strength.world_level != 0) {
+            apply_encounter_strength(active, encounter_strength);
+        }
         registry.get<MeleeAttack>(entity).ready_tick = saved.ready_tick;
         dormant_npcs.erase(cold);
     }
@@ -575,9 +613,12 @@ struct Arena::State {
         }
         const auto maximum = fighter_attribute(entity, &FighterAttributes::max_health);
         const bool changed_buffs = buffs.next_handle_ != 1;
-        if (position != entry->second.spawn || health.current != maximum || attack.ready_tick != 0 || changed_buffs) {
+        if (position != entry->second.spawn || health.current != maximum || attack.ready_tick != 0 || changed_buffs ||
+            entry->second.encounter.world_level != 0) {
+            const bool retain_attributes = changed_buffs ||
+                (entry->second.encounter.world_level == 0 && encounter_strength.world_level != 0);
             dormant_npcs.emplace(id, DormantNpc{position, health.current, attack.ready_tick,
-                changed_buffs ? std::make_unique<BuffSet>(buffs) : nullptr});
+                retain_attributes ? std::make_unique<BuffSet>(buffs) : nullptr, entry->second.encounter});
         }
         erase_active_npc(id, entity);
         return true;
@@ -625,6 +666,42 @@ struct Arena::State {
         combatants.erase(combatants.begin() + static_cast<std::ptrdiff_t>(players.size()) + index);
         registry.destroy(entity);
         active_npcs.erase(id);
+    }
+
+    void apply_encounter_strength(ActiveNpc& npc, EncounterStrength strength) {
+        const auto maximum = fighter_attribute(npc.entity, &FighterAttributes::max_health);
+        auto& buffs = registry.get<BuffSet>(npc.entity);
+        const auto scale_base = [&](const std::string& name, std::uint32_t percent) {
+            const auto bounds = actors.catalog().numeric_bounds(buffs.require_attribute(name)).value();
+            const auto& attributes = npc_template.actor.attributes;
+            const auto authored = std::ranges::find(attributes, name, &NamedAttributeValue::name);
+            if (authored == attributes.end()) {
+                throw std::logic_error("Missing authored NPC combat attribute.");
+            }
+            const auto& base = authored->base;
+            AttributeValue scaled;
+            if (const auto* fixed = std::get_if<FixedPoint>(&base)) {
+                scaled = FixedPoint{scale_encounter_base(fixed->raw, percent, bounds)};
+            } else {
+                scaled = scale_encounter_base(std::get<std::int32_t>(base), percent, bounds);
+            }
+            if (buffs.base(name).value() != scaled) {
+                buffs.set_base(name, std::move(scaled));
+            }
+        };
+        scale_base(npc_template.max_health_attribute, strength.health_percent);
+        scale_base(npc_template.damage_attribute, strength.damage_percent);
+        const auto new_maximum = fighter_attribute(npc.entity, &FighterAttributes::max_health);
+        auto& health = registry.get<Health>(npc.entity).current;
+        if (health > 0) {
+            health = static_cast<std::int32_t>(std::clamp<std::int64_t>(std::int64_t{health} + new_maximum - maximum, 1, new_maximum));
+        }
+    }
+
+    void start_encounter(ActiveNpc& npc) {
+        if (npc.encounter.world_level == 0) {
+            npc.encounter = encounter_strength;
+        }
     }
 
     entt::entity configure_fighter(const FighterDescription& description) {
@@ -799,7 +876,7 @@ struct Arena::State {
         }
 
         for (const auto id : npcs) {
-            const auto& active = active_npcs.at(id);
+            auto& active = active_npcs.at(id);
             const auto npc = active.entity;
             clamp_health(npc);
             const bool can_fight = registry.get<Health>(npc).current > 0;
@@ -821,6 +898,9 @@ struct Arena::State {
             }
             NpcTasks tasks(perception, intent);
             (void)active.behavior->tick(tick, tasks);
+            if (intent.attack || intent.move.x != 0 || intent.move.z != 0) {
+                start_encounter(active);
+            }
             ++last_npc_steps;
         }
 
@@ -870,6 +950,9 @@ struct Arena::State {
                 : in_attack_range(source, *intent.target);
             if (!in_range) {
                 continue;
+            }
+            if (!is_npc(source)) {
+                start_encounter(active_npcs.at(*intent.target));
             }
             attack.impact = AttackImpact{tick + attack.windup_ticks, *intent.target, intent.historical_aim.has_value()};
             attack.ready_tick = attack.impact->tick + attack.cooldown_ticks;
@@ -937,6 +1020,7 @@ struct Arena::State {
         if (damage <= 0 || is_npc(owner) || entity_for(owner) == entt::null || !is_npc(target) || !alive(target)) {
             return false;
         }
+        start_encounter(active_npcs.at(target));
         resolve_hit(owner, target, damage);
         return true;
     }
@@ -1004,6 +1088,7 @@ struct Arena::State {
     std::vector<Combatant> players, npcs, combatants;
     std::map<Combatant, ActiveNpc> active_npcs;
     std::map<Combatant, DormantNpc> dormant_npcs;
+    EncounterStrength encounter_strength;
     Tick tick{};
     std::vector<CombatEvent> events, impacts;
     std::size_t last_npc_steps{}, last_movement_blockers_tested{};
@@ -1032,6 +1117,7 @@ std::vector<std::uint8_t> Arena::save_checkpoint() const {
     writer.number<std::uint32_t>(1);
     writer.number(rate_);
     writer.flag(state_->stream_npcs);
+    write_encounter_strength(writer, state_->encounter_strength);
     writer.number(state_->tick);
     writer.count(state_->last_npc_steps);
     writer.number(static_cast<std::uint64_t>(state_->last_movement_blockers_tested));
@@ -1039,7 +1125,9 @@ std::vector<std::uint8_t> Arena::save_checkpoint() const {
     writer.count(state_->npcs.size());
     for (const auto id : state_->npcs) {
         writer.number(static_cast<std::uint32_t>(id));
-        writer.position(state_->active_npcs.at(id).spawn);
+        const auto& npc = state_->active_npcs.at(id);
+        writer.position(npc.spawn);
+        write_encounter_strength(writer, npc.encounter);
     }
     writer.count(state_->dormant_npcs.size());
     for (const auto& [id, npc] : state_->dormant_npcs) {
@@ -1047,6 +1135,7 @@ std::vector<std::uint8_t> Arena::save_checkpoint() const {
         writer.position(npc.position);
         writer.integer(npc.health);
         writer.number(npc.ready_tick);
+        write_encounter_strength(writer, npc.encounter);
         writer.flag(npc.buffs != nullptr);
         if (npc.buffs) {
             // Dormant attributes advance only after this actor wakes again.
@@ -1091,6 +1180,8 @@ void Arena::restore_checkpoint(std::span<const std::uint8_t> bytes) {
     require(reader.number<std::uint32_t>() == 1 && reader.number<std::uint32_t>() == rate_);
     require(reader.flag() == state_->stream_npcs);
     auto next = std::make_unique<State>(description_);
+    next->encounter_strength = read_encounter_strength(reader);
+    require(next->stream_npcs || next->encounter_strength.world_level == 0);
     next->tick = reader.number<Tick>();
     require(next->tick < std::numeric_limits<Tick>::max() - std::numeric_limits<std::uint32_t>::max());
     next->actors.state_->tick = next->tick;
@@ -1107,13 +1198,15 @@ void Arena::restore_checkpoint(std::span<const std::uint8_t> bytes) {
     for (std::uint32_t index = 0; index < active; ++index) {
         const auto id = read_id();
         const auto spawn = reader.position();
+        const auto encounter = read_encounter_strength(reader);
         require(is_npc(id) && (!previous || *previous < id));
         if (next->stream_npcs) {
             auto fighter = next->npc_template;
             fighter.spawn = spawn;
             next->add_npc(id, fighter, spawn);
+            next->active_npcs.at(id).encounter = encounter;
         } else {
-            require(next->npcs[index] == id && next->active_npcs.at(id).spawn == spawn);
+            require(next->npcs[index] == id && next->active_npcs.at(id).spawn == spawn && encounter.world_level == 0);
         }
         previous = id;
     }
@@ -1126,6 +1219,7 @@ void Arena::restore_checkpoint(std::span<const std::uint8_t> bytes) {
         const auto position = reader.position();
         const auto health = reader.integer();
         const auto ready = reader.number<Tick>();
+        const auto encounter = read_encounter_strength(reader);
         require(is_npc(id) && (!previous || *previous < id) && !next->active_npcs.contains(id) &&
             position == next->in_bounds(position) && health >= 0);
         std::unique_ptr<BuffSet> buffs;
@@ -1134,8 +1228,14 @@ void Arena::restore_checkpoint(std::span<const std::uint8_t> bytes) {
             require(frozen_at <= next->tick);
             buffs = std::make_unique<BuffSet>(next->actors.state_->catalog, next->npc_template.actor.attributes);
             buffs->read_checkpoint(reader, frozen_at);
-            require(buffs->next_handle_ != 1 &&
-                health <= std::get<std::int32_t>(buffs->effective(next->npc_template.max_health_attribute).value()));
+            require(health <= std::get<std::int32_t>(buffs->effective(next->npc_template.max_health_attribute).value()));
+        } else if (encounter.world_level != 0) {
+            BuffSet scaled(next->actors.state_->catalog, next->npc_template.actor.attributes);
+            const auto name = next->npc_template.max_health_attribute;
+            const auto bounds = next->actors.catalog().numeric_bounds(scaled.require_attribute(name)).value();
+            const auto base = std::get<std::int32_t>(scaled.base(name).value());
+            const auto maximum = scale_encounter_base(base, encounter.health_percent, bounds);
+            require(health <= maximum);
         } else {
             if (!maximum_without_buffs) {
                 BuffSet defaults(next->actors.state_->catalog, next->npc_template.actor.attributes);
@@ -1144,7 +1244,7 @@ void Arena::restore_checkpoint(std::span<const std::uint8_t> bytes) {
             }
             require(health <= *maximum_without_buffs);
         }
-        next->dormant_npcs.emplace(id, DormantNpc{position, health, ready, std::move(buffs)});
+        next->dormant_npcs.emplace(id, DormantNpc{position, health, ready, std::move(buffs), encounter});
         previous = id;
     }
 
@@ -1284,6 +1384,25 @@ void Arena::set_collision_blocks(std::span<const ArenaBounds> blocks, std::int32
 
 void Arena::set_protected_areas(std::span<const ArenaBounds> areas) {
     state_->protected_areas.assign(areas.begin(), areas.end());
+}
+
+void Arena::set_encounter_strength(EncounterStrength strength) {
+    if (!state_->stream_npcs || !valid_encounter_strength(strength)) {
+        throw std::invalid_argument("Invalid streamed encounter strength.");
+    }
+    state_->encounter_strength = strength;
+    // Keep the idle guard's prospective stats visible for local attack
+    // prediction. Only idle, resident guards can still change their stats.
+    for (auto& [_, npc] : state_->active_npcs) {
+        if (npc.encounter.world_level == 0) {
+            state_->apply_encounter_strength(npc, strength);
+        }
+    }
+}
+
+std::uint32_t Arena::encounter_level(Combatant npc) const noexcept {
+    const auto entry = state_->active_npcs.find(npc);
+    return entry == state_->active_npcs.end() ? 0 : entry->second.encounter.world_level;
 }
 
 bool Arena::damage_npc(Combatant owner, Combatant target, std::int32_t damage) {

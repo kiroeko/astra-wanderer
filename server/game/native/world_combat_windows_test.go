@@ -1,0 +1,239 @@
+//go:build windows && amd64
+
+package native
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+)
+
+func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
+	dsn, dll := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
+	if dsn == "" || dll == "" {
+		t.Skip("requires PostgreSQL and the combined GNS and C++ bridge")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 80*time.Second)
+	defer cancel()
+	store, work, executable, config := preparePersonalRecoveryHost(t, ctx, dsn, dll, 0, false)
+	layout := exploration.Layout{Key: "expedition", Name: "Ranked forest", Capacity: 4,
+		Bounds: residencyRect(-2_000, -2_000, 12_000, 2_000), DetectionRange: 1_000,
+		Guards:         []exploration.Point{{X: 600}, {X: 3_000}, {X: 5_500}, {X: 8_000}},
+		GuardSpawnKeys: []string{"entry", "east", "far", "summit"}, OrdinaryGuardRespawnSeconds: 120,
+		Drop: &exploration.Drop{Item: "rank-marker", Quantity: 2},
+		CollectionNodes: []exploration.CollectionNode{{Key: "rank-cache", Name: "Rank cache", Kind: exploration.CollectionChest,
+			Radius: 500, PlayerXP: 10, Reward: exploration.Drop{Item: "cache-marker", Quantity: 1}}}}
+	mapFile := filepath.Join(work, "ranked-forest.json")
+	writeJSON := func(path string, value any) {
+		t.Helper()
+		data, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeJSON(mapFile, map[string]any{"format_version": 1, "maps": []exploration.Layout{layout}})
+	writeJSON(config, map[string]any{"format_version": 1, "database": map[string]string{"dsn": dsn},
+		"host": map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true,
+			"cluster_key": rand.Text() + rand.Text(), "dll": dll, "exploration_config": mapFile,
+			"effect_journal_directory": filepath.Join(work, "effects")},
+		"gameplay": map[string]any{"enabled_modes": []string{"expedition"},
+			"player_progression": game.PlayerProgressRules{ExperienceThresholds: []int64{0, 10}, WorldUnlockLevels: []int{1, 2}}}})
+	origin, _ := startProductionRecoveryHost(t, ctx, executable, config, work, rand.Text())
+	call := func(base, path, token string, input, output any, expected int) {
+		t.Helper()
+		if status, err := nativeRecoveryHTTP(ctx, base+path, token, input, output); err != nil || status != expected {
+			t.Fatalf("%s: HTTP %d, want %d (%v)", path, status, expected, err)
+		}
+	}
+	change := func(base, method, path, token, body string, expected int) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewBufferString(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if res.StatusCode != expected {
+			t.Fatalf("%s %s returned %d, want %d", method, path, res.StatusCode, expected)
+		}
+	}
+	createPlayer := func(base string) (backend.Session, string) {
+		t.Helper()
+		username, password := strings.ToLower(rand.Text()), rand.Text()
+		profile := registerFixtureCampaignPlayer(t, ctx, store, base, username, password, "Rank explorer",
+			json.RawMessage(`{"level":1,"attributes":{"max_health":10000,"move_units_per_tick":120,"attack_damage":200,"attack_range":1500}}`))
+		var session backend.Session
+		call(base, "/v1/sessions", "", map[string]string{"username": username, "password": password}, &session, http.StatusCreated)
+		return session, profile.ID
+	}
+	player, protagonist := createPlayer(origin)
+	var entry struct{ Grant admission.Grant }
+	call(origin, "/v1/player-save/continue", player.AccessToken, struct{}{}, &entry, http.StatusOK)
+	room := entry.Grant.Room
+	sockets := testSockets(t)
+	type fighterLink struct {
+		endpoint *gns.Endpoint
+		conn     netcode.Connection
+		welcome  *wire.Welcome
+		move     uint64
+	}
+	join := func(grant admission.Grant) *fighterLink {
+		t.Helper()
+		endpoint, conn, err := sockets.Dial(grant.Room.Node.UDP, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { endpoint.Close() })
+		ticket, err := base64.RawURLEncoding.DecodeString(grant.Ticket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply := waitForUDP(t, ctx, endpoint, func(event netcode.TransportEvent) bool {
+			if event.Kind == netcode.Connected {
+				sendUDP(t, endpoint, conn, &wire.Packet{Body: &wire.Packet_Join{Join: &wire.Join{
+					Version: netcode.ProtocolVersion, Room: room.ID, Ticket: ticket,
+				}}})
+			}
+			return event.Kind == netcode.Message
+		}, func(packet *wire.Packet) bool { return packet.GetWelcome() != nil || packet.GetFailure() != nil })
+		welcome := reply.GetWelcome()
+		if welcome == nil {
+			t.Fatalf("could not enter the real GNS room: %v", reply)
+		}
+		acknowledgeProductionWelcome(t, endpoint, conn, welcome)
+		return &fighterLink{endpoint: endpoint, conn: conn, welcome: welcome}
+	}
+	guardView := func(snapshot *wire.Snapshot, id netcode.ActorID) *combat.View {
+		for _, actor := range snapshot.GetActors() {
+			if actor.Id == uint32(id) {
+				return combat.ReadView(netcode.ActorState{Data: actor.Data})
+			}
+		}
+		return nil
+	}
+	assertStrength := func(snapshot *wire.Snapshot, id netcode.ActorID, health, damage int32, drop uint32) {
+		t.Helper()
+		view := guardView(snapshot, id)
+		if view.GetMaxHealth() != health || view.GetAttackDamage() != damage || view.GetGuardDropQuantity() != drop {
+			t.Fatalf("guard %d got strength %v, want health %d, damage %d, drop %d", id, view, health, damage, drop)
+		}
+	}
+	owner := join(entry.Grant)
+	assertStrength(owner.welcome.Baseline, ArenaNPC, 50, 8, 2)
+	second, _ := startProductionRecoveryHost(t, ctx, executable, config, work, rand.Text())
+	visitor, visitorCharacter := createPlayer(second)
+	worldPath := "/v1/personal-worlds/" + room.WorldID
+	call(second, "/v1/player-save/world-visits/"+player.ID, visitor.AccessToken, struct{}{}, nil, http.StatusNoContent)
+	change(second, http.MethodPut, worldPath+"/visit-requests/"+visitor.ID, player.AccessToken, `{"allow":true}`, http.StatusNoContent)
+	var guestGrant admission.Grant
+	call(second, worldPath+"/visit", visitor.AccessToken, map[string]string{"character_id": visitorCharacter}, &guestGrant, http.StatusOK)
+	if guestGrant.Room.ID != room.ID {
+		t.Fatal("the guest entered a different world room")
+	}
+	guest := join(guestGrant)
+	assertStrength(guest.welcome.Baseline, ArenaNPC, 50, 8, 2)
+	roomPath := "/v1/rooms/" + room.ID
+	call(origin, roomPath+"/collections/rank-cache/claim", player.AccessToken,
+		map[string]any{"character_id": protagonist, "generation": 1}, nil, http.StatusOK)
+	var save game.PlayerSave
+	call(second, "/v1/player-save", player.AccessToken, nil, &save, http.StatusOK)
+	if save.WorldLevel != 2 || save.UnlockedWorldLevel != 2 {
+		t.Fatalf("the cache did not immediately unlock and apply world rank two: %+v", save.WorldProgress)
+	}
+	readSnapshot := func(link *fighterLink, until func(*wire.Snapshot) bool) *wire.Snapshot {
+		t.Helper()
+		step, stop := context.WithTimeout(ctx, 5*time.Second)
+		defer stop()
+		return waitForUDP(t, step, link.endpoint, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message },
+			func(packet *wire.Packet) bool { return packet.GetSnapshot() != nil && until(packet.GetSnapshot()) }).GetSnapshot()
+	}
+	moveUntil := func(link *fighterLink, id netcode.ActorID, maximum int32) *wire.Snapshot {
+		t.Helper()
+		return readSnapshot(link, func(snapshot *wire.Snapshot) bool {
+			guard := guardView(snapshot, id)
+			if guard.GetMaxHealth() == maximum && guard.GetAttackReadyTick() > 0 {
+				link.move++
+				sendUDP(t, link.endpoint, link.conn, &wire.Packet{Body: &wire.Packet_Move{Move: &wire.Move{
+					Epoch: snapshot.Epoch, Sequence: link.move,
+				}}})
+				return true
+			}
+			link.move++
+			sendUDP(t, link.endpoint, link.conn, &wire.Packet{Body: &wire.Packet_Move{Move: &wire.Move{
+				Epoch: snapshot.Epoch, Sequence: link.move, X: 1,
+			}}})
+			return false
+		})
+	}
+	paired := moveUntil(guest, ArenaNPC+1, 78)
+	assertStrength(paired, ArenaNPC+1, 78, 9, 3)
+	ready := readSnapshot(owner, func(snapshot *wire.Snapshot) bool { return snapshot.Tick >= paired.Tick })
+	assertStrength(ready, ArenaNPC, 50, 8, 2)
+	actorIndex := slices.IndexFunc(ready.Actors, func(actor *wire.Actor) bool { return actor.Id == ready.ControlledActorId })
+	if actorIndex < 0 {
+		t.Fatal("the owner has no controlled fighter")
+	}
+	fighter := ready.Actors[actorIndex]
+	payload := binary.LittleEndian.AppendUint32(nil, fighter.MotionRevision)
+	payload = binary.LittleEndian.AppendUint32(payload, uint32(ArenaNPC))
+	sendUDP(t, owner.endpoint, owner.conn, &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
+		Epoch: ready.Epoch, Sequence: 1, IssuedTick: ready.Tick, Kind: ArenaMelee, ControlledActorId: fighter.Id, Payload: payload,
+		View: &wire.RenderView{FromTick: ready.Tick, ToTick: ready.Tick},
+	}}})
+	result := waitForUDP(t, ctx, owner.endpoint, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message },
+		func(packet *wire.Packet) bool { return packet.GetResult().GetSequence() == 1 }).GetResult()
+	if result.Code != wire.ResultCode_RESULT_CODE_APPLIED {
+		t.Fatalf("the first guard was not struck: %v", result)
+	}
+	awaitRecovery(t, ctx, func() bool {
+		var count, quantity int
+		return store.DB().QueryRowContext(ctx, `SELECT count(*),COALESCE(sum(quantity),0) FROM exploration_drops
+			WHERE world_id=$1 AND room_id=$2 AND guard_actor=$3 AND item_key='rank-marker'`, room.WorldID, room.ID, uint32(ArenaNPC)).
+			Scan(&count, &quantity) == nil && count == 2 && quantity == 4
+	})
+	change(second, http.MethodDelete, worldPath+"/presence/"+visitorCharacter, visitor.AccessToken, "", http.StatusNoContent)
+	guest.endpoint.Close()
+	var view directory.RoomView
+	call(origin, roomPath, player.AccessToken, nil, &view, http.StatusOK)
+	if view.Connected != 1 || view.Reconnecting != 0 {
+		t.Fatalf("the guest did not release their seat: %+v", view)
+	}
+	solo := moveUntil(owner, ArenaNPC+2, 63)
+	assertStrength(solo, ArenaNPC+1, 78, 9, 3)
+	assertStrength(solo, ArenaNPC+2, 63, 9, 3)
+	if _, err := store.DB().ExecContext(ctx, `UPDATE player_saves SET world_change_after=clock_timestamp()-interval '1 second' WHERE account_id=$1`, player.ID); err != nil {
+		t.Fatal(err)
+	}
+	change(second, http.MethodPut, "/v1/player-save/world-level", player.AccessToken, `{"level":1}`, http.StatusOK)
+	lowered := moveUntil(owner, ArenaNPC+3, 50)
+	assertStrength(lowered, ArenaNPC+2, 63, 9, 3)
+	assertStrength(lowered, ArenaNPC+3, 50, 8, 2)
+}

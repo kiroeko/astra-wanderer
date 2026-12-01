@@ -21,7 +21,7 @@ go -C server run ./cmd/astra replay -file ./out/replays/room.jsonl -ticks 8,0,3
 
 规则声明同时供启动配置、实时建房和回放使用。启动时检查动作、信号和状态契约，房间按规则声明构造。探索宿主使用启动时编译的地图，回放用录制里的地图初始化同一套探索规则。新增同规则的地图只需配置地图，新增规则时在目录注册一次。[规则声明](../../server/game/catalog/rulesets.go)
 
-演练和探索的摘要包含角色公开的 Buff 状态。探索使用录制内的地图数据恢复九宫格 AOI，击倒事件的公开坐标与仅供服务端使用的贡献者数据分别计入摘要。[回放命令验收](../../server/cmd/astra/replay_test.go)
+演练和探索的摘要包含角色公开的 Buff 状态。探索使用录制内的地图数据恢复九宫格 AOI，击倒事件的公开坐标与仅供服务端使用的贡献者数据和遭遇等级分别计入摘要。世界档位的初始值、后续修订和每拍连接状态都来自录制输入，检查点保留交战守卫已锁定的强度。[回放命令验收](../../server/cmd/astra/replay_test.go)
 
 `rules.Verify(reader, observer, false)` 从初始状态模拟每个 tick，检查输出摘要和终止记录。`allowPrefix=true` 可读取异常中断的录制，并报告最后验证的 tick。两种读取方式都会报告完整行中的内容错误。摘要分歧返回 `ReplayDivergence`，包括 tick、预期摘要和实际摘要。
 

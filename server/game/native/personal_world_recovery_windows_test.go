@@ -305,7 +305,7 @@ func personalRecoveryProxy(t *testing.T, origin string) (string, func(string)) {
 
 type personalRecoveryPlayer struct{ Username, Password, Character string }
 
-const personalRecoveryCharacterSave = `{"level":1,"positions":{"expedition":{"x":0,"z":0}},"attributes":{"max_health":5000,"move_units_per_tick":24,"attack_damage":4,"attack_range":1400}}`
+const personalRecoveryCharacterSave = `{"level":1,"positions":{"expedition":{"x":0,"z":0}},"attributes":{"max_health":5000,"move_units_per_tick":24,"attack_damage":10,"attack_range":1400}}`
 
 func createPersonalRecoveryPlayer(t *testing.T, ctx context.Context, store *backend.Store, origin string) personalRecoveryPlayer {
 	t.Helper()

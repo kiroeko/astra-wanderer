@@ -155,7 +155,7 @@ func TestExpeditionInheritedCooldownSurvivesCheckpoint(t *testing.T) {
 	lib := expeditionLibrary(t)
 	original, resumed := residencyWorld(t, lib, layout), residencyWorld(t, lib, layout)
 	const player netcode.ActorID = 7
-	join := netcode.TickInput{InitialWorldData: exploration.EncodeGuardCooldowns([]exploration.GuardCooldown{{Spawn: 1, Ticks: 5}}),
+	join := netcode.TickInput{InitialWorldData: exploration.EncodeRoomStart(exploration.WorldRank{Revision: 1, Level: 1}, []exploration.GuardCooldown{{Spawn: 1, Ticks: 5}}),
 		Seats: []netcode.SeatChange{{Actor: player, Join: true}}, Players: []netcode.PlayerInput{{Actor: player, Observing: true}}}
 	before := residencyStep(t, original, join)
 	if len(before.Actors) != 1 {

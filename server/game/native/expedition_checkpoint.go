@@ -29,10 +29,11 @@ type expeditionCheckpoint struct {
 	Rate               uint32
 	Tick               netcode.Tick
 	Seats              []expeditionCheckpointSeat
-	Completed          []uint32                    `json:",omitempty"`
-	Loaded             bool                        `json:",omitempty"`
-	GuardStage         *combat.GuardStage          `json:",omitempty"`
-	GuardStageRevision uint64                      `json:",omitempty"`
+	Completed          []uint32           `json:",omitempty"`
+	Loaded             bool               `json:",omitempty"`
+	GuardStage         *combat.GuardStage `json:",omitempty"`
+	GuardStageRevision uint64             `json:",omitempty"`
+	WorldRank          exploration.WorldRank
 	Hits               []expeditionCheckpointHits  `json:",omitempty"`
 	Guards             []expeditionCheckpointGuard `json:",omitempty"`
 	Residency          *expeditionResidencyImage   `json:",omitempty"`
@@ -67,6 +68,7 @@ func (e *expedition) SaveReplayState() ([]byte, error) {
 	saved := expeditionCheckpoint{Format: 1, Map: e.layout.Key, Rate: e.rate, Tick: e.tick,
 		Seats: make([]expeditionCheckpointSeat, len(e.players)), Loaded: e.worldEncounterStateLoaded,
 		GuardStage: e.guardStage, GuardStageRevision: e.guardStageRevision,
+		WorldRank: e.worldRank,
 		Residency: e.residency.checkpoint(), Mechanisms: e.worldObjects.checkpoint(), Projectiles: e.projectiles.checkpoint()}
 	for index, id := range e.players {
 		profile := e.profiles[index]
@@ -145,7 +147,8 @@ func (e *expedition) RestoreReplayState(data []byte) error {
 	if err != nil {
 		return err
 	}
-	if saved.Map != e.layout.Key || saved.Rate != e.rate || len(saved.Seats) != len(e.players) {
+	if saved.Map != e.layout.Key || saved.Rate != e.rate || len(saved.Seats) != len(e.players) ||
+		!saved.WorldRank.Valid() || e.layout.EncounterScaling == nil && saved.WorldRank.Level != 1 {
 		return errors.New("expedition checkpoint belongs to a different map or runtime")
 	}
 	next := expedition{lib: e.lib, layout: e.layout, catalog: e.catalog, rewardSeats: e.rewardSeats}
@@ -158,6 +161,7 @@ func (e *expedition) RestoreReplayState(data []byte) error {
 		return errors.New("invalid guard stage in expedition checkpoint")
 	}
 	next.guardStage, next.guardStageRevision = saved.GuardStage, saved.GuardStageRevision
+	next.worldRank = saved.WorldRank
 	if err := next.restoreExpeditionActors(saved); err != nil {
 		return err
 	}

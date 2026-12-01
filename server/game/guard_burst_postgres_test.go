@@ -180,7 +180,7 @@ func guardBurstFixtures(t *testing.T, store *backend.Store, account, prefix stri
 				members = append(members, netcode.RoomMember{Actor: actor, Principal: id})
 			}
 			batches[i] = netcode.RoomEvents{Room: room, Epoch: 1, Members: members,
-				Events: []netcode.WorldEvent{exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: 1, Target: 100}, exploration.Point{X: 5}, actors[0], actors)}}
+				Events: []netcode.WorldEvent{exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: 1, Target: 100}, exploration.Point{X: 5}, actors[0], actors, 1)}}
 		}
 		return struct{}{}, nil
 	})

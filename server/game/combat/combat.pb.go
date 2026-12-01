@@ -38,7 +38,8 @@ type View struct {
 	CharacterTemplate string                 `protobuf:"bytes,14,opt,name=character_template,json=characterTemplate,proto3" json:"character_template,omitempty"`
 	Withdrawing       bool                   `protobuf:"varint,15,opt,name=withdrawing,proto3" json:"withdrawing,omitempty"`
 	// This body fell and another member can take control on the following tick.
-	AwaitingFormationSwitch bool `protobuf:"varint,16,opt,name=awaiting_formation_switch,json=awaitingFormationSwitch,proto3" json:"awaiting_formation_switch,omitempty"`
+	AwaitingFormationSwitch bool   `protobuf:"varint,16,opt,name=awaiting_formation_switch,json=awaitingFormationSwitch,proto3" json:"awaiting_formation_switch,omitempty"`
+	GuardDropQuantity       uint32 `protobuf:"varint,17,opt,name=guard_drop_quantity,json=guardDropQuantity,proto3" json:"guard_drop_quantity,omitempty"`
 	unknownFields           protoimpl.UnknownFields
 	sizeCache               protoimpl.SizeCache
 }
@@ -171,6 +172,13 @@ func (x *View) GetAwaitingFormationSwitch() bool {
 	return false
 }
 
+func (x *View) GetGuardDropQuantity() uint32 {
+	if x != nil {
+		return x.GuardDropQuantity
+	}
+	return 0
+}
+
 type ProjectileSkillView struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Action    uint32                 `protobuf:"varint,1,opt,name=action,proto3" json:"action,omitempty"`
@@ -245,7 +253,7 @@ var File_astra_game_v1_combat_proto protoreflect.FileDescriptor
 
 const file_astra_game_v1_combat_proto_rawDesc = "" +
 	"\n" +
-	"\x1aastra/game/v1/combat.proto\x12\rastra.game.v1\"\xdf\x04\n" +
+	"\x1aastra/game/v1/combat.proto\x12\rastra.game.v1\"\x8f\x05\n" +
 	"\x04View\x12\x16\n" +
 	"\x06health\x18\x01 \x01(\x11R\x06health\x12\x1d\n" +
 	"\n" +
@@ -262,7 +270,8 @@ const file_astra_game_v1_combat_proto_rawDesc = "" +
 	"\fcharacter_id\x18\r \x01(\tR\vcharacterId\x12-\n" +
 	"\x12character_template\x18\x0e \x01(\tR\x11characterTemplate\x12 \n" +
 	"\vwithdrawing\x18\x0f \x01(\bR\vwithdrawing\x12:\n" +
-	"\x19awaiting_formation_switch\x18\x10 \x01(\bR\x17awaitingFormationSwitch\"\x87\x01\n" +
+	"\x19awaiting_formation_switch\x18\x10 \x01(\bR\x17awaitingFormationSwitch\x12.\n" +
+	"\x13guard_drop_quantity\x18\x11 \x01(\rR\x11guardDropQuantity\"\x87\x01\n" +
 	"\x13ProjectileSkillView\x12\x16\n" +
 	"\x06action\x18\x01 \x01(\rR\x06action\x12\x1d\n" +
 	"\n" +

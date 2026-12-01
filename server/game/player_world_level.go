@@ -116,6 +116,7 @@ func (s *Service) awardPlayerExperience(ctx context.Context, tx *sql.Tx, account
 	_, err = tx.ExecContext(ctx, `UPDATE player_saves SET player_experience=$2,
 		unlocked_world_level=GREATEST(unlocked_world_level,$3),
 		world_level=CASE WHEN unlocked_world_level<$3 THEN $3 ELSE world_level END,
+		world_level_revision=world_level_revision+CASE WHEN unlocked_world_level<$3 THEN 1 ELSE 0 END,
 		world_change_after=CASE WHEN unlocked_world_level<$3 THEN clock_timestamp()+interval '24 hours' ELSE world_change_after END
 		WHERE account_id=$1`, account, experience, latest)
 	return err
@@ -138,6 +139,9 @@ func (s *Service) putWorldLevel(w http.ResponseWriter, r *http.Request, user ide
 		}
 		return s.changeWorldLevelTx(ctx, tx, user.ID, input.Level)
 	})
+	if err == nil {
+		s.publishWorldCombatRank(ctx, user.ID)
+	}
 	return httpjson.OK(w, progress, err)
 }
 
@@ -197,7 +201,8 @@ func (s *Service) changeWorldLevelTx(ctx context.Context, tx *sql.Tx, account st
 			return WorldProgress{}, errWorldLevelVisitors
 		}
 	}
-	err = tx.QueryRowContext(ctx, `UPDATE player_saves SET world_level=$2,world_change_after=clock_timestamp()+interval '24 hours'
+	err = tx.QueryRowContext(ctx, `UPDATE player_saves SET world_level=$2,world_change_after=clock_timestamp()+interval '24 hours',
+		world_level_revision=world_level_revision+1
 		WHERE account_id=$1 RETURNING world_level,world_change_after`, account, desired).Scan(&progress.WorldLevel, &progress.WorldChangeAfter)
 	return progress, err
 }

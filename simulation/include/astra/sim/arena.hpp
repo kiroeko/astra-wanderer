@@ -171,6 +171,13 @@ struct ArenaSnapshot {
     bool operator==(const ArenaSnapshot&) const = default;
 };
 
+// Applied to a streamed NPC once its first hostile action starts.
+struct EncounterStrength {
+    std::uint32_t world_level{};
+    std::uint32_t health_percent{100};
+    std::uint32_t damage_percent{100};
+};
+
 class Arena {
 public:
     explicit Arena(const ArenaConfig& config = {}, std::uint32_t rate = ticks_per_second);
@@ -200,6 +207,8 @@ public:
     [[nodiscard]] std::size_t last_movement_blockers_tested() const noexcept;
     void set_collision_blocks(std::span<const ArenaBounds> blocks, std::int32_t cell_size = 8'000);
     void set_protected_areas(std::span<const ArenaBounds> areas);
+    void set_encounter_strength(EncounterStrength strength);
+    [[nodiscard]] std::uint32_t encounter_level(Combatant npc) const noexcept;
     // Apply a server-resolved projectile hit after the melee step at the same tick.
     [[nodiscard]] bool damage_npc(Combatant owner, Combatant target, std::int32_t damage);
     [[nodiscard]] Position camp() const noexcept;

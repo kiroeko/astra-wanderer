@@ -236,6 +236,9 @@ func (s *Service) changeRoomQuest(w http.ResponseWriter, r *http.Request, user i
 		_, err = s.SignalRoom(ctx, member.ID, combat.ActivitySignal, payload)
 		return err
 	})
+	if err == nil && quest.PlayerXP > 0 && action == completeQuestStep && view.Status == "completed" {
+		s.publishWorldCombatRank(ctx, user.ID)
+	}
 	return httpjson.OK(w, view, err)
 }
 

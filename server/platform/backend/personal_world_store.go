@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
@@ -24,6 +25,17 @@ type PersonalWorld struct {
 }
 
 type PersonalPosition = worlds.PersonalPosition
+
+// OwnedPersonalRooms is a trusted route lookup for publishing game-owned
+// changes to every live map of an owner's worlds.
+func (r *Rooms) OwnedPersonalRooms(ctx context.Context, owner string) ([]roomdirectory.RoomView, error) {
+	if r.directory != nil {
+		return r.directory.projection().OwnedPersonalRooms(ctx, owner)
+	}
+	return slices.DeleteFunc(r.List("", "", true), func(room roomdirectory.RoomView) bool {
+		return room.Owner != owner || !room.Personal || room.WorldID == ""
+	}), nil
+}
 
 // PersonalRoom is the authority available to a trusted gameplay commit hook.
 // It never derives the durable destination from a player-supplied world ID.

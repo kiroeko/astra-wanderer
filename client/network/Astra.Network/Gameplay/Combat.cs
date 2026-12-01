@@ -24,7 +24,7 @@ namespace Astra.Network.Gameplay {
     static CombatReflection() {
       byte[] descriptorData = global::System.Convert.FromBase64String(
           string.Concat(
-            "Chphc3RyYS9nYW1lL3YxL2NvbWJhdC5wcm90bxINYXN0cmEuZ2FtZS52MSKF",
+            "Chphc3RyYS9nYW1lL3YxL2NvbWJhdC5wcm90bxINYXN0cmEuZ2FtZS52MSKi",
             "AwoEVmlldxIOCgZoZWFsdGgYASABKBESEgoKbWF4X2hlYWx0aBgCIAEoERIS",
             "CgpoaXRfcmFkaXVzGAMgASgNEhoKEmF0dGFja19pbXBhY3RfdGljaxgEIAEo",
             "BBIZChFhdHRhY2tfcmVhZHlfdGljaxgFIAEoBBIVCg1hdHRhY2tfZGFtYWdl",
@@ -33,15 +33,16 @@ namespace Astra.Network.Gameplay {
             "cmEuZ2FtZS52MS5Qcm9qZWN0aWxlU2tpbGxWaWV3EhsKE3JhbmdlZF9kYW1h",
             "Z2VfYm9udXMYDCABKBESFAoMY2hhcmFjdGVyX2lkGA0gASgJEhoKEmNoYXJh",
             "Y3Rlcl90ZW1wbGF0ZRgOIAEoCRITCgt3aXRoZHJhd2luZxgPIAEoCBIhChlh",
-            "d2FpdGluZ19mb3JtYXRpb25fc3dpdGNoGBAgASgIIl8KE1Byb2plY3RpbGVT",
-            "a2lsbFZpZXcSDgoGYWN0aW9uGAEgASgNEhIKCnJlYWR5X3RpY2sYAiABKAQS",
-            "FAoMcmVsZWFzZV90aWNrGAMgASgEEg4KBmRhbWFnZRgEIAEoEUJWWjtnaXRo",
-            "dWIuY29tL2tpcm9la28vYXN0cmEtd2FuZGVyZXIvc2VydmVyL2dhbWUvY29t",
-            "YmF0O2NvbWJhdKoCFkFzdHJhLk5ldHdvcmsuR2FtZXBsYXliBnByb3RvMw=="));
+            "d2FpdGluZ19mb3JtYXRpb25fc3dpdGNoGBAgASgIEhsKE2d1YXJkX2Ryb3Bf",
+            "cXVhbnRpdHkYESABKA0iXwoTUHJvamVjdGlsZVNraWxsVmlldxIOCgZhY3Rp",
+            "b24YASABKA0SEgoKcmVhZHlfdGljaxgCIAEoBBIUCgxyZWxlYXNlX3RpY2sY",
+            "AyABKAQSDgoGZGFtYWdlGAQgASgRQlZaO2dpdGh1Yi5jb20va2lyb2Vrby9h",
+            "c3RyYS13YW5kZXJlci9zZXJ2ZXIvZ2FtZS9jb21iYXQ7Y29tYmF0qgIWQXN0",
+            "cmEuTmV0d29yay5HYW1lcGxheWIGcHJvdG8z"));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { },
           new pbr::GeneratedClrTypeInfo(null, null, new pbr::GeneratedClrTypeInfo[] {
-            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.View), global::Astra.Network.Gameplay.View.Parser, new[]{ "Health", "MaxHealth", "HitRadius", "AttackImpactTick", "AttackReadyTick", "AttackDamage", "AttackRange", "AttackWindupTicks", "ProjectileSkills", "RangedDamageBonus", "CharacterId", "CharacterTemplate", "Withdrawing", "AwaitingFormationSwitch" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.View), global::Astra.Network.Gameplay.View.Parser, new[]{ "Health", "MaxHealth", "HitRadius", "AttackImpactTick", "AttackReadyTick", "AttackDamage", "AttackRange", "AttackWindupTicks", "ProjectileSkills", "RangedDamageBonus", "CharacterId", "CharacterTemplate", "Withdrawing", "AwaitingFormationSwitch", "GuardDropQuantity" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.ProjectileSkillView), global::Astra.Network.Gameplay.ProjectileSkillView.Parser, new[]{ "Action", "ReadyTick", "ReleaseTick", "Damage" }, null, null, null, null)
           }));
     }
@@ -98,6 +99,7 @@ namespace Astra.Network.Gameplay {
       characterTemplate_ = other.characterTemplate_;
       withdrawing_ = other.withdrawing_;
       awaitingFormationSwitch_ = other.awaitingFormationSwitch_;
+      guardDropQuantity_ = other.guardDropQuantity_;
       _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
     }
 
@@ -280,6 +282,18 @@ namespace Astra.Network.Gameplay {
       }
     }
 
+    /// <summary>Field number for the "guard_drop_quantity" field.</summary>
+    public const int GuardDropQuantityFieldNumber = 17;
+    private uint guardDropQuantity_;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public uint GuardDropQuantity {
+      get { return guardDropQuantity_; }
+      set {
+        guardDropQuantity_ = value;
+      }
+    }
+
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public override bool Equals(object other) {
@@ -309,6 +323,7 @@ namespace Astra.Network.Gameplay {
       if (CharacterTemplate != other.CharacterTemplate) return false;
       if (Withdrawing != other.Withdrawing) return false;
       if (AwaitingFormationSwitch != other.AwaitingFormationSwitch) return false;
+      if (GuardDropQuantity != other.GuardDropQuantity) return false;
       return Equals(_unknownFields, other._unknownFields);
     }
 
@@ -330,6 +345,7 @@ namespace Astra.Network.Gameplay {
       if (CharacterTemplate.Length != 0) hash ^= CharacterTemplate.GetHashCode();
       if (Withdrawing != false) hash ^= Withdrawing.GetHashCode();
       if (AwaitingFormationSwitch != false) hash ^= AwaitingFormationSwitch.GetHashCode();
+      if (GuardDropQuantity != 0) hash ^= GuardDropQuantity.GetHashCode();
       if (_unknownFields != null) {
         hash ^= _unknownFields.GetHashCode();
       }
@@ -401,6 +417,10 @@ namespace Astra.Network.Gameplay {
         output.WriteRawTag(128, 1);
         output.WriteBool(AwaitingFormationSwitch);
       }
+      if (GuardDropQuantity != 0) {
+        output.WriteRawTag(136, 1);
+        output.WriteUInt32(GuardDropQuantity);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(output);
       }
@@ -464,6 +484,10 @@ namespace Astra.Network.Gameplay {
         output.WriteRawTag(128, 1);
         output.WriteBool(AwaitingFormationSwitch);
       }
+      if (GuardDropQuantity != 0) {
+        output.WriteRawTag(136, 1);
+        output.WriteUInt32(GuardDropQuantity);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(ref output);
       }
@@ -513,6 +537,9 @@ namespace Astra.Network.Gameplay {
       }
       if (AwaitingFormationSwitch != false) {
         size += 2 + 1;
+      }
+      if (GuardDropQuantity != 0) {
+        size += 2 + pb::CodedOutputStream.ComputeUInt32Size(GuardDropQuantity);
       }
       if (_unknownFields != null) {
         size += _unknownFields.CalculateSize();
@@ -565,6 +592,9 @@ namespace Astra.Network.Gameplay {
       }
       if (other.AwaitingFormationSwitch != false) {
         AwaitingFormationSwitch = other.AwaitingFormationSwitch;
+      }
+      if (other.GuardDropQuantity != 0) {
+        GuardDropQuantity = other.GuardDropQuantity;
       }
       _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
     }
@@ -641,6 +671,10 @@ namespace Astra.Network.Gameplay {
             AwaitingFormationSwitch = input.ReadBool();
             break;
           }
+          case 136: {
+            GuardDropQuantity = input.ReadUInt32();
+            break;
+          }
         }
       }
     #endif
@@ -714,6 +748,10 @@ namespace Astra.Network.Gameplay {
           }
           case 128: {
             AwaitingFormationSwitch = input.ReadBool();
+            break;
+          }
+          case 136: {
+            GuardDropQuantity = input.ReadUInt32();
             break;
           }
         }

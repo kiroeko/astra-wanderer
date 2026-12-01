@@ -85,7 +85,7 @@ func TestPostgresStableDefeatAndPassiveObjectives(t *testing.T) {
 		batch := netcode.RoomEvents{Room: room, Epoch: 1, Tick: tick, OccurredAt: when,
 			Members: []netcode.RoomMember{{Actor: 1, Principal: owner.ID}, {Actor: 2, Principal: guest.ID}, {Actor: 3, Principal: second.ID}},
 			Events: []netcode.WorldEvent{exploration.GuardDefeatEvent(
-				netcode.WorldEvent{Kind: kind, Target: combat.FirstGuardActor + netcode.ActorID(ordinal)}, layout.Guards[ordinal], contributors[0], contributors)}}
+				netcode.WorldEvent{Kind: kind, Target: combat.FirstGuardActor + netcode.ActorID(ordinal)}, layout.Guards[ordinal], contributors[0], contributors, 1)}}
 		if err := capture(ctx, batch); err != nil || message.Kind != GuardDropKind {
 			t.Fatalf("defeat without a loot rule did not enter durable delivery: %q %v", message.Kind, err)
 		}

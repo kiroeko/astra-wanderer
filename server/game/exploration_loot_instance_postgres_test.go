@@ -32,7 +32,7 @@ func TestPostgresGroundDropsStayInOriginalInstance(t *testing.T) {
 		}}
 	point := layout.Guards[0]
 	batch.Events = []netcode.WorldEvent{exploration.GuardDefeatEvent(
-		netcode.WorldEvent{Kind: kind, Target: combat.FirstGuardActor}, point, 1, []netcode.ActorID{1})}
+		netcode.WorldEvent{Kind: kind, Target: combat.FirstGuardActor}, point, 1, []netcode.ActorID{1}, 1)}
 	stage := func(tick netcode.Tick) {
 		t.Helper()
 		batch.Tick = tick

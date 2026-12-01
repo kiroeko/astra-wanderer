@@ -86,6 +86,11 @@ func (lib *Library) wakeExpeditionNPC(handle uintptr, code uint32, spawn explora
 	return int32(status)
 }
 
+func (lib *Library) setEncounterStrength(handle uintptr, level, health, damage uint32) int32 {
+	status, _, _ := lib.expeditionEncounterStrength.Call(handle, uintptr(level), uintptr(health), uintptr(damage))
+	return int32(status)
+}
+
 func (lib *Library) sleepExpeditionNPC(handle uintptr, code uint32) int32 {
 	status, _, _ := lib.expeditionSleep.Call(handle, uintptr(code))
 	return int32(status)

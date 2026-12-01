@@ -44,6 +44,7 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller i
 		return WorldObjectReceipt{}, postgres.ErrInvalid
 	}
 	var receipt WorldObjectReceipt
+	var awardsExperience bool
 	err := s.EditableWorld.UpdateEditableMemberWorld(ctx, room, caller, character, func(tx *sql.Tx, world worlds.Snapshot, member RoomObservation) (json.RawMessage, error) {
 		layout := s.layouts[member.Mode]
 		if layout == nil {
@@ -106,11 +107,15 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller i
 		if err := s.awardPlayerExperience(ctx, tx, caller.ID, object.PlayerXP); err != nil {
 			return nil, err
 		}
+		awardsExperience = object.PlayerXP > 0
 		return data, s.objectives.record(ctx, tx, objectiveEvent{Kind: objectiveWorldObject, Map: layout.Key, Source: object.Key,
 			Key: receipt.ID, At: time.Now().UTC(), Account: caller.ID})
 	})
 	if err != nil {
 		return WorldObjectReceipt{}, err
+	}
+	if awardsExperience {
+		s.publishWorldCombatRank(ctx, caller.ID)
 	}
 	return receipt, nil
 }

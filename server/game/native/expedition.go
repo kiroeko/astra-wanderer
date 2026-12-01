@@ -32,9 +32,8 @@ type expeditionFrame struct {
 }
 
 type expeditionNPC struct {
-	code    uint32
-	_       uint32
-	fighter fighterView
+	code, encounterLevel uint32
+	fighter              fighterView
 }
 
 type expedition struct {
@@ -68,6 +67,8 @@ type expedition struct {
 	completedGuards           map[uint32]bool
 	guardStage                *combat.GuardStage
 	guardStageRevision        uint64
+	worldRank                 exploration.WorldRank
+	encounterStrength         struct{ level, players uint32 }
 	worldEncounterStateLoaded bool
 	residency                 expeditionResidency
 	projectiles               expeditionProjectiles
@@ -174,6 +175,8 @@ func (e *expedition) configureRuntime(seats, npcCapacity, eventCapacity int, rat
 	e.criticalGuards = make(map[uint32]struct{}, len(e.layout.CriticalEncounters))
 	e.guardInstances = make(map[netcode.ActorID]guardInstance)
 	e.guardStage, e.guardStageRevision = nil, 0
+	e.worldRank = exploration.WorldRank{Revision: 1, Level: 1}
+	e.encounterStrength = struct{ level, players uint32 }{}
 	if e.layout.OrdinaryGuardRespawnSeconds != 0 {
 		e.guardRespawns = make(map[netcode.Tick][]netcode.ActorID)
 	}
@@ -282,7 +285,7 @@ func (e *expedition) spawn(seat int, profile nativePlayerProfile) error {
 func (e *expedition) Step(input netcode.TickInput, history netcode.History) (netcode.Frame, error) {
 	e.tick = input.Tick
 	if len(input.InitialWorldData) != 0 {
-		if err := e.initializeGuardCooldowns(input.InitialWorldData); err != nil {
+		if err := e.initializeExpeditionStart(input.InitialWorldData); err != nil {
 			return netcode.Frame{}, err
 		}
 	}
@@ -314,6 +317,9 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 		if err := e.changeSeat(change); err != nil {
 			return netcode.Frame{}, err
 		}
+	}
+	if err := e.prepareEncounters(input.Players); err != nil {
+		return netcode.Frame{}, err
 	}
 	commands := e.commands
 	clear(commands)
@@ -490,7 +496,11 @@ func (e *expedition) frameActors() []netcode.ActorState {
 	}
 	for _, npc := range e.npcs[:e.last.npcCount] {
 		guard := e.actorID(npc.code)
-		actors = append(actors, fighterState(guard, npc.fighter, e.guardInstances[guard].Revision, 0, e.tick, &combat.View{}))
+		view := &combat.View{}
+		if e.layout.Drop != nil && !e.isCriticalGuard(guard) {
+			view.GuardDropQuantity = uint32(e.layout.GuardRewardAtLevel(*e.layout.Drop, e.guardWorldLevel(npc)).Quantity)
+		}
+		actors = append(actors, fighterState(guard, npc.fighter, e.guardInstances[guard].Revision, 0, e.tick, view))
 	}
 	return actors
 }
@@ -516,7 +526,8 @@ func (e *expedition) trackDefeat(event *netcode.WorldEvent) {
 				if seat := e.rewardSeats[finisher]; seat != 0 {
 					finisher = seat
 				}
-				*event = exploration.GuardDefeatEvent(*event, exploration.Point{X: npc.fighter.x, Z: npc.fighter.z}, finisher, participants)
+				*event = exploration.GuardDefeatEvent(*event, exploration.Point{X: npc.fighter.x, Z: npc.fighter.z}, finisher, participants,
+					e.guardWorldLevel(npc))
 				break
 			}
 		}

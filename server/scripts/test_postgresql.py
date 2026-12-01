@@ -77,6 +77,7 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresStandaloneInventoryAndTrading/asset_commands"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresStandaloneInventoryAndTrading/retiring_account_blocks_exchange"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresWorldWriteRejectsRevokedSession"),
+    (f"{SERVER_MODULE}/platform/backend", "TestPostgresChatLiveRoomUsesCurrentTransportLink"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresSchemaComponentDependencies"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresWorldVisitApprovalIsConsumedByOneAdmission"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresAdministratorOpensPlayableUsernameAccount"),
@@ -94,6 +95,7 @@ if os.name == "nt":
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles/device_takeover_preserves_dungeon"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles/party_matchmaking_binds_each_device"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresGameDeviceTakeoverSurvivesHostLoss"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresWorldCombatLocksRankAndPartyPerEncounter"))
 EXAMPLE_ASSEMBLIES = {
     "storage": "TestPostgresAccountsAndStorageFromEmptyDatabase",
     "configs": "TestPostgresConfigurationFromEmptyDatabase",
@@ -365,8 +367,14 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, native: Path, 
         required = set(REQUIRED_SERVER_TESTS)
         if os.name == "nt" and "ASTRA_CLIENT_TEST_DLL" in env:
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresPersonalWorldSharedDoorAndResourceRefresh"))
+            required.add((f"{SERVER_MODULE}/game/native", "TestPostgresExpeditionPursuitAcrossOneRoomSeam"))
+            required.add((f"{SERVER_MODULE}/game/native", "TestPostgresPersonalWorldRalliesEightPlayersAcrossSignedProductionHosts"))
+            required.add((f"{SERVER_MODULE}/game/native", "TestPostgresPersonalExpeditionResumesEightOriginalSeatsAcrossSignedHosts"))
         if os.name == "nt" and env.get("ASTRA_TEST_GODOT_EXE"):
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresGodotReturnsVisitorWhenWorldOwnerLogsOut"))
+            required.add((f"{SERVER_MODULE}/game/native", "TestPostgresGodotExpeditionPursuitAcrossOneRoomSeam"))
+            required.add((f"{SERVER_MODULE}/game/native", "TestPostgresGodotFirstPlayerArrival"))
+            required.add((f"{SERVER_MODULE}/game/native", "TestPostgresSkywayGodotSceneStreaming"))
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles/godot_home_furniture"))
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresGodotGameDeviceHandoff"))
         result = run_go_acceptance(SERVER, env, DEFAULT_PACKAGES, required)
@@ -419,4 +427,5 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, native: Path, 
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="backslashreplace")
     raise SystemExit(main())

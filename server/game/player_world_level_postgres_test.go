@@ -42,6 +42,22 @@ func TestPostgresWorldLevelUnlockAndAdjustment(t *testing.T) {
 		}
 		return view.WorldProgress
 	}
+	assertWorldStartRank := func(revision uint64, level uint32) {
+		t.Helper()
+		scaling := exploration.DefaultEncounterScaling()
+		layout := exploration.Layout{EncounterScaling: &scaling}
+		commit(func(tx *sql.Tx) error {
+			data, err := LoadExpeditionRoomStart(ctx, tx, save.WorldID, &layout, 60, false)
+			if err != nil {
+				return err
+			}
+			rank, cooldowns, err := layout.DecodeRoomStart(data, 60)
+			if err != nil || rank.Revision != revision || rank.Level != level || len(cooldowns) != 0 {
+				t.Fatalf("fresh world start got rank %+v, want revision %d and level %d (%v)", rank, revision, level, err)
+			}
+			return nil
+		})
+	}
 	change := func(level int, expected error) WorldProgress {
 		t.Helper()
 		progression, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (WorldProgress, error) {
@@ -61,6 +77,7 @@ func TestPostgresWorldLevelUnlockAndAdjustment(t *testing.T) {
 	}
 
 	read(0, 1, 1, 1)
+	assertWorldStartRank(1, 1)
 	material := exploration.CollectionNode{Key: "rank-supply", Kind: exploration.CollectionChest, PlayerXP: 9,
 		Reward: exploration.Drop{Item: "rank-material", Quantity: 1}}
 	for range 2 {
@@ -88,6 +105,7 @@ func TestPostgresWorldLevelUnlockAndAdjustment(t *testing.T) {
 		})
 	}
 	auto := read(20, 3, 3, 3)
+	assertWorldStartRank(2, 3)
 	if auto.WorldChangeAfter == nil {
 		t.Fatal("the automatic upgrade did not start a cooldown")
 	}
@@ -104,6 +122,7 @@ func TestPostgresWorldLevelUnlockAndAdjustment(t *testing.T) {
 	s.HasWorldGuests = directory.HasWorldGuestsTx
 	lower := change(2, nil)
 	retry := change(2, nil)
+	assertWorldStartRank(3, 2)
 	if lower.WorldChangeAfter == nil || lower.PlayerLevel != 3 || lower.UnlockedWorldLevel != 3 ||
 		retry.WorldChangeAfter == nil || !lower.WorldChangeAfter.Equal(*retry.WorldChangeAfter) {
 		t.Fatalf("lowering the world changed the player level, unlock or repeated-write cooldown: %+v", lower)
@@ -113,6 +132,7 @@ func TestPostgresWorldLevelUnlockAndAdjustment(t *testing.T) {
 	read(29, 3, 2, 3)
 	commit(func(tx *sql.Tx) error { return s.awardPlayerExperience(ctx, tx, account, 1) })
 	newRank := read(30, 4, 4, 4)
+	assertWorldStartRank(4, 4)
 	if newRank.WorldChangeAfter == nil || newRank.WorldChangeAfter.Before(*lower.WorldChangeAfter) {
 		t.Fatalf("unlocking a new world level did not refresh the cooldown: %+v", newRank)
 	}

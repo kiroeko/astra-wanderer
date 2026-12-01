@@ -127,7 +127,7 @@ int32_t copy_frame(const Arena& arena, AstraExpeditionFrame& frame, std::span<As
     frame.npc_count = static_cast<uint32_t>(active.size());
     frame.npc_steps = static_cast<uint32_t>(arena.last_npc_steps());
     for (std::size_t i = 0; i < active.size(); ++i) {
-        npcs[i] = {static_cast<uint32_t>(active[i]), view(arena, active[i])};
+        npcs[i] = {static_cast<uint32_t>(active[i]), arena.encounter_level(active[i]), view(arena, active[i])};
     }
     for (const auto& event : events) {
         output[frame.event_count++] = encode_event(event);
@@ -142,7 +142,7 @@ int32_t copy_frame(const Arena& arena, AstraExpeditionFrame& frame, std::span<As
 } // namespace
 
 uint32_t astra_sim_abi_version() {
-    return 4;
+    return 5;
 }
 
 uint32_t astra_arena_attack_buff_type() {
@@ -318,6 +318,18 @@ int32_t astra_expedition_set_protected_areas(void* handle, const AstraMapRect* a
     }
 }
 
+int32_t astra_expedition_set_encounter_strength(void* handle, uint32_t world_level, uint32_t health_percent, uint32_t damage_percent) {
+    if (!handle) {
+        return -1;
+    }
+    try {
+        static_cast<Arena*>(handle)->set_encounter_strength({world_level, health_percent, damage_percent});
+        return 0;
+    } catch (...) {
+        return -1;
+    }
+}
+
 int32_t astra_expedition_wake_npc(void* handle, uint32_t code, int32_t x, int32_t z) {
     if (!handle) {
         return -1;
@@ -369,8 +381,12 @@ int32_t astra_expedition_damage_npc(void* handle, uint32_t source, uint32_t targ
         return -1;
     }
     try {
-        return static_cast<Arena*>(handle)->damage_npc(static_cast<Combatant>(source),
-            static_cast<Combatant>(target), damage) ? 0 : 1;
+        auto& arena = *static_cast<Arena*>(handle);
+        const auto guard = static_cast<Combatant>(target);
+        if (!arena.damage_npc(static_cast<Combatant>(source), guard, damage)) {
+            return -2;
+        }
+        return arena.fighter(guard)->health;
     } catch (...) {
         return -1;
     }

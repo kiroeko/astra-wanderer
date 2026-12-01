@@ -13,6 +13,7 @@ CREATE TABLE player_saves (
     protagonist_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
     world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_main_worlds(world_id) ON DELETE CASCADE,
     world_level INTEGER NOT NULL DEFAULT 1 CHECK (world_level BETWEEN 1 AND 256),
+    world_level_revision BIGINT NOT NULL DEFAULT 1 CHECK (world_level_revision > 0),
     unlocked_world_level INTEGER NOT NULL DEFAULT 1 CHECK (unlocked_world_level BETWEEN 1 AND 256),
     player_experience BIGINT NOT NULL DEFAULT 0 CHECK (player_experience BETWEEN 0 AND 1000000000000),
     world_change_after TIMESTAMPTZ(6),
