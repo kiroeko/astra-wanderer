@@ -22,7 +22,8 @@ internal static partial class ExplorationChecks
             var name = $"Seam explorer {i + 1}";
             await apis[i].RegisterAsync(username, name, password, stop: stop);
             await apis[i].LoginAsync(username, password, stop);
-            characters[i] = await apis[i].CreateCharacterAsync(name, i == 0 ? "seam-alpha" : "seam-bravo", stop);
+            characters[i] = i == 0 ? (await apis[i].CharactersAsync(stop)).Single()
+                : await apis[i].CreateCharacterAsync(name + " fighter", "seam-bravo", stop);
         }
         var forest = await first.CreateRoomAsync("Same-room guard pursuit", "expedition", false, stop);
         var grants = await Task.WhenAll(apis.Select((api, i) => api.ReserveAsync(forest.Id, characters[i].Id, stop)));

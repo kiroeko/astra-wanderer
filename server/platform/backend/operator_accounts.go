@@ -47,8 +47,9 @@ const operatorAccountColumns = `a.id, a.display_name, a.role, a.guest, a.banned_
 func (a *API) registerOperatorAccountRoutes() {
 	const path = "/v1/admin/accounts"
 	a.operator("GET "+path, "accounts.read", a.listOperatorAccounts)
-	a.operator("POST "+path, playeraccounts.Permission, a.provisionOperatorPlayer)
-	a.operator("GET "+path+"/starter-templates", playeraccounts.Permission, a.listOperatorStarterTemplates)
+	if a.initializePlayer != nil {
+		a.operator("POST "+path, playeraccounts.Permission, a.provisionOperatorPlayer)
+	}
 	a.operator("POST "+path+"/lookup", "accounts.read", a.lookupOperatorAccounts)
 	a.operator("GET "+path+"/{account}", "accounts.read", a.operatorAccountDetail)
 	a.operator("PATCH "+path+"/{account}/profile", accountProfileWritePermission, a.updateOperatorAccountDisplayName)
@@ -56,7 +57,9 @@ func (a *API) registerOperatorAccountRoutes() {
 	a.operator("DELETE "+path+"/{account}", "accounts.delete", a.deleteOperatorAccount)
 	a.operator("GET "+path+"/{account}/deletion", "accounts.delete", a.operatorAccountDeletion)
 	a.registerOperatorAccountImport(path)
-	a.registerOperatorSaveSlotRoutes(path + "/{account}/save-slots")
+	if !a.disableAccountSaveSlots {
+		a.registerOperatorSaveSlotRoutes(path + "/{account}/save-slots")
+	}
 	a.registerOperatorAccountSecurityRoutes(path + "/{account}")
 	a.operator("GET "+path+"/{account}/relations", "accounts.social.read", a.listOperatorAccountRelations)
 	a.operator("DELETE "+path+"/{account}/relations/{other}", "accounts.social.write", a.removeOperatorAccountRelation)

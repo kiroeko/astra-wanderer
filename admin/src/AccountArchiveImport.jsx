@@ -5,20 +5,19 @@ import { useLocale } from './i18n/LocaleProvider.jsx';
 
 const maxArchiveBytes = 40 * 1024 * 1024;
 const archiveRequestTimeout = 50_000;
-const previewCounts = ['characters', 'storage_objects', 'save_slots', 'wallets', 'items'];
+const previewCounts = ['characters', 'storage_objects', 'wallets', 'items'];
 
 function archiveBody(archive, metadata = {}) {
   const fields = JSON.stringify(metadata);
   return `{"archive":${archive}${fields.length > 2 ? `,${fields.slice(1, -1)}` : ''}}`;
 }
 
-function archiveAmounts({ characters, storage_objects, save_slots }, number) {
+function archiveAmounts({ characters, storage_objects }, number) {
   const amount = (kind, count) => ({
     key: 'accountArchive.amount.' + kind + (count === 1 ? '.one' : '.other'),
     values: { count: number(count) },
   });
-  return { characters: amount('characters', characters), objects: amount('storage_objects', storage_objects),
-    slots: amount('save_slots', save_slots) };
+  return { characters: amount('characters', characters), objects: amount('storage_objects', storage_objects) };
 }
 
 function archiveErrorKey(error, account) {

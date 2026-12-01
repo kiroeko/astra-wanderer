@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"slices"
 	"strconv"
 
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
 	"github.com/kiroeko/astra-wanderer/server/platform/application/accountrestore"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
@@ -21,7 +23,20 @@ import (
 // PrepareAccountImportData selects restorable, owned game state from a v1
 // account archive. Submitted actions and rewarded drops remain historical.
 func PrepareAccountImportData(raw json.RawMessage, sourceCharacters []string) (accountrestore.GamePlan, error) {
+	return prepareAccountImportData(raw, sourceCharacters, "")
+}
+
+// PrepareAccountImportData on the configured game requires the single player
+// save in a v1 archive and checks that its starting world is installed.
+func (start PlayerStart) PrepareAccountImportData(raw json.RawMessage, sourceCharacters []string) (accountrestore.GamePlan, error) {
+	return prepareAccountImportData(raw, sourceCharacters, start.mode)
+}
+
+func prepareAccountImportData(raw json.RawMessage, sourceCharacters []string, worldMode string) (accountrestore.GamePlan, error) {
 	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		if worldMode != "" {
+			return accountrestore.GamePlan{}, postgres.ErrInvalid
+		}
 		return accountrestore.GamePlan{}, nil
 	}
 	var archive accountGameExport
@@ -31,6 +46,23 @@ func PrepareAccountImportData(raw json.RawMessage, sourceCharacters []string) (a
 		return accountrestore.GamePlan{}, postgres.ErrInvalid
 	}
 	var plan accountrestore.GamePlan
+	player := archive.PlayerSave
+	if worldMode != "" && (player == nil || player.WorldMode != worldMode) {
+		return plan, postgres.ErrInvalid
+	}
+	if player != nil {
+		state := bytes.TrimSpace(player.WorldState)
+		if !keys.Valid(player.WorldID, 64) || !keys.Valid(player.WorldMode, 64) ||
+			!slices.Contains(sourceCharacters, player.ProtagonistID) || player.WorldLevel < 1 || int64(player.WorldLevel) > 1<<31-1 ||
+			player.StoryStage != IntroStage && player.StoryStage != ExplorationStage ||
+			len(state) == 0 || state[0] != '{' || len(state) > netcode.MaxWorldStateBytes || !json.Valid(state) {
+			return plan, postgres.ErrInvalid
+		}
+		plan.Sections = append(plan.Sections, "game_data.player_save")
+		plan.Apply = func(ctx context.Context, tx *sql.Tx, account string, mapping map[string]string) error {
+			return restorePlayerSave(ctx, tx, account, *player, mapping)
+		}
+	}
 	for _, history := range []struct {
 		key  string
 		data json.RawMessage
@@ -60,11 +92,40 @@ func PrepareAccountImportData(raw json.RawMessage, sourceCharacters []string) (a
 	if hasVisitors {
 		plan.Skipped = append(plan.Skipped, "game_data.farm_world.visitor_plots")
 	}
-	plan.Sections = []string{"game_data.farm_world"}
+	plan.Sections = append(plan.Sections, "game_data.farm_world")
+	restorePlayer := plan.Apply
 	plan.Apply = func(ctx context.Context, tx *sql.Tx, account string, characters map[string]string) error {
+		if restorePlayer != nil {
+			if err := restorePlayer(ctx, tx, account, characters); err != nil {
+				return err
+			}
+		}
 		return restoreAccountFarm(ctx, tx, account, plots, characters)
 	}
 	return plan, nil
+}
+
+func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive accountPlayerSaveExport, mapping map[string]string) error {
+	save := archive.PlayerSave
+	save.ProtagonistID = mapping[save.ProtagonistID]
+	if save.ProtagonistID == "" {
+		return postgres.ErrInvalid
+	}
+	world, err := worlds.LockOwnedTx(ctx, tx, account, save.WorldMode, true)
+	switch {
+	case postgres.IsMissing(err):
+		world, err = worlds.CreateTx(ctx, tx, account, save.WorldMode, true, archive.WorldState)
+	case err == nil:
+		world, err = worlds.SaveTx(ctx, tx, world, archive.WorldState)
+	}
+	if err != nil {
+		return worlds.StateError(err)
+	}
+	save.WorldID = world.ID
+	if err := worlds.WritePersonalPosition(ctx, tx, world.ID, save.ProtagonistID, save.WorldMode, save.Position); err != nil {
+		return err
+	}
+	return writePlayerSave(ctx, tx, account, save)
 }
 
 func prepareImportedFarm(world *accountFarmExport, characterIDs []string) (map[string]farm.Crop, bool, error) {

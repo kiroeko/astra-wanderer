@@ -13,7 +13,7 @@ Steam 负责付款和周期扣款。Astra 读取渠道交易，管理发给角�
 | `steam.reconciliation_from` | 首次拉取的 RFC 3339 UTC 起点。省略时从启动前 30 天开始。运营中以 PostgreSQL 中已有游标为准。需要覆盖历史订阅时，首次配置应早于最早要处理的付款。 |
 | `steam.reconciliation_interval` | 平时轮询间隔，默认 `"1m"`，可设 15 秒至 24 小时。有新页可读时会提前继续拉取。 |
 
-例如订阅条目 `"2001": {"currency":"USD","amount":499,"entitlement":"supporter","period":"month","frequency":1}` 表示渠道确认每笔 499 美分扣款后，向绑定账号提供一个月的 `supporter` 权益。支持 `day`、`week`、`month`、`year`。同一个商品 ID 只能用于一种发放方式。已建立的协议保留原定价、币种和周期。执行 `check-config` 可核对沙箱、启用状态、计划数量和轮询配置，输出隐藏密钥。[统一启动配置](CONFIGURATION.md#可选游客邮件与-steam-服务)
+例如订阅条目 `"2001": {"currency":"USD","amount":499,"entitlement":"supporter","period":"month","frequency":1}` 表示渠道确认每笔 499 美分扣款后，向绑定账号提供一个月的 `supporter` 权益。支持 `day`、`week`、`month`、`year`。同一个商品 ID 只能用于一种发放方式。已建立的协议保留原定价、币种和周期。执行 `check-config` 可核对沙箱、启用状态、计划数量和轮询配置，输出隐藏密钥。[统一启动配置](CONFIGURATION.md#可选邮件与-steam-服务)
 
 ## 退款与资产追回
 

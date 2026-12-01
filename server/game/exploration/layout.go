@@ -60,6 +60,7 @@ type Layout struct {
 	Capacity                    int                   `json:"capacity"` // Authored default, or the effective value in room initial data.
 	Bounds                      Rect                  `json:"bounds"`
 	Camp                        Point                 `json:"camp"`
+	PlayerStart                 *Point                `json:"player_start,omitempty"`
 	Blockers                    []Rect                `json:"blockers"`
 	Guards                      []Point               `json:"guards"`
 	CriticalEncounters          []CriticalEncounter   `json:"critical_encounters,omitempty"`
@@ -281,6 +282,9 @@ func (m Layout) compileCollision() (*CollisionCatalog, error) {
 	}
 	if !collision.Walkable(0, m.Camp) {
 		return nil, fmt.Errorf("camp is blocked in %q", m.Key)
+	}
+	if m.PlayerStart != nil && (m.Parent != "" || !collision.Walkable(0, *m.PlayerStart)) {
+		return nil, fmt.Errorf("invalid player start in %q", m.Key)
 	}
 	keys := make(map[string]bool, len(m.Portals))
 	for _, p := range m.Portals {

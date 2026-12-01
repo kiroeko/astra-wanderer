@@ -235,8 +235,8 @@ func (s *Store) hasPersonalPresence(ctx context.Context, world, room, character,
 
 func (s *Store) personalPosition(ctx context.Context, world, mode, character string) (*PersonalPosition, error) {
 	var point PersonalPosition
-	err := s.db.QueryRowContext(ctx, `SELECT x,z FROM personal_world_positions
-		WHERE world_id=$1 AND mode_key=$2 AND character_id=$3`, world, mode, character).Scan(&point.X, &point.Z)
+	err := s.db.QueryRowContext(ctx, `SELECT x,y,z FROM personal_world_positions
+		WHERE world_id=$1 AND mode_key=$2 AND character_id=$3`, world, mode, character).Scan(&point.X, &point.Y, &point.Z)
 	if IsMissing(err) {
 		return nil, nil
 	}
@@ -249,18 +249,14 @@ func (r *Rooms) savePersonalPosition(ctx context.Context, room, world, mode, cha
 			SELECT s.character_id FROM hosted_seats s JOIN hosted_rooms r ON r.id=s.room_id
 			JOIN room_hosts h ON r.host_id=h.id WHERE s.character_id=$1 AND r.id=$2 AND r.world_id=$3
 			AND h.id=$4 AND h.incarnation=$5 AND h.lease_until > clock_timestamp() FOR SHARE OF s,r,h
-		) INSERT INTO personal_world_positions(world_id,character_id,mode_key,x,z)
-			SELECT $3,character_id,$6,$7,$8 FROM live ON CONFLICT(world_id,character_id,mode_key)
-			DO UPDATE SET x=EXCLUDED.x,z=EXCLUDED.z
-			WHERE (personal_world_positions.x,personal_world_positions.z) IS DISTINCT FROM (EXCLUDED.x,EXCLUDED.z)`,
-			character, room, world, d.node.ID, d.incarnation, mode, point.X, point.Z)
+		) INSERT INTO personal_world_positions(world_id,character_id,mode_key,x,y,z)
+			SELECT $3,character_id,$6,$7,$8,$9 FROM live ON CONFLICT(world_id,character_id,mode_key)
+			DO UPDATE SET x=EXCLUDED.x,y=EXCLUDED.y,z=EXCLUDED.z
+			WHERE (personal_world_positions.x,personal_world_positions.y,personal_world_positions.z) IS DISTINCT FROM (EXCLUDED.x,EXCLUDED.y,EXCLUDED.z)`,
+			character, room, world, d.node.ID, d.incarnation, mode, point.X, point.Y, point.Z)
 		return err
 	}
-	_, err := r.store.db.ExecContext(ctx, `INSERT INTO personal_world_positions(world_id,character_id,mode_key,x,z)
-		VALUES($1,$2,$3,$4,$5) ON CONFLICT(world_id,character_id,mode_key) DO UPDATE SET x=EXCLUDED.x,z=EXCLUDED.z
-		WHERE (personal_world_positions.x,personal_world_positions.z) IS DISTINCT FROM (EXCLUDED.x,EXCLUDED.z)`,
-		world, character, mode, point.X, point.Z)
-	return err
+	return worlds.WritePersonalPosition(ctx, r.store.db, world, character, mode, point)
 }
 
 // A parent and its children share one admission limit. The root's control

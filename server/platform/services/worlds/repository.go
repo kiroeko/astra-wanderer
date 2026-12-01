@@ -40,7 +40,7 @@ func StateError(err error) error {
 	}
 }
 
-type PersonalPosition struct{ X, Z int32 }
+type PersonalPosition = netcode.SpatialPosition
 
 type Snapshot struct {
 	ID       string

@@ -267,7 +267,7 @@ internal static class LiveChecks
         password ??= Guid.NewGuid().ToString("N");
         await api.RegisterAsync(username, name, password, stop: stop);
         await api.LoginAsync(username, password, stop);
-        return await api.CreateCharacterAsync(name, "vanguard", stop);
+        return (await api.CharactersAsync(stop)).Single();
     }
 
     private static GameClient Dial(BackendGrant grant)

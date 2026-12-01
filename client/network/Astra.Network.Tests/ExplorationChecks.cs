@@ -171,7 +171,7 @@ internal static partial class ExplorationChecks
         var password = Guid.NewGuid().ToString("N");
         await backend.RegisterAsync(username, name, password, stop: stop);
         await backend.LoginAsync(username, password, stop);
-        return (await backend.CreateCharacterAsync(name, "vanguard", stop), username, password);
+        return ((await backend.CharactersAsync(stop)).Single(), username, password);
     }
 
     private static ActorState? Actor(GameClient client, uint id)

@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/application/playeraccounts"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
 func TestPostgresAdministratorOpensPlayableUsernameAccount(t *testing.T) {
@@ -17,39 +19,38 @@ func TestPostgresAdministratorOpensPlayableUsernameAccount(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	host := guestTestHost(t, store, func(options *APIOptions) {
-		options.Templates = append(options.Templates, CharacterTemplate{
-			Key: "locked", Name: "Locked", Initial: json.RawMessage(`{}`), RequiresAcquisition: true,
-		})
+		starter := options.Templates[0]
+		options.InitializePlayer = func(ctx context.Context, tx *sql.Tx, account Account) (characters.Profile, error) {
+			character, err := characters.Create(ctx, tx, account.ID, account.DisplayName, starter.Key, starter.Initial)
+			if err == nil && account.DisplayName == "Broken initialization" {
+				err = ErrInvalid
+			}
+			return character, err
+		}
 	})
 	operator := roomTestSession(t, ctx, store, Admin, "operator")
 	moderator := roomTestSession(t, ctx, store, Moderator, "operator")
 	const accounts = "/v1/admin/accounts"
-	var choices []CharacterTemplate
-	roomTestRequest(t, ctx, host, http.MethodGet, accounts+"/starter-templates", operator.AccessToken, "", 200, &choices)
-	if len(choices) != 1 || choices[0].Key != "guest-fixture" || choices[0].Initial != nil {
-		t.Fatalf("unexpected starter templates: %+v", choices)
-	}
-
 	username, password, key := strings.ToLower(rand.Text()), rand.Text(), rand.Text()
-	body := func(template, password string) string {
+	body := func(name, password string) string {
 		encoded, err := json.Marshal(map[string]string{
-			"username": strings.ToUpper(username), "password": password, "display_name": "Playtest Pilot",
-			"starter_template": template, "reason": "Open a playtest account",
+			"username": strings.ToUpper(username), "password": password, "display_name": name,
+			"reason": "Open a playtest account",
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return string(encoded)
 	}
-	roomTestRequest(t, ctx, host, http.MethodPost, accounts, moderator.AccessToken, body("guest-fixture", password), 403, nil, key)
-	roomTestRequest(t, ctx, host, http.MethodPost, accounts, operator.AccessToken, body("locked", password), 400, nil, key)
+	roomTestRequest(t, ctx, host, http.MethodPost, accounts, moderator.AccessToken, body("Playtest Pilot", password), 403, nil, key)
+	roomTestRequest(t, ctx, host, http.MethodPost, accounts, operator.AccessToken, body("Broken initialization", password), 400, nil, key)
 	login := `{"username":"` + username + `","password":"` + password + `"}`
 	roomTestRequest(t, ctx, host, http.MethodPost, "/v1/sessions", "", login, 401, nil)
 
 	var created, retried playeraccounts.Provisioned
-	roomTestRequest(t, ctx, host, http.MethodPost, accounts, operator.AccessToken, body("guest-fixture", password), 201, &created, key)
-	roomTestRequest(t, ctx, host, http.MethodPost, accounts, operator.AccessToken, body("guest-fixture", password), 201, &retried, key)
-	roomTestRequest(t, ctx, host, http.MethodPost, accounts, operator.AccessToken, body("guest-fixture", rand.Text()), 409, nil, key)
+	roomTestRequest(t, ctx, host, http.MethodPost, accounts, operator.AccessToken, body("Playtest Pilot", password), 201, &created, key)
+	roomTestRequest(t, ctx, host, http.MethodPost, accounts, operator.AccessToken, body("Playtest Pilot", password), 201, &retried, key)
+	roomTestRequest(t, ctx, host, http.MethodPost, accounts, operator.AccessToken, body("Playtest Pilot", rand.Text()), 409, nil, key)
 	if created.Account.ID == "" || created.Account.ID != retried.Account.ID || created.Character.ID != retried.Character.ID ||
 		created.Account.Username != username || created.Account.Role != Player {
 		t.Fatalf("unexpected provisioning result: %+v", created)

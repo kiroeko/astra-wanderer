@@ -430,12 +430,13 @@ internal static partial class ExplorationChecks
             await Api.RegisterAsync(username, name, password, stop: stop);
             await Api.LoginAsync(username, password, stop);
             await _reader.LoginAsync(username, password, stop);
-            Character = (await Api.CreateCharacterAsync(name, index == 0 ? "seam-alpha" : "seam-bravo", stop)).Id;
+            Character = index == 0 ? (await Api.PlayerSaveAsync(stop)).ProtagonistId
+                : (await Api.CreateCharacterAsync(name + " fighter", "seam-bravo", stop)).Id;
         }
 
         internal async Task VerifySave(int round, CancellationToken stop)
         {
-            var profile = (await _reader.CharactersAsync(stop)).Single();
+            var profile = (await _reader.CharactersAsync(stop)).Single(item => item.Id == Character);
             var bag = await _reader.InventoryAsync(Character, stop);
             var data = profile.Save!.Data;
             var point = data.GetProperty("positions").GetProperty("expedition");

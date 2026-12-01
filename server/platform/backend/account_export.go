@@ -30,8 +30,15 @@ func writeAccountExport(w http.ResponseWriter, data AccountExport) error {
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Second))
 	encoder := json.NewEncoder(w)
 	encoder.SetEscapeHTML(false)
+	var slots *[]json.RawMessage
+	if data.SaveSlots != nil {
+		slots = &data.SaveSlots
+	}
 	// At this point the response may already have started writing.
-	_ = encoder.Encode(data)
+	_ = encoder.Encode(struct {
+		AccountExport
+		SaveSlots *[]json.RawMessage `json:"save_slots,omitempty"`
+	}{data, slots})
 	return nil
 }
 
@@ -93,10 +100,10 @@ type AccountExportGameData func(context.Context, *sql.Tx, string) (json.RawMessa
 // ExportAccount reads the approved fields for one account in a single
 // read-only snapshot. The caller authorizes access to the target account.
 func (s *Store) ExportAccount(ctx context.Context, accountID string, game AccountExportGameData) (AccountExport, error) {
-	return s.exportAccount(ctx, accountID, game, nil)
+	return s.exportAccount(ctx, accountID, game, true, nil)
 }
 
-func (s *Store) exportAccount(ctx context.Context, accountID string, game AccountExportGameData,
+func (s *Store) exportAccount(ctx context.Context, accountID string, game AccountExportGameData, includeSaveSlots bool,
 	guard func(context.Context, *sql.Tx) error) (AccountExport, error) {
 	if !ValidKey(accountID, 64) {
 		return AccountExport{}, ErrInvalid
@@ -129,6 +136,9 @@ func (s *Store) exportAccount(ctx context.Context, accountID string, game Accoun
 
 	budget := identity.NewAccountExportBudget(maxAccountExportRows, maxAccountExportBytes)
 	for _, section := range export.sections() {
+		if section.name == "save_slots" && !includeSaveSlots {
+			continue
+		}
 		values, err := section.read(ctx, tx, accountID, budget)
 		if err != nil {
 			return AccountExport{}, fmt.Errorf("export account %s: %w", section.name, err)

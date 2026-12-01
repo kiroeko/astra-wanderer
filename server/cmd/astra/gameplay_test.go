@@ -17,6 +17,7 @@ func TestGameplayRuleSelectionAndFullCharacterSave(t *testing.T) {
 	const initial = `{"level":3,"attributes":{"max_health":427,"fishing_luck":2.5,"title":"navigator","gifted":true},"quests":["dock"]}`
 	path := writeServeConfig(t, `{"format_version":1,"gameplay":{"enabled_modes":["farm","arena"],
 		"prefer_filled_rooms":["arena"],
+		"starting_character":"pilot",
 		"character_templates":[{"key":"pilot","name":"Pilot","initial":`+initial+`}],"arena_victory":{"gold":41}}}`)
 	c, err := loadServeSettings([]string{"-config", path})
 	if err != nil {

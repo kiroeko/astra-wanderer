@@ -21,15 +21,11 @@ func CharacterLevel(character characters.Profile) int {
 
 func PersonalPositionAdmission(templates TemplateCatalog, growth GrowthRules) func(characters.Profile, *worlds.PersonalPosition) ([]byte, error) {
 	return func(character characters.Profile, point *worlds.PersonalPosition) ([]byte, error) {
-		var spawn *combat.SpawnPosition
-		if point != nil {
-			spawn = &combat.SpawnPosition{X: point.X, Z: point.Z}
-		}
-		return characterAdmission(character, templates, growth, "", spawn)
+		return characterAdmission(character, templates, growth, "", point)
 	}
 }
 
-func characterAdmission(character characters.Profile, templates TemplateCatalog, growth GrowthRules, mapID string, spawn *combat.SpawnPosition) ([]byte, error) {
+func characterAdmission(character characters.Profile, templates TemplateCatalog, growth GrowthRules, mapID string, spawn *netcode.SpatialPosition) ([]byte, error) {
 	saved, err := readGrowthSave(character)
 	if err != nil {
 		return nil, errors.Join(postgres.ErrInvalid, err)
@@ -38,10 +34,12 @@ func characterAdmission(character characters.Profile, templates TemplateCatalog,
 	spec, _ := templates.lookup(character.Template)
 	profile.ProjectileActions = spec.ProjectileActions
 	if point, found := saved.Positions[mapID]; spawn == nil && mapID != "" && found {
-		spawn = &combat.SpawnPosition{X: point.X, Z: point.Z}
-		profile.SpawnY = point.Y
+		spawn = &point
 	}
-	profile.Spawn = spawn
+	if spawn != nil {
+		profile.Spawn = &combat.SpawnPosition{X: spawn.X, Z: spawn.Z}
+		profile.SpawnY = spawn.Y
+	}
 	if err := profile.Validate(); err != nil {
 		return nil, errors.Join(postgres.ErrInvalid, err)
 	}

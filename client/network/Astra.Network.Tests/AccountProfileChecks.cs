@@ -13,8 +13,7 @@ internal static class AccountProfileChecks
         var stop = timeout.Token;
         GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
         await CheckPasswordAccountAsync(entrance, worker, stop);
-        await CheckGuestAccountAsync(entrance, worker, stop);
-        Console.WriteLine("C# account profiles verified across hosts: revision conflicts, saves, both sign-in methods and the active GNS seat.");
+        Console.WriteLine("C# account profiles verified across hosts: revision conflicts, the player save and the active GNS seat.");
     }
 
     private static async Task CheckPasswordAccountAsync(string entrance, string worker, CancellationToken stop)
@@ -35,8 +34,7 @@ internal static class AccountProfileChecks
             original.Guest || Revision(original) < 1 || await second.AccountAsync(stop) != original)
             throw new InvalidOperationException("The hosts did not agree on the account's initial profile revision.");
 
-        var template = (await first.TemplatesAsync(stop)).First(template => !template.RequiresAcquisition);
-        var character = await first.CreateCharacterAsync("Profile character", template.Key, stop);
+        var character = (await first.CharactersAsync(stop)).Single();
         var save = await first.WriteStorageAsync("preferences", "profile-rename",
             JsonSerializer.SerializeToElement(new { page = 13 }), stop: stop);
         await ExpectStatusAsync(first.UpdateDisplayNameAsync("bad\tname", original.ProfileRevision, stop), HttpStatusCode.BadRequest);
@@ -79,32 +77,6 @@ internal static class AccountProfileChecks
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(4));
             await first.CloseRoomAsync(room.Id, cleanup.Token);
         }
-    }
-
-    private static async Task CheckGuestAccountAsync(string entrance, string worker, CancellationToken stop)
-    {
-        using var first = new BackendClient(entrance);
-        using var second = new BackendClient(worker);
-        var key = BackendClient.CreateGuestKey();
-        await first.LoginGuestAsync(key, "Guest profile", stop);
-        var session = first.Session!;
-        var original = await first.AccountAsync(stop);
-        if (!original.Guest || original.Id != session.Id || original.Username is not null)
-            throw new InvalidOperationException("The guest had an invalid initial profile.");
-        await second.LoginGuestAsync(key, stop: stop);
-        var otherSession = second.Session!;
-
-        // The password account already uses SharedName. Player display names are not login names.
-        var changed = await first.UpdateDisplayNameAsync(SharedName, original.ProfileRevision, stop);
-        ExpectRename(original, changed, SharedName);
-        ExpectSession(first, session, SharedName);
-        await ExpectStatusAsync(second.UpdateDisplayNameAsync("Stale guest", original.ProfileRevision, stop), HttpStatusCode.Conflict);
-        ExpectSession(second, otherSession, original.DisplayName);
-        if (await second.AccountAsync(stop) != changed)
-            throw new InvalidOperationException("The second host lost the guest's renamed profile or existing session.");
-        await second.LoginGuestAsync(key, stop: stop);
-        if (second.Session is not { Guest: true, DisplayName: SharedName } restored || restored.Id != original.Id)
-            throw new InvalidOperationException("The guest credential could not reopen the renamed account.");
     }
 
     private static long Revision(BackendAccount account)

@@ -720,10 +720,9 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
         var password = Guid.NewGuid().ToString("N");
         await backend.RegisterAsync(username, name, password, stop: stop);
         await backend.LoginAsync(username, password, stop);
-        var template = (await backend.TemplatesAsync(stop)).First(template => !template.RequiresAcquisition);
-        var character = await backend.CreateCharacterAsync(name, template.Key, stop);
-        Check((await backend.CharactersAsync(stop)).Any(item => item.Id == character.Id && item.Revision == 1),
-            "The created character was absent from the account.");
+        var character = (await backend.CharactersAsync(stop)).Single();
+        Check(character.Revision == 1 && (await backend.PlayerSaveAsync(stop)).ProtagonistId == character.Id,
+            "The initialized protagonist was absent from the account.");
         return (character, username, password);
     }
 
@@ -751,7 +750,7 @@ static async Task CheckCertifiedAsync(string origin, string workerOrigin)
     await entry.RegisterAsync(username, "证书测试", password, stop: stop);
     await entry.LoginAsync(username, password, stop);
     await worker.LoginAsync(username, password, stop);
-    var character = await entry.CreateCharacterAsync("证书测试", "vanguard", stop);
+    var character = (await entry.CharactersAsync(stop)).Single();
     var room = await worker.CreateRoomAsync("签名 UDP", "expedition", false, stop);
     var grant = await entry.ReserveAsync(room.Id, character.Id, stop);
     Check(!grant.Room.Node.DirectIp && grant.Room.Node.Api == workerOrigin &&

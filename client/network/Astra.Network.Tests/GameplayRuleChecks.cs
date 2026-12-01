@@ -14,7 +14,7 @@ internal static class GameplayRuleChecks
         if (await api.ModesAsync(stop) is not [{ Key: "arena" }] ||
             await api.TemplatesAsync(stop) is not [{ Key: "pilot", Name: "Pilot" }])
             throw new InvalidOperationException("The configured mode or template catalogue was not served.");
-        var character = await api.CreateCharacterAsync("Pilot", "pilot", stop);
+        var character = (await api.CharactersAsync(stop)).Single();
         var saved = (await api.CharactersAsync(stop)).Single().Save!.Data;
         if (saved.GetProperty("level").GetInt32() != 3 ||
             saved.GetProperty("attributes").GetProperty("max_health").GetInt32() != 427 ||

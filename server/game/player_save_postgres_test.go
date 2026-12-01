@@ -1,0 +1,134 @@
+package game
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+)
+
+func TestPostgresRegistrationCreatesOneIndependentPlayerSave(t *testing.T) {
+	store := testStore(t)
+	templates, err := NewTemplateCatalog([]TemplateSpec{{Key: "starter", Name: "Hero", Initial: json.RawMessage(`{"level":1}`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	layouts, err := exploration.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, err := NewPlayerStart(templates, "starter", layouts[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := backend.NewAPI(store, &backend.Rooms{}, backend.APIOptions{
+		Templates: templates.Public(), InitializePlayer: start.Initialize, DisableGuestAccounts: true, DisableAccountSaveSlots: true,
+		ExportGameData: ExportAccountData,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	(&Service{Store: store}).registerPlayerSave(api)
+	request := func(method, path, token string, body any) *httptest.ResponseRecorder {
+		data, _ := json.Marshal(body)
+		req := httptest.NewRequestWithContext(t.Context(), method, path, bytes.NewReader(data))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		out := httptest.NewRecorder()
+		api.ServeHTTP(out, req)
+		return out
+	}
+	decode := func(response *httptest.ResponseRecorder, status int, output any) {
+		t.Helper()
+		if response.Code != status {
+			t.Fatalf("expected HTTP %d, got %d: %s", status, response.Code, response.Body)
+		}
+		if output != nil {
+			if err := json.NewDecoder(response.Body).Decode(output); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	username, password := strings.ToLower(rand.Text()), rand.Text()
+	register := func(name string) *httptest.ResponseRecorder {
+		return request(http.MethodPost, "/v1/accounts", "", map[string]string{
+			"username": name, "password": password, "display_name": "Astra pilot",
+		})
+	}
+	responses := make(chan *httptest.ResponseRecorder, 2)
+	for _, name := range []string{username, strings.ToUpper(username)} {
+		go func() { responses <- register(name) }()
+	}
+	first, second := <-responses, <-responses
+	if first.Code == http.StatusConflict {
+		first, second = second, first
+	}
+	var account backend.Account
+	var duplicate struct{ Code string }
+	decode(first, http.StatusCreated, &account)
+	decode(second, http.StatusConflict, &duplicate)
+	if duplicate.Code != "username_taken" {
+		t.Fatalf("expected a unique username conflict, got %q", duplicate.Code)
+	}
+	login := func(name string) backend.Session {
+		t.Helper()
+		var session backend.Session
+		decode(request(http.MethodPost, "/v1/sessions", "", map[string]string{"username": name, "password": password}), http.StatusCreated, &session)
+		return session
+	}
+	session := login(username)
+	otherName := rand.Text()
+	decode(register(otherName), http.StatusCreated, nil)
+	peer := login(otherName)
+	read := func(session backend.Session) PlayerSave {
+		t.Helper()
+		var save PlayerSave
+		decode(request(http.MethodGet, "/v1/player-save", session.AccessToken, nil), http.StatusOK, &save)
+		return save
+	}
+	save, other := read(session), read(peer)
+	if session.ID != account.ID || save.WorldID == other.WorldID || save.ProtagonistID == other.ProtagonistID ||
+		save.WorldLevel != 1 || save.StoryStage != IntroStage || save.Position != start.Definition().Position {
+		t.Fatalf("incorrect starting saves: owner=%+v peer=%+v", save, other)
+	}
+	var roster []backend.Character
+	decode(request(http.MethodGet, "/v1/characters", session.AccessToken, nil), http.StatusOK, &roster)
+	if len(roster) != 1 || roster[0].ID != save.ProtagonistID || roster[0].Template != start.Definition().Template {
+		t.Fatalf("incorrect starting roster: %+v", roster)
+	}
+	for range 2 {
+		var completed PlayerSave
+		decode(request(http.MethodPut, "/v1/player-save/intro", session.AccessToken, nil), http.StatusOK, &completed)
+		if completed.StoryStage != ExplorationStage || completed.WorldID != save.WorldID {
+			t.Fatalf("arrival modified the saved world: %+v", completed)
+		}
+	}
+	if latest := read(peer); latest != other {
+		t.Fatalf("one player's arrival changed another save: %+v", latest)
+	}
+	for _, path := range []string{"/v1/save-slots", "/v1/admin/accounts/" + account.ID + "/save-slots", "/v1/sessions/guest"} {
+		method := http.MethodGet
+		if strings.HasSuffix(path, "/guest") {
+			method = http.MethodPost
+		}
+		decode(request(method, path, session.AccessToken, nil), http.StatusNotFound, nil)
+	}
+	archive := request(http.MethodPost, "/v1/accounts/me/export", session.AccessToken, map[string]string{"password": password})
+	if archive.Code != http.StatusOK {
+		t.Fatalf("export the player save: HTTP %d %s", archive.Code, archive.Body)
+	}
+	var data struct {
+		GameData  accountGameExport `json:"game_data"`
+		SaveSlots json.RawMessage   `json:"save_slots"`
+	}
+	if err := json.Unmarshal(archive.Body.Bytes(), &data); err != nil || data.SaveSlots != nil || data.GameData.PlayerSave == nil ||
+		data.GameData.PlayerSave.StoryStage != ExplorationStage || data.GameData.PlayerSave.ProtagonistID != save.ProtagonistID {
+		t.Fatalf("export did not contain the one player save: %v", err)
+	}
+}

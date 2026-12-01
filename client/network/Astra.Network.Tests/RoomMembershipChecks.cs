@@ -75,7 +75,7 @@ internal static class RoomMembershipChecks
         var password = Guid.NewGuid().ToString("N");
         await client.RegisterAsync(username, name, password, stop: stop);
         await client.LoginAsync(username, password, stop);
-        return (username, password, await client.CreateCharacterAsync(name, "vanguard", stop));
+        return (username, password, (await client.CharactersAsync(stop)).Single());
     }
 
     private static async Task<T> Next<T>(IAsyncEnumerator<BackendRoomMembershipUpdate> events)

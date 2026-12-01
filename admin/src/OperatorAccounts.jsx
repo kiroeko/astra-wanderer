@@ -6,7 +6,6 @@ import { AccountReconciliation, CharacterAssets } from './AccountCharacters.jsx'
 import { AccountDataActions, AccountDeletionTracker } from './AccountDataActions.jsx';
 import { AccountArchiveImport } from './AccountArchiveImport.jsx';
 import { AccountProvision } from './AccountProvision.jsx';
-import { AccountSaveSlots } from './AccountSaveSlots.jsx';
 import { AccountGameLogins } from './AccountGameLogins.jsx';
 import { AccountSecurity } from './AccountSecurity.jsx';
 import { Badge, Card, PageStatus, Pagination, queryPath, roleLevel, SectionLinks, Table, useDetailFocus, usePage, usePager } from './OperatorUI.jsx';
@@ -185,7 +184,6 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
   const restoreAccount = manageSecurity && playerRecord && canImport;
   const readLogins = manageSecurity && can('accounts.sessions.read');
   const revokeLogins = manageSecurity && can('accounts.sessions.revoke');
-  const readSaves = can('storage.read');
   const access = {
     ban: manageSecurity && can('accounts.ban'),
     role: manageSecurity && !account.guest && can('accounts.role'),
@@ -195,7 +193,7 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
   const editAccess = Object.values(access).some(Boolean);
   const sections = [['overview', t('account.section.overview')]];
   if (readLogins || showIdentity || revokeLogins || editAccess) sections.push(['security', t('account.section.security')]);
-  if (readSaves || showCharacters || exportAccount || deleteAccount || restoreAccount) sections.push(['data', t('account.section.data')]);
+  if (showCharacters || exportAccount || deleteAccount || restoreAccount) sections.push(['data', t('account.section.data')]);
   if (showCharacters) sections.push(['assets', t('account.section.assets')]);
   const selected = sections.some(([key]) => key === section) ? section : 'overview';
   const subpage = (key) => key === 'overview' ? {} : { section: key };
@@ -221,7 +219,7 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
   }
 
   return <>
-    {canProvision && showProvision && !activeId && <AccountProvision api={api} accountsPath={accountsPath} action={profileAction}
+    {canProvision && showProvision && !activeId && <AccountProvision accountsPath={accountsPath} action={profileAction}
       onClose={() => setShowProvision(false)} onCreated={(id) => { setShowProvision(false); viewAccount(id); }} />}
     {canDelete && deletionTracking && <AccountDeletionTracker api={api} accountsPath={accountsPath} tracking={deletionTracking}
       onTrack={setDeletionTracking} onClose={() => setDeletionTracking(null)} />}
@@ -299,8 +297,6 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
             <td>{character.template}</td>
           </tr>)} />
       </Card>}
-      {readSaves && <AccountSaveSlots key={'slots-' + account.id} account={account} api={api}
-        canWrite={can('storage.write')} canDelete={can('storage.delete')} action={action} refreshKey={refreshKey} />}
       {(exportAccount || deleteAccount || restoreAccount) && <Card title={t('account.dataManagement')}>
         <div className="details account-details">
           <AccountDataActions account={account} path={path} api={api} action={profileAction} canExport={exportAccount}

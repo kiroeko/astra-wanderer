@@ -101,7 +101,7 @@ func TestCatalogOwnsItsReleaseDefinitions(t *testing.T) {
 func TestRealtimeFingerprintCoversTemplateInitialData(t *testing.T) {
 	load := func(initial string) *Catalog {
 		t.Helper()
-		settings := Settings{CharacterTemplates: []CharacterTemplate{{Key: "explorer", Name: "Explorer", Initial: json.RawMessage(initial)}}}
+		settings := Settings{StartingCharacter: "explorer", CharacterTemplates: []CharacterTemplate{{Key: "explorer", Name: "Explorer", Initial: json.RawMessage(initial)}}}
 		catalog, err := Load(settings, "", RoomSettings(netcode.DefaultRoomConfig()), nil, nil, nil, nil, nil)
 		if err != nil {
 			t.Fatal(err)

@@ -171,24 +171,10 @@ unique_name_in_owner = true
 layout_mode = 2
 text = "角色成长"
 
-[node name="CharacterCreate" type="HBoxContainer" parent="Center/Card/Content/Worlds"]
-layout_mode = 2
-
-[node name="CharacterName" type="LineEdit" parent="Center/Card/Content/Worlds/CharacterCreate"]
+[node name="EnterPlayerWorld" type="Button" parent="Center/Card/Content/Worlds"]
 unique_name_in_owner = true
 layout_mode = 2
-size_flags_horizontal = 3
-placeholder_text = "新角色名称"
-max_length = 32
-
-[node name="Templates" type="OptionButton" parent="Center/Card/Content/Worlds/CharacterCreate"]
-unique_name_in_owner = true
-layout_mode = 2
-
-[node name="CreateCharacter" type="Button" parent="Center/Card/Content/Worlds/CharacterCreate"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "创建角色"
+text = "进入我的世界"
 
 [node name="RoomDivider" type="HSeparator" parent="Center/Card/Content/Worlds"]
 layout_mode = 2

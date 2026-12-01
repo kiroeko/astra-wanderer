@@ -18,11 +18,10 @@ public partial class BackendLobby : Control
     private LineEdit _contactEmail = null!;
     private LineEdit _password = null!;
     private LineEdit _displayName = null!;
-    private LineEdit _characterName = null!;
+    private BackendPlayerSave? _playerSave;
     private LineEdit _roomName = null!;
     private LineEdit _roomCode = null!;
     private OptionButton _characters = null!;
-    private OptionButton _templates = null!;
     private OptionButton _rooms = null!;
     private OptionButton _modes = null!;
     private Label _identity = null!;
@@ -31,7 +30,6 @@ public partial class BackendLobby : Control
     private Button _back = null!;
     private Button[] _buttons = [];
     private BackendCharacter[] _characterList = [];
-    private BackendTemplate[] _templateList = [];
     private BackendRoom[] _roomList = [];
     private BackendMode[] _modeList = [];
     private bool _busy;
@@ -45,11 +43,9 @@ public partial class BackendLobby : Control
         _contactEmail = GetNode<LineEdit>("%ContactEmail");
         _password = GetNode<LineEdit>("%Password");
         _displayName = GetNode<LineEdit>("%DisplayName");
-        _characterName = GetNode<LineEdit>("%CharacterName");
         _roomName = GetNode<LineEdit>("%RoomName");
         _roomCode = GetNode<LineEdit>("%RoomCode");
         _characters = GetNode<OptionButton>("%Characters");
-        _templates = GetNode<OptionButton>("%Templates");
         _rooms = GetNode<OptionButton>("%Rooms");
         _modes = GetNode<OptionButton>("%Modes");
         _identity = GetNode<Label>("%Identity");
@@ -58,13 +54,13 @@ public partial class BackendLobby : Control
         var register = GetNode<Button>("%Register");
         var registerMode = GetNode<Button>("%RegisterMode");
         var recovery = GetNode<Button>("%OpenRecovery");
-        var createCharacter = GetNode<Button>("%CreateCharacter");
+        var enterWorld = GetNode<Button>("%EnterPlayerWorld");
         var createRoom = GetNode<Button>("%CreateRoom");
         var refresh = GetNode<Button>("%Refresh");
         var join = GetNode<Button>("%Join");
         _back = GetNode<Button>("%Back");
         _logout = GetNode<Button>("%Logout");
-        _buttons = [login, register, registerMode, createCharacter, createRoom, refresh, join, _back, _logout];
+        _buttons = [login, register, registerMode, enterWorld, createRoom, refresh, join, _back, _logout];
         login.Pressed += () => Run(stop => SignInAsync(false, stop));
         register.Pressed += () => Run(stop => SignInAsync(true, stop));
         registerMode.Toggled += enabled =>
@@ -78,7 +74,7 @@ public partial class BackendLobby : Control
             if (!enabled)
                 _contactEmail.Clear();
         };
-        createCharacter.Pressed += () => Run(CreateCharacterAsync);
+        enterWorld.Pressed += () => Run(stop => OpenStartingWorldAsync(SelectedCharacter(), stop));
         createRoom.Pressed += () => Run(CreateRoomAsync);
         refresh.Pressed += () => Run(stop => RefreshAsync(stop));
         join.Pressed += () => Run(JoinAsync);
@@ -208,6 +204,7 @@ public partial class BackendLobby : Control
         _poseReports = null;
         _backend?.Dispose();
         _backend = next;
+        _playerSave = null;
         ResetCommunity();
         ResetPersonalWorlds();
         ResetGrowth();
@@ -236,16 +233,15 @@ public partial class BackendLobby : Control
     {
         selectedCharacter ??= SelectedCharacter()?.Id;
         selectedRoom ??= SelectedRoom()?.Id;
-        var templates = await _backend!.TemplatesAsync(stop);
+        var save = await _backend!.PlayerSaveAsync(stop);
         var characters = await _backend.CharactersAsync(stop);
         var rooms = await _backend.SearchPublicRoomsAsync(stop: stop);
         var mode = SelectedMode;
         var modes = await _backend.ModesAsync(stop);
         stop.ThrowIfCancellationRequested();
-        _templateList = templates.Where(template => !template.RequiresAcquisition).ToArray();
+        _playerSave = save;
         _modeList = modes;
-        SetOptions(_templates, _templateList.Select(item => item.Name), 0, "暂无可创建模板");
-        SetCharacters(characters, selectedCharacter);
+        SetCharacters(characters, selectedCharacter ?? save.ProtagonistId);
         SetRooms(rooms, selectedRoom);
         SetOptions(_modes, modes.Select(item => $"{item.Name ?? ModeName(item.Key)} · {item.Capacity} 人"),
             Array.FindIndex(modes, item => item.Key == mode), "暂无玩法");
@@ -271,20 +267,7 @@ public partial class BackendLobby : Control
     private void SetCharacters(BackendCharacter[] characters, string? selected)
     {
         _characterList = characters;
-        SetOptions(_characters, characters.Select(item => item.Name), Array.FindIndex(characters, item => item.Id == selected), "先创建一个角色");
-    }
-
-    private async Task CreateCharacterAsync(CancellationToken stop)
-    {
-        if (_templateList.Length == 0 || string.IsNullOrWhiteSpace(_characterName.Text))
-        {
-            _message.Text = "输入角色名称并选择模板。";
-            return;
-        }
-        var character = await _backend!.CreateCharacterAsync(_characterName.Text, _templateList[_templates.Selected].Key, stop);
-        stop.ThrowIfCancellationRequested();
-        _characterName.Text = "";
-        await RefreshAsync(stop, selectedCharacter: character.Id);
+        SetOptions(_characters, characters.Select(item => item.Name), Array.FindIndex(characters, item => item.Id == selected), "暂无角色");
     }
 
     private async Task CreateRoomAsync(CancellationToken stop)
@@ -325,7 +308,7 @@ public partial class BackendLobby : Control
         await _backend!.LogoutAsync(stop);
         _poseReports = null;
         _characterList = [];
-        _templateList = [];
+        _playerSave = null;
         _roomList = [];
         _modeList = [];
         _showParty = false;
@@ -372,6 +355,7 @@ public partial class BackendLobby : Control
         BackendException { Code: "growth_refinement_max" } => "这个角色的培养已达上限。",
         BackendException { Code: "invalid_reset_code" } => "重置码无效或已过期。",
         BackendException { Code: "password_recovery_unavailable" } => "当前服务器未开启邮件找回。",
+        BackendException { Code: "username_taken" } => "该用户名已被使用，请换一个。",
         BackendException { Code: "conflict" } => "请求与当前状态冲突，请刷新后再试。",
         BackendException { Code: "forbidden" } => "当前账号或角色不可执行此操作。",
         BackendException { Code: "not_found" } => "找不到相应记录。",

@@ -59,5 +59,8 @@ func (a *API) builtinOperations() []Operation {
 		return a.store.CreateCharacter(ctx, caller.SubjectAccountID, input.Name, template.Key, template.Initial)
 	})
 	createCharacter.method, createCharacter.path, createCharacter.status = http.MethodPost, "/v1/characters", http.StatusCreated
+	if a.disableAccountSaveSlots {
+		return []Operation{createCharacter}
+	}
 	return []Operation{listSaveSlots, createCharacter}
 }

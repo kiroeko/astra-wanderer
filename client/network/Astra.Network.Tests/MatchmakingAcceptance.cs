@@ -34,8 +34,7 @@ internal static class MatchmakingAcceptance
         var password = Guid.NewGuid().ToString("N");
         await solo.RegisterAsync(username, "Solo explorer", password, stop: stop);
         await solo.LoginAsync(username, password, stop);
-        var template = (await solo.TemplatesAsync(stop)).First();
-        var spare = await solo.CreateCharacterAsync("Solo explorer", template.Key, stop);
+        var spare = (await solo.CharactersAsync(stop)).Single();
 
         var options = new BackendMatchOptions(Region: "expedition-check", MinPlayers: clients.Count);
         var first = await clients[0].MatchAsync(mode, parties[0].Id, "", stop: stop, options: options);

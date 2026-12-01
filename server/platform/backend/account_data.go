@@ -50,7 +50,7 @@ func (a *API) registerAccountDataRoutes() error {
 		if err != nil {
 			return err
 		}
-		data, err := a.store.exportAccount(r.Context(), user.ID, a.exportGameData, func(ctx context.Context, tx *sql.Tx) error {
+		data, err := a.store.exportAccount(r.Context(), user.ID, a.exportGameData, !a.disableAccountSaveSlots, func(ctx context.Context, tx *sql.Tx) error {
 			return proof.CheckTx(ctx, tx, false)
 		})
 		if errors.Is(err, ErrAccountExportTooLarge) {

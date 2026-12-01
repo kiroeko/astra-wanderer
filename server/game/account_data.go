@@ -15,10 +15,16 @@ import (
 )
 
 type accountGameExport struct {
-	ExplorationDrops   json.RawMessage    `json:"exploration_drops"`
-	CollectionReceipts json.RawMessage    `json:"exploration_collection_receipts"`
-	FarmActions        json.RawMessage    `json:"farm_actions"`
-	FarmWorld          *accountFarmExport `json:"farm_world,omitempty"`
+	PlayerSave         *accountPlayerSaveExport `json:"player_save,omitempty"`
+	ExplorationDrops   json.RawMessage          `json:"exploration_drops"`
+	CollectionReceipts json.RawMessage          `json:"exploration_collection_receipts"`
+	FarmActions        json.RawMessage          `json:"farm_actions"`
+	FarmWorld          *accountFarmExport       `json:"farm_world,omitempty"`
+}
+
+type accountPlayerSaveExport struct {
+	PlayerSave
+	WorldState json.RawMessage `json:"world_state"`
 }
 
 type accountFarmExport struct {
@@ -36,8 +42,18 @@ type accountFarmCrop struct {
 // platform's export transaction.
 func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.RawMessage, error) {
 	var archive accountGameExport
+	player, err := readPlayerSave(ctx, tx, account)
+	switch {
+	case err == nil:
+		world, err := worlds.ReadPersonal(ctx, tx, player.WorldID)
+		if err != nil {
+			return nil, fmt.Errorf("export player world: %w", err)
+		}
+		archive.PlayerSave = &accountPlayerSaveExport{PlayerSave: player, WorldState: world.Data}
+	case !postgres.IsMissing(err):
+		return nil, fmt.Errorf("export player save: %w", err)
+	}
 	rows, bytes := 100_000, 32<<20
-	var err error
 	archive.ExplorationDrops, err = exportGameRows(ctx, tx, account, &rows, &bytes, `SELECT
 		d.id, d.room_id, d.map_key, d.world_id, d.character_id, d.position_x, d.position_z, d.item_key,
 		d.quantity, d.experience, d.expires_at, d.claimed_at

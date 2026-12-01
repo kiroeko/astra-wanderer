@@ -158,7 +158,7 @@ func TestPostgresAccountExportSnapshotAndLimits(t *testing.T) {
 		}
 		return json.Marshal(name)
 	}
-	out, err := store.exportAccount(ctx, owner.ID, readGame, func(ctx context.Context, tx *sql.Tx) error {
+	out, err := store.exportAccount(ctx, owner.ID, readGame, true, func(ctx context.Context, tx *sql.Tx) error {
 		var name string
 		if err := tx.QueryRowContext(ctx, `SELECT display_name FROM accounts WHERE id = $1`, owner.ID).Scan(&name); err != nil {
 			return err

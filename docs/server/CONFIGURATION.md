@@ -212,15 +212,17 @@ Windows 本机联测使用真实 Traefik 的文件 provider、临时 PostgreSQL�
 python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --traefik C:/tools/traefik.exe -- github.com/kiroeko/astra-wanderer/server/platform/backend '-run=^TestAuth(ClientAddress|RateLimitSeparatesClientsBehindTrustedProxy)$'
 ```
 
-## 可选游客、邮件与 Steam 服务
+## 可选邮件与 Steam 服务
 
-`guest_auth_enabled` 开启游客创建和恢复登录。`smtp.enabled` 开启玩家密码找回和邮箱验证邮件。`steam.enabled` 开启 Steam 平台服务。三个开关默认关闭。启用邮件或 Steam 时会校验对应服务参数。游客转正使用已有玩家会话和游客密钥，可以在无 SMTP 的宿主上完成。[玩家账号与邮箱](ACCOUNTS.md)
+`smtp.enabled` 开启密码找回和邮箱验证邮件。`steam.enabled` 开启 Steam 平台服务。两个开关默认关闭，启用时会校验服务参数。[玩家账号与邮箱](ACCOUNTS.md)
 
 SMTP 的 `address` 填主机和端口，`from` 填发件地址，中继需要支持 STARTTLS。使用认证中继时填写 `smtp.user` 和 `smtp.password`。运营账号用用户名登录和使用管理员发放的重置码都可以在没有 SMTP 时使用。
 
 Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接受以商品编号为键的 JSON 对象，例如 `{"1001":{"currency":"USD","amount":199,"gold":25}}`。订阅计划、商户沙箱和对账游标也在同一份 JSON 配置。[退款、订阅与对账配置](COMMERCE.md#启动配置) · [平台身份与订单验单](BACKEND.md#平台身份与订单验单)
 
 ## 玩法与角色
+
+`gameplay.starting_character` 选择正式玩家共有的初始模板，默认 `vanguard`。`gameplay.starting_world` 选择玩家拥有的主地图，默认 `expedition`。地图目录的 `player_start` 决定出生位置，省略时用该地图的 `camp`。启动时会校验模板可直接初始化、地图支持个人世界且落点可走。`check-config` 会列出三个生效值。
 
 | 启动字段 | 运行效果 |
 | --- | --- |

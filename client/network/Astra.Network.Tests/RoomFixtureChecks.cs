@@ -16,7 +16,7 @@ internal static class RoomFixtureChecks
         var password = Guid.NewGuid().ToString("N");
         await api.RegisterAsync(username, "Fixture", password, stop: stop);
         await api.LoginAsync(username, password, stop);
-        var character = await api.CreateCharacterAsync("Fixture", "vanguard", stop);
+        var character = (await api.CharactersAsync(stop)).Single();
 
         foreach (var mode in new[] { "arena", "farm" })
         {

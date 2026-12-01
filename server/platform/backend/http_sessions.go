@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/application/playeraccounts"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/sessions"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
@@ -17,6 +18,9 @@ func (a *API) registerPasswordSessions() error {
 			return runAccountREST(a, ctx, "accounts.create", OperationCaller{}, DisplayNameHookInput{input.DisplayName},
 				func(ctx context.Context, projected DisplayNameHookInput) (Account, error) {
 					input.DisplayName = projected.DisplayName
+					if a.initializePlayer != nil {
+						return playeraccounts.Register(ctx, a.store.db, a.store.passwords, input, a.initializePlayer)
+					}
 					return a.store.CreateAccount(ctx, input, Player)
 				})
 		},

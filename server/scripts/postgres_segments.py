@@ -8,6 +8,9 @@ from urllib.parse import urlencode
 
 def check_segments(entry, host, admin, *, request, expect_http):
     suffix = secrets.token_hex(6)
+    segment = "character-owners"
+    count_path = f"/v1/admin/segments/{segment}/count"
+    baseline = request(entry, count_path, token=admin)["count"]
 
     def register(origin, name):
         identity = {"username": f"{name}", "password": secrets.token_hex(24)}
@@ -36,8 +39,6 @@ def check_segments(entry, host, admin, *, request, expect_http):
 
     catalog_path = "/v1/admin/segments"
     config_catalog_path = "/v1/admin/config-segments"
-    segment = "character-owners"
-    count_path = f"{catalog_path}/{segment}/count"
     member_path = f"{catalog_path}/{segment}/members"
     catalog = request(entry, catalog_path, token=admin)
     if (catalog != request(host, config_catalog_path, token=admin) or
@@ -50,9 +51,6 @@ def check_segments(entry, host, admin, *, request, expect_http):
     expect_http(400, lambda: request(host, f"{member_path}?limit=1&limit=2", token=admin))
     check_segment_permissions(entry, host, admin, suffix, count_path, member_path, catalog,
                               request=request, expect_http=expect_http)
-
-    baseline = request(entry, count_path, token=admin)["count"]
-    request(host, "/v1/characters", {"name": "Outside rollout", "template": "vanguard"}, excluded_token)
 
     def membership(origin):
         members = []
@@ -76,8 +74,8 @@ def check_segments(entry, host, admin, *, request, expect_http):
         return members
 
     before = membership(entry)
-    if excluded["id"] not in before or eligible["id"] in before:
-        raise RuntimeError("the operator directory disagreed with live character ownership")
+    if excluded["id"] not in before or eligible["id"] not in before:
+        raise RuntimeError("the operator directory did not see the protagonists created by registration")
 
     config_path = "/v1/admin/configs"
     game_path = f"/v1/configs/{key}"
@@ -95,15 +93,9 @@ def check_segments(entry, host, admin, *, request, expect_http):
     expect_http(409, lambda: request(entry, config_path, dict(targeted, segment_id="recent-players"),
                                     admin, request_key=target_key))
     for server in (entry, host):
-        for token in (eligible_token, excluded_token):
-            if request(server, game_path, token=token) != public_default:
-                raise RuntimeError("a nonmember or out-of-bucket account received the targeted release")
-
-    request(entry, "/v1/characters", {"name": "Joined audience", "template": "vanguard"}, eligible_token)
-    for server in (entry, host):
         count = request(server, count_path, token=admin)
         if count["count"] != baseline + 2 or datetime.fromisoformat(count["as_of"]).tzinfo is None:
-            raise RuntimeError("segment count did not reflect committed character creation")
+            raise RuntimeError("segment count did not reflect the committed player registrations")
         if eligible["id"] not in membership(server):
             raise RuntimeError("new character owner was not listed on both hosts")
         public_release = {field: value for field, value in receipt.items() if field != "segment_id"}

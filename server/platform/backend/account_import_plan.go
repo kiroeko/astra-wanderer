@@ -45,7 +45,8 @@ func (a *API) prepareAccountImport(archive json.RawMessage) (accountImportPlan, 
 	}
 	displayName := strings.TrimSpace(input.Account.DisplayName)
 	if !validName(displayName) || input.Characters == nil || input.StorageObjects == nil ||
-		input.SaveSlots == nil || input.Wallets == nil || input.Items == nil || len(input.Characters) > maxCharactersPerAccount {
+		input.Wallets == nil || input.Items == nil || len(input.Characters) > maxCharactersPerAccount ||
+		a.disableAccountSaveSlots && len(input.SaveSlots) != 0 || !a.disableAccountSaveSlots && input.SaveSlots == nil {
 		return accountImportPlan{}, ErrInvalid
 	}
 	plan := accountImportPlan{

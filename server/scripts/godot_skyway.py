@@ -63,7 +63,7 @@ def run(godot: Path, host: str, work: Path) -> None:
         credentials = {"username": f"{secrets.token_hex(16)}", "password": secrets.token_hex(24)}
         name = f"Skyway {role}"
         created = request(host, "/v1/admin/accounts",
-                          dict(credentials, display_name=name, starter_template="vanguard", reason="Skyway playtest"),
+                          dict(credentials, display_name=name, reason="Skyway playtest"),
                           operator_token, request_key=secrets.token_hex(16))
         token = request(host, "/v1/sessions", credentials)["access_token"]
         characters = request(host, "/v1/characters", token=token)

@@ -19,7 +19,7 @@ public partial class BackendLobby
         AddControlButton((Container)_worlds, "个人世界", () => Run(async stop =>
         {
             _showPersonalWorlds = true;
-            SetOptions(_personalWorldCharacters, _characterList.Select(item => item.Name), _characters.Selected, "先创建一个角色");
+            SetOptions(_personalWorldCharacters, _characterList.Select(item => item.Name), _characters.Selected, "暂无角色");
             UpdatePanels();
             await RefreshPersonalWorldsAsync(stop);
         }), "PersonalWorldsMenu");
@@ -30,7 +30,7 @@ public partial class BackendLobby
         content.MoveChild(_personalWorldPanel, _message.GetIndex());
         var characters = AddRow(_personalWorldPanel);
         _personalWorldCharacters = AddPicker(characters, "PersonalWorldCharacter");
-        AddControlButton(characters, "进入我的林地世界", () => Run(stop => JoinPersonalWorldAsync(null, stop)), "OpenPersonalWorld");
+        AddControlButton(characters, "进入我的世界", () => Run(stop => JoinPersonalWorldAsync(null, stop)), "OpenPersonalWorld");
 
         var worlds = AddRow(_personalWorldPanel);
         _personalWorldList = AddPicker(worlds, "PersonalWorldList");
@@ -89,14 +89,46 @@ public partial class BackendLobby
         var index = _personalWorldCharacters.Selected;
         if (index < 0 || index >= _characterList.Length)
         {
-            _message.Text = "请先创建并选择一个角色。";
+            _message.Text = "请选择已拥有的角色。";
             return;
         }
         var character = _characterList[index];
-        var grant = world is null
-            ? await _backend!.OpenPersonalWorldAsync("expedition", character.Id, stop)
-            : await _backend!.VisitPersonalWorldAsync(world.WorldId, character.Id, stop);
+        if (world is null)
+            await OpenStartingWorldAsync(character, stop);
+        else
+            EnterPersonalWorld(await _backend!.VisitPersonalWorldAsync(world.WorldId, character.Id, stop), character, stop);
+    }
+
+    private async Task OpenStartingWorldAsync(BackendCharacter? character, CancellationToken stop)
+    {
+        if (_playerSave is null || character is null)
+        {
+            _message.Text = "正在等待玩家存档，请刷新后重试。";
+            return;
+        }
+        var grant = await _backend!.OpenPersonalWorldAsync(_playerSave.WorldMode, character.Id, stop);
         EnterPersonalWorld(grant, character, stop);
+    }
+
+    internal bool ShouldPlayArrival(BackendGrant grant) =>
+        _playerSave is { StoryStage: "arrival" } save && grant.Room.WorldId == save.WorldId &&
+        grant.Room.Mode == save.WorldMode && grant.CharacterId == save.ProtagonistId;
+
+    internal async Task CompleteArrivalAsync(BackendGrant grant)
+    {
+        if (_backend is not { } backend || !ShouldPlayArrival(grant))
+            return;
+        try
+        {
+            var save = await backend.CompleteArrivalAsync(_lifetime.Token);
+            if (ReferenceEquals(backend, _backend))
+                _playerSave = save;
+        }
+        catch (Exception error) when (IsBackendError(error))
+        {
+            if (!_lifetime.IsCancellationRequested)
+                GD.PushWarning("Could not save the opening scene as viewed.");
+        }
     }
 
     private async Task SharePartyWorldAsync(CancellationToken stop)

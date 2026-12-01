@@ -96,7 +96,7 @@ public partial class ArenaClient : Node2D
         if (_client is null)
             return;
 
-        var gameInput = !_lobby.Visible && !_traversing && !IsFarm;
+        var gameInput = !_lobby.Visible && !_traversing && !IsFarm && !_showingArrival;
         if (_spatialView is { } spatial)
         {
             UpdateSpatialRoom(spatial, gameInput, delta);
@@ -121,6 +121,7 @@ public partial class ArenaClient : Node2D
         }
 
         UpdateFighters(movement);
+        UpdateWorldArrival(delta);
         ApplyNotices();
         UpdateExpeditionBow(_client, movement, delta);
         AdvanceLocalCombat(_client, delta);
@@ -209,7 +210,11 @@ public partial class ArenaClient : Node2D
             if (restoringWorld)
                 ShowManagedGrant(grant, character);
             if (StartConnection(join, resume: false, grant.Ticket, ticket))
+            {
+                if (_lobby.ShouldPlayArrival(grant))
+                    BeginWorldArrival();
                 return true;
+            }
             if (restoringWorld)
                 _managedGrant = previous;
             return false;
@@ -224,6 +229,7 @@ public partial class ArenaClient : Node2D
 
     private void ShowManagedGrant(BackendGrant grant, string character)
     {
+        ResetWorldArrival();
         _managedGrant = grant;
         _managedCharacterName = character;
         _hud.SetManagedConnection(true, character);
@@ -385,6 +391,7 @@ public partial class ArenaClient : Node2D
             return;
         _personalWorldRecovery?.Cancel();
         _client?.Disconnect();
+        ResetWorldArrival();
         ResetLocalMelee();
         _previousState = ClientState.Disconnected;
         if (_managedGrant is { } grant)
@@ -618,7 +625,7 @@ public partial class ArenaClient : Node2D
         }
         ArenaCombatTrace.Stamp? pressed = action == ArenaAction.Melee && _combatTrace is not null
             ? ArenaCombatTrace.Now() : null;
-        if (_client is null || _lobby.Visible || _traversing || _sessionFinished ||
+        if (_client is null || _lobby.Visible || _traversing || _sessionFinished || _showingArrival ||
             !_client.TryRenderLocal(out var local) || local.State.Health <= 0)
             return;
         if (action == ArenaAction.Melee && !CanQueueMelee(_client, local.State))

@@ -8,6 +8,7 @@
       "record_grid": { "cell_size": 8000, "radius": 1, "idle_grace_ticks": 60 },
       "bounds": { "min": { "x": -36000, "z": -22000 }, "max": { "x": 36000, "z": 22000 } },
       "camp": { "x": 0, "z": 0 },
+      "player_start": { "x": -1500, "z": -11000 },
       "world_objects": [
         { "key": "survey-beacon", "name": "营地勘测信标", "position": { "x": 0, "z": 0 }, "radius": 3000 },
         { "key": "ruins-gate-switch", "name": "遗迹石门机关", "position": { "x": -7050, "z": 3400 }, "radius": 1100,

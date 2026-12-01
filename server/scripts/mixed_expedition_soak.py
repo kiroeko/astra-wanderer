@@ -76,7 +76,7 @@ def prepare(directory, original, settings, records, interval, *, native=None):
     host.setdefault("node", "mixed-soak")
     if native:
         host["dll"] = str(native)
-    settings.setdefault("gameplay", {}).update(character_templates=templates)
+    settings.setdefault("gameplay", {}).update(character_templates=templates, starting_character="seam-alpha")
     write_json(config, settings, private=True)
     write_json(fixture, {"node": host["node"], "host": machine(), "server_sha256": digest(binary),
                          "map_sha256": digest(map_path), "records": records, "interval_ticks": interval},

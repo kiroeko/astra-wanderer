@@ -24,7 +24,7 @@ func TestPostgresSkywayNativeClient(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
 	defer cancel()
-	host, _ := startSkywayHost(t, ctx)
+	host, _ := startNativeWorldFixture(t, ctx, []string{"skyway"})
 	output, err := exec.CommandContext(ctx, "dotnet", client, "skyway", host).CombinedOutput()
 	t.Logf("%s", output)
 	if err != nil || !strings.Contains(string(output), "SKYWAY_GNS_PASS") {
@@ -41,7 +41,7 @@ func TestPostgresSkywayGodotSceneStreaming(t *testing.T) {
 	defer cancel()
 	admin := backend.AdministratorDefinition{Username: "fixture_" + strings.ToLower(rand.Text()[:16]),
 		DisplayName: "Skyway operator", Password: rand.Text()}
-	host, work := startSkywayHost(t, ctx, admin)
+	host, work := startNativeWorldFixture(t, ctx, []string{"skyway"}, admin)
 	var session struct {
 		AccessToken string `json:"access_token"`
 	}
@@ -60,7 +60,50 @@ func TestPostgresSkywayGodotSceneStreaming(t *testing.T) {
 	}
 }
 
-func startSkywayHost(t *testing.T, ctx context.Context, administrators ...backend.AdministratorDefinition) (string, string) {
+func TestPostgresGodotFirstPlayerArrival(t *testing.T) {
+	godot := os.Getenv("ASTRA_TEST_GODOT_EXE")
+	if godot == "" {
+		t.Skip("set ASTRA_TEST_GODOT_EXE to the Godot .NET console executable")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
+	defer cancel()
+	host, work := startNativeWorldFixture(t, ctx, []string{"expedition", "forest-chamber"})
+
+	username, password := strings.ToLower(rand.Text()), rand.Text()
+	code, err := nativeRecoveryHTTP(ctx, host+"/v1/accounts", "",
+		map[string]string{"username": username, "password": password, "display_name": "Arrival pilot"}, nil)
+	if err != nil || code != http.StatusCreated {
+		t.Fatalf("register first player: HTTP %d, %v", code, err)
+	}
+	if output, err := exec.CommandContext(ctx, "python", "-B", "../../scripts/prepare_godot_fixture.py", godot, work).CombinedOutput(); err != nil {
+		t.Fatalf("prepare Godot arrival scene: %v\n%s", err, output)
+	}
+	script, err := filepath.Abs("testdata/godot-player-arrival.gd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := exec.CommandContext(ctx, godot, "--headless", "--path", filepath.Join(work, "scene"), "--max-fps", "90", "--script", script)
+	command.Env = append(os.Environ(), "ASTRA_ARRIVAL_ORIGIN="+host, "ASTRA_ARRIVAL_USERNAME="+username, "ASTRA_ARRIVAL_PASSWORD="+password)
+	output, err := command.CombinedOutput()
+	if err != nil || !strings.Contains(string(output), "PLAYER_ARRIVAL_GODOT_PASS") {
+		t.Fatalf("Godot opening camera: %v\n%s", err, output)
+	}
+	var session backend.Session
+	code, err = nativeRecoveryHTTP(ctx, host+"/v1/sessions", "", map[string]string{"username": username, "password": password}, &session)
+	if err != nil || code != http.StatusCreated {
+		t.Fatalf("login to the existing save: HTTP %d, %v", code, err)
+	}
+	var save struct {
+		Stage    string `json:"story_stage"`
+		Position struct{ X, Y, Z int32 }
+	}
+	code, err = nativeRecoveryHTTP(ctx, host+"/v1/player-save", session.AccessToken, nil, &save)
+	if err != nil || code != http.StatusOK || save.Stage != "exploration" || save.Position.X != -1500 || save.Position.Z != -11000 {
+		t.Fatalf("expected the saved authored position and completed opening: %+v, HTTP %d, %v", save, code, err)
+	}
+}
+
+func startNativeWorldFixture(t *testing.T, ctx context.Context, modes []string, administrators ...backend.AdministratorDefinition) (string, string) {
 	t.Helper()
 	dsn, dll := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
 	if dsn == "" || dll == "" {
@@ -73,7 +116,7 @@ func startSkywayHost(t *testing.T, ctx context.Context, administrators ...backen
 		"database":       map[string]string{"dsn": dsn},
 		"host": map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true, "dll": dll,
 			"cluster_key": rand.Text() + rand.Text(), "effect_journal_directory": filepath.Join(work, "effects")},
-		"gameplay": map[string]any{"enabled_modes": []string{"skyway"}, "expedition_recovery": true},
+		"gameplay": map[string]any{"enabled_modes": modes, "expedition_recovery": true},
 	}
 	if len(administrators) != 0 {
 		settings["administrators"] = administrators

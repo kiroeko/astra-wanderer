@@ -194,14 +194,13 @@ test('account tasks use separate sections and return to the same directory searc
   expect(unexpected).toEqual([]);
 });
 
-test('a playtest account can be opened by username with a starter and no email', async ({ page }) => {
+test('a playtest account uses the server-defined starter and accepts no recovery address', async ({ page }) => {
   const account = { id: 'playtest-1', username: 'skyway-player', display_name: 'Skyway pilot', role: 'player', created_at: dates.starts_at };
   const submitted = [];
   const unexpected = await mockOperatorAPI(page, {
     permissions: ['accounts.read', 'accounts.identity', 'accounts.create'],
     reads: [
       ['/v1/admin/accounts', () => ({ accounts: [] })],
-      ['/v1/admin/accounts/starter-templates', () => [{ key: 'vanguard', name: 'Vanguard' }]],
       ['/v1/admin/accounts/playtest-1', () => ({ account })],
     ],
     writes: new Map([['POST /v1/admin/accounts', async (request) => {
@@ -212,7 +211,7 @@ test('a playtest account can be opened by username with a starter and no email',
   await signIn(page, operator);
   await openView(page, 'accounts');
   await page.getByRole('button', { name: 'Create playtest account', exact: true }).click();
-  const form = page.locator('form').filter({ has: page.locator('select[name=starter_template]') });
+  const form = page.locator('form').filter({ has: page.locator('input[name=username]') });
   await form.getByLabel('Username', { exact: true }).fill('Skyway-Player');
   await form.getByLabel('Display name', { exact: true }).fill(account.display_name);
   await form.getByLabel('Initial password', { exact: true }).fill('fixture-playtest-password');
@@ -225,7 +224,7 @@ test('a playtest account can be opened by username with a starter and no email',
   await expect(page.getByRole('heading', { name: 'Skyway pilot', exact: true })).toBeVisible();
   expect(submitted).toEqual([{ key: expect.any(String), body: {
     username: account.username, display_name: account.display_name, password: 'fixture-playtest-password',
-    starter_template: 'vanguard', email: '', reason: 'Two-player test',
+    email: '', reason: 'Two-player test',
   } }]);
   expect(unexpected).toEqual([]);
 });

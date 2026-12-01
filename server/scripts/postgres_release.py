@@ -94,12 +94,11 @@ def check_release(directory, native, env, database, package):
             call(entry, "/v1/accounts", {**login, "display_name": "Release tester"}, digest)
             require_mismatch(lambda: call(entry, "/v1/sessions", login, None))
             token = call(entry, "/v1/sessions", login, digest)["access_token"]
-            template = call(entry, "/v1/templates", None, digest, token)[0]["key"]
-            character = call(entry, "/v1/characters", {"name": "Release tester", "template": template}, digest, token)
+            character_id = call(entry, "/v1/player-save", None, digest, token)["protagonist_id"]
             room = call(authority, "/v1/rooms", {"name": "Pinned release", "mode": "arena"}, digest, token)
             endpoint = f"/v1/rooms/{room['id']}/reservations"
-            require_mismatch(lambda: call(entry, endpoint, {"character_id": character["id"]}, wrong, token))
-            grant = call(entry, endpoint, {"character_id": character["id"]}, digest, token)
+            require_mismatch(lambda: call(entry, endpoint, {"character_id": character_id}, wrong, token))
+            grant = call(entry, endpoint, {"character_id": character_id}, digest, token)
             if not grant.get("ticket") or grant["room"]["node"]["id"] != "release-authority":
                 raise RuntimeError("An accepted release did not receive the remote authority's reservation.")
 
@@ -208,12 +207,11 @@ def check_release_matrix(directory, env, database, pairs):
             call(entry, "/v1/accounts", {**login, "display_name": name}, current.manifest_digest)
             require_mismatch(lambda: call(entry, "/v1/sessions", login, alternate.manifest_digest))
             token = call(entry, "/v1/sessions", login, current.manifest_digest)["access_token"]
-            template = call(entry, "/v1/templates", None, current.manifest_digest, token)[0]["key"]
-            character = call(entry, "/v1/characters", {"name": name, "template": template}, current.manifest_digest, token)
+            character_id = call(entry, "/v1/player-save", None, current.manifest_digest, token)["protagonist_id"]
             labels = {"purpose": f"release-matrix-{label}"}
             room = call(authority, "/v1/rooms", {"name": name, "mode": "arena", "labels": labels}, current.manifest_digest, token)
             endpoint = f"/v1/rooms/{room['id']}/reservations"
-            payload = {"character_id": character["id"]}
+            payload = {"character_id": character_id}
             require_mismatch(lambda: call(entry, endpoint, payload, alternate.manifest_digest, token))
             require_mismatch(lambda: call(other_entry, endpoint, payload, alternate.manifest_digest, token))
             lookup = {**payload, "mode": "arena", "labels": labels}

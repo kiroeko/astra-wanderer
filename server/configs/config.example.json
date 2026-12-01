@@ -14,7 +14,6 @@
     }
   },
   "administrators": [],
-  "guest_auth_enabled": false,
   "metrics": {
     "scrape_token": ""
   },
@@ -79,6 +78,8 @@
   },
   "gameplay": {
     "enabled_modes": ["arena", "farm", "expedition", "forest-chamber", "skyway"],
+    "starting_character": "vanguard",
+    "starting_world": "expedition",
     "prefer_filled_rooms": [],
     "character_templates": [
       {

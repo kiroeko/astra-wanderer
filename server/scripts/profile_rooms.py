@@ -542,7 +542,7 @@ def run_profile(args, report):
                 settings = {
                     "format_version": 1, "database": {"dsn": database.dsn},
                     "host": {"cluster_key": secrets.token_hex(32), "effect_journal_directory": str(directory / "effects")},
-                    "guest_auth_enabled": True, "smtp": {"enabled": False}, "steam": {"enabled": False},
+                    "smtp": {"enabled": False}, "steam": {"enabled": False},
                     "gameplay": {"character_templates": [{"key": "vanguard", "name": "Load runner", "initial": {
                         "level": 1, "attributes": {"max_health": 8000, "move_units_per_tick": 80,
                                                   "attack_damage": 1, "attack_range": 1000}}}]},

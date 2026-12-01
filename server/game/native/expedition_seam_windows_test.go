@@ -140,7 +140,7 @@ func startSeamPursuitHost(t *testing.T, ctx context.Context, work, dsn, dll stri
 		},
 		"gameplay": map[string]any{
 			"enabled_modes":       []string{"expedition", "forest-chamber"},
-			"character_templates": json.RawMessage(seamPursuitTemplates),
+			"character_templates": json.RawMessage(seamPursuitTemplates), "starting_character": "seam-alpha",
 			"growth": game.GrowthRules{PerLevel: game.GrowthBonus{Damage: 1}, Equipment: []game.EquipmentSpec{{
 				Key: "seam-blade", Name: "试炼剑", Slot: "weapon", Cost: backend.ItemStack{Key: "seam-mark", Quantity: 1},
 				Bonus: game.GrowthBonus{Damage: 5},

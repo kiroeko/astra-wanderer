@@ -38,7 +38,7 @@ func (a *API) exportOperatorAccount(w http.ResponseWriter, r *http.Request, acto
 		return checkOperatorAccountExport(ctx, tx, actor, target, digest)
 	}
 	ctx := r.Context()
-	data, err := a.store.exportAccount(ctx, target, a.exportGameData, check)
+	data, err := a.store.exportAccount(ctx, target, a.exportGameData, !a.disableAccountSaveSlots, check)
 	if errors.Is(err, ErrAccountExportTooLarge) {
 		return errAccountExportTooLarge
 	}

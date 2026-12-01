@@ -42,6 +42,7 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/game", "TestPostgresGameplayReceiptsRollBackAndReplay/farm"),
     (f"{SERVER_MODULE}/game", "TestPostgresRetiredSettlementRetriesWhenDeletionStartsDuringRecipientQuery"),
     (f"{SERVER_MODULE}/game", "TestGameplayBuildDoesNotImportBackend"),
+    (f"{SERVER_MODULE}/game", "TestPostgresRegistrationCreatesOneIndependentPlayerSave"),
     (f"{SERVER_MODULE}/game/native", "TestBackendHTTPAndManagedUDP"),
     (f"{SERVER_MODULE}/platform/core", "TestDomainWriteOwnership"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresPlatformIdentityAndExactlyOnceRedemption"),

@@ -115,13 +115,14 @@ func (c *Catalog) RealtimeFingerprints(release string) (map[string]string, error
 	for root, modes := range families {
 		slices.SortFunc(modes, func(a, b releaseMode) int { return cmp.Compare(a.Key, b.Key) })
 		data, err := json.Marshal(struct {
-			Protocol   uint32
-			Release    string
-			Modes      []releaseMode
-			Templates  []game.TemplateSpec
-			Growth     game.GrowthRules
-			Attributes combat.FighterAttributes
-		}{netcode.ProtocolVersion, release, modes, templates, c.growth, (combat.FighterAttributes{}).Effective()})
+			Protocol    uint32
+			Release     string
+			Modes       []releaseMode
+			Templates   []game.TemplateSpec
+			PlayerStart game.PlayerStartDefinition
+			Growth      game.GrowthRules
+			Attributes  combat.FighterAttributes
+		}{netcode.ProtocolVersion, release, modes, templates, c.start.Definition(), c.growth, (combat.FighterAttributes{}).Effective()})
 		if err != nil {
 			return nil, err
 		}

@@ -1,5 +1,15 @@
 -- +goose Up
 
+CREATE TABLE player_saves (
+    account_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    protagonist_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
+    world_level INTEGER NOT NULL CHECK (world_level >= 1),
+    story_stage VARCHAR(16) COLLATE "C" NOT NULL CHECK (story_stage IN ('arrival','exploration'))
+);
+CREATE INDEX player_saves_protagonist_fk ON player_saves (protagonist_id);
+CREATE INDEX player_saves_world_fk ON player_saves (world_id);
+
 CREATE TABLE character_growth_actions (
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     request_id VARCHAR(96) COLLATE "C" NOT NULL,

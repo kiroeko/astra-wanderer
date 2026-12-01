@@ -490,8 +490,11 @@ internal sealed class RoomLoad
         public async Task RegisterAsync(CancellationToken stop)
         {
             var name = $"Load seat {Number}";
-            await Api.LoginGuestAsync(BackendClient.CreateGuestKey(), name, stop);
-            Character = (await Api.CreateCharacterAsync(name, "vanguard", stop)).Id;
+            var username = Guid.NewGuid().ToString("N");
+            var password = Guid.NewGuid().ToString("N");
+            await Api.RegisterAsync(username, name, password, stop: stop);
+            await Api.LoginAsync(username, password, stop);
+            Character = (await Api.PlayerSaveAsync(stop)).ProtagonistId;
         }
 
         public void Connect(BackendGrant grant, bool invalidTicket)

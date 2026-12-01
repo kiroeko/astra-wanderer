@@ -39,6 +39,7 @@ CREATE TABLE personal_world_positions (
     character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
     mode_key VARCHAR(64) COLLATE "C" NOT NULL,
     x INTEGER NOT NULL,
+    y INTEGER NOT NULL DEFAULT 0,
     z INTEGER NOT NULL,
     PRIMARY KEY (world_id, character_id, mode_key)
 );

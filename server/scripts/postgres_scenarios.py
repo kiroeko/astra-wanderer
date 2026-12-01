@@ -157,23 +157,19 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
     with game_host(exe, native, directory, env, "membership-entry") as lobby:
         with game_host(exe, native, directory, env, "membership-worker") as worker:
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "room-membership", lobby, worker], check=True, timeout=26)
-    guest_config = host_config(directory, "guest-auth.json", guest_auth_enabled=True)
-    with game_host(exe, native, directory, env, "guest-entry", config=guest_config) as lobby:
-        with game_host(exe, native, directory, env, "guest-worker", config=guest_config) as worker:
-            subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "guest-account", lobby, worker], check=True, timeout=30)
-    with game_host(exe, native, directory, env, "profile-entry", config=guest_config) as lobby:
-        with game_host(exe, native, directory, env, "profile-worker", config=guest_config) as worker:
+    with game_host(exe, native, directory, env, "profile-entry") as lobby:
+        with game_host(exe, native, directory, env, "profile-worker") as worker:
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "account-profile", lobby, worker], check=True, timeout=30)
-    with game_host(exe, native, directory, env, "data-entry", config=guest_config) as lobby:
-        with game_host(exe, native, directory, env, "data-worker", config=guest_config) as worker:
+    with game_host(exe, native, directory, env, "data-entry") as lobby:
+        with game_host(exe, native, directory, env, "data-worker") as worker:
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "account-data", lobby, worker], check=True, timeout=45)
             from postgres_operator_accounts import check_operator_account_data
             token = request(lobby, "/v1/admin/sessions", {"identifier": operator_username,
                                                            "password": operator_password})["access_token"]
             check_operator_account_data(lobby, worker, token, request=request, expect_http=expect_http,
                                         create_player=create_player)
-    with game_host(exe, native, directory, env, "import-entry", config=guest_config) as lobby:
-        with game_host(exe, native, directory, env, "import-worker", config=guest_config) as worker:
+    with game_host(exe, native, directory, env, "import-entry") as lobby:
+        with game_host(exe, native, directory, env, "import-worker") as worker:
             from postgres_operator_accounts import check_operator_account_import
             token = request(lobby, "/v1/admin/sessions", {"identifier": operator_username,
                                                            "password": operator_password})["access_token"]
@@ -314,7 +310,7 @@ def check_storage(entry, host):
 def check_gameplay_rules(exe: Path, native: Path, directory: Path, env: dict[str, str]) -> None:
     config = host_config(directory, "gameplay.json", modes={}, gameplay={
         "enabled_modes": ["arena"],
-        "character_templates": [{"key": "pilot", "name": "Pilot", "initial": {
+        "starting_character": "pilot", "character_templates": [{"key": "pilot", "name": "Pilot", "initial": {
             "level": 3, "quests": ["dock"], "attributes": {
                 "max_health": 427, "attack_damage": 500, "attack_range": 100000, "fishing_luck": 2.5,
             },
@@ -413,7 +409,13 @@ def create_player(origin, name, *, username=None):
     password = secrets.token_hex(24)
     request(origin, "/v1/accounts", {"username": username, "password": password, "display_name": name})
     session = request(origin, "/v1/sessions", {"username": username, "password": password})["access_token"]
-    return session, request(origin, "/v1/characters", {"name": name, "template": "vanguard"}, session)
+    return session, protagonist(origin, session)
+
+
+def protagonist(origin, session):
+    save = request(origin, "/v1/player-save", token=session)
+    characters = request(origin, "/v1/characters", token=session)
+    return next(character for character in characters if character["id"] == save["protagonist_id"])
 
 
 def check_queue_recovery(exe: Path, native: Path, directory: Path, env: dict[str, str]) -> None:
@@ -489,7 +491,7 @@ def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str]
     smoke_username, smoke_password = "godot-smoke", secrets.token_hex(24)
     account = request(origin, "/v1/accounts", {"username": smoke_username, "password": smoke_password, "display_name": "Smoke Player"})
     session = request(origin, "/v1/sessions", {"username": smoke_username, "password": smoke_password})["access_token"]
-    character = request(origin, "/v1/characters", {"name": "Smoke Character", "template": "vanguard"}, session)
+    character = protagonist(origin, session)
     peer, other = create_player(origin, "godot-peer")
     request(origin, f"/v1/social/friends/{account['id']}/request", token=peer, method="POST")
     admin = request(origin, "/v1/admin/sessions", {"identifier": admin_username, "password": admin_password})["access_token"]

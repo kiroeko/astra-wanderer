@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/application/commerce"
+	"github.com/kiroeko/astra-wanderer/server/platform/application/playeraccounts"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/hoststats"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
@@ -37,32 +38,35 @@ import (
 type CharacterTemplate = characters.Template
 
 type APIOptions struct {
-	AdminOrigin         string
-	TrustedProxyCIDRs   []netip.Prefix
-	Logger              *slog.Logger
-	Templates           []CharacterTemplate
-	Rewards             *RewardQueue
-	EffectStats         func() outbox.Stats
-	PasswordReset       PasswordResetSender
-	GuestAuthEnabled    bool
-	VerifyEmail         EmailVerificationSender
-	ExportGameData      AccountExportGameData
-	ImportGameData      AccountImportGameData
-	PurgeGameData       AccountPurgeGameData
-	AssetEvidence       assets.ReconciliationEvidence
-	UDPAuthority        *UDPAuthority
-	OperatorMFA         *OperatorMFA
-	Collections         []StorageCollection
-	Platforms           []PlatformConfig
-	Events              *PlatformEvents
-	Operations          []Operation
-	OperationHooks      []OperationHook
-	ScoreboardResets    *scoreboards.ResetDispatcher
-	TournamentLifecycle *TournamentLifecycleDispatcher
-	HostStartup         HostStartupConfig
-	MetricsScrapeToken  string
-	ApplicationMetrics  *ApplicationMetrics
-	LiveBus             LiveWakeBus
+	AdminOrigin             string
+	TrustedProxyCIDRs       []netip.Prefix
+	Logger                  *slog.Logger
+	Templates               []CharacterTemplate
+	InitializePlayer        playeraccounts.Initialize
+	DisableAccountSaveSlots bool
+	DisableGuestAccounts    bool
+	Rewards                 *RewardQueue
+	EffectStats             func() outbox.Stats
+	PasswordReset           PasswordResetSender
+	GuestAuthEnabled        bool
+	VerifyEmail             EmailVerificationSender
+	ExportGameData          AccountExportGameData
+	ImportGameData          AccountImportGameData
+	PurgeGameData           AccountPurgeGameData
+	AssetEvidence           assets.ReconciliationEvidence
+	UDPAuthority            *UDPAuthority
+	OperatorMFA             *OperatorMFA
+	Collections             []StorageCollection
+	Platforms               []PlatformConfig
+	Events                  *PlatformEvents
+	Operations              []Operation
+	OperationHooks          []OperationHook
+	ScoreboardResets        *scoreboards.ResetDispatcher
+	TournamentLifecycle     *TournamentLifecycleDispatcher
+	HostStartup             HostStartupConfig
+	MetricsScrapeToken      string
+	ApplicationMetrics      *ApplicationMetrics
+	LiveBus                 LiveWakeBus
 }
 
 type API struct {
@@ -73,6 +77,8 @@ type API struct {
 	trustedProxyCIDRs         []netip.Prefix
 	logger                    *slog.Logger
 	templates                 map[string]CharacterTemplate
+	initializePlayer          playeraccounts.Initialize
+	disableAccountSaveSlots   bool
 	collections               map[string]StorageCollection
 	platforms                 map[string]PlatformConfig
 	login                     authLimiter
@@ -148,9 +154,11 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	}
 	api := &API{
 		store: store, rooms: rooms, mux: http.NewServeMux(), logger: options.Logger,
-		metricsKey:         newMetricsScrapeKey(options.MetricsScrapeToken),
-		applicationMetrics: options.ApplicationMetrics,
-		origin:             options.AdminOrigin, templates: make(map[string]CharacterTemplate, len(options.Templates)),
+		metricsKey:              newMetricsScrapeKey(options.MetricsScrapeToken),
+		applicationMetrics:      options.ApplicationMetrics,
+		initializePlayer:        options.InitializePlayer,
+		disableAccountSaveSlots: options.DisableAccountSaveSlots,
+		origin:                  options.AdminOrigin, templates: make(map[string]CharacterTemplate, len(options.Templates)),
 		trustedProxyCIDRs:       slices.Clone(options.TrustedProxyCIDRs),
 		matcher:                 matcher,
 		rewards:                 options.Rewards,
@@ -210,7 +218,9 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api.handle("GET /v1/client/release", func(w http.ResponseWriter, r *http.Request) error {
 		return emptyResponse(w, api.requireClientRelease(r))
 	})
-	api.registerGuestRoutes()
+	if !options.DisableGuestAccounts {
+		api.registerGuestRoutes()
+	}
 	api.registerEmailVerificationRoutes()
 	if err := api.registerAccountDataRoutes(); err != nil {
 		return nil, err
@@ -255,7 +265,9 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	if err := api.registerStorageRoutes(); err != nil {
 		return nil, err
 	}
-	api.registerSaveSlotRoutes()
+	if !api.disableAccountSaveSlots {
+		api.registerSaveSlotRoutes()
+	}
 	if err := api.registerConfigRoutes(); err != nil {
 		return nil, err
 	}
@@ -516,6 +528,8 @@ func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 		status, code = http.StatusConflict, "tournament_attempts_exhausted"
 	case errors.Is(err, tournaments.ErrEntryDisqualified):
 		status, code = http.StatusConflict, "tournament_entry_disqualified"
+	case errors.Is(err, identity.ErrUsernameTaken):
+		status, code = http.StatusConflict, "username_taken"
 	case errors.Is(err, netcode.ErrIdentityInUse), errors.Is(err, tournaments.ErrConflict), errors.Is(err, ErrConflict), errors.Is(err, staff.ErrConflict), errors.Is(err, scoreboards.ErrConflict), errors.Is(err, configs.ErrConflict), errors.Is(err, guilds.ErrConflict), errors.Is(err, inbox.ErrConflict):
 		status, code = http.StatusConflict, "conflict"
 	case errors.As(err, &appError):

@@ -16,7 +16,7 @@ func (r *Rooms) checkpoint(ctx context.Context, placed placement) error {
 	}
 	if progress.worldID != "" {
 		return r.savePersonalPosition(ctx, placed.room.Name(), progress.worldID, progress.modeKey, progress.character.ID,
-			PersonalPosition{X: actor.X, Z: actor.Z})
+			PersonalPosition{X: actor.X, Y: actor.Y, Z: actor.Z})
 	}
 	for range 3 {
 		save, err := progress.capture(progress.character, actor)

@@ -28,10 +28,8 @@ func run():
     if not modes.get_item_text(modes.selected).begins_with("林地探索"):
         fail("Expedition was missing from the mode selector.")
         return
-    lobby.get_node("%CharacterName").text = "Smoke Reserve"
-    lobby.get_node("%CreateCharacter").pressed.emit()
-    if not await until(func(): return lobby.get_node("%Characters").item_count == 2):
-        fail("The new character was absent from the lobby.")
+    if lobby.get_node("%Characters").item_count != 1:
+        fail("The new account should have exactly the initialized protagonist.")
         return
     lobby.get_node("%Characters").select(0)
     lobby.get_node("%RoomName").text = "Smoke Expedition"

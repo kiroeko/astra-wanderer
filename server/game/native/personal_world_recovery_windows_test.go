@@ -125,7 +125,25 @@ func testPostgresGodotPersonalWorldAfterHostExit(t *testing.T, resumeAuthority b
 	store, work, binary, config := preparePersonalRecoveryHost(t, ctx, dsn, dll, 0, resumeAuthority)
 	origin, source := startProductionRecoveryHost(t, ctx, binary, config, work, rand.Text())
 	front, pointAt := personalRecoveryProxy(t, origin)
-	player := createPersonalRecoveryPlayer(t, ctx, store)
+	player := personalRecoveryPlayer{Username: strings.ToLower(rand.Text()), Password: rand.Text()}
+	var account backend.Account
+	status, err := nativeRecoveryHTTP(ctx, origin+"/v1/accounts", "", map[string]string{
+		"username": player.Username, "password": player.Password, "display_name": "Rally Explorer",
+	}, &account)
+	if err != nil || status != http.StatusCreated {
+		t.Fatalf("register recovery player: HTTP %d, %v", status, err)
+	}
+	roster, err := store.Characters(ctx, account.ID)
+	if err != nil || len(roster) != 1 {
+		t.Fatalf("load recovery protagonist: %+v, %v", roster, err)
+	}
+	player.Character = roster[0].ID
+	if err := store.SaveCharacter(ctx, account.ID, player.Character, roster[0].Revision, []byte(personalRecoveryCharacterSave)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB().ExecContext(ctx, `UPDATE player_saves SET story_stage='exploration' WHERE account_id=$1`, account.ID); err != nil {
+		t.Fatal(err)
+	}
 	if output, err := exec.CommandContext(ctx, "python", "-B", "../../scripts/prepare_godot_fixture.py", godot, work).CombinedOutput(); err != nil {
 		t.Fatalf("prepare Godot exploration scene: %v\n%s", err, output)
 	}
@@ -287,6 +305,8 @@ func personalRecoveryProxy(t *testing.T, origin string) (string, func(string)) {
 
 type personalRecoveryPlayer struct{ Username, Password, Character string }
 
+const personalRecoveryCharacterSave = `{"level":1,"positions":{"expedition":{"x":0,"z":0}},"attributes":{"max_health":5000,"move_units_per_tick":24,"attack_damage":4,"attack_range":1400}}`
+
 func createPersonalRecoveryPlayer(t *testing.T, ctx context.Context, store *backend.Store) personalRecoveryPlayer {
 	t.Helper()
 	player := personalRecoveryPlayer{Username: strings.ToLower(rand.Text()), Password: rand.Text()}
@@ -294,7 +314,7 @@ func createPersonalRecoveryPlayer(t *testing.T, ctx context.Context, store *back
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := json.RawMessage(`{"level":1,"positions":{"expedition":{"x":0,"z":0}},"attributes":{"max_health":5000,"move_units_per_tick":24,"attack_damage":4,"attack_range":1400}}`)
+	data := json.RawMessage(personalRecoveryCharacterSave)
 	character, err := store.CreateCharacter(ctx, account.ID, "Rally Explorer", "vanguard", data)
 	if err != nil {
 		t.Fatal(err)

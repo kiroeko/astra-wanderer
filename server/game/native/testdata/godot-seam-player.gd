@@ -25,6 +25,11 @@ func run():
     lobby.get_node("%SignIn").pressed.emit()
     if not await wait_for(func(): return lobby.get_node("%Worlds").visible, "sign in"):
         return
+    var characters = lobby.get_node("%Characters")
+    for index in range(characters.item_count):
+        if characters.get_item_text(index) == OS.get_environment("ASTRA_SEAM_CHARACTER"):
+            characters.select(index)
+            break
     lobby.get_node("%RoomCode").text = OS.get_environment("ASTRA_SEAM_ROOM")
     lobby.get_node("%Join").pressed.emit()
     var hud = game.get_node("Interface/HUD")

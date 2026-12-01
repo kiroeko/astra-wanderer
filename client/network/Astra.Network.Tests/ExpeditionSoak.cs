@@ -218,7 +218,7 @@ internal static class ExpeditionSoak
             var name = $"Explorer {index + 1}";
             await Api.RegisterAsync(_username, name, _password, stop: stop);
             await Api.LoginAsync(_username, _password, stop);
-            Character = (await Api.CreateCharacterAsync(name, "vanguard", stop)).Id;
+            Character = ((await Api.CharactersAsync(stop)).Single()).Id;
         }
 
         internal void Connect(BackendGrant grant)

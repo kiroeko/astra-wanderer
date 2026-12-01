@@ -200,7 +200,6 @@ def create_trace_seat(origin, seat):
     login = {"username": username, "password": password}
     request(origin, "/v1/accounts", {**login, "display_name": f"Trace {seat}"})
     session = request(origin, "/v1/sessions", login)["access_token"]
-    request(origin, "/v1/characters", {"name": f"Trace {seat}", "template": "vanguard"}, session)
     return (username, password), session
 
 

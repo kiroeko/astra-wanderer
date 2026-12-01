@@ -5,14 +5,17 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 )
 
 var ErrInvalidAccount = errors.New("invalid account")
+var ErrUsernameTaken = fmt.Errorf("username already in use: %w", postgres.ErrConflict)
 
 type accountWriter interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
@@ -112,5 +115,9 @@ func InsertAccount(ctx context.Context, writer accountWriter, account Account, p
 		(id, email, username, display_name, password_hash, role, operator_acl_key, operator_mfa_required)
 		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), $8)`,
 		account.ID, account.Email, account.Username, account.DisplayName, password, account.Role, template, mfaRequired)
+	var conflict *pgconn.PgError
+	if errors.As(err, &conflict) && conflict.Code == "23505" && conflict.ConstraintName == "accounts_login_username" {
+		return ErrUsernameTaken
+	}
 	return err
 }

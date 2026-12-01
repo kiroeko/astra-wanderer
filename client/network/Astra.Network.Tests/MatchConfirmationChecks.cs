@@ -39,6 +39,6 @@ internal static class MatchConfirmationChecks
         var password = Guid.NewGuid().ToString("N");
         await backend.RegisterAsync(username, node, password, stop: stop);
         await backend.LoginAsync(username, password, stop);
-        return await backend.CreateCharacterAsync(node, "vanguard", stop);
+        return (await backend.CharactersAsync(stop)).Single();
     }
 }

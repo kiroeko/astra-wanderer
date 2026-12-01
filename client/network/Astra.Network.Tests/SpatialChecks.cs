@@ -12,7 +12,7 @@ internal static class SpatialChecks
         var password = Guid.NewGuid().ToString("N");
         await api.RegisterAsync(account, "Spatial witness", password, stop: stop);
         await api.LoginAsync(account, password, stop);
-        var character = await api.CreateCharacterAsync("Spatial witness", "vanguard", stop);
+        var character = (await api.CharactersAsync(stop)).Single();
         var room = await api.CreateRoomAsync("Spatial placement", "skyway", false, stop);
         var grant = await api.ReserveAsync(room.Id, character.Id, stop);
         var map = grant.Map ?? throw new InvalidOperationException("Skyway did not supply map metadata.");

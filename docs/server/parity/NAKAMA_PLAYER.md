@@ -21,7 +21,7 @@
 | `AuthenticateSteam` | 部分 | [SteamVerifier][steam] 校验本应用票据，经 [渠道会话入口][identity]登录已绑定账号。 | 验证可选首次创号，用户身份冲突和回滚。好友导入见独立条目。 |
 | `AuthenticateApple` | 按需 | [渠道验证接口][identity]可接入。 | 按发行渠道接入 Apple 身份验证。 |
 | `AuthenticateCustom` | 按需 | [渠道验证接口][identity]可接入。 | 注册自有身份渠道并验证稳定 ID 归属。 |
-| `AuthenticateDevice` | 等价 | 可选游客入口凭客户端随机密钥创建或恢复同一账号，真实双宿主验证并发与恢复。 | 转正后旧密钥失效，换机可用正式账号凭据。[游客登录](../ACCOUNTS.md#游客登录和转正) |
+| `AuthenticateDevice` | 等价 | 可选游客入口凭客户端随机密钥创建或恢复同一账号，真实双宿主验证并发与恢复。 | 转正后旧密钥失效，换机可用正式账号凭据。[游客登录](../ACCOUNTS.md#游客能力) |
 | `AuthenticateFacebook` | 按需 | [渠道验证接口][identity]可接入。 | 按发行渠道接入 Facebook 账户验证。 |
 | `AuthenticateFacebookInstantGame` | 按需 | [渠道验证接口][identity]可接入。 | Instant Games 使用单独的渠道验证和归属约束。 |
 | `AuthenticateGameCenter` | 按需 | [渠道验证接口][identity]可接入。 | 按发行渠道接入 Game Center 签名身份。 |
@@ -31,7 +31,7 @@
 | `LinkEmail` | 等价 | 游客凭当前游戏会话和原密钥绑定邮箱与密码。双宿主验证原账号、角色、资产、冲突与重试。 | 可配置邮箱验证作为独立步骤。[转正与验证](../ACCOUNTS.md) |
 | `LinkApple` | 按需 | [渠道绑定][identity]。 | Apple 验证器与账号归属见对应认证入口。 |
 | `LinkCustom` | 按需 | [渠道绑定][identity]。 | 自有身份渠道与 `AuthenticateCustom` 联验。 |
-| `LinkDevice` | 部分 | 游客使用一条可跨宿主恢复的密钥。 | 上游可为正式账号绑定多个设备标识，该场景继续按客户端产品需求核对。[游客登录](../ACCOUNTS.md#游客登录和转正) |
+| `LinkDevice` | 部分 | 游客使用一条可跨宿主恢复的密钥。 | 上游可为正式账号绑定多个设备标识，该场景继续按客户端产品需求核对。[游客登录](../ACCOUNTS.md#游客能力) |
 | `LinkFacebook` | 按需 | [渠道绑定][identity]。 | 与 Facebook 认证联验。好友导入独立覆盖。 |
 | `LinkFacebookInstantGame` | 按需 | [渠道绑定][identity]。 | 与 Instant Games 认证联验。 |
 | `LinkGameCenter` | 按需 | [渠道绑定][identity]。 | 与 Game Center 认证联验。 |
@@ -41,7 +41,7 @@
 | `UnlinkEmail` | 缺失 | 邮箱用于验证及[密码找回][reset]。 | 后续有需求时，再在账号设置中增加更换或解除找回邮箱。 |
 | `UnlinkApple` | 按需 | [渠道解绑][identity]。 | 随 Apple 认证与绑定验收。 |
 | `UnlinkCustom` | 按需 | [渠道解绑][identity]。 | 随自有身份渠道验收。 |
-| `UnlinkDevice` | 部分 | 转正事务退役游客凭据并撤销其他游戏会话。 | 若引入独立的多设备绑定，再验逐设备撤销与替代登录方式。[游客转正](../ACCOUNTS.md#游客登录和转正) |
+| `UnlinkDevice` | 部分 | 转正事务退役游客凭据并撤销其他游戏会话。 | 若引入独立的多设备绑定，再验逐设备撤销与替代登录方式。[游客转正](../ACCOUNTS.md#游客能力) |
 | `UnlinkFacebook` | 按需 | [渠道解绑][identity]。 | 随 Facebook 认证与绑定验收。 |
 | `UnlinkFacebookInstantGame` | 按需 | [渠道解绑][identity]。 | 随 Instant Games 认证与绑定验收。 |
 | `UnlinkGameCenter` | 按需 | [渠道解绑][identity]。 | 随 Game Center 认证与绑定验收。 |

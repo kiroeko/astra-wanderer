@@ -21,6 +21,7 @@ type Catalog struct {
 	configs      map[string]netcode.RoomConfig
 	templates    game.TemplateCatalog
 	growth       game.GrowthRules
+	start        game.PlayerStart
 	layouts      map[string]*exploration.Layout
 	modes        []backend.Mode
 	declarations map[string]modeDeclaration
@@ -41,11 +42,33 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	if err != nil {
 		return nil, err
 	}
+	startMode, template := settings.StartingWorld, settings.StartingCharacter
+	if startMode == "" {
+		startMode = "expedition"
+	}
+	if template == "" {
+		template = "vanguard"
+	}
+	var start game.PlayerStart
+	foundStart := false
+	for _, layout := range layouts {
+		if layout.Key == startMode {
+			start, err = game.NewPlayerStart(templates, template, layout)
+			if err != nil {
+				return nil, err
+			}
+			foundStart = true
+			break
+		}
+	}
+	if !foundStart {
+		return nil, fmt.Errorf("gameplay.starting_world %q is missing from the map catalog", startMode)
+	}
 	configs, err := settings.roomConfigs(declarations, defaults, overrides, properties, stringProperties, confirmationSeconds, waitStages)
 	if err != nil {
 		return nil, err
 	}
-	c := &Catalog{configs: configs, templates: templates, growth: growth,
+	c := &Catalog{configs: configs, templates: templates, growth: growth, start: start,
 		layouts: make(map[string]*exploration.Layout), declarations: make(map[string]modeDeclaration)}
 	availableRecovery := make(map[string]bool)
 	for _, declaration := range declarations {
@@ -126,6 +149,8 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 func (c *Catalog) RoomConfigs() map[string]netcode.RoomConfig { return maps.Clone(c.configs) }
 
 func (c *Catalog) Templates() game.TemplateCatalog { return c.templates }
+
+func (c *Catalog) PlayerStart() game.PlayerStart { return c.start }
 
 func (c *Catalog) NewService(store game.GameplayPersistence, configs game.GameplayConfigs) *game.Service {
 	return game.NewService(store, configs, c.layouts, c.growth, c.templates)

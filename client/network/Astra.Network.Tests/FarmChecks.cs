@@ -98,7 +98,7 @@ internal static class FarmChecks
     {
         await backend.RegisterAsync(username, name, TestPassword, stop: stop);
         await backend.LoginAsync(username, TestPassword, stop);
-        return await backend.CreateCharacterAsync(name, "vanguard", stop);
+        return (await backend.CharactersAsync(stop)).Single();
     }
 
     private static GameClient Dial(BackendGrant grant)
