@@ -17,7 +17,7 @@ public sealed record BackendTerrainPolicy(string OverviewScene, BackendSceneReac
     uint LookaheadMs, uint RetainMs, int FogStart, int FogEnd);
 public sealed record BackendSceneChunk(string Id, SceneBox Bounds, string? Area = null, string? ProxyScene = null);
 public sealed record BackendSceneArea(string Id, SceneBox Bounds);
-public sealed record BackendScenePrefetch(string Id, SceneBox Trigger, string[] Chunks, string? FromArea = null);
+public sealed record BackendScenePrefetch(string Id, SceneBox Trigger, string[] Targets, string? FromArea = null);
 public sealed record BackendSceneIndex(string Revision, BackendTerrainPolicy Terrain, BackendSceneChunk[] Chunks,
     BackendSceneArea[] Areas, BackendScenePrefetch[] PrefetchLinks);
 public sealed record BackendSpatialBody(int Radius, int Height);

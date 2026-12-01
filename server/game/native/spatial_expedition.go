@@ -63,12 +63,12 @@ type spatialExpedition struct {
 	config netcode.RoomConfig
 	state  spatialState
 
-	chunks, vaults, targets, areas, prefetch octree
+	regions, vaults, targets, areas, prewarm octree
 	guards                                   []spatial.Guard
-	guardChunk                               []uint32
-	chunkGuards                              [][]uint32
-	chunkSpaces                              []uint32
-	links                                    []spatialPrefetch
+	guardRegion                              []uint32
+	regionGuards                             [][]uint32
+	regionSpaces                             []uint32
+	links                                    []spatialPrewarm
 	attacks                                  map[uint32]spatial.Attack
 	active                                   map[uint32]struct{}
 	warmActors                               map[uint32]netcode.ActorState
@@ -99,11 +99,12 @@ func (lib *Library) NewSpatialExpedition(layout *exploration.Layout, initial []b
 	if err := def.Validate(); err != nil {
 		return nil, err
 	}
+	simulation := &def.Simulation
 	w := &spatialExpedition{lib: lib, layout: layout, mapDef: def,
 		attacks: make(map[uint32]spatial.Attack, len(def.Attacks)), config: netcode.DefaultRoomConfig(),
 		active: make(map[uint32]struct{}), wanted: make(map[uint32]bool),
 		wantedGuards: make(map[uint32]struct{}), warmActors: make(map[uint32]netcode.ActorState),
-		chunkGuards: make([][]uint32, len(def.Chunks)), chunkSpaces: make([]uint32, len(def.Chunks))}
+		regionGuards: make([][]uint32, len(simulation.Regions)), regionSpaces: make([]uint32, len(simulation.Regions))}
 	w.config.MaxPlayers = layout.Capacity
 	w.config.MaxActors = max(w.config.MaxActors, layout.Capacity+layout.MinimumGuardSlots())
 	w.state = spatialState{Revision: def.Revision(), Seats: make(map[netcode.ActorID]*spatialSeat),
@@ -111,40 +112,36 @@ func (lib *Library) NewSpatialExpedition(layout *exploration.Layout, initial []b
 	for _, attack := range def.Attacks {
 		w.attacks[attack.Kind] = attack
 	}
-	spaces := make(map[string]uint32, len(def.Areas))
-	areas := make([]octreeEntry, len(def.Areas))
-	for i, area := range def.Areas {
+	spaces := make(map[string]uint32, len(simulation.Areas))
+	areas := make([]octreeEntry, len(simulation.Areas))
+	for i, area := range simulation.Areas {
 		spaces[area.ID] = uint32(i + 1)
 		areas[i] = octreeEntry{area.Bounds, uint32(i)}
 	}
-	chunkIDs := make(map[string]uint32, len(def.Chunks))
-	var chunks []octreeEntry
+	regionIDs := make(map[string]uint32, len(simulation.Regions))
+	regions := make([]octreeEntry, len(simulation.Regions))
 	var targets []octreeEntry
-	for i, chunk := range def.Chunks {
-		chunkIDs[chunk.ID] = uint32(i)
-		w.chunkSpaces[i] = spaces[chunk.Area]
-		if len(chunk.Guards) != 0 {
-			chunks = append(chunks, octreeEntry{chunk.Bounds, uint32(i)})
-		}
-		for _, guard := range chunk.Guards {
+	for i, region := range simulation.Regions {
+		regionIDs[region.ID] = uint32(i)
+		w.regionSpaces[i] = spaces[region.Area]
+		regions[i] = octreeEntry{region.Bounds, uint32(i)}
+		for _, guard := range region.Guards {
 			id := uint32(len(w.guards))
 			w.guards = append(w.guards, guard)
-			w.guardChunk = append(w.guardChunk, uint32(i))
-			w.chunkGuards[i] = append(w.chunkGuards[i], id)
+			w.guardRegion = append(w.guardRegion, uint32(i))
+			w.regionGuards[i] = append(w.regionGuards[i], id)
 			targets = append(targets, octreeEntry{def.Body.Bounds(guard.Position), id})
 		}
 	}
-	triggers := make([]octreeEntry, len(def.Links))
-	for i, link := range def.Links {
+	triggers := make([]octreeEntry, len(simulation.PrewarmLinks))
+	w.links = make([]spatialPrewarm, len(triggers))
+	for i, link := range simulation.PrewarmLinks {
 		triggers[i] = octreeEntry{link.Trigger, uint32(i)}
-		linked := make([]uint32, 0, len(link.Chunks))
-		for _, name := range link.Chunks {
-			id := chunkIDs[name]
-			if len(w.chunkGuards[id]) != 0 {
-				linked = append(linked, id)
-			}
+		linked := make([]uint32, len(link.Targets))
+		for j, name := range link.Targets {
+			linked[j] = regionIDs[name]
 		}
-		w.links = append(w.links, spatialPrefetch{space: spaces[link.FromArea], targets: linked})
+		w.links[i] = spatialPrewarm{space: spaces[link.FromArea], targets: linked}
 	}
 	vaults := make([]octreeEntry, len(def.Vaults))
 	for i, vault := range def.Vaults {
@@ -153,7 +150,7 @@ func (lib *Library) NewSpatialExpedition(layout *exploration.Layout, initial []b
 	for _, index := range []struct {
 		tree    *octree
 		entries []octreeEntry
-	}{{&w.chunks, chunks}, {&w.vaults, vaults}, {&w.targets, targets}, {&w.areas, areas}, {&w.prefetch, triggers}} {
+	}{{&w.regions, regions}, {&w.vaults, vaults}, {&w.targets, targets}, {&w.areas, areas}, {&w.prewarm, triggers}} {
 		tree, err := lib.openOctree(def.Bounds, index.entries)
 		if err != nil {
 			_ = w.Close()
@@ -182,9 +179,9 @@ func (w *spatialExpedition) RecordGrid() netcode.RecordGrid { return w.layout.In
 func (w *spatialExpedition) Close() error {
 	w.targets.close()
 	w.areas.close()
-	w.prefetch.close()
+	w.prewarm.close()
 	w.vaults.close()
-	w.chunks.close()
+	w.regions.close()
 	return nil
 }
 
@@ -361,7 +358,7 @@ func (w *spatialExpedition) attack(command netcode.Command, seat *spatialSeat) (
 		slices.Sort(w.scratch)
 		for _, target := range w.scratch {
 			_, alreadyHit := hit[target]
-			if _, active := w.active[target]; !active || w.chunkSpaces[w.guardChunk[target]] != seat.Space || alreadyHit || w.health(target) == 0 ||
+			if _, active := w.active[target]; !active || w.regionSpaces[w.guardRegion[target]] != seat.Space || alreadyHit || w.health(target) == 0 ||
 				!w.lib.cylinderOverlaps(w.guards[target].Position, w.mapDef.Body, box) ||
 				w.attackOccluded(seat, w.guards[target].Position) {
 				continue
@@ -404,7 +401,7 @@ func (w *spatialExpedition) damageGuard(id uint32, damage int32) {
 
 func (w *spatialExpedition) guardState(id uint32) netcode.ActorState {
 	guard := w.guards[id]
-	return combat.WithView(spatialActor(spatialGuardBase+netcode.ActorID(id), guard.Position, w.chunkSpaces[w.guardChunk[id]], 0), &combat.View{
+	return combat.WithView(spatialActor(spatialGuardBase+netcode.ActorID(id), guard.Position, w.regionSpaces[w.guardRegion[id]], 0), &combat.View{
 		Health: w.health(id), MaxHealth: guard.Health, HitRadius: uint32(w.mapDef.Body.Radius),
 	})
 }
@@ -455,22 +452,22 @@ func (w *spatialExpedition) RestoreReplayState(data []byte) error {
 		}
 	}
 	for id, resident := range state.Resident {
-		if int(id) >= len(w.mapDef.Chunks) || resident.WarmUntil < state.Tick || resident.ActiveUntil > resident.WarmUntil {
-			return fmt.Errorf("invalid spatial checkpoint chunk %d", id)
+		if int(id) >= len(w.mapDef.Simulation.Regions) || resident.WarmUntil < state.Tick || resident.ActiveUntil > resident.WarmUntil {
+			return fmt.Errorf("invalid spatial checkpoint simulation region %d", id)
 		}
 	}
 	for id, until := range state.GuardUntil {
 		if int(id) >= len(w.guards) || until < state.Tick {
 			return fmt.Errorf("invalid spatial checkpoint active guard %d", id)
 		}
-		if resident, found := state.Resident[w.guardChunk[id]]; !found || resident.WarmUntil < until {
-			return fmt.Errorf("spatial checkpoint lacks the active guard's chunk %d", id)
+		if resident, found := state.Resident[w.guardRegion[id]]; !found || resident.ActiveUntil < until {
+			return fmt.Errorf("spatial checkpoint lacks the active guard's region %d", id)
 		}
 	}
 	w.state = state
 	clear(w.warmActors)
 	for id := range state.Resident {
-		w.loadChunk(id)
+		w.loadRegion(id)
 	}
 	w.refreshActive()
 	return nil

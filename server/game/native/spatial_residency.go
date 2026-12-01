@@ -14,16 +14,17 @@ type spatialResident struct {
 	ActiveUntil netcode.Tick
 }
 
-type spatialPrefetch struct {
+type spatialPrewarm struct {
 	space   uint32
 	targets []uint32
 }
 
 func (w *spatialExpedition) spaceAt(point spatial.Point) uint32 {
-	if len(w.mapDef.Areas) != 0 {
+	areas := w.mapDef.Simulation.Areas
+	if len(areas) != 0 {
 		w.scratch = w.areas.query(spatial.Box{Min: point, Max: point}, w.scratch)
 		for _, id := range w.scratch {
-			if w.mapDef.Areas[id].Bounds.ContainsHalfOpen(point) {
+			if areas[id].Bounds.ContainsHalfOpen(point) {
 				return id + 1
 			}
 		}
@@ -32,12 +33,13 @@ func (w *spatialExpedition) spaceAt(point spatial.Point) uint32 {
 }
 
 func (w *spatialExpedition) residencyPolicy(space uint32) spatial.ResidencyPolicy {
+	simulation := &w.mapDef.Simulation
 	if space != 0 {
-		if policy := w.mapDef.Areas[space-1].Residency; policy != nil {
+		if policy := simulation.Areas[space-1].Residency; policy != nil {
 			return *policy
 		}
 	}
-	return w.mapDef.Residency
+	return simulation.Residency
 }
 
 func (w *spatialExpedition) residencyTicks(ms uint32) netcode.Tick {
@@ -58,16 +60,16 @@ func (w *spatialExpedition) focus(position, previous spatial.Point, space uint32
 	})
 	warm := policy.Warm.Bounds(position).Union(policy.Warm.Bounds(lookahead))
 	active := policy.Active.Bounds(position)
-	w.scratch = w.chunks.query(warm, w.scratch)
+	w.scratch = w.regions.query(warm, w.scratch)
 	for _, id := range w.scratch {
-		if w.chunkSpaces[id] == space {
-			w.wanted[id] = w.wanted[id] || policy.Active.Touches(position, w.mapDef.Chunks[id].Bounds)
+		if w.regionSpaces[id] == space {
+			w.wanted[id] = w.wanted[id] || policy.Active.Touches(position, w.mapDef.Simulation.Regions[id].Bounds)
 		}
 	}
 	// Explicit links load a destination outside the movement envelope. Its
 	// own observer may still demand simulation on the same tick.
 	if len(w.links) != 0 {
-		w.scratch = w.prefetch.query(spatial.Between(position, position), w.scratch)
+		w.scratch = w.prewarm.query(spatial.Between(position, position), w.scratch)
 		for _, id := range w.scratch {
 			link := w.links[id]
 			if link.space == space {
@@ -79,13 +81,13 @@ func (w *spatialExpedition) focus(position, previous spatial.Point, space uint32
 			}
 		}
 	}
-	// Large tiles may overlap a focus even when their actors are far away.
+	// A region can overlap the focus while some of its guards remain distant.
 	w.scratch = w.targets.query(active, w.scratch)
 	for _, id := range w.scratch {
-		chunk := w.guardChunk[id]
-		if w.chunkSpaces[chunk] == space && policy.Active.Touches(position, w.mapDef.Body.Bounds(w.guards[id].Position)) {
+		region := w.guardRegion[id]
+		if w.regionSpaces[region] == space && policy.Active.Touches(position, w.mapDef.Body.Bounds(w.guards[id].Position)) {
 			w.wantedGuards[id] = struct{}{}
-			w.wanted[chunk] = true
+			w.wanted[region] = true
 		}
 	}
 }
@@ -96,9 +98,9 @@ func (w *spatialExpedition) updateResidency() {
 	for id, active := range w.wanted {
 		lease, resident := w.state.Resident[id]
 		if !resident {
-			w.loadChunk(id)
+			w.loadRegion(id)
 		}
-		policy := w.residencyPolicy(w.chunkSpaces[id])
+		policy := w.residencyPolicy(w.regionSpaces[id])
 		grace := w.residencyTicks(policy.WarmGraceMS)
 		if active {
 			activeGrace := w.residencyTicks(policy.ActiveGraceMS)
@@ -111,13 +113,13 @@ func (w *spatialExpedition) updateResidency() {
 	for id, lease := range w.state.Resident {
 		if tick > lease.WarmUntil {
 			delete(w.state.Resident, id)
-			for _, guard := range w.chunkGuards[id] {
+			for _, guard := range w.regionGuards[id] {
 				delete(w.warmActors, guard)
 			}
 		}
 	}
 	for id := range w.wantedGuards {
-		w.state.GuardUntil[id] = w.state.Resident[w.guardChunk[id]].ActiveUntil
+		w.state.GuardUntil[id] = w.state.Resident[w.guardRegion[id]].ActiveUntil
 	}
 	for id, until := range w.state.GuardUntil {
 		if tick > until {
@@ -127,8 +129,8 @@ func (w *spatialExpedition) updateResidency() {
 	w.refreshActive()
 }
 
-func (w *spatialExpedition) loadChunk(chunk uint32) {
-	for _, id := range w.chunkGuards[chunk] {
+func (w *spatialExpedition) loadRegion(region uint32) {
+	for _, id := range w.regionGuards[region] {
 		w.warmActors[id] = w.guardState(id)
 	}
 }

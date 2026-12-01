@@ -46,7 +46,7 @@ type CriticalEncounter struct {
 // MinimumGuardSlots leaves space for each kind of guard authored on this map.
 // Larger groups share the configured active budget as players approach them.
 func (m Layout) MinimumGuardSlots() int {
-	if m.Spatial != nil && m.Spatial.GuardCount() == 0 {
+	if m.Spatial != nil && m.Spatial.Simulation.GuardCount() == 0 {
 		return 0
 	}
 	if len(m.CriticalEncounters) > 0 && len(m.CriticalEncounters) < len(m.Guards) {

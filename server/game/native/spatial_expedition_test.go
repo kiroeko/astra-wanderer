@@ -4,6 +4,7 @@ package native
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"testing"
 
@@ -24,6 +25,14 @@ func TestSpatialExpeditionFlightCombatAndResidency(t *testing.T) {
 		t.Fatal("missing built-in Skyway")
 	}
 	layout := &layouts[index]
+	regionID := func(name string) uint32 {
+		t.Helper()
+		id := slices.IndexFunc(layout.Spatial.Simulation.Regions, func(region spatial.SimulationRegion) bool { return region.ID == name })
+		if id < 0 {
+			t.Fatalf("missing simulation region %q", name)
+		}
+		return uint32(id)
+	}
 	open := func() *spatialExpedition {
 		t.Helper()
 		world, err := lib.NewSpatialExpedition(layout, nil)
@@ -72,7 +81,7 @@ func TestSpatialExpeditionFlightCombatAndResidency(t *testing.T) {
 	}
 	down := spatial.Point{X: sky.X, Y: 17_000, Z: sky.Z}
 	step(netcode.TickInput{Tick: 105, Players: []netcode.PlayerInput{move(1, down), move(2, sky)}})
-	if len(w.active) != 0 || w.state.Resident[5].WarmUntil < 105 {
+	if len(w.active) != 0 || w.state.Resident[regionID("ledge-target")].WarmUntil < 105 {
 		t.Fatalf("descending must prewarm the ledge without activating its guard: %v", w.state.Resident)
 	}
 	ledge := spatial.Point{X: sky.X, Y: 10_000, Z: sky.Z}
@@ -141,27 +150,35 @@ func TestSpatialExpeditionFlightCombatAndResidency(t *testing.T) {
 	}
 
 	t.Run("enclosed area warms activates and cools independently", func(t *testing.T) {
-		cave := uint32(slices.IndexFunc(layout.Spatial.Chunks, func(chunk spatial.Chunk) bool { return chunk.ID == "cave" }))
-		guard := w.chunkGuards[cave][0]
+		cave := regionID("underground-target")
+		guard := w.regionGuards[cave][0]
 		step(netcode.TickInput{Tick: 114, Players: []netcode.PlayerInput{move(1, spatial.Point{X: 20_600, Z: -8_000})}})
 		if _, loaded := w.state.Resident[cave]; loaded {
 			t.Fatal("passing over the cave loaded its gameplay state")
 		}
+		terrainPrefetch := spatial.Point{X: 21_000, Z: -8_000}
+		if !layout.Spatial.Terrain.PrefetchLinks[0].Trigger.Contains(terrainPrefetch) {
+			t.Fatal("fixture must cross the terrain prefetch trigger first")
+		}
+		step(netcode.TickInput{Tick: 115, Players: []netcode.PlayerInput{move(1, terrainPrefetch)}})
+		if _, loaded := w.state.Resident[cave]; loaded {
+			t.Fatal("terrain prefetch warmed the simulation region")
+		}
 		entrance := spatial.Point{X: 22_500, Z: -8_000}
-		step(netcode.TickInput{Tick: 115, Players: []netcode.PlayerInput{move(1, entrance)}})
-		if w.state.Resident[cave].WarmUntil <= 115 || w.state.Resident[cave].ActiveUntil != 0 ||
+		step(netcode.TickInput{Tick: 116, Players: []netcode.PlayerInput{move(1, entrance)}})
+		if w.state.Resident[cave].WarmUntil <= 116 || w.state.Resident[cave].ActiveUntil != 0 ||
 			w.state.GuardUntil[guard] != 0 {
 			t.Fatalf("entrance should only prewarm the cave: %+v", w.state.Resident)
 		}
 		inside := entrance
 		inside.Y = -4_300
-		frame := step(netcode.TickInput{Tick: 116, Players: []netcode.PlayerInput{move(1, entrance), move(2, inside)}})
+		frame := step(netcode.TickInput{Tick: 117, Players: []netcode.PlayerInput{move(1, entrance), move(2, inside)}})
 		if _, active := w.active[guard]; !active || frame.Actors[1].Space == 0 || layout.SpatialActorsVisible(frame.Actors[0], frame.Actors[1]) {
 			t.Fatal("cave observer must activate its guard without joining the surface observer's AOI")
 		}
 		lease := w.state.Resident[cave]
-		caveGrace := w.residencyTicks(layout.Spatial.Areas[0].Residency.ActiveGraceMS)
-		if lease.ActiveUntil != 116+caveGrace {
+		caveGrace := w.residencyTicks(layout.Spatial.Simulation.Areas[0].Residency.ActiveGraceMS)
+		if lease.ActiveUntil != 117+caveGrace {
 			t.Fatalf("expected the cave's own active grace, got %+v", lease)
 		}
 		checkpoint, err := w.SaveReplayState()
@@ -175,7 +192,7 @@ func TestSpatialExpeditionFlightCombatAndResidency(t *testing.T) {
 		if resumed.state.Seats[2].Space != 1 || resumed.warmActors[guard].Space != 1 || resumed.state.Resident[cave] != lease {
 			t.Fatal("checkpoint lost the enclosed area or its residency")
 		}
-		step(netcode.TickInput{Tick: 117, Players: []netcode.PlayerInput{move(1, camp), move(2, sky)}})
+		step(netcode.TickInput{Tick: 118, Players: []netcode.PlayerInput{move(1, camp), move(2, sky)}})
 		if _, active := w.active[guard]; !active {
 			t.Fatal("the short active grace must retain a guard across the exit boundary")
 		}
@@ -186,6 +203,42 @@ func TestSpatialExpeditionFlightCombatAndResidency(t *testing.T) {
 		step(netcode.TickInput{Tick: lease.WarmUntil + 1})
 		if _, loaded := w.state.Resident[cave]; loaded || w.warmActors[guard].ID != 0 {
 			t.Fatal("the cold cave retained runtime state")
+		}
+	})
+
+	t.Run("retessellating terrain preserves simulation residency", func(t *testing.T) {
+		altered := *layout
+		definition := *layout.Spatial
+		definition.Terrain.Chunks = []spatial.SceneChunk{{ID: "merged-terrain", Bounds: definition.Bounds}}
+		definition.Terrain.Areas = nil
+		definition.Terrain.PrefetchLinks = nil
+		definition.Terrain.RetainMS = 6000
+		altered.Spatial = &definition
+		baseline := open()
+		world, err := lib.NewSpatialExpedition(&altered, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer world.Close()
+		repartitioned := world.(*spatialExpedition)
+		steps := []netcode.TickInput{
+			{Tick: 1, Seats: []netcode.SeatChange{{Actor: 1, Join: true}}, Players: []netcode.PlayerInput{move(1, spatial.Point{X: 22_500, Z: -8_000})}},
+			{Tick: 2, Players: []netcode.PlayerInput{move(1, spatial.Point{X: 22_500, Y: -4_300, Z: -8_000})}},
+			{Tick: 3, Players: []netcode.PlayerInput{move(1, camp)}},
+			{Tick: 200},
+		}
+		for _, input := range steps {
+			for _, room := range []*spatialExpedition{baseline, repartitioned} {
+				if _, err := room.Step(input, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !maps.Equal(baseline.state.Resident, repartitioned.state.Resident) || !maps.Equal(baseline.active, repartitioned.active) {
+				t.Fatalf("terrain layout influenced server residency at tick %d", input.Tick)
+			}
+			if input.Tick == 1 && repartitioned.state.Resident[regionID("underground-target")].WarmUntil <= input.Tick {
+				t.Fatal("simulation prewarm requires a terrain chunk or link")
+			}
 		}
 	})
 }

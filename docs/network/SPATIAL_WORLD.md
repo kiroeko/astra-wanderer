@@ -12,7 +12,7 @@
 
 ## 坐标、目录与八叉树
 
-地图坐标以毫米为单位，Y 向上。角色坐标是体积底面的中心。地表瓦片的三维包围盒覆盖实际地形起伏，桥、高台和洞窟可以占据同一水平位置的不同高度。区块的包围盒可以重叠，区块 ID 全图唯一。细节场景按 `client/game/Worlds/<scenes>/<区块ID>.tscn` 打包。房间地图描述含场景组和地图修订，`GET /v1/exploration/maps/{map}/{revision}/scenes` 返回同修订的区块、空间范围、预取连接和地形配置。 [地图声明](../../server/game/exploration/layouts.json) · [Godot 场景](../../client/game/Worlds/skyway-v1/)
+地图坐标以毫米为单位，Y 向上。角色坐标是体积底面的中心。地表瓦片的三维包围盒覆盖实际地形起伏，桥、高台和洞窟可以占据同一水平位置的不同高度。地形块和计算区域各有自己的 ID 与包围盒。一块地表可以覆盖多个计算区域，一场遭遇也可以跨越几个场景块。细节场景按 `client/game/Worlds/<scenes>/<区块ID>.tscn` 打包。房间地图描述含场景组和发布修订，`GET /v1/exploration/maps/{map}/{revision}/scenes` 只返回该修订的地形配置和场景目录。 [地图声明](../../server/game/exploration/layouts.json) · [Godot 场景](../../client/game/Worlds/skyway-v1/)
 
 八叉树位于 `simulation`。它保存三维包围盒和对象 ID，构建后可并发查询。跨分割面的体积留在共同的父节点，一次查询只返回一次。Go 用它查有玩法内容的块、触发体积、受保护区域和训练目标。C# 用同一 C ABI 查客户端的场景及预取目录。 [原生八叉树](../../simulation/src/octree.cpp)
 
@@ -36,9 +36,11 @@
 
 `horizontal` 是平面半径，`below` 和 `above` 分别是向下和向上的距离。三者以毫米填写。`retain_ms` 让已经就绪的细节在玩家离开后多保留一段时间，降级时等代理就绪再切换。概览和区域代理都只提供视觉，下一步所需的完整场景准备好后才继续本地移动。`fog_start` 和 `fog_end` 控制从相机算起的距离雾，云桥设为 22 米和 55 米。场景在后台读取并分批入树。 [Godot 后台加载](https://docs.godotengine.org/en/4.7/tutorials/io/background_loading.html) · [Godot 距离雾](https://docs.godotengine.org/en/4.7/tutorials/3d/environment_and_post_processing.html#fog)
 
+`terrain.chunks` 定义资源块。`terrain.areas` 可设室内场景的边界，供 Godot 选择细节和调整相机。`terrain.prefetch_links` 用三维 `trigger` 和可选 `from_area` 提前加载指定场景块。`targets` 引用 `terrain.chunks` 中的 ID。 [客户端流送](../../client/game/SpatialSceneStream.cs)
+
 ## 计算驻留
 
-地图的 `residency.active` 和 `residency.warm` 分别控制正常计算和预热的范围。预热范围沿认可的移动方向延伸 `lookahead_ms`，`lead_limit` 限制最大延伸距离。地图上的 `prefetch_links` 可用三维 `trigger` 和可选 `from_area` 指定何时预热一组具名 `chunks`，适用于洞口、井道、楼梯或传送点。这个连接同时给 Godot 提供细节加载请求。
+服务器使用 `simulation.regions` 的逻辑边界和对象定义。`simulation.residency.active` 和 `simulation.residency.warm` 分别控制计算和预热的范围。预热范围沿认可的移动方向延伸 `lookahead_ms`，`lead_limit` 限制最大延伸距离。`simulation.prewarm_links` 可以用 `trigger` 和可选 `from_area` 单独为洞口、井道、楼梯或传送点指定预热条件。`targets` 引用 `simulation.regions` 中的 ID。
 
 | 状态 | 房间中的工作 |
 | --- | --- |
@@ -46,7 +48,7 @@
 | 预热 | 来自移动前方、入口连接或刚退出的活跃区，准备对象状态。守卫保持等待，不参与战斗或同步。 |
 | 休眠 | 最后一个来源离开后，先等 `active_grace_ms`，然后等 `warm_grace_ms`，释放运行时状态。有变化的血量等结果继续保留在房间中。 |
 
-封闭空间用 `areas` 定义带唯一 ID 的三维范围，`chunks[].area` 把内容归入指定空间。每个 `areas[]` 可以覆盖整套 `residency`，独立设置计算距离、预热距离和两个宽限时间。时间根据房间 tick 频率换算。玩家经过洞顶，洞内守卫可以继续休眠。到达入口的触发范围时才预热，进入洞窟后再激活。洞里有另一名玩家时，他自己的需求会让该区继续运行。 [房间驻留实现](../../server/game/native/spatial_residency.go)
+`simulation.areas` 定义房间里的逻辑空间，`simulation.regions[].area` 把可计算内容归入指定空间。每个空间可以覆盖整套 `residency`，独立设置距离和宽限时间，时间根据房间 tick 频率换算。云桥在井口 X=21 米时已能预取洞窟场景，服务端从 X=21.5 米起才预热洞内守卫。有人进入洞内的计算范围后，守卫才开始参与模拟。即便有玩家离开，其他仍在洞里的玩家也可以继续维持计算。 [房间驻留实现](../../server/game/native/spatial_residency.go)
 
 ## 三维网络 AOI
 
@@ -59,9 +61,9 @@ ctest --test-dir simulation/out/build/windows-vs2026 -C Release --output-on-fail
 simulation/out/build/windows-vs2026/Release/astra_sim_spatial_tests.exe --benchmark
 
 $env:ASTRA_TEST_GODOT_EXE = 'C:/public/Godot_v472/Godot_v4.7.2-stable_mono_win64_console.exe'
-python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --client -- ./game/native ./game/exploration -run '^(TestSpatialExpedition|TestPostgresSkyway|TestSpatialInterest)' -v
+python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --client -- ./game/native ./game/exploration -run '^(TestSpatialExpedition|TestPostgresSkyway|TestSpatialInterest|TestSpatialSceneIndex)' -v
 ```
 
-原生测试覆盖分割面、重叠高度、擦边命中和禁入区域的连续扫掠。Go 验收圆形视野跨格、洞窟预热、两名玩家的需求合并、激活到休眠以及检查点。两个 Godot 客户端走桥上和桥下并攻击本层目标，一人飞到高台，核对营地细节降级为代理，再从地表通过预热好的竖井降落到洞窟，最后飞回地面。全图概览、距离雾和原有宝库裁决也在同一验收中检查。
+Go 验收圆形视野跨格、洞窟预热、两名玩家的需求合并、激活到休眠以及检查点。另用重划地形、调整地形保留时间和移除场景预取的配置对照服务端状态，并核对改动模拟规则前后的场景目录。两个 Godot 客户端走桥上和桥下并攻击本层目标。一人飞到高台，核对营地细节降级为代理，再通过竖井验证场景先加载、进入洞内后出现守卫，最后飞回地面。全图概览、距离雾和宝库裁决也在同一验收中检查。
 
 Windows x64 Release 的局部查询基准放入 32,769 个包围盒，对 129 个查询体积重复测量。两种方法返回的候选完全相同，八叉树平均约 0.20 微秒每次，线性扫描约 13.5 微秒每次。完整的两席场景用例走实际 Godot、GNS 和 PostgreSQL。

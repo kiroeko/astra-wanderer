@@ -76,70 +76,51 @@ type AreaDescription struct {
 	Bounds Box    `json:"bounds"`
 }
 
-// An enclosed area is a separate replication space in the same room.
-type Area struct {
-	AreaDescription
-	Residency *ResidencyPolicy `json:"residency,omitempty"`
-}
-
-// PrefetchLink prepares named destinations when a present player enters the
-// trigger. Links are directional and only grant warm residency.
-type PrefetchLink struct {
+// RegionLink names destinations in the controller that owns the link.
+type RegionLink struct {
 	ID       string   `json:"id"`
 	Trigger  Box      `json:"trigger"`
 	FromArea string   `json:"from_area,omitempty"`
-	Chunks   []string `json:"chunks"`
+	Targets  []string `json:"targets"`
 }
 
-// SpaceAt uses half-open area bounds so a shared face has a single owner.
-// Space zero is the exterior. IDs 1 and above follow the immutable area order.
-func (d Definition) SpaceAt(p Point) uint32 {
-	for i, area := range d.Areas {
-		if area.Bounds.ContainsHalfOpen(p) {
-			return uint32(i + 1)
-		}
-	}
-	return 0
-}
-
-func (d Definition) validateAreas() (map[string]uint32, error) {
-	if len(d.Areas) > 1_024 {
+func validateAreas(world Box, areas []AreaDescription) (map[string]Box, error) {
+	if len(areas) > 1_024 {
 		return nil, fmt.Errorf("too many enclosed spatial areas")
 	}
-	spaces := map[string]uint32{"": 0}
-	for i, area := range d.Areas {
-		if !validSceneName(area.ID) || spaces[area.ID] != 0 || !area.Bounds.Valid() || !d.Bounds.ContainsBox(area.Bounds) ||
-			area.Residency != nil && !area.Residency.valid(d.Body) {
+	spaces := map[string]Box{"": world}
+	for i, area := range areas {
+		if _, exists := spaces[area.ID]; exists || !validSceneName(area.ID) || !area.Bounds.Valid() || !world.ContainsBox(area.Bounds) {
 			return nil, fmt.Errorf("invalid spatial area %q", area.ID)
 		}
-		for _, previous := range d.Areas[:i] {
+		for _, previous := range areas[:i] {
 			a, b := area.Bounds, previous.Bounds
 			if a.Min.X < b.Max.X && b.Min.X < a.Max.X && a.Min.Y < b.Max.Y && b.Min.Y < a.Max.Y &&
 				a.Min.Z < b.Max.Z && b.Min.Z < a.Max.Z {
 				return nil, fmt.Errorf("spatial areas %q and %q overlap", area.ID, previous.ID)
 			}
 		}
-		spaces[area.ID] = uint32(i + 1)
+		spaces[area.ID] = area.Bounds
 	}
 	return spaces, nil
 }
 
-func (d Definition) validateLinks(spaces map[string]uint32, chunks map[string]bool) error {
-	if len(d.Links) > 4_096 {
+func validateLinks(links []RegionLink, spaces map[string]Box, targetNames map[string]bool) error {
+	if len(links) > 4_096 {
 		return fmt.Errorf("too many spatial prefetch links")
 	}
-	ids := make(map[string]bool, len(d.Links))
-	for _, link := range d.Links {
+	ids := make(map[string]bool, len(links))
+	for _, link := range links {
 		space, known := spaces[link.FromArea]
-		if !validSceneName(link.ID) || ids[link.ID] || !known || !link.Trigger.Valid() || !d.Bounds.ContainsBox(link.Trigger) ||
-			space != 0 && !d.Areas[space-1].Bounds.ContainsBox(link.Trigger) || len(link.Chunks) == 0 || len(link.Chunks) > 64 {
+		if !validSceneName(link.ID) || ids[link.ID] || !known || !link.Trigger.Valid() || !space.ContainsBox(link.Trigger) ||
+			len(link.Targets) == 0 || len(link.Targets) > 64 {
 			return fmt.Errorf("invalid spatial prefetch link %q", link.ID)
 		}
 		ids[link.ID] = true
-		targets := make(map[string]bool, len(link.Chunks))
-		for _, name := range link.Chunks {
-			if !chunks[name] || targets[name] {
-				return fmt.Errorf("invalid or repeated chunk %q for spatial link %q", name, link.ID)
+		targets := make(map[string]bool, len(link.Targets))
+		for _, name := range link.Targets {
+			if !targetNames[name] || targets[name] {
+				return fmt.Errorf("unknown or repeated target %q for spatial link %q", name, link.ID)
 			}
 			targets[name] = true
 		}

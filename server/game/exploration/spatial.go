@@ -31,29 +31,24 @@ func (m *Layout) prepareSpatial() error {
 }
 
 type SceneIndex struct {
-	Revision string                     `json:"revision"`
-	Terrain  spatial.TerrainPolicy      `json:"terrain"`
-	Chunks   []spatial.ChunkDescription `json:"chunks"`
-	Areas    []spatial.AreaDescription  `json:"areas"`
-	Links    []spatial.PrefetchLink     `json:"prefetch_links"`
+	Revision      string                    `json:"revision"`
+	Terrain       spatial.TerrainPolicy     `json:"terrain"`
+	Chunks        []spatial.SceneChunk      `json:"chunks"`
+	Areas         []spatial.AreaDescription `json:"areas"`
+	PrefetchLinks []spatial.RegionLink      `json:"prefetch_links"`
 }
 
 func (m *Layout) SceneIndex(revision string) (SceneIndex, bool) {
 	if m.Spatial == nil || m.spatialRevision == "" || revision != m.spatialRevision {
 		return SceneIndex{}, false
 	}
-	index := SceneIndex{Revision: revision, Terrain: m.Spatial.Terrain,
-		Chunks: make([]spatial.ChunkDescription, len(m.Spatial.Chunks)),
-		Areas:  make([]spatial.AreaDescription, len(m.Spatial.Areas)), Links: make([]spatial.PrefetchLink, len(m.Spatial.Links))}
-	for i, chunk := range m.Spatial.Chunks {
-		index.Chunks[i] = chunk.ChunkDescription
-	}
-	for i, area := range m.Spatial.Areas {
-		index.Areas[i] = area.AreaDescription
-	}
-	for i, link := range m.Spatial.Links {
-		link.Chunks = slices.Clone(link.Chunks)
-		index.Links[i] = link
+	terrain := m.Spatial.Terrain
+	index := SceneIndex{Revision: revision, Terrain: terrain.TerrainPolicy,
+		Chunks: slices.Clone(terrain.Chunks), Areas: append([]spatial.AreaDescription{}, terrain.Areas...),
+		PrefetchLinks: make([]spatial.RegionLink, len(terrain.PrefetchLinks))}
+	for i, link := range terrain.PrefetchLinks {
+		link.Targets = slices.Clone(link.Targets)
+		index.PrefetchLinks[i] = link
 	}
 	return index, true
 }

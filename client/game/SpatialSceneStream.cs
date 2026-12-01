@@ -65,11 +65,11 @@ internal sealed class SpatialSceneStream : IDisposable
         for (var i = 0; i < _links.Length; i++)
         {
             var link = directory.PrefetchLinks[i];
-            if (link?.Chunks is null || link.Chunks.Length is 0 or > 64 ||
+            if (link?.Targets is null || link.Targets.Length is 0 or > 64 ||
                 link.FromArea is { } from && !areaIds.Contains(from) ||
-                link.Chunks.Any(name => name is null || !_chunkIds.ContainsKey(name)))
+                link.Targets.Any(name => name is null || !_chunkIds.ContainsKey(name)))
                 throw new InvalidDataException("Invalid scene prefetch link.");
-            _links[i] = new(link.FromArea, link.Chunks.Select(name => _chunkIds[name]).ToArray());
+            _links[i] = new(link.FromArea, link.Targets.Select(name => _chunkIds[name]).ToArray());
         }
         _index = new SpatialOctree(map.Bounds, _chunks.Select(chunk => chunk.Bounds).ToArray());
         try

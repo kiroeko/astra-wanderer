@@ -125,12 +125,15 @@ func descend_into_cave() -> bool:
     if chunks.has_node("Cave") or game.SkywayGuardHealth(3) >= 0:
         fail("passing over the cave should leave its detail and guards cold")
         return false
-    body.position = Vector3(22.5, 0, -8)
-    if not await wait_for(func(): return chunks.has_node("Cave") and game.SkywayAcceptedPosition() == Vector3i(22500, 0, -8000),
-            "prefetch the cave at its entrance"):
+    body.position = Vector3(21, 0, -8)
+    if not await wait_for(func(): return chunks.has_node("Cave") and game.SkywayAcceptedPosition() == Vector3i(21000, 0, -8000),
+            "prefetch the cave at the terrain-only trigger"):
         return false
     if game.SkywaySpace() != 0 or game.SkywayGuardHealth(3) >= 0:
         fail("prefetch must not publish the cave guard on the surface")
+        return false
+    body.position = Vector3(22.5, 0, -8)
+    if not await wait_for(func(): return game.SkywayAcceptedPosition() == Vector3i(22500, 0, -8000), "reach the shaft opening"):
         return false
     body.get_parent().set_physics_process(true)
     if not await wait_for(func(): return (body.is_on_floor() and abs(body.position.y + 4.3) < 0.12 and

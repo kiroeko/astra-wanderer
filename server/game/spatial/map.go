@@ -11,33 +11,17 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 )
 
-// Definition is gameplay metadata. Scene resources and their terrain
-// colliders are packaged with the client under the matching scene set.
+// Definition describes the room and its separately partitioned terrain and simulation.
 type Definition struct {
-	Scenes    string          `json:"scenes"`
-	Bounds    Box             `json:"bounds"`
-	Camp      Point           `json:"camp"`
-	Body      Cylinder        `json:"body"`
-	Network   Reach           `json:"network_interest"`
-	Residency ResidencyPolicy `json:"residency"`
-	Terrain   TerrainPolicy   `json:"terrain"`
-	Areas     []Area          `json:"areas,omitempty"`
-	Links     []PrefetchLink  `json:"prefetch_links,omitempty"`
-	Chunks    []Chunk         `json:"chunks"`
-	Vaults    []Vault         `json:"vaults,omitempty"`
-	Attacks   []Attack        `json:"attacks"`
-}
-
-type Chunk struct {
-	ChunkDescription
-	Guards []Guard `json:"guards,omitempty"`
-}
-
-type ChunkDescription struct {
-	ID         string `json:"id"`
-	Bounds     Box    `json:"bounds"`
-	Area       string `json:"area,omitempty"`
-	ProxyScene string `json:"proxy_scene,omitempty"`
+	Scenes     string               `json:"scenes"`
+	Bounds     Box                  `json:"bounds"`
+	Camp       Point                `json:"camp"`
+	Body       Cylinder             `json:"body"`
+	Network    Reach                `json:"network_interest"`
+	Terrain    TerrainDefinition    `json:"terrain"`
+	Simulation SimulationDefinition `json:"simulation"`
+	Vaults     []Vault              `json:"vaults,omitempty"`
+	Attacks    []Attack             `json:"attacks"`
 }
 
 type Guard struct {
@@ -82,51 +66,19 @@ func (d Definition) Revision() string {
 	return hex.EncodeToString(digest[:])
 }
 
-func (d Definition) GuardCount() int {
-	count := 0
-	for _, chunk := range d.Chunks {
-		count += len(chunk.Guards)
-	}
-	return count
-}
-
 func (d Definition) Validate() error {
 	if !validSceneName(d.Scenes) || !d.Bounds.Valid() ||
 		d.Body.Radius < 100 || d.Body.Radius > 4_000 || d.Body.Height < 2*d.Body.Radius || d.Body.Height > 8_000 ||
 		!d.ValidPosition(d.Camp) ||
-		!d.Network.valid() || d.Network.Horizontal == 0 || !d.Residency.valid(d.Body) || !d.Terrain.valid() ||
-		len(d.Chunks) < 1 || len(d.Chunks) > 32_768 || d.GuardCount() > 32_768 ||
+		!d.Network.valid() || d.Network.Horizontal == 0 ||
 		len(d.Vaults) > 32 || len(d.Attacks) == 0 || len(d.Attacks) > 32 {
 		return fmt.Errorf("invalid spatial map bounds, body, interest or content counts")
 	}
-	areas, err := d.validateAreas()
-	if err != nil {
-		return err
+	if err := d.Terrain.validate(d.Bounds); err != nil {
+		return fmt.Errorf("terrain: %w", err)
 	}
-	chunks := make(map[string]bool, len(d.Chunks))
-	scenes := map[string]bool{d.Terrain.OverviewScene: true}
-	for _, chunk := range d.Chunks {
-		space, known := areas[chunk.Area]
-		if !validSceneName(chunk.ID) || scenes[chunk.ID] || !known || !chunk.Bounds.Valid() || !d.Bounds.ContainsBox(chunk.Bounds) {
-			return fmt.Errorf("invalid spatial chunk %q", chunk.ID)
-		}
-		scenes[chunk.ID] = true
-		chunks[chunk.ID] = true
-		if proxy := chunk.ProxyScene; proxy != "" {
-			if !validSceneName(proxy) || scenes[proxy] {
-				return fmt.Errorf("invalid or repeated proxy scene %q for spatial chunk %q", proxy, chunk.ID)
-			}
-			scenes[proxy] = true
-		}
-		for _, guard := range chunk.Guards {
-			if !chunk.Bounds.Contains(guard.Position) || !d.ValidPosition(guard.Position) || d.SpaceAt(guard.Position) != space ||
-				guard.Health < 1 || guard.Health > 1_000_000 {
-				return fmt.Errorf("invalid guard in spatial chunk %q", chunk.ID)
-			}
-		}
-	}
-	if err := d.validateLinks(areas, chunks); err != nil {
-		return err
+	if err := d.Simulation.validate(d.Bounds, d.Body); err != nil {
+		return fmt.Errorf("simulation: %w", err)
 	}
 	for i, vault := range d.Vaults {
 		if !vault.Volume.Valid() || !d.Bounds.ContainsBox(vault.Volume) ||
