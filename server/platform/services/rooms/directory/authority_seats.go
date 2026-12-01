@@ -101,6 +101,19 @@ type PersonalVisit struct {
 	World, Token, Room string
 }
 
+// HasWorldGuestsTx checks the family's durable guest seats, including seats
+// still reserved for an admission or reconnection.
+func HasWorldGuestsTx(ctx context.Context, tx *sql.Tx, world, owner string) (bool, error) {
+	var occupied bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM hosted_seats s JOIN hosted_rooms r ON r.id=s.room_id
+		JOIN room_hosts h ON h.id=r.host_id JOIN characters c ON c.id=s.character_id
+		JOIN personal_world_memberships m ON m.character_id=c.id AND m.world_id=r.world_id AND m.token<>''
+		WHERE r.world_id=$1 AND c.account_id<>$2 AND (h.lease_until>clock_timestamp() OR `+roomRetainsCheckpoint+`))`,
+		world, owner).Scan(&occupied)
+	return occupied, err
+}
+
 // BeginPersonalVisit pins the visit to a durable seat while that authority
 // is live or recoverable.
 func (r Repository) BeginPersonalVisit(ctx context.Context, world, character, session, token string) (PersonalVisit, error) {

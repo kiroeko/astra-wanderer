@@ -77,6 +77,18 @@ CREATE TABLE player_quests (
 );
 CREATE UNIQUE INDEX player_quests_dialogue ON player_quests (account_id) WHERE playing;
 
+CREATE TABLE player_main_quest_runs (
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,
+    quest_key VARCHAR(64) COLLATE "C" NOT NULL,
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_main_worlds(world_id) ON DELETE CASCADE,
+    started_at TIMESTAMPTZ(6) NOT NULL,
+    ended_at TIMESTAMPTZ(6),
+    PRIMARY KEY (account_id, started_at),
+    CHECK (ended_at IS NULL OR ended_at >= started_at)
+);
+CREATE UNIQUE INDEX player_main_quests_active ON player_main_quest_runs (account_id) WHERE ended_at IS NULL;
+CREATE INDEX player_main_quest_runs_world ON player_main_quest_runs (world_id);
+
 CREATE TABLE player_quest_defeats (
     account_id VARCHAR(64) COLLATE "C" NOT NULL,
     quest_key VARCHAR(64) COLLATE "C" NOT NULL,

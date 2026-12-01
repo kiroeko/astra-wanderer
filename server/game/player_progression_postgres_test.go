@@ -1,6 +1,7 @@
 package game
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
@@ -40,6 +41,8 @@ func progressionFixture(t *testing.T, store *backend.Store) (*Service, character
 		t.Fatal(err)
 	}
 	definitions := append(cloneQuests(start.quests), QuestDefinition{Key: "npc-test", Name: "NPC test", Kind: "main",
+		Entry: &QuestEntry{Trigger: questEnterInteract, Location: &QuestEntryLocation{Mode: "expedition",
+			Position: start.position, Radius: 450, Interaction: "npc-start"}},
 		Steps: []QuestStep{{Key: "first", Text: "First line", Mode: "expedition", Scene: "npc", Dialogue: "first"},
 			{Key: "second", Text: "Second line", Mode: "expedition", Scene: "npc", Dialogue: "second"}}},
 		QuestDefinition{Key: "private-test", Name: "Private test", Kind: "side", Abandonable: true, RoomVariant: "skyway",
@@ -61,11 +64,27 @@ func progressionFixture(t *testing.T, store *backend.Store) (*Service, character
 		t.Fatal(err)
 	}
 	service := NewService(store, store.Configs, byKey, DefaultGrowthRules(), templates, start)
+	service.HasWorldGuests = directory.HasWorldGuestsTx
 	save, err := service.playerSaveView(ctx, account.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return service, profile, save
+}
+
+func finishFixtureTutorial(t *testing.T, store *backend.Store, account string) {
+	t.Helper()
+	ctx := t.Context()
+	_, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
+		if _, err := tx.ExecContext(ctx, `UPDATE player_quests SET step_key='waypoint',completed=TRUE,entered=FALSE,playing=FALSE
+			WHERE account_id=$1 AND quest_key='first-steps'`, account); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, closeMainQuestRun(ctx, tx, account, "first-steps")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestPostgresQuestNodesAndDefeatsSurviveReentry(t *testing.T) {
@@ -77,12 +96,13 @@ func TestPostgresQuestNodesAndDefeatsSurviveReentry(t *testing.T) {
 	action := func(quest, step string, op questAction, expected error) {
 		t.Helper()
 		definition, _ := s.quests.find(quest)
-		_, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (questCursor, error) {
-			cursors, err := readQuestCursors(ctx, tx, profile.AccountID)
-			if err != nil {
-				return questCursor{}, err
+		_, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
+			var interaction string
+			if op == enterQuest && definition.entryTrigger() == questEnterInteract {
+				interaction = definition.Entry.Location.Interaction
 			}
-			return applyQuestAction(ctx, tx, profile.AccountID, step, op, observation, definition, cursors[quest], "")
+			_, _, err := s.changeRoomQuestTx(ctx, tx, profile.AccountID, step, op, observation, definition, interaction)
+			return struct{}{}, err
 		})
 		if !errors.Is(err, expected) {
 			t.Fatalf("%s/%s action %d: %v, expected %v", quest, step, op, err, expected)
@@ -131,14 +151,6 @@ func TestPostgresQuestNodesAndDefeatsSurviveReentry(t *testing.T) {
 		t.Fatalf("accepting tasks entered them: %+v", fresh.ActiveQuests)
 	}
 	action("local-patrol", "", enterQuest, nil)
-	action("npc-test", "", enterQuest, nil)
-	action("npc-test", "first", startQuestDialogue, nil)
-	action("npc-test", "first", completeQuestStep, nil)
-	action("npc-test", "second", startQuestDialogue, nil)
-	if fresh := read(); len(fresh.ActiveQuests) != 2 || fresh.Dialogue == nil || fresh.Dialogue.Node != "second" {
-		t.Fatalf("parallel quests or second dialogue lost: %+v", fresh)
-	}
-	action("local-patrol", "guards", completeQuestStep, errQuestObjective)
 	countDefeat := func(tick netcode.Tick, occurredAt time.Time) {
 		t.Helper()
 		_, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
@@ -150,14 +162,41 @@ func TestPostgresQuestNodesAndDefeatsSurviveReentry(t *testing.T) {
 		}
 	}
 	countDefeat(1, time.Now().Add(-time.Hour))
-	for tick := netcode.Tick(2); tick <= 10; tick++ {
+	for tick := netcode.Tick(2); tick <= 7; tick++ {
 		countDefeat(tick, time.Now())
+		countDefeat(tick, time.Now())
+	}
+	observation.Actor.X, observation.Actor.Z = save.Position.X, save.Position.Z
+	s.HasWorldGuests = func(context.Context, *sql.Tx, string, string) (bool, error) { return true, nil }
+	action("npc-test", "", enterQuest, errMainQuestGuests)
+	s.HasWorldGuests = directory.HasWorldGuestsTx
+	action("npc-test", "", enterQuest, nil)
+	action("local-patrol", "guards", completeQuestStep, errQuestActivity)
+	action("npc-test", "first", startQuestDialogue, nil)
+	action("npc-test", "first", completeQuestStep, nil)
+	action("npc-test", "second", startQuestDialogue, nil)
+	if fresh := read(); len(fresh.ActiveQuests) != 1 || fresh.MainQuest == nil || fresh.Dialogue == nil || fresh.Dialogue.Node != "second" {
+		t.Fatalf("the main quest left side quests active or lost dialogue: %+v", fresh)
+	}
+	duringMain := time.Now().UTC()
+	countDefeat(20, duringMain)
+	cursors, err := readQuestCursors(ctx, store.DB(), profile.AccountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	patrol, _ := s.quests.find("local-patrol")
+	view, err := s.quests.view(patrol, cursors)
+	if err != nil || view.Status != "paused" || view.Count != 6 {
+		t.Fatalf("the paused side quest changed or lost its progress: %+v %v", view, err)
+	}
+	action("npc-test", "second", completeQuestStep, nil)
+	countDefeat(21, duringMain) // Delivered after the story, but occurred during its pause.
+	for tick := netcode.Tick(8); tick <= 10; tick++ {
 		countDefeat(tick, time.Now())
 	}
 	action("local-patrol", "guards", completeQuestStep, errQuestObjective)
 	countDefeat(11, time.Now())
 	action("local-patrol", "guards", completeQuestStep, nil)
-	action("npc-test", "second", completeQuestStep, nil)
 
 	private := directory.RoomView{Owner: profile.AccountID, CreateRoom: directory.CreateRoom{Mode: "skyway", Unlisted: true}}
 	if _, err := s.PreparePlayerAdmission(ctx, private, profile, nil); !errors.Is(err, errQuestActivity) {
@@ -234,13 +273,9 @@ func TestPostgresPlayerSafeReturnHealthAndRosterRevival(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	finishFixtureTutorial(t, store, profile.AccountID)
 	bookmark := read()
 	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
-		// A post-tutorial player may choose a formation without the protagonist.
-		if _, err := tx.ExecContext(ctx, `UPDATE player_quests SET entered=FALSE,completed=TRUE
-			WHERE account_id=$1 AND quest_key='first-steps'`, profile.AccountID); err != nil {
-			return struct{}{}, err
-		}
 		formation, err := writeFormation(ctx, tx, profile.AccountID, Formation{Name: "Other pilot", Characters: []string{second.ID}})
 		if err != nil {
 			return struct{}{}, err

@@ -24,10 +24,7 @@ func TestPostgresQuestEntryUsesCommittedRoomPosition(t *testing.T) {
 	store := testStore(t)
 	s, character, initial := progressionFixture(t, store)
 	ctx := t.Context()
-	if _, err := store.DB().ExecContext(ctx, `UPDATE player_quests SET step_key='waypoint',completed=TRUE,entered=FALSE
-		WHERE account_id=$1 AND quest_key='first-steps'`, character.AccountID); err != nil {
-		t.Fatal(err)
-	}
+	finishFixtureTutorial(t, store, character.AccountID)
 	session, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (identity.Session, error) {
 		return identity.IssueSession(ctx, tx, identity.Identity{Account: identity.Account{ID: character.AccountID}, Scope: "game"}, "")
 	})

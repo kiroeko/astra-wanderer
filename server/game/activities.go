@@ -75,7 +75,7 @@ func (s *Service) enterActivity(w http.ResponseWriter, r *http.Request, user ide
 	if err != nil {
 		return err
 	}
-	if save.RequiredQuest != nil || save.Dialogue != nil {
+	if save.RequiredQuest != nil || save.MainQuest != nil {
 		return errQuestActivity
 	}
 	if input.Play == "solo" {

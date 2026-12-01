@@ -54,6 +54,8 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 				Min: exploration.Point{X: -2000, Z: -11000}, Max: exploration.Point{X: -1000, Z: -10000}}},
 			Steps: []game.QuestStep{{Key: "waypoint", Text: "Arrive", Mode: "expedition", Scene: "arrival", Dialogue: "greeting"}}},
 		{Key: "stone-story", Name: "Stone story", Kind: "main",
+			Entry: &game.QuestEntry{Trigger: "interact", Location: &game.QuestEntryLocation{Mode: "expedition",
+				Position: netcode.SpatialPosition{X: -1500, Z: -11000}, Radius: 500, Interaction: "stone-guide"}},
 			Steps: []game.QuestStep{{Key: "return", Text: "Resume", Mode: "forest-chamber", Scene: "chamber", Dialogue: "second"}}},
 	}
 	payload, err := json.Marshal(map[string]any{
@@ -88,10 +90,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		login := map[string]string{"username": username, "password": password}
 		call("/v1/sessions", "", login, &session, http.StatusCreated)
 		logins[session.ID] = login
-		if _, err := store.DB().ExecContext(ctx, `UPDATE player_quests SET step_key='waypoint',completed=TRUE,entered=FALSE
-			WHERE account_id=$1 AND quest_key='first-steps'`, session.ID); err != nil {
-			t.Fatal(err)
-		}
+		finishNativeFixtureTutorial(t, ctx, store, session.ID)
 		var save game.PlayerSave
 		call("/v1/player-save", session.AccessToken, nil, &save, http.StatusOK)
 		return session, save
@@ -367,24 +366,53 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		frame := p.GetSnapshot()
 		return frame != nil && frame.ControlledActorId != actorB
 	})
-	if _, err := store.DB().ExecContext(ctx, `INSERT INTO player_quests (account_id,quest_key,step_key,entered,entry_authorized,playing)
-		VALUES ($1,'stone-story','return',TRUE,TRUE,TRUE)`, b.ID); err != nil {
-		t.Fatal(err)
-	}
+	request(http.MethodDelete, "/v1/personal-worlds/"+aSave.WorldID+"/presence/"+cSave.ProtagonistID,
+		c.AccessToken, "", http.StatusNoContent)
 	if _, err := store.DB().ExecContext(ctx, `INSERT INTO player_character_vitals (character_id,health) VALUES ($1,49)
 		ON CONFLICT (character_id) DO UPDATE SET health=EXCLUDED.health`, bSave.ProtagonistID); err != nil {
 		t.Fatal(err)
 	}
+	var bEntry struct{ Grant admission.Grant }
+	call("/v1/player-save/continue", b.AccessToken, struct{}{}, &bEntry, http.StatusOK)
+	bRootLink, _, bJoined := connect(bEntry.Grant, nil)
+	if bJoined.GetWelcome() == nil {
+		t.Fatalf("could not enter the story's permanent world: %v", bJoined)
+	}
+	bWorld := "/v1/personal-worlds/" + bSave.WorldID
+	bVisits := "/v1/player-save/world-visits/" + b.ID
+	joinC := map[string]string{"character_id": cSave.ProtagonistID}
+	call(bVisits, c.AccessToken, struct{}{}, nil, http.StatusNoContent)
+	put(bWorld+"/visit-requests/"+c.ID, b.AccessToken, `{"allow":true}`, http.StatusNoContent)
+	var cGrant admission.Grant
+	call(bWorld+"/visit", c.AccessToken, joinC, &cGrant, http.StatusOK)
+	cLink, _, cJoined := connect(cGrant, nil)
+	if cJoined.GetWelcome() == nil || cGrant.Room.ID != bEntry.Grant.Room.ID {
+		t.Fatalf("the approved visitor did not join the main-world room: %v", cJoined)
+	}
+	bCharacter := `{"character_id":"` + bSave.ProtagonistID + `"}`
+	entry := "/v1/rooms/" + bEntry.Grant.Room.ID + "/quests/stone-story/participation"
+	interaction := `{"character_id":"` + bSave.ProtagonistID + `","interaction_key":"stone-guide"}`
+	put(entry, b.AccessToken, bCharacter, http.StatusForbidden)
+	put(entry, b.AccessToken, interaction, http.StatusConflict)
+	request(http.MethodDelete, bWorld+"/presence/"+cSave.ProtagonistID, c.AccessToken, "", http.StatusNoContent)
+	cLink.Close()
+	put(entry, b.AccessToken, interaction, http.StatusOK)
+	put(bWorld+"/visit-policy", b.AccessToken, `{"open":true}`, http.StatusOK)
+	call(bWorld+"/visit", c.AccessToken, joinC, nil, http.StatusConflict)
+	call("/v1/activities/arena/enter", b.AccessToken, map[string]string{"play": "solo"}, nil, http.StatusForbidden)
+	request(http.MethodDelete, bWorld+"/presence/"+bSave.ProtagonistID, b.AccessToken, "", http.StatusNoContent)
+	bRootLink.Close()
+
 	secondEntry, _ := startProductionRecoveryHost(t, ctx, hostProgram, config, work, rand.Text())
 	var story struct {
 		Grant    admission.Grant
-		Dialogue game.QuestDialogue
+		Dialogue *game.QuestDialogue
 	}
 	code, err := nativeRecoveryHTTP(ctx, secondEntry+"/v1/player-save/continue", b.AccessToken, struct{}{}, &story)
 	otherMap := story.Grant.Room
-	if err != nil || code != http.StatusOK || story.Dialogue.Node != "second" || otherMap.Mode != "forest-chamber" ||
+	if err != nil || code != http.StatusOK || story.Dialogue != nil || otherMap.Mode != "forest-chamber" ||
 		otherMap.ParentRoom == "" || otherMap.WorldID != bSave.WorldID {
-		t.Fatalf("could not restore dialogue on the same world's secondary map from another HTTP entry: %+v, HTTP %d, %v", story, code, err)
+		t.Fatalf("could not resume the active quest on the same world's secondary map: %+v, HTTP %d, %v", story, code, err)
 	}
 	var root directory.RoomView
 	call("/v1/rooms/"+otherMap.ParentRoom, b.AccessToken, nil, &root, http.StatusOK)
@@ -395,8 +423,26 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	if joined.GetWelcome().GetRoom() != otherMap.ID {
 		t.Fatalf("the secondary-map resume grant did not admit the original character: %v", joined)
 	}
+	put("/v1/rooms/"+otherMap.ID+"/quests/stone-story/steps/return/dialogue", b.AccessToken, bCharacter, http.StatusOK)
+	request(http.MethodDelete, bWorld+"/presence/"+bSave.ProtagonistID, b.AccessToken, "", http.StatusNoContent)
+	childLink.Close()
+	awaitDisposed(otherMap.ID)
+	code, err = nativeRecoveryHTTP(ctx, secondEntry+"/v1/player-save/continue", b.AccessToken, struct{}{}, &story)
+	otherMap = story.Grant.Room
+	if err != nil || code != http.StatusOK || story.Dialogue == nil || story.Dialogue.Node != "second" ||
+		otherMap.Mode != "forest-chamber" || otherMap.WorldID != bSave.WorldID {
+		t.Fatalf("could not resume the saved dialogue node: %+v, HTTP %d, %v", story, code, err)
+	}
+	childLink, childConnection, joined = connect(story.Grant, nil)
+	if joined.GetWelcome().GetRoom() != otherMap.ID {
+		t.Fatalf("the resumed dialogue did not admit the original character: %v", joined)
+	}
 	put("/v1/rooms/"+otherMap.ID+"/quests/stone-story/steps/return/complete", b.AccessToken,
-		`{"character_id":"`+bSave.ProtagonistID+`"}`, http.StatusOK)
+		bCharacter, http.StatusOK)
+	var visitsOpen bool
+	if err := store.DB().QueryRowContext(ctx, `SELECT visits_open FROM world_states WHERE id=$1`, bSave.WorldID).Scan(&visitsOpen); err != nil || !visitsOpen {
+		t.Fatalf("the completed story did not restore the owner's visit preference: %t, %v", visitsOpen, err)
+	}
 	baseline := joined.GetWelcome().GetBaseline()
 	sendUDP(t, childLink, childConnection, &wire.Packet{Body: &wire.Packet_Move{Move: &wire.Move{
 		Epoch: baseline.GetEpoch(), Sequence: 1, X: -1,

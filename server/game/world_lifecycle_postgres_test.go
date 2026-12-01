@@ -26,6 +26,8 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 	s.layouts[island] = &exploration.Layout{Key: island, Camp: exploration.Point{X: 2000, Z: 1000}, WorldObjects: []exploration.WorldObject{gate}}
 	s.layouts[dream] = &exploration.Layout{Key: dream, WorldObjects: []exploration.WorldObject{{Key: "dream-gate"}}}
 	quest := QuestDefinition{Key: "world-scope", Name: "Dream passage", Kind: "main", RoomVariant: dream, Abandonable: true,
+		Entry: &QuestEntry{Trigger: questEnterInteract, Location: &QuestEntryLocation{Mode: initial.WorldMode,
+			Position: netcode.SpatialPosition{X: initial.Position.X, Z: initial.Position.Z}, Radius: 200, Interaction: "dream-guide"}},
 		Steps:        []QuestStep{{Key: "farewell", Text: "Farewell", Mode: dream, Scene: "dream", Dialogue: "farewell"}},
 		UnlockWorlds: []string{island}, UnlockGates: []QuestGateUnlock{{World: island, Map: island, Gate: gate.Key}}}
 	start := PlayerStart{mode: initial.WorldMode, quests: append(s.quests, quest)}
@@ -42,19 +44,23 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	transact(func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE player_quests SET step_key='waypoint',completed=TRUE,entered=FALSE
-			WHERE account_id=$1 AND quest_key='first-steps'`, account); err != nil {
-			return err
-		}
-		return acceptQuest(ctx, tx, account, quest)
-	})
+	finishFixtureTutorial(t, store, account)
+	transact(func(tx *sql.Tx) error { return acceptQuest(ctx, tx, account, quest) })
 	if _, err := worlds.ReadOwned(ctx, store.DB(), account, island, true); !postgres.IsMissing(err) {
 		t.Fatalf("new world was available before its quest: %v", err)
 	}
+	if _, err := s.prepareQuestVariant(ctx, account, quest.Key, false); !errors.Is(err, errQuestEntry) {
+		t.Fatalf("opened the variant before its main-world interaction: %v", err)
+	}
+	transact(func(tx *sql.Tx) error {
+		member := RoomObservation{WorldID: initial.WorldID, Owner: account, Mode: initial.WorldMode, Personal: true,
+			Actor: combat.WithView(netcode.ActorState{X: initial.Position.X, Z: initial.Position.Z}, &combat.View{Health: 200}), HasActor: true}
+		_, _, err := s.changeRoomQuestTx(ctx, tx, account, "", enterQuest, member, quest, "dream-guide")
+		return err
+	})
 	cursors, err := s.prepareQuestVariant(ctx, account, quest.Key, false)
-	if err != nil || cursors[quest.Key].WorldID == "" || cursors[quest.Key].Entered {
-		t.Fatalf("opening an instance should prepare a world before entering the quest: %v, %v", cursors, err)
+	if err != nil || cursors[quest.Key].WorldID == "" || !cursors[quest.Key].Entered || !cursors[quest.Key].EntryAuthorized {
+		t.Fatalf("opening an instance lost the authorized main quest entry: %v, %v", cursors, err)
 	}
 	dreamID := cursors[quest.Key].WorldID
 	transact(func(tx *sql.Tx) error {
@@ -122,6 +128,11 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 	copyWorld, copyErr := worlds.ReadPersonal(ctx, store.DB(), imported[quest.Key].WorldID)
 	if err != nil || copyErr != nil || copyWorld.ID == dreamID || string(copyWorld.Data) != string(saved.Data) || !imported[quest.Key].Playing {
 		t.Fatalf("import lost the cursor or used another player's quest world: %v %v %+v", err, copyErr, imported)
+	}
+	var visitsOpen bool
+	if err := store.DB().QueryRowContext(ctx, `SELECT w.visits_open FROM player_main_quest_runs q JOIN world_states w ON w.id=q.world_id
+		WHERE q.account_id=$1 AND q.ended_at IS NULL`, copyAccount.ID).Scan(&visitsOpen); err != nil || visitsOpen {
+		t.Fatalf("the imported active story did not keep visits suspended: %t, %v", visitsOpen, err)
 	}
 	advance(completeQuestStep)
 	advance(completeQuestStep)

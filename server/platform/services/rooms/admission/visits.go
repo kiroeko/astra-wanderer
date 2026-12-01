@@ -29,7 +29,8 @@ func CancelVisitTx(ctx context.Context, tx *sql.Tx, world, character, account, s
 // and cancels active visits before the hosts see the new revision.
 func SetVisitorTx(ctx context.Context, tx *sql.Tx, world, owner, visitor string, edit *bool) ([]VisitDeparture, error) {
 	var id string
-	err := tx.QueryRowContext(ctx, `SELECT id FROM world_states WHERE id=$1 AND owner_id=$2 AND personal FOR UPDATE`, world, owner).Scan(&id)
+	err := tx.QueryRowContext(ctx, `SELECT id FROM world_states
+		WHERE id=$1 AND owner_id=$2 AND personal AND NOT temporary AND retired_at IS NULL FOR UPDATE`, world, owner).Scan(&id)
 	if err != nil {
 		return nil, err
 	}

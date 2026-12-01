@@ -375,6 +375,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	gameService.Passages = gameplayHost
 	gameService.SignalRoom = rooms.Signal
 	gameService.HasFormationSeat = rooms.HasAccountSeat
+	gameService.HasWorldGuests = rooms.HasWorldGuestsTx
 	gameService.ReleaseDefeatedSeat = rooms.LeavePersonalMember
 	gameService.OpenOwnedWorld = rooms.OpenOwnedWorld
 	gameService.OpenOwnedWorldMap = rooms.OpenOwnedWorldMap

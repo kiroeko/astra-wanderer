@@ -36,6 +36,7 @@ type PlayerSave struct {
 	revivalActor      uint32
 	revivalRevision   uint32
 	RequiredQuest     *QuestView     `json:"required_quest,omitempty"`
+	MainQuest         *QuestView     `json:"main_quest,omitempty"`
 	ActiveQuests      []QuestView    `json:"active_quests,omitempty"`
 	Dialogue          *QuestDialogue `json:"dialogue,omitempty"`
 }
@@ -114,6 +115,11 @@ func (start PlayerStart) Initialize(ctx context.Context, tx *sql.Tx, account ide
 				if err := setQuestParticipation(ctx, tx, account.ID, quest.Key, true); err != nil {
 					return characters.Profile{}, err
 				}
+				if quest.Kind == "main" {
+					if err := openMainQuestRun(ctx, tx, account.ID, quest.Key, world.ID); err != nil {
+						return characters.Profile{}, err
+					}
+				}
 			}
 		}
 	}
@@ -180,6 +186,9 @@ func (s *Service) continuePlayer(w http.ResponseWriter, r *http.Request, user id
 	if save.RequiredQuest == nil && !save.Reviving {
 		if layout := s.layouts[save.ResumeMap]; !save.Away && layout != nil && layout.Parent == save.WorldMode {
 			mode = save.ResumeMap
+		}
+		if save.MainQuest != nil && save.MainQuest.Current != nil {
+			mode = save.MainQuest.Current.Mode
 		}
 		if save.Dialogue != nil {
 			mode = save.Dialogue.Mode

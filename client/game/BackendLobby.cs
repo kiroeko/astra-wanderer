@@ -218,7 +218,7 @@ public partial class BackendLobby : Control
         }
         await next.HeartbeatAsync(stop);
         await RefreshAsync(stop);
-        if (_playerSave is { } save && (save.RequiredQuest is not null || save.Dialogue is not null || save.Reviving))
+        if (_playerSave is { } save && (save.RequiredQuest is not null || save.MainQuest is not null || save.Reviving))
         {
             var entry = await next.ContinuePlayerAsync(stop);
             var character = _characterList.FirstOrDefault(character => character.Id == entry.Grant.CharacterId);
@@ -301,6 +301,7 @@ public partial class BackendLobby : Control
         BackendException { Code: "room_locked" } => "当前世界或活动暂时不接收新玩家。",
         BackendException { Code: "world_recovering" } => "原世界正在恢复，请稍后重试。",
         BackendException { Code: "world_visits_closed" } => "世界主人暂时关闭了来访。",
+        BackendException { Code: "main_quest_guests_present" } => "请等访客离开后再进入主线。",
         BackendException { Code: "portal_reentry_required" } => "传送已结束。请从大厅重新进入探索，角色将从最近保存的位置继续。",
         BackendException { Code: "client_release_mismatch" } => "客户端版本与服务器不同，请下载当前版本。",
         BackendException { Code: "client_package_invalid" } => "客户端文件校验失败，请重新下载完整安装包。",

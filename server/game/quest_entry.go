@@ -45,6 +45,9 @@ func (quest QuestDefinition) entryTrigger() string {
 
 func (quest QuestDefinition) validateEntry(layouts map[string]*exploration.Layout) error {
 	trigger := quest.entryTrigger()
+	if quest.Kind == "main" && !quest.Required && trigger != questEnterInteract {
+		return fmt.Errorf("main quest %q needs an interaction in its permanent world", quest.Key)
+	}
 	if quest.Required && trigger != questEnterOnAccept || !quest.Required && quest.AutoAccept &&
 		trigger == questEnterOnAccept && quest.restrictsActivity() {
 		return fmt.Errorf("quest %q cannot apply these entry rules on registration", quest.Key)

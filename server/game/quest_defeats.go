@@ -45,6 +45,8 @@ func (catalog questCatalog) recordDefeats(ctx context.Context, tx *sql.Tx, rewar
 					SELECT q.account_id,q.quest_key,q.step_key FROM player_quests q JOIN accounts a ON a.id=q.account_id
 					WHERE q.quest_key=$2 AND q.step_key=$3 AND q.entered AND q.step_since <= $4
 					AND q.objective_count < $5 AND a.deletion_requested_at IS NULL
+					AND ($7::boolean OR NOT EXISTS (SELECT 1 FROM player_main_quest_runs m
+						WHERE m.account_id=q.account_id AND m.started_at <= $4 AND (m.ended_at IS NULL OR $4 < m.ended_at)))
 					AND EXISTS (SELECT 1 FROM characters c WHERE c.account_id=q.account_id AND c.id=ANY($1::varchar[]))
 					ORDER BY q.account_id FOR UPDATE OF q
 				), recorded AS (
@@ -53,7 +55,7 @@ func (catalog questCatalog) recordDefeats(ctx context.Context, tx *sql.Tx, rewar
 					RETURNING account_id,quest_key,step_key
 				) UPDATE player_quests q SET objective_count=q.objective_count+1 FROM recorded r
 					WHERE q.account_id=r.account_id AND q.quest_key=r.quest_key AND q.step_key=r.step_key`,
-					contributors[guard], quest.Key, step.Key, rewards.OccurredAt, step.Defeats, eventKey)
+					contributors[guard], quest.Key, step.Key, rewards.OccurredAt, step.Defeats, eventKey, quest.Kind == "main")
 				if err != nil {
 					return err
 				}

@@ -5,6 +5,7 @@ package native
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +21,8 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
 
 func TestPostgresPersonalWorldRalliesEightPlayersAcrossSignedProductionHosts(t *testing.T) {
@@ -140,10 +143,7 @@ func testPostgresGodotPersonalWorldAfterHostExit(t *testing.T, resumeAuthority b
 	if err := store.SaveCharacter(ctx, account.ID, player.Character, roster[0].Revision, []byte(personalRecoveryCharacterSave)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.DB().ExecContext(ctx, `UPDATE player_quests SET step_key='waypoint', completed=TRUE, entered=FALSE, playing=FALSE
-		WHERE account_id=$1 AND quest_key='first-steps'`, account.ID); err != nil {
-		t.Fatal(err)
-	}
+	finishNativeFixtureTutorial(t, ctx, store, account.ID)
 	if output, err := exec.CommandContext(ctx, "python", "-B", "../../scripts/prepare_godot_fixture.py", godot, work).CombinedOutput(); err != nil {
 		t.Fatalf("prepare Godot exploration scene: %v\n%s", err, output)
 	}
@@ -337,11 +337,26 @@ func registerFixtureCampaignPlayer(t *testing.T, ctx context.Context, store *bac
 		character.Save.Data = save
 		character.Revision++
 	}
-	if _, err := store.DB().ExecContext(ctx, `UPDATE player_quests SET step_key='waypoint',completed=TRUE,entered=FALSE
-		WHERE account_id=$1 AND quest_key='first-steps'`, account.ID); err != nil {
+	finishNativeFixtureTutorial(t, ctx, store, account.ID)
+	return character
+}
+
+func finishNativeFixtureTutorial(t *testing.T, ctx context.Context, store *backend.Store, account string) {
+	t.Helper()
+	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
+		if _, err := tx.ExecContext(ctx, `UPDATE player_quests SET step_key='waypoint',completed=TRUE,entered=FALSE,playing=FALSE
+			WHERE account_id=$1 AND quest_key='first-steps'`, account); err != nil {
+			return struct{}{}, err
+		}
+		var world string
+		if err := tx.QueryRowContext(ctx, `UPDATE player_main_quest_runs SET ended_at=GREATEST(started_at,$2)
+			WHERE account_id=$1 AND quest_key='first-steps' AND ended_at IS NULL RETURNING world_id`, account, time.Now().UTC()).Scan(&world); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, admission.SetVisitsSuspendedTx(ctx, tx, world, account, false)
+	}); err != nil {
 		t.Fatal(err)
 	}
-	return character
 }
 
 func fixtureCampaignCredentials(t *testing.T, ctx context.Context, store *backend.Store, origin string, names ...string) []byte {

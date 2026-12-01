@@ -122,6 +122,9 @@ func (catalog questCatalog) find(key string) (QuestDefinition, bool) {
 }
 
 func (catalog questCatalog) entered(cursors map[string]questCursor) (QuestDefinition, bool) {
+	if main, active := catalog.mainQuest(cursors); active {
+		return main, true
+	}
 	for _, quest := range catalog {
 		if quest.restrictsActivity() && cursors[quest.Key].Entered {
 			return quest, true
@@ -157,6 +160,14 @@ func (quest QuestDefinition) view(cursor questCursor) (QuestView, error) {
 		view.Status = "entered"
 	}
 	return view, nil
+}
+
+func (catalog questCatalog) view(quest QuestDefinition, cursors map[string]questCursor) (QuestView, error) {
+	view, err := quest.view(cursors[quest.Key])
+	if _, active := catalog.mainQuest(cursors); active && quest.Kind != "main" && view.Status == "entered" {
+		view.Status = "paused"
+	}
+	return view, err
 }
 
 type questReader interface {

@@ -13,13 +13,14 @@ import (
 )
 
 type PersonalWorld struct {
-	ID         string `json:"world_id"`
-	Owner      string `json:"owner_id"`
-	Mode       string `json:"mode"`
-	Name       string `json:"name"`
-	CanEdit    bool   `json:"can_edit"`
-	VisitsOpen bool   `json:"visits_open"`
-	Temporary  bool   `json:"temporary"`
+	ID            string `json:"world_id"`
+	Owner         string `json:"owner_id"`
+	Mode          string `json:"mode"`
+	Name          string `json:"name"`
+	CanEdit       bool   `json:"can_edit"`
+	VisitsOpen    bool   `json:"visits_open"`
+	VisitsEnabled bool   `json:"visits_enabled"`
+	Temporary     bool   `json:"temporary"`
 }
 
 type PersonalPosition = worlds.PersonalPosition
@@ -85,14 +86,14 @@ func openPersonalWorld(ctx context.Context, tx *sql.Tx, owner, mode string) (wor
 
 func scanPersonalWorld(row rowScanner) (PersonalWorld, error) {
 	var world PersonalWorld
-	err := row.Scan(&world.ID, &world.Owner, &world.Mode, &world.Name, &world.CanEdit, &world.VisitsOpen, &world.Temporary)
+	err := row.Scan(&world.ID, &world.Owner, &world.Mode, &world.Name, &world.CanEdit, &world.VisitsOpen, &world.VisitsEnabled, &world.Temporary)
 	if IsMissing(err) {
 		return PersonalWorld{}, ErrNotFound
 	}
 	return world, err
 }
 
-const personalWorldsFor = `SELECT w.id,w.owner_id,w.mode_key,o.display_name,(w.owner_id=$1 OR COALESCE(v.can_edit,false)),w.visits_open,w.temporary
+const personalWorldsFor = `SELECT w.id,w.owner_id,w.mode_key,o.display_name,(w.owner_id=$1 OR COALESCE(v.can_edit,false)),w.visits_open,w.visits_enabled,w.temporary
 	FROM world_states w JOIN accounts o ON o.id=w.owner_id
 	LEFT JOIN personal_world_visitors v ON v.world_id=w.id AND v.account_id=$1
 	WHERE w.personal AND w.retired_at IS NULL AND o.deletion_requested_at IS NULL AND (w.owner_id=$1 OR v.account_id IS NOT NULL)`
@@ -135,6 +136,19 @@ type personalReservation struct {
 type worldMembership struct {
 	personalReservation
 	Room string
+}
+
+// HasWorldGuestsTx is used while the game holds the saved world's lock.
+func (r *Rooms) HasWorldGuestsTx(ctx context.Context, tx *sql.Tx, world, owner string) (bool, error) {
+	if r.directory != nil {
+		return roomdirectory.HasWorldGuestsTx(ctx, tx, world, owner)
+	}
+	for _, placed := range r.placementSnapshot() {
+		if placed.personalWorld == world && placed.account != owner && placed.room != nil && !placed.room.Closed() {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func scanWorldMembership(row rowScanner) (worldMembership, error) {

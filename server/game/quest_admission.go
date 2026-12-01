@@ -43,7 +43,7 @@ func (s *Service) PreparePlayerAdmission(ctx context.Context, room directory.Roo
 		if quest.RoomVariant == room.Mode {
 			records := s.worldPolicies[room.Mode].RecordChanges
 			if cursor.Key == "" || cursor.Completed || room.Personal != records || !room.Unlisted || room.Owner != profile.AccountID ||
-				quest.entryTrigger() == questEnterInteract && !cursor.EntryAuthorized ||
+				quest.entryTrigger() == questEnterInteract && !cursor.EntryAuthorized || quest.Kind == "main" && !cursor.Entered ||
 				records && (cursor.WorldID == "" || cursor.WorldID != room.WorldID) {
 				return nil, errQuestActivity
 			}
@@ -73,6 +73,16 @@ func (s *Service) PreparePlayerAdmission(ctx context.Context, room directory.Roo
 	index := quest.stepIndex(cursor.Step)
 	if index < 0 {
 		return nil, postgres.ErrConflict
+	}
+	if quest.Kind == "main" {
+		world, err := readMainQuestWorld(ctx, s.Store.DB(), profile.AccountID, quest.Key)
+		if err != nil {
+			return nil, err
+		}
+		inVariant := quest.RoomVariant != "" && room.Mode == quest.RoomVariant && room.Owner == profile.AccountID
+		if !inVariant && (!room.Personal || room.WorldID != world) {
+			return nil, errQuestActivity
+		}
 	}
 	if (quest.LockTravel || quest.Area != nil || quest.RoomVariant != "") && room.Mode != quest.Steps[index].Mode {
 		return nil, errQuestActivity
@@ -120,6 +130,9 @@ func (s *Service) prepareQuestVariant(ctx context.Context, account, key string, 
 		if err := identity.LockAccounts(ctx, tx, account); err != nil {
 			return nil, err
 		}
+		if err := lockQuestProgress(ctx, tx, account); err != nil {
+			return nil, err
+		}
 		cursors, err := readQuestCursors(ctx, tx, account)
 		if err != nil {
 			return nil, err
@@ -133,7 +146,7 @@ func (s *Service) prepareQuestVariant(ctx context.Context, account, key string, 
 		if !found || quest.RoomVariant == "" {
 			return nil, postgres.ErrNotFound
 		}
-		if quest.entryTrigger() == questEnterInteract && !cursor.EntryAuthorized {
+		if quest.entryTrigger() == questEnterInteract && !cursor.EntryAuthorized || quest.Kind == "main" && !cursor.Entered {
 			return nil, errQuestEntry
 		}
 		if s.worldPolicies[quest.RoomVariant].RecordChanges {

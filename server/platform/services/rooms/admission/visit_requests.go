@@ -120,6 +120,20 @@ func SetVisitsOpenTx(ctx context.Context, tx *sql.Tx, world, owner string, open 
 	if err := worlds.SetVisitsOpenTx(ctx, tx, world, owner, open); err != nil || open {
 		return nil, err
 	}
+	return cancelGuestVisitsTx(ctx, tx, world, owner)
+}
+
+// SetVisitsSuspendedTx applies a gameplay hold and invalidates any unconsumed
+// guest authorizations already bound to a visit.
+func SetVisitsSuspendedTx(ctx context.Context, tx *sql.Tx, world, owner string, suspended bool) error {
+	if err := worlds.SetVisitsSuspendedTx(ctx, tx, world, owner, suspended); err != nil || !suspended {
+		return err
+	}
+	_, err := cancelGuestVisitsTx(ctx, tx, world, owner)
+	return err
+}
+
+func cancelGuestVisitsTx(ctx context.Context, tx *sql.Tx, world, owner string) ([]VisitDeparture, error) {
 	rows, err := tx.QueryContext(ctx, `UPDATE personal_world_memberships m SET token='',updated_at=statement_timestamp()
 		FROM characters c WHERE m.world_id=$1 AND c.id=m.character_id AND c.account_id<>$2 AND m.token<>''
 		RETURNING m.room_id,m.character_id,c.account_id`, world, owner)

@@ -33,12 +33,24 @@
 
 同一个击杀结果重试复用原时间，临近关房的有序结果通过现有重开屏障结算。旧权威的延迟交付由已有的房间代次校验。使用整房检查点续跑时，从镜像恢复驻留怪的血量和剩余模拟 tick。首轮启用林地与石室的普通守卫，默认刷新间隔都是 120 秒。
 
+## 主线与来访
+
+普通主线在自己的永久世界按配置的地点交互进入。入口复核房间权威、角色、贴近交互点的已提交位置和访客席位。专用任务世界使用同一条主线的进入许可。新手教程在建号事务中自动进入。
+
+查询访客席位与暂停来访使用同一把世界行锁。还有有效访客席位时拒绝进入主线。进入时在同一事务中打开 `player_main_quest_runs` 的参与记录、暂停该世界的访客准入，并使已经签发的访客权限凭据失效。完成主线或退出允许中止的主线时关闭记录，并恢复房主保存的来访偏好。[个人世界准入](PLAYER_WORLDS.md#访客与持久写入)
+
+主线和支线进入、退出及节点完成共用玩家存档行锁。主线参加期间，支线视图显示 `paused` 并保留节点和计数。支线的延迟战斗结果以宿主记录的事件发生时间判断当时是否暂停。当前参与的主线随下线保存，继续游玩时先选主线当前节点的地图，再恢复已开始的对话。[任务事务回归](../../server/game/player_progression_postgres_test.go) · [真实宿主的主线与来访](../../server/game/native/world_lifecycle_windows_test.go)
+
+## 本地拾取与背包确认
+
+Godot 的地面拾取、开箱和采集可在交互时立即显示取得效果，并在背包显示待确认条目。玩家可继续移动、战斗和拾取。同一物品的可用数量以权威库存为准，装备、消耗、交易只能使用已入账的数量。服务端拒绝时取消待确认条目并重读角色视野内的掉落或资源。双 Godot 客户端验收故意阻塞了掉落结算，检查确认前的背包和交易列表，并核对恢复后只入账一次。[掉落交互](../gameplay/WORLDS_AND_MAPS.md#世界如何留下变化) · [双客户端验收](../../server/game/native/expedition_seam_windows_test.go)
+
 ## 后续接入
 
 | 用例 | 接线和验收 |
 | --- | --- |
-| 地图来访与家园 | 入场前共享核验地图允许的档位、关系和当次访问。直接入场、审批通行、过图和重连共用授权检查。野外的主人在线条件与主线来访锁在入场和会话回收两处生效。编辑另发能力，家具自带时保存原持有人，结束来访在同一事务转交留下的家具和产权。 |
-| 主线和任务目标 | 在玩家存档事务里序列化主线互斥、普通任务挂起、已保存节点和恢复。主线入口在自己的大世界校验交互，查询野外访客状态时与入场流程共享权威。任务怪用内容来源判定任务目标，通行证、成就独立消费事件。 |
+| 地图来访与家园 | 继续接地图级来访档位、当次审批、主人在线条件和离线家园例外。编辑另发能力，家具自带时保存原持有人，结束来访在同一事务转交留下的家具和产权。 |
+| 任务目标来源 | 任务怪用稳定出生点或任务来源判定目标，通行证、成就独立消费权威玩法事件。 |
 | 账号接管 | 登录认证后允许显式接管当前游戏会话。切换访问代次时先撤销旧链接，再为本账号签发原席凭据。测试原会话不可再控制，新客户端继续同一趟挑战。 |
 | 世界等级与成长 | 玩家经验、最高解锁档位、当前档位与下一次允许调整时间同时进入存档。自动升档必须成功刷新冷却。手动降档需要单人和有效时间。普通怪物每次遭遇确定联机强度。把试玩宝箱中的直接角色经验改为背包材料。重复获得角色的次数由角色获取用例持久计数，材料消耗与命座提升同事务，超额发抽取道具和指定账号积分。装备预设保存物品实例引用，销毁事件清理所有相关槽位。 |
 | 秘境与复活 | 用例入场时确定单人、本世界组队或公开匹配，以及每席返回锚点。副本结束后按许可和主人在线状态决定落点。死亡后先完成模拟 tick 的技能与延迟复活，再判失败或进入再战确认。再战消耗回执和开局状态的恢复用同一个决定。信标范围、解锁与最近使用点由地图和当前世界裁决。 |
@@ -54,6 +66,15 @@
 
 ```powershell
 python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --native server/out/spatial-bridge/Release/astra_native.dll --client -- ./game ./game/native -run '^(TestPostgres(WorldCollectionClaimsHaveOneOwnerAndGeneration|PlayerSafeReturnHealthAndRosterRevival|PersistentWorldScopesRoundTrip|PersonalWorldSharedDoorAndResourceRefresh|ProductionWorldLifecycles|OrdinaryGuardRefreshCommitsWithDrops)|TestExpeditionInheritedCooldownSurvivesCheckpoint)$' -v
+```
+
+## 主线和拾取验收
+
+主线用例通过真实 GNS 席位进入访客世界，在访客离开前后分别尝试进入主线。完成剧情后核对来访开关，另一组 PostgreSQL 用例检查支线计数和延迟战果。拾取用例同时运行两个 Godot 进程，用数据库锁暂停奖励入账。正常视图的移动、待确认背包和结算后的材料使用都有断言。
+
+```powershell
+$env:ASTRA_TEST_GODOT_EXE = 'C:/public/Godot_v472/Godot_v4.7.2-stable_mono_win64_console.exe'
+python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --native server/out/spatial-bridge/Release/astra_native.dll --client -- ./game ./game/native -run '^TestPostgres(QuestNodesAndDefeatsSurviveReentry|ProductionWorldLifecycles|GodotExpeditionPursuitAcrossOneRoomSeam)$' -v
 ```
 
 本轮更新当前 v1 初始表。需要试玩新版本时，按预发布流程为它创建空 PostgreSQL 库并运行 `astra migrate`。[持久化数据规则](DATA.md)

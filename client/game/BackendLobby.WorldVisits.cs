@@ -29,7 +29,7 @@ public partial class BackendLobby
         {
             if (SelectedPersonalWorld is not { } world)
                 return;
-            if (world.VisitsOpen)
+            if (world.VisitsEnabled)
             {
                 _worldToClose = world;
                 _closeVisits.PopupCentered();
@@ -109,6 +109,7 @@ public partial class BackendLobby
     {
         await _backend!.SetWorldVisitPolicyAsync(world.WorldId, open, stop);
         await RefreshPersonalWorldsAsync(stop);
-        _message.Text = open ? "已开放世界来访。" : "已关闭世界来访。";
+        _message.Text = !open ? "已关闭世界来访。" : SelectedPersonalWorld?.VisitsOpen == true
+            ? "已开放世界来访。" : "已保存来访偏好，主线期间来访仍暂停。";
     }
 }

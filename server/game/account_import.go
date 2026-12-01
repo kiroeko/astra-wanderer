@@ -54,13 +54,14 @@ func prepareAccountImportData(raw json.RawMessage, sourceCharacters []string, st
 		if !keys.Valid(player.WorldID, 64) || !keys.Valid(player.WorldMode, 64) || !keys.Valid(player.ResumeMap, 64) ||
 			!slices.Contains(sourceCharacters, player.ProtagonistID) || !slices.Contains(sourceCharacters, player.ResumeCharacterID) ||
 			player.WorldLevel < 1 || int64(player.WorldLevel) > 1<<31-1 || player.Health != nil || player.RevivalRoom != "" ||
-			player.RequiredQuest != nil || len(player.ActiveQuests) != 0 || player.Dialogue != nil || !validImportedQuests(start.quests, player.Quests) ||
+			player.RequiredQuest != nil || player.MainQuest != nil || len(player.ActiveQuests) != 0 || player.Dialogue != nil ||
+			!validImportedQuests(start.quests, player.Quests) ||
 			!validImportedContinuity(*player, sourceCharacters) || !validImportedWorlds(start, *player, sourceCharacters) {
 			return plan, postgres.ErrInvalid
 		}
 		plan.Sections = append(plan.Sections, "game_data.player_save")
 		plan.Apply = func(ctx context.Context, tx *sql.Tx, account string, mapping map[string]string) error {
-			return restorePlayerSave(ctx, tx, account, *player, mapping)
+			return restorePlayerSave(ctx, tx, account, *player, mapping, start.quests)
 		}
 	}
 	for _, history := range []struct {
@@ -105,7 +106,7 @@ func prepareAccountImportData(raw json.RawMessage, sourceCharacters []string, st
 	return plan, nil
 }
 
-func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive accountPlayerSaveExport, mapping map[string]string) error {
+func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive accountPlayerSaveExport, mapping map[string]string, catalog questCatalog) error {
 	save := archive.PlayerSave
 	save.ProtagonistID = mapping[save.ProtagonistID]
 	save.ResumeCharacterID = mapping[save.ResumeCharacterID]
@@ -119,6 +120,17 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 	save.WorldID = active
 	if err := writePlayerSave(ctx, tx, account, save); err != nil {
 		return err
+	}
+	var priorMain string
+	err = tx.QueryRowContext(ctx, `SELECT quest_key FROM player_main_quest_runs
+		WHERE account_id=$1 AND ended_at IS NULL`, account).Scan(&priorMain)
+	if err != nil && !postgres.IsMissing(err) {
+		return err
+	}
+	if priorMain != "" {
+		if err := closeMainQuestRun(ctx, tx, account, priorMain); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM player_formations WHERE account_id=$1`, account); err != nil {
 		return err
@@ -140,6 +152,11 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9)`, account, cursor.Key, cursor.Step, cursor.Entered,
 			cursor.Completed, cursor.Playing, cursor.Count, questWorlds[cursor.Key], cursor.EntryAuthorized); err != nil {
 			return err
+		}
+		if quest, _ := catalog.find(cursor.Key); cursor.Entered && quest.Kind == "main" {
+			if err := openMainQuestRun(ctx, tx, account, quest.Key, active); err != nil {
+				return err
+			}
 		}
 	}
 	return restoreAccountContinuity(ctx, tx, account, archive, mapping)
@@ -203,7 +220,7 @@ func validImportedQuests(catalog questCatalog, cursors []questCursor) bool {
 		return false
 	}
 	seen := make(map[string]bool, len(cursors))
-	entered, playing := false, false
+	entered, main, playing := false, false, false
 	for _, cursor := range cursors {
 		quest, found := catalog.find(cursor.Key)
 		index := quest.stepIndex(cursor.Step)
@@ -211,10 +228,13 @@ func validImportedQuests(catalog questCatalog, cursors []questCursor) bool {
 			quest.entryTrigger() == questEnterInteract && cursor.Entered && !cursor.EntryAuthorized ||
 			cursor.Playing && (playing || !cursor.Entered || quest.Steps[index].Dialogue == "") ||
 			cursor.Count < 0 || cursor.Count > quest.Steps[index].Defeats ||
-			cursor.Entered && quest.restrictsActivity() && entered || quest.Required && !cursor.Entered && !cursor.Completed {
+			cursor.Entered && quest.Kind == "main" && main ||
+			cursor.Entered && quest.Kind != "main" && quest.restrictsActivity() && entered ||
+			quest.Required && !cursor.Entered && !cursor.Completed {
 			return false
 		}
-		entered = entered || cursor.Entered && quest.restrictsActivity()
+		entered = entered || cursor.Entered && quest.Kind != "main" && quest.restrictsActivity()
+		main = main || cursor.Entered && quest.Kind == "main"
 		playing = playing || cursor.Playing
 		seen[cursor.Key] = true
 	}

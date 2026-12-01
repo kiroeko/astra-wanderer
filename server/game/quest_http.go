@@ -15,6 +15,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 var errQuestActivity = &httpapi.HTTPError{Status: http.StatusForbidden, Code: "quest_activity_restricted",
@@ -37,7 +38,7 @@ func (s *Service) playerSaveView(ctx context.Context, account string) (PlayerSav
 		if !cursor.Entered && (!quest.Required || cursor.Completed) {
 			continue
 		}
-		view, err := quest.view(cursor)
+		view, err := s.quests.view(quest, cursors)
 		if err != nil {
 			return PlayerSave{}, err
 		}
@@ -46,8 +47,11 @@ func (s *Service) playerSaveView(ctx context.Context, account string) (PlayerSav
 				return PlayerSave{}, postgres.ErrConflict
 			}
 			save.RequiredQuest = &view
-		} else if cursor.Entered {
+		} else if view.Status == "entered" {
 			save.ActiveQuests = append(save.ActiveQuests, view)
+			if quest.Kind == "main" {
+				save.MainQuest = &view
+			}
 		}
 		if cursor.Playing && quest.Kind == "main" && view.Current != nil {
 			step := view.Current
@@ -65,7 +69,7 @@ func (s *Service) registerQuests(routes GameplayRoutes) {
 		}
 		views := make([]QuestView, 0, len(s.quests))
 		for _, quest := range s.quests {
-			view, err := quest.view(cursors[quest.Key])
+			view, err := s.quests.view(quest, cursors)
 			if err != nil {
 				return err
 			}
@@ -111,11 +115,20 @@ func (s *Service) changeQuestAcceptance(w http.ResponseWriter, r *http.Request, 
 		if err := identity.LockGameSession(ctx, tx, user); err != nil {
 			return QuestView{}, err
 		}
+		if err := lockQuestProgress(ctx, tx, user.ID); err != nil {
+			return QuestView{}, err
+		}
 		cursors, err := readQuestCursors(ctx, tx, user.ID)
 		if err != nil {
 			return QuestView{}, err
 		}
 		cursor := cursors[quest.Key]
+		if main, active := s.quests.mainQuest(cursors); active && main.Key != quest.Key {
+			if r.Method == http.MethodPut && cursor.Key != "" {
+				return s.quests.view(quest, cursors)
+			}
+			return QuestView{}, errQuestActivity
+		}
 		if r.Method == http.MethodDelete {
 			if !quest.Abandonable || cursor.Completed {
 				return QuestView{}, identity.ErrForbidden
@@ -171,65 +184,36 @@ func (s *Service) changeRoomQuest(w http.ResponseWriter, r *http.Request, user i
 	var view QuestView
 	err := s.Exploration.WithMember(r.PathValue("room"), user, input.Character, func(seat ExplorationSeat) error {
 		member := seat.Observation()
-		if !member.HasActor {
-			return errQuestObjective
-		}
 		var policy combat.ActivityPolicy
+		apply := func(tx *sql.Tx, observed RoomObservation) error {
+			member = observed
+			if !member.HasActor {
+				return errQuestObjective
+			}
+			var err error
+			view, policy, err = s.changeRoomQuestTx(ctx, tx, user.ID, r.PathValue("step"), action, member, quest, input.Interaction)
+			return err
+		}
 		var err error
-		view, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (QuestView, error) {
-			if _, err := seat.LockCharacter(ctx, tx); err != nil {
-				return QuestView{}, err
+		if quest.Kind == "main" && member.Personal {
+			if s.EditableWorld == nil {
+				return errQuestActivity
 			}
-			cursors, err := readQuestCursors(ctx, tx, user.ID)
-			if err != nil {
-				return QuestView{}, err
-			}
-			cursor := cursors[quest.Key]
-			if cursor.Key == "" {
-				if action != enterQuest || quest.entryTrigger() == questEnterManual {
-					return QuestView{}, postgres.ErrNotFound
-				}
-				if err := acceptQuest(ctx, tx, user.ID, quest); err != nil {
-					return QuestView{}, err
-				}
-				cursor = questCursor{Key: quest.Key, Step: quest.Steps[0].Key}
-			}
-			// A delayed combat result may update this objective concurrently.
-			if err := tx.QueryRowContext(ctx, `SELECT objective_count FROM player_quests
-				WHERE account_id=$1 AND quest_key=$2 FOR UPDATE`, user.ID, quest.Key).Scan(&cursor.Count); err != nil {
-				return QuestView{}, err
-			}
-			entered, active := s.quests.entered(cursors)
-			if active && entered.Key != quest.Key && (entered.Required || quest.restrictsActivity()) {
-				return QuestView{}, errQuestActivity
-			}
-			if action == startQuestDialogue {
-				for key, other := range cursors {
-					if key != quest.Key && other.Playing {
-						return QuestView{}, postgres.ErrConflict
+			err = s.EditableWorld.UpdateEditableMemberWorld(ctx, member.ID, user, input.Character,
+				func(tx *sql.Tx, _ worlds.Snapshot, observed RoomObservation) (json.RawMessage, error) {
+					if observed.Owner != user.ID {
+						return nil, errQuestEntry
 					}
+					return nil, apply(tx, observed)
+				})
+		} else {
+			_, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
+				if _, err := seat.LockCharacter(ctx, tx); err != nil {
+					return struct{}{}, err
 				}
-			}
-			updated, err := s.advanceQuest(ctx, tx, user.ID, r.PathValue("step"), action, member, quest, cursor, input.Interaction)
-			if err != nil {
-				return QuestView{}, err
-			}
-			if quest.Area != nil && cursor.Entered != updated.Entered {
-				if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET quest_revision=quest_revision+1 WHERE account_id=$1`, user.ID); err != nil {
-					return QuestView{}, err
-				}
-			}
-			if quest.Area != nil {
-				if err := tx.QueryRowContext(ctx, `SELECT quest_revision FROM player_saves WHERE account_id=$1`, user.ID).Scan(&policy.Revision); err != nil {
-					return QuestView{}, err
-				}
-				if updated.Entered {
-					policy.Bounds = quest.Area.motionBounds()
-					policy.LockCharacterSwitch = quest.Required
-				}
-			}
-			return quest.view(updated)
-		})
+				return struct{}{}, apply(tx, member)
+			})
+		}
 		if err != nil {
 			return err
 		}
@@ -240,7 +224,7 @@ func (s *Service) changeRoomQuest(w http.ResponseWriter, r *http.Request, user i
 			}
 			return err
 		}
-		if quest.Area == nil || s.SignalRoom == nil {
+		if policy.Revision == 0 || s.SignalRoom == nil {
 			return nil
 		}
 		payload, err := json.Marshal(combat.ActivityUpdate{Actor: member.Actor.ID, Policy: policy})
@@ -253,11 +237,81 @@ func (s *Service) changeRoomQuest(w http.ResponseWriter, r *http.Request, user i
 	return httpjson.OK(w, view, err)
 }
 
+func (s *Service) changeRoomQuestTx(ctx context.Context, tx *sql.Tx, account, step string, action questAction,
+	member RoomObservation, quest QuestDefinition, interaction string) (QuestView, combat.ActivityPolicy, error) {
+	var policy combat.ActivityPolicy
+	if err := lockQuestProgress(ctx, tx, account); err != nil {
+		return QuestView{}, policy, err
+	}
+	cursors, err := readQuestCursors(ctx, tx, account)
+	if err != nil {
+		return QuestView{}, policy, err
+	}
+	active, entered := s.quests.entered(cursors)
+	if entered && active.Key != quest.Key && (active.Kind == "main" || quest.Kind != "main" && quest.restrictsActivity()) {
+		return QuestView{}, policy, errQuestActivity
+	}
+	cursor := cursors[quest.Key]
+	if cursor.Key == "" {
+		if action != enterQuest || quest.entryTrigger() == questEnterManual {
+			return QuestView{}, policy, postgres.ErrNotFound
+		}
+		if err := acceptQuest(ctx, tx, account, quest); err != nil {
+			return QuestView{}, policy, err
+		}
+		cursor = questCursor{Key: quest.Key, Step: quest.Steps[0].Key}
+	}
+	// Delayed combat results can update this objective independently.
+	if err := tx.QueryRowContext(ctx, `SELECT objective_count FROM player_quests
+		WHERE account_id=$1 AND quest_key=$2 FOR UPDATE`, account, quest.Key).Scan(&cursor.Count); err != nil {
+		return QuestView{}, policy, err
+	}
+	if action == startQuestDialogue {
+		for key, other := range cursors {
+			if key != quest.Key && other.Playing {
+				return QuestView{}, policy, postgres.ErrConflict
+			}
+		}
+	}
+	updated, err := s.advanceQuest(ctx, tx, account, step, action, member, quest, cursor, interaction)
+	if err != nil {
+		return QuestView{}, policy, err
+	}
+	cursors[quest.Key] = updated
+	next, _ := s.quests.entered(cursors)
+	changed := active.Key != next.Key && (active.Area != nil || next.Area != nil)
+	if changed {
+		_, err = tx.ExecContext(ctx, `UPDATE player_saves SET quest_revision=quest_revision+1 WHERE account_id=$1`, account)
+	}
+	if err == nil && (changed || quest.Area != nil) {
+		err = tx.QueryRowContext(ctx, `SELECT quest_revision FROM player_saves WHERE account_id=$1`, account).Scan(&policy.Revision)
+		if next.Area != nil && next.Area.Mode == member.Mode {
+			policy.Bounds = next.Area.motionBounds()
+			policy.LockCharacterSwitch = next.Required
+		}
+	}
+	if err != nil {
+		return QuestView{}, combat.ActivityPolicy{}, err
+	}
+	view, err := s.quests.view(quest, cursors)
+	return view, policy, err
+}
+
 func (s *Service) advanceQuest(ctx context.Context, tx *sql.Tx, account, step string, action questAction,
 	member RoomObservation, quest QuestDefinition, cursor questCursor, interaction string) (questCursor, error) {
 	updated, err := applyQuestAction(ctx, tx, account, step, action, member, quest, cursor, interaction)
 	if err != nil {
 		return questCursor{}, err
+	}
+	if quest.Kind == "main" && cursor.Entered != updated.Entered {
+		if updated.Entered {
+			err = s.startMainQuest(ctx, tx, account, quest, member)
+		} else {
+			err = closeMainQuestRun(ctx, tx, account, quest.Key)
+		}
+		if err != nil {
+			return questCursor{}, err
+		}
 	}
 	if !cursor.Completed && updated.Completed {
 		if err := s.finishQuestWorldUnlocks(ctx, tx, account, quest); err != nil {

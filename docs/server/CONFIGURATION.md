@@ -267,7 +267,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 有变更需要保存的临时世界由任务的 `room_variant` 引用，配置 `record_changes: true` 和 `lifetime: "temporary"`。通过地图目录配置该场景的怪物、机关与碰撞。任务配置使用 `unlock_gates` 指定 `{ "world": "expedition", "map": "expedition", "gate": "ruins-gate" }` 这样的目标。目标地图的对应 `world_objects` 项应开启 `quest_only` 并定义 `opens_door`，以便在任务完成时解除地图碰撞。
 
-`gameplay.quests` 声明任务内容。地点交互型的 `entry` 可以写成下面这样。位置和半径使用地图坐标单位，省略 `y` 时取零。`manual` 在领取后手动进入，`on_accept` 在领取时开始参与。新手教程默认领取即进入，其他任务省略 `entry` 时默认手动进入。内置林地巡查显式采用领取即进入。[任务流程和接口](../gameplay/PLAYER_PROGRESSION.md) · [世界与地图](../gameplay/WORLDS_AND_MAPS.md)
+`gameplay.quests` 声明任务内容。普通主线须配置 `interact`，入口在玩家自己的永久地图。其后可以进入主线专用的临时任务世界。位置和半径使用地图坐标单位，省略 `y` 时取零。支线可用 `manual` 在领取后手动进入，或用 `on_accept` 在领取时开始参与。支线省略 `entry` 时默认手动进入。内置林地巡查采用领取即进入。新手教程随账号创建接取并进入。[任务流程](../gameplay/PLAYER_PROGRESSION.md) · [世界与地图](../gameplay/WORLDS_AND_MAPS.md)
 
 ```json
 {

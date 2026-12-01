@@ -30,10 +30,10 @@ type GameplayConfigs interface {
 // RoomObservation carries the fields used by gameplay. Authorized writes
 // must go through the seat or world mutation capability that supplied it.
 type RoomObservation struct {
-	ID, Mode, WorldID string
-	Personal          bool
-	Actor             netcode.ActorState
-	HasActor          bool
+	ID, Mode, WorldID, Owner string
+	Personal                 bool
+	Actor                    netcode.ActorState
+	HasActor                 bool
 }
 
 // ExplorationSeat binds checks to the original caller and member. A write
@@ -88,6 +88,7 @@ type Service struct {
 	activities          []Activity
 	SignalRoom          func(context.Context, string, string, []byte) ([]byte, error)
 	HasFormationSeat    func(context.Context, *sql.Tx, string) (bool, error)
+	HasWorldGuests      func(context.Context, *sql.Tx, string, string) (bool, error)
 	CloseQuestRoom      func(context.Context, string, string) error
 	ReleaseDefeatedSeat func(context.Context, string, identity.Identity, string, netcode.ActorID, uint32) error
 	OpenOwnedWorld      func(context.Context, identity.Identity, string, string) (admission.Grant, error)

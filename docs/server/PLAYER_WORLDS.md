@@ -12,6 +12,8 @@ Godot 的「进入我的世界」按存档继续到自己的主地图或永久�
 
 来访申请按世界和申请账号保存，重复申请复用一条记录。房主同意后建立访客授权，访客再领取入场票。关闭来访在同一事务中修改世界开关、作废访客席位与未使用的票，并登记宿主清理通知。关闭期间拒绝新申请、批准及访客重进。房主可继续游玩，既有授权和待处理申请保留。重新开放后需要重新领取入场票。
 
+该世界还有访客席位时，房主需要等访客离开才能进入主线。主线参与期间世界暂停来访，登录和换宿主后继续生效。房主可以照常修改保存的来访偏好 `visits_enabled`，任务结束后才按该偏好计算实际准入。房间准入、重连和访客操作都读有效状态 `visits_open`。任务用的临时世界只允许主人进入。[主线与来访的事务规则](GAMEPLAY_DESIGN.md#主线与来访)
+
 房主按账号授权访问，也可以随时撤销。授权访客可移动和战斗，可参与完成关键遭遇，并按贡献获得单独的掉落。打开测绘信标需要房主或带 `can_edit` 权限的访客。服务器核验房间权威、世界、角色、权限、生命状态和交互距离。撤销编辑权限只收回世界编辑能力，撤销访问权限还会使席位与恢复资格失效。持久写入在提交时核验权限，宿主也会清理仍留在房间里的撤权席位。
 
 例如 B 在 A 的世界激活信标，结果写入 A 的 `world_id`。B 回到自己的林地时读取自己的信标状态和位置。角色装备和经验仍归角色。房主和已授权访客共用顶层房间容量，林地默认八席，已在子地图保留的席位也计入总数。石室还有自己的两席默认容量。普通进房票和房间目录无法授予个人世界访问权。[启动容量设置](CONFIGURATION.md#房间频率和容量)
@@ -67,7 +69,7 @@ Godot 的「进入我的世界」按存档继续到自己的主地图或永久�
 | `POST /v1/player-save/world-visits/{owner}` | 申请访问目标账号存档当前的主世界。 |
 | `PUT /v1/personal-worlds/{world}/visit-requests/{account}` | 房主提交 `allow`，通过时可另外指定 `can_edit`。 |
 | `DELETE /v1/personal-worlds/{world}/visit-requests` | 申请人撤回自己的申请。 |
-| `PUT /v1/personal-worlds/{world}/visit-policy` | 房主提交 `open` 启用或关闭来访。列表通过 `visits_open` 返回状态。 |
+| `PUT /v1/personal-worlds/{world}/visit-policy` | 房主提交 `open` 保存来访偏好。列表返回 `visits_enabled` 和实际准入 `visits_open`。 |
 | `POST /v1/personal-worlds/{mode}/open` | 提交 `character_id`，打开自己的世界并取票。 |
 | `POST /v1/player-save/continue` | 由服务端按复活、剧情及存档地图标记提供续玩席位。 |
 | `POST /v1/personal-worlds/{mode}/party/share` | 队长提交 `party_id`，向当前队员授予自己世界的访问权并返回世界摘要。 |

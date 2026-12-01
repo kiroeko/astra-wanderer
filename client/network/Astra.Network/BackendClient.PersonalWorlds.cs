@@ -1,7 +1,7 @@
 namespace Astra.Network;
 
 public sealed record BackendPersonalWorld(string WorldId, string OwnerId, string Mode, bool CanEdit, string? Name = null,
-    bool VisitsOpen = true, bool Temporary = false);
+    bool VisitsOpen = true, bool Temporary = false, bool VisitsEnabled = true);
 public sealed record BackendWorldVisitRequest(string WorldId, string OwnerId, string OwnerName, string ApplicantId,
     string Applicant, DateTimeOffset RequestedAt, bool VisitsOpen);
 

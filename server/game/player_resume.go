@@ -32,21 +32,20 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 	if err != nil {
 		return err
 	}
-	if departing {
-		for _, quest := range s.quests {
-			if !quest.Required && quest.restrictsActivity() && room.Mode != save.WorldMode {
-				if _, err := tx.ExecContext(ctx, `UPDATE player_quests SET entered=FALSE,playing=FALSE
-					WHERE account_id=$1 AND quest_key=$2 AND entered AND NOT (playing AND $3)`,
-					profile.AccountID, quest.Key, quest.Kind == "main"); err != nil {
-					return err
-				}
-			}
-		}
-	}
 	// Serialize the position bookmark, per-world safety point and all roster
 	// samples. A visitor or a transient activity keeps the previous own world.
 	if err := tx.QueryRowContext(ctx, `SELECT world_id FROM player_saves WHERE account_id=$1 FOR UPDATE`, profile.AccountID).Scan(&save.WorldID); err != nil {
 		return err
+	}
+	if departing {
+		for _, quest := range s.quests {
+			if quest.Kind != "main" && quest.RoomVariant == room.Mode {
+				if _, err := tx.ExecContext(ctx, `UPDATE player_quests SET entered=FALSE,playing=FALSE
+					WHERE account_id=$1 AND quest_key=$2 AND entered`, profile.AccountID, quest.Key); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	save, err = readPlayerSave(ctx, tx, profile.AccountID)
 	if err != nil {

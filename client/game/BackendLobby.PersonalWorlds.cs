@@ -92,7 +92,7 @@ public partial class BackendLobby
         var world = SelectedPersonalWorld;
         _personalWorldPermissions.Visible = world is not null && world.OwnerId == _backend?.Session?.Id;
         _worldVisitsToggle.Visible = world is { Temporary: false } && _personalWorldPermissions.Visible;
-        _worldVisitsToggle.Text = world?.VisitsOpen == true ? "关闭来访" : "开放来访";
+        _worldVisitsToggle.Text = world?.VisitsEnabled == true ? "关闭来访" : "开放来访";
     }
 
     private Task VisitSelectedWorldAsync(CancellationToken stop)

@@ -19,7 +19,7 @@ type gameplayRooms struct{ *backend.Rooms }
 
 func observeMember(member backend.MemberRoom) game.RoomObservation {
 	return game.RoomObservation{
-		ID: member.Room.ID, Mode: member.Room.Mode, WorldID: member.Room.WorldID, Personal: member.Room.Personal,
+		ID: member.Room.ID, Mode: member.Room.Mode, WorldID: member.Room.WorldID, Owner: member.Room.Owner, Personal: member.Room.Personal,
 		Actor: member.Actor, HasActor: member.HasActor,
 	}
 }
