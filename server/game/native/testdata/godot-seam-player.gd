@@ -83,6 +83,8 @@ func run():
     if role == "a":
         if not await wait_for(func(): return marked("intent-accepted-a"), "server accepted pickup before drop persistence"):
             return
+        if not await check_pending_inventory(lobby, hud):
+            return
         Input.action_press("arena_right")
         var left_range = await wait_for(func(): return probe.X() >= probe.GuardX() + 1700, "out of pickup range before drop persistence")
         Input.action_release("arena_right")
@@ -97,8 +99,14 @@ func run():
         if not await wait_for(func(): return interact.visible and "拾取" in interact.text, "personal drop in the Godot scene"):
             return
         interact.pressed.emit()
+        if not "seam-mark × 1" in lobby.find_child("PendingInventory", true, false).text:
+            fail("ordinary pickup waited for the server before showing the pending item")
+            return
     var feedback = hud.get_node("%Feedback")
     if not await wait_for(func(): return "获得 seam-mark" in feedback.text, "own confirmed drop"):
+        return
+    if lobby.find_child("PendingInventory", true, false).visible:
+        fail("a settled pickup remained in the pending list")
         return
     mark("looted-" + role)
     if not await wait_for(func(): return marked("looted-a") and marked("looted-b"), "both personal pickups"):
@@ -123,6 +131,27 @@ func run():
     await create_timer(0.15).timeout
     print("GODOT_SEAM_PASS ", role, " ", probe.Epoch(), " ", probe.Crossed(), " ", probe.Receipts())
     quit(0)
+
+func check_pending_inventory(lobby: Control, hud: Control) -> bool:
+    hud.get_node("%OpenCommunity").pressed.emit()
+    var tabs = lobby.find_child("CommunityTabs", true, false)
+    if not await wait_for(func(): return lobby.visible and tabs.visible, "open the backpack during an unconfirmed pickup"):
+        return false
+    tabs.current_tab = 3
+    var wallet = lobby.find_child("WalletBalances", true, false)
+    if not await wait_for(func(): return wallet.is_visible_in_tree(), "read the confirmed inventory"):
+        return false
+    var pending = lobby.find_child("PendingInventory", true, false)
+    var usable = lobby.find_child("ItemStacks", true, false)
+    if not pending.is_visible_in_tree() or not "seam-mark × 1" in pending.text:
+        fail("pickup preview disappeared while the database was still settling")
+        return false
+    for index in range(usable.item_count):
+        if "seam-mark" in usable.get_item_text(index):
+            fail("a pending item appeared in the usable trade inventory")
+            return false
+    lobby.get_node("%Back").pressed.emit()
+    return true
 
 func equip_and_reenter(lobby: Control, hud: Control) -> bool:
     if not probe.HasCombatStats(6, 0):

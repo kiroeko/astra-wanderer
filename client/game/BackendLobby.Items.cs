@@ -6,6 +6,7 @@ namespace Astra.Game;
 public partial class BackendLobby
 {
     private Label _wallet = null!;
+    private Label _pendingInventory = null!;
     private ItemList _walletBalances = null!;
     private OptionButton _itemPicker = null!;
     private OptionButton _tradeFriend = null!;
@@ -14,6 +15,7 @@ public partial class BackendLobby
     private SpinBox _tradeQuantity = null!;
     private SpinBox _tradePrice = null!;
     private BackendItem[] _items = [];
+    private readonly Dictionary<Guid, (string Character, BackendItem Item)> _pendingItems = [];
     private BackendPublicAccount[] _tradeFriends = [];
     private BackendPublicCharacter[] _tradeBuyers = [];
     private BackendTrade[] _tradeOffers = [];
@@ -39,6 +41,8 @@ public partial class BackendLobby
         _walletBalances = new ItemList { Name = "WalletBalances", CustomMinimumSize = new Vector2(0, 76) };
         _walletBalances.Hide();
         tab.AddChild(_walletBalances);
+        _pendingInventory = new Label { Name = "PendingInventory", Visible = false, AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        tab.AddChild(_pendingInventory);
         var recipient = AddRow(tab);
         _tradeFriend = AddPicker(recipient, "TradeFriend");
         _tradeBuyer = AddPicker(recipient, "TradeBuyer");
@@ -93,6 +97,7 @@ public partial class BackendLobby
 
     private async Task RefreshItemsAsync(CancellationToken stop)
     {
+        ShowPendingInventory();
         var item = Picked(_itemPicker, _items)?.Key;
         var trade = Picked(_tradePicker, _tradeOffers)?.Id;
         var character = CommunityCharacter();
@@ -125,6 +130,61 @@ public partial class BackendLobby
             Array.FindIndex(_items, stack => stack.Key == item), "背包为空");
         SetOptions(_tradePicker, _tradeOffers.Select(offer => TradeLabel(offer, character?.Id)),
             Array.FindIndex(_tradeOffers, offer => offer.Id == trade), "暂无交易报价");
+    }
+
+    internal Guid BeginItemAcquisition(string character, BackendItem? item)
+    {
+        if (item is null)
+            return Guid.Empty;
+        var key = Guid.NewGuid();
+        _pendingItems.Add(key, (character, item));
+        ShowPendingInventory();
+        return key;
+    }
+
+    internal void FinishItemAcquisition(Guid key, bool confirmed)
+    {
+        if (!_pendingItems.Remove(key, out var pending) || _lifetime.IsCancellationRequested)
+            return;
+        ShowPendingInventory();
+        if (confirmed && Visible && _showCommunity && _community.CurrentTab == ItemsTab &&
+            CommunityCharacter()?.Id == pending.Character)
+        {
+            if (_busy)
+                _communityNeedsRefresh = true;
+            else
+                Run(RefreshItemsAsync);
+        }
+    }
+
+    private void ShowPendingInventory()
+    {
+        var character = CommunityCharacter()?.Id;
+        var lines = _pendingItems.Values.Where(pending => pending.Character == character)
+            .GroupBy(pending => pending.Item.Key)
+            .Select(stack => $"{stack.Key} × {stack.Sum(pending => pending.Item.Quantity)}");
+        var summary = string.Join("、", lines);
+        _pendingInventory.Text = summary.Length == 0 ? "" : $"待确认 · {summary}";
+        _pendingInventory.Visible = summary.Length != 0;
+    }
+
+    private async Task<T> ConfirmItemAcquisitionAsync<T>(Func<BackendClient, CancellationToken, Task<T>> send)
+    {
+        var backend = _backend!;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(8));
+        try
+        {
+            return await send(backend, timeout.Token);
+        }
+        catch (Exception error) when (!timeout.IsCancellationRequested && ReferenceEquals(backend, _backend) &&
+            (error is HttpRequestException or TaskCanceledException ||
+             error is BackendException { Status: System.Net.HttpStatusCode.RequestTimeout } ||
+             error is BackendException failure && (int)failure.Status >= 500))
+        {
+            await Task.Delay(125, timeout.Token);
+            return await send(backend, timeout.Token);
+        }
     }
 
     private static string TradeLabel(BackendTrade offer, string? character)

@@ -117,6 +117,8 @@ public partial class BackendLobby
         _tradeFriends = [];
         _tradeBuyers = [];
         _items = [];
+        _pendingItems.Clear();
+        ShowPendingInventory();
         _tradeOffers = [];
         _pendingChat = null;
         _pendingTrade = null;

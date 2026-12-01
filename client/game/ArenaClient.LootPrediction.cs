@@ -5,7 +5,7 @@ namespace Astra.Game;
 public partial class ArenaClient
 {
     private readonly Dictionary<ulong, GuardLootPreview> _guardLootPreviews = [];
-    private ulong _queuedLootPickup;
+    private readonly HashSet<ulong> _queuedLootPickups = [];
 
     private void PreviewGuardLoot(ulong sequence, uint guard, Position position)
     {
@@ -39,7 +39,7 @@ public partial class ArenaClient
     {
         // A sent pickup is resolved by its server receipt. A provisional
         // combat correction cannot cancel the authority's accepted request.
-        if (_queuedLootPickup == sequence)
+        if (_queuedLootPickups.Contains(sequence))
             return;
         if (!_guardLootPreviews.Remove(sequence))
             return;
@@ -49,7 +49,7 @@ public partial class ArenaClient
     private void ResetLootPreviews()
     {
         _guardLootPreviews.Clear();
-        _queuedLootPickup = 0;
+        _queuedLootPickups.Clear();
         RedrawLootPreviews();
     }
 
@@ -59,7 +59,7 @@ public partial class ArenaClient
             return;
         foreach (var preview in _guardLootPreviews.Values.ToArray())
         {
-            if (preview.Sequence == _queuedLootPickup)
+            if (_queuedLootPickups.Contains(preview.Sequence))
                 continue;
             preview.Remaining -= elapsed;
             if (preview.Remaining <= 0)
@@ -67,43 +67,51 @@ public partial class ArenaClient
         }
     }
 
-    private GuardLootPreview? NearbyLootPreview(Position position) => _queuedLootPickup != 0 ? null :
-        _guardLootPreviews.Values.Where(preview => DistanceSquared(preview.Position, position) <= PickupDistance * PickupDistance)
+    private GuardLootPreview? NearbyLootPreview(Position position) => _guardLootPreviews.Values
+            .Where(preview => !_queuedLootPickups.Contains(preview.Sequence) &&
+                DistanceSquared(preview.Position, position) <= PickupDistance * PickupDistance)
             .MinBy(preview => DistanceSquared(preview.Position, position));
 
     private async void QueueProvisionalPickup(BackendGrant grant, GuardLootPreview preview)
     {
-        if (_queuedLootPickup != 0)
+        if (!_queuedLootPickups.Add(preview.Sequence))
             return;
+        var generation = _explorationGeneration;
         var request = Guid.NewGuid().ToString("N");
         // Preserve the input value for retries. The event might arrive while
         // the prepare response is in flight.
         var observed = preview.DefeatTick;
-        _queuedLootPickup = preview.Sequence;
+        var pending = _lobby.BeginItemAcquisition(grant.CharacterId, preview.Expected);
+        _lootVersion++;
         _explorationPollDue = 0;
         _hud.ShowFeedback($"正在拾取 {preview.Expected.Key} × {preview.Expected.Quantity} · 待确认");
         RedrawLootPreviews();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(9));
+        var confirmed = false;
         try
         {
             try
             {
                 await _lobby.PreparePickupAsync(grant, request, preview.Epoch, preview.Guard, preview.AfterTick, observed, timeout.Token);
             }
-            catch (Exception error) when (PendingPickupRetry(error) && PickupStillPending(grant, preview))
+            catch (Exception error) when (PendingPickupRetry(error) && IsCurrentExploration(grant, generation))
             {
                 await _lobby.PreparePickupAsync(grant, request, preview.Epoch, preview.Guard, preview.AfterTick, observed, timeout.Token);
             }
-            while (PickupStillPending(grant, preview))
+            while (IsCurrentExploration(grant, generation))
             {
                 try
                 {
                     var resolution = await _lobby.ResolvePickupAsync(grant, request, timeout.Token);
-                    if (resolution.Receipt is { } receipt && PickupStillPending(grant, preview))
+                    if (resolution.Receipt is { } receipt)
                     {
-                        _lootVersion++;
-                        _hud.UpdateExplorationProgress(receipt.Progress);
-                        _hud.ShowFeedback($"获得 {receipt.Item.Key} × {receipt.Item.Quantity}，经验 +{receipt.Experience}");
+                        confirmed = true;
+                        if (IsCurrentExploration(grant, generation))
+                        {
+                            _visibleLoot = Array.FindAll(_visibleLoot, item => item.Id != receipt.Id);
+                            RedrawAvailableLoot();
+                            ShowPickupReceipt(receipt);
+                        }
                         break;
                     }
                 }
@@ -116,24 +124,23 @@ public partial class ArenaClient
         }
         catch (Exception error) when (BackendLobby.IsBackendError(error) || error is OperationCanceledException)
         {
-            if (PickupStillPending(grant, preview))
+            if (IsCurrentExploration(grant, generation))
                 _hud.ShowFeedback(error is BackendException { Code: "pickup_intent_expired" } or OperationCanceledException
                     ? "拾取未确认" : BackendLobby.Describe(error));
         }
         finally
         {
-            if (PickupStillPending(grant, preview))
+            _lobby.FinishItemAcquisition(pending, confirmed);
+            if (IsCurrentExploration(grant, generation))
             {
-                _queuedLootPickup = 0;
+                _queuedLootPickups.Remove(preview.Sequence);
                 _guardLootPreviews.Remove(preview.Sequence);
                 RedrawLootPreviews();
+                _lootVersion++;
                 _explorationPollDue = 0;
             }
         }
     }
-
-    private bool PickupStillPending(BackendGrant grant, GuardLootPreview preview) =>
-        !_exiting && ReferenceEquals(grant, _managedGrant) && _queuedLootPickup == preview.Sequence;
 
     private static bool PendingPickupRetry(Exception error) => error is HttpRequestException or TaskCanceledException ||
         error is BackendException backend && (int)backend.Status >= 500;
@@ -142,7 +149,7 @@ public partial class ArenaClient
     {
         if (_guardLootPreviews.Count == 0)
             return drops;
-        BackendLoot? pending = null;
+        HashSet<string>? pending = null;
         foreach (var preview in _guardLootPreviews.Values.ToArray())
         {
             var match = Array.Find(drops, drop => drop.SourceRoom == grant.Room.Id && drop.RoomEpoch == preview.Epoch &&
@@ -150,45 +157,65 @@ public partial class ArenaClient
                 (preview.DefeatTick == 0 || preview.DefeatTick == drop.DefeatTick));
             if (match is null)
                 continue;
-            if (_queuedLootPickup == preview.Sequence)
-                pending = match;
+            if (_queuedLootPickups.Contains(preview.Sequence))
+                (pending ??= []).Add(match.Id);
             else
                 _guardLootPreviews.Remove(preview.Sequence);
         }
-        if (_queuedLootPickup != 0 || _guardLootPreviews.Values.Any(preview => preview.DefeatTick != 0))
+        if (_queuedLootPickups.Count != 0 || _guardLootPreviews.Values.Any(preview => preview.DefeatTick != 0))
             _explorationPollDue = Math.Min(_explorationPollDue, 0.25);
         RedrawLootPreviews();
-        return pending is null ? drops : Array.FindAll(drops, drop => drop.Id != pending.Id);
+        return pending is null ? drops : Array.FindAll(drops, drop => !pending.Contains(drop.Id));
     }
 
     private void RedrawLootPreviews() => _ground.SetLootPreviews(_guardLootPreviews.Values
-        .Where(preview => preview.Sequence != _queuedLootPickup).Select(preview => preview.Position).ToArray());
+        .Where(preview => !_queuedLootPickups.Contains(preview.Sequence)).Select(preview => preview.Position).ToArray());
+
+    private void RedrawAvailableLoot() =>
+        _ground.SetLoot(Array.FindAll(_visibleLoot, item => !_claimingLoot.Contains(item.Id)));
 
     private async Task CollectLootAsync(BackendGrant grant, BackendLoot loot)
     {
+        if (!_claimingLoot.Add(loot.Id))
+            return;
+        var generation = _explorationGeneration;
+        var pending = _lobby.BeginItemAcquisition(grant.CharacterId, loot.Item);
         _lootVersion++;
-        _visibleLoot = Array.FindAll(_visibleLoot, item => item.Id != loot.Id);
-        _ground.SetLoot(_visibleLoot);
-        _hud.ShowFeedback("正在拾取…");
+        RedrawAvailableLoot();
+        _hud.ShowFeedback($"正在拾取 {loot.Item.Key} × {loot.Item.Quantity} · 待确认");
+        var confirmed = false;
         try
         {
             var receipt = await _lobby.PickUpAsync(grant, loot.Id);
-            if (_exiting || !ReferenceEquals(grant, _managedGrant))
-                return;
-            _hud.UpdateExplorationProgress(receipt.Progress);
-            _hud.ShowFeedback($"获得 {receipt.Item.Key} × {receipt.Item.Quantity}，经验 +{receipt.Experience}");
-            _explorationPollDue = 0;
+            confirmed = true;
+            if (IsCurrentExploration(grant, generation))
+            {
+                _visibleLoot = Array.FindAll(_visibleLoot, item => item.Id != loot.Id);
+                ShowPickupReceipt(receipt);
+            }
         }
         catch (Exception error) when (BackendLobby.IsBackendError(error))
         {
-            if (!_exiting && ReferenceEquals(grant, _managedGrant))
-            {
-                _visibleLoot = [.. _visibleLoot, loot];
-                _ground.SetLoot(_visibleLoot);
+            if (IsCurrentExploration(grant, generation))
                 _hud.ShowFeedback(BackendLobby.Describe(error));
+        }
+        finally
+        {
+            _lobby.FinishItemAcquisition(pending, confirmed);
+            if (IsCurrentExploration(grant, generation))
+            {
+                _claimingLoot.Remove(loot.Id);
+                _lootVersion++;
+                RedrawAvailableLoot();
                 _explorationPollDue = 0;
             }
         }
+    }
+
+    private void ShowPickupReceipt(BackendPickup receipt)
+    {
+        _hud.UpdateExplorationProgress(receipt.Progress);
+        _hud.ShowFeedback($"获得 {receipt.Item.Key} × {receipt.Item.Quantity}，经验 +{receipt.Experience}");
     }
 
     private sealed class GuardLootPreview(ulong sequence, uint guard, Position position, ulong epoch, ulong afterTick, BackendItem expected)

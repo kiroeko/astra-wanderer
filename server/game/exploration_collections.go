@@ -39,6 +39,7 @@ type CollectionNodeView struct {
 	Generation  int64             `json:"generation"`
 	Ready       bool              `json:"ready"`
 	Locked      bool              `json:"locked"`
+	PreviewItem assets.ItemStack  `json:"preview_item"`
 	AvailableAt *time.Time        `json:"available_at,omitempty"`
 }
 
@@ -73,7 +74,8 @@ func (s *Service) nearbyCollections(ctx context.Context, place lootLocation, pro
 		indices[node.Key] = index
 		locked := node.RequiresMechanism != "" && !opened[node.RequiresMechanism]
 		views[index] = CollectionNodeView{Key: node.Key, Name: node.Name, Kind: node.Kind, Position: node.Position,
-			Radius: node.Radius, Generation: 1, Ready: !locked, Locked: locked}
+			Radius: node.Radius, Generation: 1, Ready: !locked, Locked: locked,
+			PreviewItem: assets.ItemStack{Key: node.Reward.Item, Quantity: node.Reward.Quantity}}
 	}
 	rows, err := s.Store.DB().QueryContext(ctx, `SELECT keys.key, COALESCE(state.generation,0), state.available_at,
 		COALESCE(state.available_at <= statement_timestamp(), FALSE), w.owner_id = $4

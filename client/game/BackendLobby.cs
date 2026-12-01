@@ -123,7 +123,7 @@ public partial class BackendLobby : Control
         _backend!.FetchSceneIndexAsync(map, stop);
 
     internal Task<BackendPickup> PickUpAsync(BackendGrant grant, string loot) =>
-        _backend!.PickUpAsync(grant.Room.Id, grant.CharacterId, loot, _lifetime.Token);
+        ConfirmItemAcquisitionAsync((backend, stop) => backend.PickUpAsync(grant.Room.Id, grant.CharacterId, loot, stop));
 
     internal Task<BackendGrant> TraverseAsync(BackendGrant grant, string portal, string request) =>
         _backend!.TraverseAsync(grant.Room.Id, grant.CharacterId, portal, request, _lifetime.Token);
@@ -147,6 +147,7 @@ public partial class BackendLobby : Control
         _personalWorldPanel.Visible = session is not null && _showPersonalWorlds && !_showCommunity;
         UpdateGrowthPanel(session is not null);
         _identity.Text = session is null ? "" : session.DisplayName;
+        ShowPendingInventory();
         UpdateActivityActions();
     }
 

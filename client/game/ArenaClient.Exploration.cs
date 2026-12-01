@@ -6,6 +6,7 @@ public partial class ArenaClient
 {
     private const int PickupDistance = 1_500;
     private BackendLoot[] _visibleLoot = [];
+    private readonly HashSet<string> _claimingLoot = [];
     private BackendPortal[] _visiblePortals = [];
     private BackendWorldObject[] _visibleWorldObjects = [];
     private StateGraphBinding<WorldObjectsGraphMechanism>? _worldObjectView;
@@ -16,12 +17,16 @@ public partial class ArenaClient
     private bool _interacting;
     private bool _traversing;
     private int _lootVersion;
+    private int _explorationGeneration;
     private (BackendGrant Grant, string Portal, string Request)? _pendingPassage;
     private (BackendGrant Grant, string Key, string Request)? _pendingWorldObject;
 
     private void ResetExplorationInteraction()
     {
+        _explorationGeneration++;
         _visibleLoot = [];
+        _claimingLoot.Clear();
+        _claimingCollections.Clear();
         _lootVersion++;
         ResetLootPreviews();
         _visiblePortals = [];
@@ -39,6 +44,9 @@ public partial class ArenaClient
         _hud.UpdateExplorationProgress(null);
         _hud.SetInteraction(null);
     }
+
+    private bool IsCurrentExploration(BackendGrant grant, int generation) =>
+        !_exiting && generation == _explorationGeneration && ReferenceEquals(grant, _managedGrant);
 
     private void UpdateExplorationInteraction(double delta)
     {
@@ -106,7 +114,7 @@ public partial class ArenaClient
             if (_exiting || _interacting || version != _lootVersion || !ReferenceEquals(grant, _managedGrant))
                 return;
             _visibleLoot = AcceptCanonicalExplorationLoot(grant, status.Drops);
-            _ground.SetLoot(_visibleLoot);
+            RedrawAvailableLoot();
             SetCollectionNodes(status.Nodes);
             _hud.UpdateExplorationProgress(status.Progress);
         }
@@ -127,7 +135,7 @@ public partial class ArenaClient
     }
 
     private BackendLoot? NearbyLoot(Position position) => _visibleLoot
-        .Where(loot => DistanceSquared(loot.Position, position) <= PickupDistance * PickupDistance)
+        .Where(loot => !_claimingLoot.Contains(loot.Id) && DistanceSquared(loot.Position, position) <= PickupDistance * PickupDistance)
         .MinBy(loot => DistanceSquared(loot.Position, position));
 
     private BackendPortal? NearbyPortal(Position position) => _visiblePortals
@@ -187,20 +195,20 @@ public partial class ArenaClient
         }
         if (loot is null && pending is null && target is null && collection is null)
             return;
+        if (loot is not null)
+        {
+            await CollectLootAsync(grant, loot);
+            return;
+        }
+        if (collection is not null)
+        {
+            await ClaimCollectionAsync(grant, collection);
+            return;
+        }
 
         _interacting = true;
         try
         {
-            if (loot is not null)
-            {
-                await CollectLootAsync(grant, loot);
-                return;
-            }
-            if (collection is not null)
-            {
-                await ClaimCollectionAsync(grant, collection);
-                return;
-            }
             if (target is not null)
             {
                 await ActivateWorldObjectAsync(grant, target);
