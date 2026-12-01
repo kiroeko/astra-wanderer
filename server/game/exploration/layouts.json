@@ -101,6 +101,17 @@
       "portals": []
     },
     {
+      "key": "forest-trial",
+      "name": "林地试炼",
+      "capacity": 8,
+      "bounds": { "min": { "x": -5600, "z": -4200 }, "max": { "x": 5600, "z": 4200 } },
+      "camp": { "x": -3300, "z": 0 },
+      "guards": [{ "x": -1500, "z": 0 }, { "x": 1200, "z": -1900 }, { "x": 1200, "z": 1900 }],
+      "guard_spawn_keys": ["first-warden", "north-warden", "south-warden"],
+      "detection_range": 2400,
+      "forbid_character_switch": true
+    },
+    {
       "key": "skyway",
       "name": "云桥试炼",
       "capacity": 8,

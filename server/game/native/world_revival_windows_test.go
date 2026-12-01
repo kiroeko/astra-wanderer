@@ -112,11 +112,11 @@ func TestPostgresVisitorRevivesAtOwnersBeaconAcrossMaps(t *testing.T) {
 	if ownerWorld.Grant.Room.Node.API == entryNode {
 		apiBase = ownerNode
 	}
-	joinRevivalFixture(t, ctx, client, ownerWorld.Grant)
+	joinCampaignFixture(t, ctx, client, ownerWorld.Grant, nil)
 	var lookout admission.Grant
 	request(http.MethodPost, "/v1/rooms/"+ownerWorld.Grant.Room.ID+"/portals/to-lookout", owner.AccessToken, "owner-to-lookout",
 		ownerInput, &lookout, http.StatusOK)
-	joinRevivalFixture(t, ctx, client, lookout)
+	joinCampaignFixture(t, ctx, client, lookout, nil)
 	request(http.MethodPut, "/v1/rooms/"+lookout.Room.ID+"/revival-points/platform", owner.AccessToken, "",
 		ownerInput, nil, http.StatusNoContent)
 	var latest game.PlayerSave
@@ -130,16 +130,16 @@ func TestPostgresVisitorRevivesAtOwnersBeaconAcrossMaps(t *testing.T) {
 		map[string]bool{"allow": true}, nil, http.StatusNoContent)
 	var visit, den admission.Grant
 	request(http.MethodPost, world+"/visit", visitor.AccessToken, "", visitorInput, &visit, http.StatusOK)
-	joinRevivalFixture(t, ctx, client, visit)
+	joinCampaignFixture(t, ctx, client, visit, nil)
 	request(http.MethodPut, "/v1/rooms/"+visit.Room.ID+"/revive", visitor.AccessToken, "still-alive", visitorInput, nil, http.StatusConflict)
 	request(http.MethodPost, "/v1/rooms/"+visit.Room.ID+"/portals/to-den", visitor.AccessToken, "visitor-to-den", visitorInput, &den, http.StatusOK)
-	link, welcome := joinRevivalFixture(t, ctx, client, den)
+	link, welcome := joinCampaignFixture(t, ctx, client, den, nil)
 	dead := waitForUDP(t, ctx, link, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message },
 		func(p *wire.Packet) bool {
-			actor := revivalFixtureActor(p.GetSnapshot())
+			actor := controlledFixtureActor(p.GetSnapshot())
 			return actor != nil && combat.ReadView(netcode.ActorState{Data: actor.GetData()}).GetHealth() == 0
 		}).GetSnapshot()
-	if revivalFixtureActor(dead).GetId() != welcome.Baseline.GetControlledActorId() {
+	if controlledFixtureActor(dead).GetId() != welcome.Baseline.GetControlledActorId() {
 		t.Fatal("the guard did not defeat the visiting protagonist")
 	}
 
@@ -151,8 +151,8 @@ func TestPostgresVisitorRevivesAtOwnersBeaconAcrossMaps(t *testing.T) {
 		first.Grant.Ticket == "" || first.Grant.Ticket != repeated.Grant.Ticket {
 		t.Fatalf("revival did not preserve the original world and exact destination ticket: %+v / %+v", first.Grant.Room, repeated.Grant.Room)
 	}
-	_, arrived := joinRevivalFixture(t, ctx, client, first.Grant)
-	actor := revivalFixtureActor(arrived.Baseline)
+	_, arrived := joinCampaignFixture(t, ctx, client, first.Grant, nil)
+	actor := controlledFixtureActor(arrived.Baseline)
 	view := combat.ReadView(netcode.ActorState{Data: actor.GetData()})
 	if actor.GetX() != 700 || actor.GetZ() != 0 || view.GetHealth() != view.GetMaxHealth() || view.GetHealth() == 0 {
 		t.Fatalf("the revived visitor did not arrive at the room owner's latest beacon: %+v, %v", actor, view)
@@ -214,34 +214,37 @@ func TestPostgresGodotTutorialRevivesInPlace(t *testing.T) {
 	}
 }
 
-func joinRevivalFixture(t *testing.T, ctx context.Context, lib *gns.Library, grant admission.Grant) (*gns.Endpoint, *wire.Welcome) {
+func joinCampaignFixture(t *testing.T, ctx context.Context, lib *gns.Library, grant admission.Grant, resume []byte) (*gns.Endpoint, *wire.Welcome) {
 	t.Helper()
 	endpoint, connection, err := lib.Dial(grant.Room.Node.UDP, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = endpoint.Close() })
-	ticket, err := base64.RawURLEncoding.DecodeString(grant.Ticket)
-	if err != nil {
-		t.Fatal(err)
+	var ticket []byte
+	if len(resume) == 0 {
+		ticket, err = base64.RawURLEncoding.DecodeString(grant.Ticket)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	packet := waitForUDP(t, ctx, endpoint, func(event netcode.TransportEvent) bool {
 		if event.Kind == netcode.Connected {
 			sendUDP(t, endpoint, connection, &wire.Packet{Body: &wire.Packet_Join{Join: &wire.Join{
-				Version: netcode.ProtocolVersion, Room: grant.Room.ID, Ticket: ticket,
+				Version: netcode.ProtocolVersion, Room: grant.Room.ID, Ticket: ticket, ResumeToken: resume,
 			}}})
 		}
 		return event.Kind == netcode.Message
 	}, func(p *wire.Packet) bool { return p.GetWelcome() != nil || p.GetFailure() != nil })
 	welcome := packet.GetWelcome()
 	if welcome == nil {
-		t.Fatalf("the authority refused the revival fixture: %v", packet.GetFailure())
+		t.Fatalf("the authority refused the campaign fixture: %v", packet.GetFailure())
 	}
 	acknowledgeProductionWelcome(t, endpoint, connection, welcome)
 	return endpoint, welcome
 }
 
-func revivalFixtureActor(snapshot *wire.Snapshot) *wire.Actor {
+func controlledFixtureActor(snapshot *wire.Snapshot) *wire.Actor {
 	for _, actor := range snapshot.GetActors() {
 		if actor.GetId() == snapshot.GetControlledActorId() {
 			return actor

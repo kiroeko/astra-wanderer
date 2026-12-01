@@ -77,9 +77,9 @@ func TestServeConfigPrecedenceAndRoomSnapshots(t *testing.T) {
 				stages[1].AfterSeconds != 12 || stages[1].PreferredPlayers != 0 || stages[1].MaxLevelGap != nil {
 				t.Fatalf("arena lost staged matchmaking policy: %+v", stages)
 			}
-		} else if mode.Key == "skyway" {
+		} else if mode.PlayerEntry == backend.ActivityPlayerRoom {
 			if len(stages) != 1 || stages[0] != (backend.MatchWaitStage{}) || mode.ActivityPlayers != 2 {
-				t.Fatalf("Skyway did not use its own default activity minimum: %+v", stages)
+				t.Fatalf("%s did not use its own default activity minimum: %+v", mode.Key, stages)
 			}
 		} else if len(stages) != 0 {
 			t.Fatalf("mode %s inherited arena stages: %+v", mode.Key, stages)

@@ -393,7 +393,38 @@ public partial class ArenaClient : Node2D
         }
     }
 
-    private void Leave() => Leave("已离开房间。");
+    private void Leave()
+    {
+        if (_client?.State == ClientState.Active && _managedGrant is { } grant && _lobby.IsDungeon(grant))
+            _ = ReturnFromDungeonAsync(grant);
+        else
+            Leave("已离开房间。");
+    }
+
+    private async Task ReturnFromDungeonAsync(BackendGrant grant)
+    {
+        if (_leaving || _preparingUdp || _traversing)
+            return;
+        _traversing = true;
+        _hud.ShowConnection("正在返回世界…", true, false);
+        try
+        {
+            BackendGrant destination;
+            try { destination = await _lobby.ExitDungeonAsync(grant); }
+            catch (Exception error) when (!_exiting && RetryPassage(error))
+            {
+                destination = await _lobby.ExitDungeonAsync(grant);
+            }
+            if (!_exiting)
+                await JoinManagedAsync(destination, _managedCharacterName);
+        }
+        catch (Exception error) when (BackendLobby.IsBackendError(error))
+        {
+            if (!_exiting)
+                _hud.ShowConnection(BackendLobby.Describe(error), true, false);
+        }
+        finally { _traversing = false; }
+    }
 
     private async void Leave(string successNotice)
     {

@@ -1,0 +1,252 @@
+//go:build windows && amd64
+
+package native
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
+)
+
+func TestPostgresDungeonPartyAdmissionAndReturn(t *testing.T) {
+	dsn, dll := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
+	if dsn == "" || dll == "" {
+		t.Skip("requires PostgreSQL and the combined GNS and C++ bridge")
+	}
+	ctx, stop := context.WithTimeout(t.Context(), 55*time.Second)
+	defer stop()
+	store, work, bin, config := preparePersonalRecoveryHost(t, ctx, dsn, dll, 0, false)
+	mapFile := filepath.Join(work, "dungeon-maps.json")
+	if err := os.WriteFile(mapFile, []byte(dungeonFixtureMaps), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := exploration.Load(mapFile); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := json.Marshal(map[string]any{"format_version": 1, "database": map[string]string{"dsn": dsn},
+		"host": map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true, "dll": dll,
+			"cluster_key": rand.Text() + rand.Text(), "exploration_config": mapFile, "effect_journal_directory": filepath.Join(work, "effects")},
+		"gameplay": map[string]any{"enabled_modes": []string{"expedition", "entry-hall", "trial"},
+			"activities": map[string]game.ActivityRule{"trial": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{
+				Entrances: []game.DungeonEntrance{{Key: "stone-arch", Map: "entry-hall", Position: combat.SpawnPosition{X: 200}, Radius: 600}},
+			}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, settings, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hostA, _ := startProductionRecoveryHost(t, ctx, bin, config, work, rand.Text())
+	hostB, _ := startProductionRecoveryHost(t, ctx, bin, config, work, rand.Text())
+	httpEntry := hostA
+	request := func(method, path, token, key string, input, output any, status int) {
+		t.Helper()
+		var body []byte
+		if input != nil {
+			var err error
+			body, err = json.Marshal(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, method, httpEntry+path, bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		if key != "" {
+			req.Header.Set("Idempotency-Key", key)
+		}
+		reply, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reply.Body.Close()
+		if reply.StatusCode != status {
+			text, _ := io.ReadAll(reply.Body)
+			t.Fatalf("%s %s returned %d, expected %d: %s", method, path, reply.StatusCode, status, text)
+		}
+		if output != nil {
+			if err := json.NewDecoder(reply.Body).Decode(output); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	player := func(name string) (backend.Session, game.PlayerSave) {
+		t.Helper()
+		username, password := strings.ToLower(rand.Text()), rand.Text()
+		registerFixtureCampaignPlayer(t, ctx, store, hostA, username, password, name, nil)
+		var login backend.Session
+		var save game.PlayerSave
+		request(http.MethodPost, "/v1/sessions", "", "", map[string]string{"username": username, "password": password}, &login, http.StatusCreated)
+		request(http.MethodGet, "/v1/player-save", login.AccessToken, "", nil, &save, http.StatusOK)
+		return login, save
+	}
+	owner, ownerSave := player("Dungeon host")
+	guest, guestSave := player("Dungeon visitor")
+	outsider, outsiderSave := player("Dungeon outsider")
+	if _, err := store.DB().ExecContext(ctx, "INSERT INTO player_character_vitals(character_id,health) VALUES($1,137)", guestSave.ProtagonistID); err != nil {
+		t.Fatal(err)
+	}
+	ownerInput := map[string]string{"character_id": ownerSave.ProtagonistID}
+	guestInput := map[string]string{"character_id": guestSave.ProtagonistID}
+	outsiderInput := map[string]string{"character_id": outsiderSave.ProtagonistID}
+	client := testSockets(t)
+	var opening struct{ Grant admission.Grant }
+	request(http.MethodPost, "/v1/player-save/continue", owner.AccessToken, "", struct{}{}, &opening, http.StatusOK)
+	root := opening.Grant
+	if root.Room.Node.API == hostA {
+		httpEntry = hostB
+	}
+	joinCampaignFixture(t, ctx, client, root, nil)
+	world := "/v1/personal-worlds/" + ownerSave.WorldID
+	request(http.MethodPost, "/v1/player-save/world-visits/"+owner.ID, guest.AccessToken, "", struct{}{}, nil, http.StatusNoContent)
+	request(http.MethodPut, world+"/visit-requests/"+guest.ID, owner.AccessToken, "", map[string]bool{"allow": true}, nil, http.StatusNoContent)
+	var guestRoot admission.Grant
+	request(http.MethodPost, world+"/visit", guest.AccessToken, "", guestInput, &guestRoot, http.StatusOK)
+	joinCampaignFixture(t, ctx, client, guestRoot, nil)
+	portal := "/v1/rooms/" + root.Room.ID + "/portals/to-hall"
+	var hall, guestHall admission.Grant
+	request(http.MethodPost, portal, owner.AccessToken, "to-hall-owner", ownerInput, &hall, http.StatusOK)
+	request(http.MethodPost, portal, guest.AccessToken, "to-hall-guest", guestInput, &guestHall, http.StatusOK)
+	joinCampaignFixture(t, ctx, client, hall, nil)
+	joinCampaignFixture(t, ctx, client, guestHall, nil)
+
+	parties := "/v1/rooms/" + hall.Room.ID + "/dungeon-parties"
+	invite := map[string]any{"activity": "trial", "entrance": "stone-arch", "guests": []string{guest.ID}, "character_id": ownerSave.ProtagonistID}
+	start := func(key string) (game.DungeonParty, admission.Grant, admission.Grant) {
+		t.Helper()
+		var party game.DungeonParty
+		request(http.MethodPost, parties, owner.AccessToken, key, invite, &party, http.StatusOK)
+		var duplicate game.DungeonParty
+		request(http.MethodPost, parties, owner.AccessToken, key, invite, &duplicate, http.StatusOK)
+		if duplicate.ID != party.ID || len(party.Members) != 2 || party.Started {
+			t.Fatalf("unexpected invitation or retry: %+v / %+v", party, duplicate)
+		}
+		partyPath := parties + "/" + party.ID
+		request(http.MethodPost, partyPath+"/start", owner.AccessToken, "", ownerInput, nil, http.StatusConflict)
+		request(http.MethodPut, partyPath+"/ready", outsider.AccessToken, "", map[string]any{
+			"ready": true, "character_id": outsiderSave.ProtagonistID}, nil, http.StatusNotFound)
+		request(http.MethodPut, partyPath+"/ready", guest.AccessToken, "", map[string]any{
+			"ready": true, "character_id": guestSave.ProtagonistID}, nil, http.StatusOK)
+		request(http.MethodPost, partyPath+"/start", owner.AccessToken, "", ownerInput, &party, http.StatusOK)
+		var a, b, repeated admission.Grant
+		request(http.MethodPut, partyPath+"/enter", owner.AccessToken, "", ownerInput, &a, http.StatusOK)
+		joinCampaignFixture(t, ctx, client, a, nil)
+		request(http.MethodPut, partyPath+"/enter", guest.AccessToken, "", guestInput, &b, http.StatusOK)
+		request(http.MethodPut, partyPath+"/enter", guest.AccessToken, "", guestInput, &repeated, http.StatusOK)
+		if a.Room.ID != b.Room.ID || party.ActivityRoom != a.Room.ID || a.Room.ParentRoom != hall.Room.ID ||
+			a.Room.WorldID != "" || a.Room.Personal || !a.Room.Unlisted || a.Room.Node.ID != hall.Room.Node.ID ||
+			repeated.Ticket != b.Ticket || b.Ticket == "" {
+			t.Fatalf("the invited group did not receive one independent instance: %+v / %+v", a.Room, b.Room)
+		}
+		request(http.MethodPost, "/v1/rooms/"+a.Room.ID+"/reservations", outsider.AccessToken, "", outsiderInput, nil, http.StatusForbidden)
+		return party, a, b
+	}
+	party, a, b := start("first-visit-trial")
+	peer, first := joinCampaignFixture(t, ctx, client, b, nil)
+
+	var public struct{ Match *matchmaking.Status }
+	request(http.MethodPost, "/v1/activities/trial/enter", outsider.AccessToken, "", map[string]string{"play": "multiplayer"}, &public, http.StatusOK)
+	if public.Match == nil || public.Match.State != "queued" || public.Match.Grant != nil {
+		t.Fatalf("public matchmaking treated the private world party as an available instance: %+v", public.Match)
+	}
+	request(http.MethodDelete, "/v1/matchmaking/current", outsider.AccessToken, "", nil, nil, http.StatusNoContent)
+	var solo struct{ Grant admission.Grant }
+	request(http.MethodPost, "/v1/activities/trial/enter", outsider.AccessToken, "", map[string]string{"play": "solo"}, &solo, http.StatusOK)
+	if solo.Grant.Room.ID == a.Room.ID || solo.Grant.Room.ParentRoom != "" || solo.Grant.Room.WorldID != "" {
+		t.Fatalf("solo was not allocated independently: %+v", solo.Grant.Room)
+	}
+	joinCampaignFixture(t, ctx, client, solo.Grant, nil)
+	var soloReturn admission.Grant
+	request(http.MethodPut, "/v1/rooms/"+solo.Grant.Room.ID+"/activity-exit", outsider.AccessToken, "", outsiderInput, &soloReturn, http.StatusOK)
+	if soloReturn.Room.WorldID != outsiderSave.WorldID || !soloReturn.Room.Personal {
+		t.Fatalf("the solo player did not return to their own world: %+v", soloReturn.Room)
+	}
+	joinCampaignFixture(t, ctx, client, soloReturn, nil)
+	check := func() int32 {
+		t.Helper()
+		actor := controlledFixtureActor(first.Baseline)
+		view := combat.ReadView(netcode.ActorState{Data: actor.GetData()})
+		if actor.GetX() != -1600 || view.GetHealth() != 137 {
+			t.Fatalf("the guest's health and dungeon spawn did not transfer: %+v", actor)
+		}
+		return view.GetHealth()
+	}
+	check()
+	// Let both saved-map runtimes pass through maintenance with every
+	// player in the nested transient instance.
+	waitForUDP(t, ctx, peer, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message },
+		func(packet *wire.Packet) bool { return packet.GetSnapshot().GetTick() >= first.Baseline.GetTick()+180 })
+	var held int
+	if err := store.DB().QueryRowContext(ctx, "SELECT count(*) FROM hosted_rooms WHERE id IN ($1,$2)",
+		root.Room.ID, hall.Room.ID).Scan(&held); err != nil || held != 2 {
+		t.Fatalf("an active dungeon lost its linked source or root map: %d (%v)", held, err)
+	}
+	peer.Close()
+	_, resumed := joinCampaignFixture(t, ctx, client, b, first.ResumeToken)
+	if resumed.ActorId != first.ActorId || resumed.Baseline.Epoch != first.Baseline.Epoch {
+		t.Fatal("the guest did not resume the same dungeon seat")
+	}
+	exit := "/v1/rooms/" + party.ActivityRoom + "/activity-exit"
+	var backA, backB, replayB admission.Grant
+	request(http.MethodPut, exit, guest.AccessToken, "", guestInput, &backB, http.StatusOK)
+	request(http.MethodPut, exit, guest.AccessToken, "", guestInput, &replayB, http.StatusOK)
+	if backB.Room.ID != hall.Room.ID || backB.Room.WorldID != ownerSave.WorldID || replayB.Ticket != backB.Ticket {
+		t.Fatalf("the visitor did not receive an idempotent return to the original map: %+v", backB.Room)
+	}
+	_, welcome := joinCampaignFixture(t, ctx, client, backB, nil)
+	returned := controlledFixtureActor(welcome.Baseline)
+	if returned.GetX() != 200 || combat.ReadView(netcode.ActorState{Data: returned.GetData()}).GetHealth() != 137 {
+		t.Fatalf("the visitor did not return at the entrance with their existing health: %+v", returned)
+	}
+	request(http.MethodPut, exit, owner.AccessToken, "", ownerInput, &backA, http.StatusOK)
+	joinCampaignFixture(t, ctx, client, backA, nil)
+	awaitRecovery(t, ctx, func() bool {
+		var disposed bool
+		err := store.DB().QueryRowContext(ctx, "SELECT NOT EXISTS(SELECT 1 FROM hosted_rooms WHERE id=$1)", a.Room.ID).Scan(&disposed)
+		return err == nil && disposed
+	})
+	party, _, b = start("second-visit-trial")
+	joinCampaignFixture(t, ctx, client, b, nil)
+	request(http.MethodDelete, "/v1/sessions/current", owner.AccessToken, "", nil, nil, http.StatusNoContent)
+	exit = "/v1/rooms/" + party.ActivityRoom + "/activity-exit"
+	var safe admission.Grant
+	request(http.MethodPut, exit, guest.AccessToken, "", guestInput, &safe, http.StatusOK)
+	if !safe.Room.Personal || safe.Room.WorldID != guestSave.WorldID || safe.Room.Mode != "expedition" {
+		t.Fatalf("the guest of an offline owner did not return to their own safe world: %+v", safe.Room)
+	}
+	joinCampaignFixture(t, ctx, client, safe, nil)
+	var count int
+	if err := store.DB().QueryRowContext(ctx, "SELECT count(*) FROM hosted_seats WHERE character_id=$1 AND room_id=$2",
+		guestSave.ProtagonistID, safe.Room.ID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("extra or missing durable seat on return: %d (%v)", count, err)
+	}
+}
+
+const dungeonFixtureMaps = `{"format_version":1,"maps":[
+  {"key":"expedition","name":"Forest","capacity":4,"bounds":{"min":{"x":-5000,"z":-3000},"max":{"x":5000,"z":3000}},
+   "camp":{"x":0,"z":0},"guards":[{"x":4200,"z":0}],"detection_range":1000,"portals":[{"key":"to-hall","name":"Hall","destination":"entry-hall","position":{"x":0,"z":0},"arrival":{"x":0,"z":0},"radius":1600}]},
+  {"key":"entry-hall","name":"Hall","parent":"expedition","capacity":4,"bounds":{"min":{"x":-4000,"z":-2000},"max":{"x":4000,"z":2000}},
+   "camp":{"x":0,"z":0},"guards":[{"x":3000,"z":0}],"detection_range":1000,
+   "portals":[{"key":"to-forest","name":"Forest","destination":"expedition","position":{"x":-1000,"z":0},"arrival":{"x":0,"z":0},"radius":400}]},
+  {"key":"trial","name":"Stone Trial","capacity":4,"bounds":{"min":{"x":-4000,"z":-2000},"max":{"x":4000,"z":2000}},
+   "camp":{"x":-1600,"z":0},"guards":[{"x":3000,"z":0}],"guard_spawn_keys":["warden"],"detection_range":1000}]}`

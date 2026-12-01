@@ -20,6 +20,7 @@ func (r *Rooms) inspectRoomCreation(owner string, request *roomdirectory.CreateR
 		return roomCreation{}, netcode.ErrRoomLocked
 	}
 	creation := roomCreation{totalRooms: len(r.items)}
+	var linkedActivity bool
 	if parent != "" {
 		source, ok := r.items[parent]
 		if !ok || source.room.Closed() {
@@ -28,10 +29,11 @@ func (r *Rooms) inspectRoomCreation(owner string, request *roomdirectory.CreateR
 		if source.room.Terminating() {
 			return roomCreation{}, netcode.ErrRoomLocked
 		}
-		if source.owner != owner || mode.Parent != source.definition.Mode {
+		linkedActivity = source.definition.Personal && mode.acceptsLinkedActivity() && request.Unlisted && !request.Personal && requestID != ""
+		if source.owner != owner || mode.Parent != source.definition.Mode && !linkedActivity {
 			return roomCreation{}, ErrForbidden
 		}
-		if source.definition.Personal {
+		if source.definition.Personal && !linkedActivity {
 			if !mode.PersonalWorld {
 				return roomCreation{}, ErrForbidden
 			}
@@ -49,6 +51,9 @@ func (r *Rooms) inspectRoomCreation(owner string, request *roomdirectory.CreateR
 			continue
 		}
 		if parent != "" && item.parentRoom == parent && item.definition.Mode == request.Mode {
+			if linkedActivity && item.requestID != requestID {
+				return roomCreation{}, ErrConflict
+			}
 			return roomCreation{existing: r.view(item)}, nil
 		}
 		if item.owner != owner || item.parentRoom != "" {

@@ -14,14 +14,21 @@ import (
 )
 
 type ActivityRule struct {
-	Solo        bool `json:"solo"`
-	Multiplayer bool `json:"multiplayer"`
-	Players     int  `json:"players,omitempty"`
+	Dungeon     *DungeonRule `json:"dungeon,omitempty"`
+	Solo        bool         `json:"solo"`
+	Multiplayer bool         `json:"multiplayer"`
+	Players     int          `json:"players,omitempty"`
+}
+
+func (rule ActivityRule) CloneDefinition() ActivityRule {
+	rule.Dungeon = rule.Dungeon.clone()
+	return rule
 }
 
 type Activity struct {
-	Key  string `json:"key"`
-	Name string `json:"name"`
+	Key                string `json:"key"`
+	Name               string `json:"name"`
+	WorldPartyCapacity int    `json:"world_party_capacity,omitempty"`
 	ActivityRule
 }
 
@@ -32,6 +39,17 @@ type activityEntry struct {
 
 func (s *Service) SetActivities(activities []Activity) {
 	s.activities = slices.Clone(activities)
+	for i := range s.activities {
+		s.activities[i].ActivityRule = s.activities[i].ActivityRule.CloneDefinition()
+	}
+}
+
+func (s *Service) activity(key string) (Activity, bool) {
+	index := slices.IndexFunc(s.activities, func(activity Activity) bool { return activity.Key == key })
+	if index < 0 {
+		return Activity{}, false
+	}
+	return s.activities[index], true
 }
 
 func (s *Service) registerActivities(routes PlayerRoutes) {
@@ -53,11 +71,10 @@ func (s *Service) enterActivity(w http.ResponseWriter, r *http.Request, user ide
 	if err := httpjson.Read(w, r, &input); err != nil {
 		return err
 	}
-	index := slices.IndexFunc(s.activities, func(activity Activity) bool { return activity.Key == r.PathValue("activity") })
-	if index < 0 {
+	activity, found := s.activity(r.PathValue("activity"))
+	if !found {
 		return postgres.ErrNotFound
 	}
-	activity := s.activities[index]
 	switch input.Play {
 	case "solo":
 		if !activity.Solo || input.Party != "" || s.OpenActivityRoom == nil {

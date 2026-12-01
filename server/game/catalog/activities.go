@@ -6,18 +6,24 @@ import (
 	"fmt"
 
 	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 )
 
-func (c *Catalog) configurePlayerEntry(settings Settings) error {
-	activities := settings.Activities
-	defaults := activities == nil
-	if defaults {
-		activities = map[string]game.ActivityRule{
-			"arena":  {Solo: true, Multiplayer: true, Players: 2},
-			"skyway": {Solo: true, Multiplayer: true, Players: 2},
-		}
+func activityRules(settings Settings) (map[string]game.ActivityRule, bool) {
+	if settings.Activities != nil {
+		return settings.Activities, false
 	}
+	return map[string]game.ActivityRule{
+		"arena":  {Solo: true, Multiplayer: true, Players: 2},
+		"skyway": {Solo: true, Multiplayer: true, Players: 2},
+		"forest-trial": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{
+			Entrances: []game.DungeonEntrance{{Key: "camp", Map: "expedition", Position: exploration.Point{}, Radius: 1_000}},
+		}},
+	}, true
+}
+
+func (c *Catalog) configurePlayerEntry(settings Settings, activities map[string]game.ActivityRule, defaults bool) error {
 	special := make(map[string]bool, len(settings.SpecialRoomModes))
 	for _, key := range settings.SpecialRoomModes {
 		if _, enabled := c.configs[key]; !enabled || special[key] {
@@ -59,13 +65,27 @@ func (c *Catalog) configurePlayerEntry(settings Settings) error {
 		if mode.Key == "arena" && settings.ArenaRecovery {
 			return fmt.Errorf("gameplay.arena_recovery requires arena to use special room entry")
 		}
+		worldPartyCapacity := 0
+		if rule.Dungeon != nil {
+			if err := rule.Dungeon.Validate(c.layouts[mode.Key], c.start, c.layouts); err != nil {
+				return fmt.Errorf("gameplay.activities.%s.dungeon: %w", mode.Key, err)
+			}
+			for _, entrance := range rule.Dungeon.Entrances {
+				if _, enabled := c.configs[entrance.Map]; !enabled {
+					return fmt.Errorf("gameplay.activities.%s uses disabled entrance map %q", mode.Key, entrance.Map)
+				}
+			}
+			if rule.Multiplayer && len(rule.Dungeon.Entrances) != 0 {
+				worldPartyCapacity = capacity
+			}
+		}
 		mode.PlayerEntry, mode.ActivityPlayers = backend.ActivityPlayerRoom, rule.Players
 		mode.Options.EndWhenVacant = true
 		mode.Options.Recovery = nil
 		if rule.Multiplayer && len(mode.Matchmaking.WaitStages) == 0 {
 			mode.Matchmaking.WaitStages = []backend.MatchWaitStage{{}}
 		}
-		c.activities = append(c.activities, game.Activity{Key: mode.Key, Name: mode.Name, ActivityRule: rule})
+		c.activities = append(c.activities, game.Activity{Key: mode.Key, Name: mode.Name, WorldPartyCapacity: worldPartyCapacity, ActivityRule: rule.CloneDefinition()})
 	}
 	if !defaults {
 		for key := range activities {

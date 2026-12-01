@@ -15,6 +15,12 @@ public partial class BackendLobby
     private BackendMatch? _activityMatch;
     private string? _lastMatchedTicket;
 
+    internal bool IsDungeon(BackendGrant grant) =>
+        _activities.Any(activity => activity.Key == grant.Room.Mode && activity.Dungeon is not null);
+
+    internal Task<BackendGrant> ExitDungeonAsync(BackendGrant grant) =>
+        _backend!.ExitActivityAsync(grant, _lifetime.Token);
+
     private BackendActivity? SelectedActivity => Picked(_activityPicker, _activities);
     private bool MatchingActivity => _activityMatch?.State is "queued" or "preparing" or "confirming" or "allocating";
 

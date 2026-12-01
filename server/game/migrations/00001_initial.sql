@@ -58,6 +58,39 @@ CREATE TABLE player_character_bonds (
     sample_micros BIGINT NOT NULL DEFAULT 0 CHECK (sample_micros BETWEEN 0 AND control_micros)
 );
 
+CREATE TABLE dungeon_parties (
+    id VARCHAR(64) COLLATE "C" PRIMARY KEY,
+    owner_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    request_key VARCHAR(96) COLLATE "C" NOT NULL,
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
+    source_room VARCHAR(64) COLLATE "C" NOT NULL,
+    source_map VARCHAR(64) COLLATE "C" NOT NULL,
+    source_epoch CHAR(16) COLLATE "C" NOT NULL,
+    activity_key VARCHAR(64) COLLATE "C" NOT NULL,
+    entrance_key VARCHAR(64) COLLATE "C" NOT NULL,
+    ready_until TIMESTAMPTZ(6) NOT NULL DEFAULT (statement_timestamp() + interval '90 seconds'),
+    check_after TIMESTAMPTZ(6) NOT NULL DEFAULT (statement_timestamp() + interval '90 seconds'),
+    started BOOLEAN NOT NULL DEFAULT FALSE,
+    activity_room VARCHAR(64) COLLATE "C" UNIQUE,
+    ended_at TIMESTAMPTZ(6),
+    UNIQUE (owner_id,request_key),
+    CHECK (activity_room IS NULL OR started)
+);
+
+CREATE INDEX dungeon_party_checks ON dungeon_parties (check_after, id) WHERE ended_at IS NULL;
+CREATE INDEX dungeon_party_expiry ON dungeon_parties (ended_at, id) WHERE ended_at IS NOT NULL;
+CREATE INDEX dungeon_party_world ON dungeon_parties (world_id);
+
+CREATE TABLE dungeon_party_members (
+    party_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES dungeon_parties(id) ON DELETE CASCADE,
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    character_id VARCHAR(64) COLLATE "C" REFERENCES characters(id) ON DELETE CASCADE,
+    PRIMARY KEY (party_id, account_id)
+);
+
+CREATE INDEX dungeon_party_account ON dungeon_party_members (account_id, party_id);
+CREATE INDEX dungeon_party_character ON dungeon_party_members (character_id) WHERE character_id IS NOT NULL;
+
 CREATE TABLE player_revival_unlocks (
     world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_main_worlds(world_id) ON DELETE CASCADE,
     map_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (map_key <> ''),

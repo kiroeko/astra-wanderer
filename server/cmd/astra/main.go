@@ -375,6 +375,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	gameService.EditableWorld = gameplayHost
 	gameService.PersonalWorld = gameplayHost
 	gameService.Passages = gameplayHost
+	gameService.ActivityRooms = gameplayHost
 	gameService.SignalRoom = rooms.Signal
 	gameService.OwnedPersonalRooms = rooms.OwnedPersonalRooms
 	gameService.HasFormationSeat = rooms.HasAccountSeat
@@ -434,8 +435,8 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 	}
 	workers.Go(func() {
 		jobs.Periodic(runCtx, time.Minute, time.Second, nil, func(work context.Context) {
-			if err := gameService.PruneExpiredLoot(work); err != nil && runCtx.Err() == nil {
-				logger.Warn("Expired ground loot could not be cleaned up", "error", err)
+			if err := errors.Join(gameService.PruneExpiredLoot(work), gameService.PruneDungeonParties(work)); err != nil && runCtx.Err() == nil {
+				logger.Warn("Temporary gameplay records could not be cleaned up", "error", err)
 			}
 		})
 	})

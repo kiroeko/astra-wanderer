@@ -68,6 +68,12 @@ func (r gameplayRooms) UpdatePersonalMemberWorld(ctx context.Context, room strin
 		})
 }
 
+func (r gameplayRooms) TransferLinkedActivity(ctx context.Context, from, to string, caller identity.Identity,
+	character, key, request string, plan func(game.RoomObservation) (admission.LinkedTransfer, error)) (admission.Grant, error) {
+	return r.Rooms.TransferLinkedActivity(ctx, from, to, caller, character, key, request,
+		func(member backend.MemberRoom) (admission.LinkedTransfer, error) { return plan(observeMember(member)) })
+}
+
 func (r gameplayRooms) Transfer(ctx context.Context, from string, caller identity.Identity, character, key, request string,
 	plan func(game.RoomObservation) (admission.LinkedTransfer, error)) (admission.Grant, error) {
 	return r.Rooms.Transfer(ctx, from, caller, character, key, request,

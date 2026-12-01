@@ -1,6 +1,13 @@
 namespace Astra.Network;
 
-public sealed record BackendActivity(string Key, string Name, int Players, bool Solo, bool Multiplayer);
+public sealed record BackendActivity(string Key, string Name, int Players, bool Solo, bool Multiplayer,
+    BackendDungeon? Dungeon = null, int WorldPartyCapacity = 0);
+public sealed record BackendDungeon(BackendDungeonEntrance[]? Entrances);
+public sealed record BackendDungeonEntrance(string Key, string Map, Position Position, int Radius);
+public sealed record BackendDungeonPartyMember(string AccountId, string? CharacterId);
+public sealed record BackendDungeonParty(string Id, string OwnerId, string WorldId, string SourceRoom, string SourceMap,
+    string Activity, string Entrance, DateTimeOffset ReadyUntil, bool Started, string? ActivityRoom,
+    DateTimeOffset? EndedAt, BackendDungeonPartyMember[] Members);
 public sealed record BackendActivityEntry(BackendGrant? Grant, BackendMatch? Match);
 
 public sealed partial class BackendClient
@@ -12,4 +19,35 @@ public sealed partial class BackendClient
         CancellationToken stop = default) =>
         AuthorizedAsync<BackendActivityEntry>(HttpMethod.Post, $"v1/activities/{Uri.EscapeDataString(activity)}/enter",
             new { Play = multiplayer ? "multiplayer" : "solo", PartyId = party ?? "" }, stop);
+
+    public Task<BackendDungeonParty[]> DungeonPartiesAsync(CancellationToken stop = default) =>
+        AuthorizedAsync<BackendDungeonParty[]>(HttpMethod.Get, "v1/dungeon-parties", null, stop);
+
+    public Task<BackendDungeonParty> InviteDungeonPartyAsync(BackendGrant current, string activity, string entrance,
+        IReadOnlyList<string> guests, string request, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendDungeonParty>(HttpMethod.Post, DungeonPartyPath(current.Room.Id),
+            new { current.CharacterId, Activity = activity, Entrance = entrance, Guests = guests }, stop, request);
+
+    public Task<BackendDungeonParty> SetDungeonReadyAsync(BackendGrant current, string party, bool ready,
+        CancellationToken stop = default) =>
+        AuthorizedAsync<BackendDungeonParty>(HttpMethod.Put, DungeonPartyPath(current.Room.Id, party, "ready"),
+            new { current.CharacterId, Ready = ready }, stop);
+
+    public Task<BackendDungeonParty> StartDungeonPartyAsync(BackendGrant current, string party, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendDungeonParty>(HttpMethod.Post, DungeonPartyPath(current.Room.Id, party, "start"),
+            new { current.CharacterId }, stop);
+
+    public Task<BackendGrant> EnterDungeonPartyAsync(BackendGrant current, string party, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendGrant>(HttpMethod.Put, DungeonPartyPath(current.Room.Id, party, "enter"),
+            new { current.CharacterId }, stop);
+
+    public Task<BackendGrant> ExitActivityAsync(BackendGrant current, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendGrant>(HttpMethod.Put, $"v1/rooms/{Uri.EscapeDataString(current.Room.Id)}/activity-exit",
+            new { current.CharacterId }, stop);
+
+    private static string DungeonPartyPath(string room, string? party = null, string action = "")
+    {
+        var path = $"v1/rooms/{Uri.EscapeDataString(room)}/dungeon-parties";
+        return party is null ? path : $"{path}/{Uri.EscapeDataString(party)}/{action}";
+    }
 }

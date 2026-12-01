@@ -25,6 +25,7 @@ type Passage struct {
 	Target         string
 	TargetEpoch    string
 	WorldID        string
+	LinkedActivity bool
 	ReservationEnd time.Time
 	// Local checkpoint boundary after removing the source actor. The prepared
 	// receipt binds the actor rather than a tick because removal can retry.
@@ -206,11 +207,17 @@ func lockPassageAuthority(ctx context.Context, tx *sql.Tx, p Passage, committing
 	}
 	err = tx.QueryRowContext(ctx, `SELECT dest.mode_key FROM hosted_rooms src JOIN hosted_rooms dest ON dest.id = $3
 		WHERE src.host_id = $1 AND dest.host_id = $1 AND src.id = $2 AND src.recovery_ready AND dest.recovery_ready
-		AND (src.parent_room_id = dest.id OR dest.parent_room_id = src.id
-			OR $4 <> '' AND src.id <> dest.id AND src.parent_room_id = dest.parent_room_id)
-		AND (NOT EXISTS (SELECT 1 FROM world_states w WHERE w.id IN (src.world_id, dest.world_id) AND w.personal)
-			AND $4 = '' OR $4 <> '' AND src.world_id = $4 AND dest.world_id = $4
-			AND EXISTS (SELECT 1 FROM world_states w WHERE w.id = $4 AND w.personal))`+roomLock, host, p.Source, p.Target, p.WorldID).Scan(&mode)
+		AND (
+			NOT $5 AND (src.parent_room_id = dest.id OR dest.parent_room_id = src.id
+				OR $4 <> '' AND src.id <> dest.id AND src.parent_room_id = dest.parent_room_id)
+			AND (NOT EXISTS (SELECT 1 FROM world_states w WHERE w.id IN (src.world_id, dest.world_id) AND w.personal)
+				AND $4 = '' OR $4 <> '' AND src.world_id = $4 AND dest.world_id = $4
+				AND EXISTS (SELECT 1 FROM world_states w WHERE w.id = $4 AND w.personal))
+			OR $5 AND $4 <> '' AND src.owner_id=dest.owner_id
+				AND EXISTS (SELECT 1 FROM world_states w WHERE w.id=$4 AND w.personal AND w.retired_at IS NULL)
+				AND (src.world_id=$4 AND dest.world_id IS NULL AND dest.unlisted AND dest.parent_room_id=src.id
+					OR dest.world_id=$4 AND src.world_id IS NULL AND src.unlisted AND src.parent_room_id=dest.id)
+		)`+roomLock, host, p.Source, p.Target, p.WorldID, p.LinkedActivity).Scan(&mode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", directory.ErrUnavailable
 	}
@@ -234,8 +241,11 @@ func lockPassageAuthority(ctx context.Context, tx *sql.Tx, p Passage, committing
 		var room string
 		err := tx.QueryRowContext(ctx, `SELECT room_id FROM personal_world_memberships
 			WHERE character_id = $1 AND world_id = $2 AND session_id = $3 AND token <> ''
-			AND room_id IN ($4, $5) AND host_id = $6 AND host_incarnation = $7 FOR UPDATE`,
-			p.Character, p.WorldID, p.Session, p.Source, p.Target, host, p.Authority.Incarnation).Scan(&room)
+			AND room_id IN ($4, $5) AND host_id = $6 AND host_incarnation = $7
+			AND (NOT $8 OR EXISTS (SELECT 1 FROM authorized_personal_world_memberships approved
+				WHERE approved.character_id=$1 AND approved.world_id=$2 AND approved.session_id=$3))
+			FOR UPDATE`,
+			p.Character, p.WorldID, p.Session, p.Source, p.Target, host, p.Authority.Incarnation, p.LinkedActivity).Scan(&room)
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", ErrForbidden
 		}

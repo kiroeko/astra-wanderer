@@ -209,6 +209,21 @@ type LinkedTransfer = admission.LinkedTransfer
 
 func (r *Rooms) Transfer(ctx context.Context, from string, caller Identity, character, key, request string,
 	plan func(MemberRoom) (LinkedTransfer, error)) (admission.Grant, error) {
+	return r.transfer(ctx, from, "", caller, character, key, request, plan)
+}
+
+// TransferLinkedActivity crosses the boundary of an explicitly created
+// activity. The caller validates participation before preparing a transfer.
+func (r *Rooms) TransferLinkedActivity(ctx context.Context, from, to string, caller Identity, character, key, request string,
+	plan func(MemberRoom) (LinkedTransfer, error)) (admission.Grant, error) {
+	if !ValidKey(to, 64) {
+		return admission.Grant{}, ErrInvalid
+	}
+	return r.transfer(ctx, from, to, caller, character, key, request, plan)
+}
+
+func (r *Rooms) transfer(ctx context.Context, from, to string, caller Identity, character, key, request string,
+	plan func(MemberRoom) (LinkedTransfer, error)) (admission.Grant, error) {
 	if !ValidKey(character, 64) || !ValidKey(key, 64) || !ValidKey(request, 96) || plan == nil || r.store == nil {
 		return admission.Grant{}, ErrInvalid
 	}
@@ -224,7 +239,8 @@ func (r *Rooms) Transfer(ctx context.Context, from string, caller Identity, char
 	if placed.account == caller.ID && placed.passage != nil {
 		past := placed.passage
 		if past.intent.Request == request {
-			if past.intent.Source != from || past.intent.Portal != key {
+			if past.intent.Source != from || past.intent.Portal != key ||
+				to != "" && past.intent.Target != to {
 				return admission.Grant{}, ErrConflict
 			}
 			if past.intent.Session != caller.SessionID {
@@ -257,6 +273,13 @@ func (r *Rooms) Transfer(ctx context.Context, from string, caller Identity, char
 	if err := r.checkModeAdmission(ctx, target.Mode); err != nil {
 		return admission.Grant{}, err
 	}
+	if to != "" {
+		destination, err := r.linkedActivityDestination(ctx, member.Room, to, target.Mode, caller, character)
+		if err != nil {
+			return admission.Grant{}, err
+		}
+		return r.beginPassage(ctx, placed, destination, caller, character, key, request, member, target, true)
+	}
 	if caller.ID != member.Room.Owner && r.modes[member.Room.Mode].visitScope() != r.modes[target.Mode].visitScope() {
 		return admission.Grant{}, ErrForbidden
 	}
@@ -270,7 +293,36 @@ func (r *Rooms) Transfer(ctx context.Context, from string, caller Identity, char
 	if err != nil {
 		return admission.Grant{}, err
 	}
-	return r.beginPassage(ctx, placed, destination, caller, character, key, request, member, target)
+	return r.beginPassage(ctx, placed, destination, caller, character, key, request, member, target, false)
+}
+
+func (r *Rooms) linkedActivityDestination(ctx context.Context, source roomdirectory.RoomView, to, mode string, caller Identity, character string) (roomdirectory.RoomView, error) {
+	target, err := r.Get(to)
+	if err != nil {
+		return roomdirectory.RoomView{}, err
+	}
+	saved, activity := source, target
+	if target.Personal {
+		saved, activity = target, source
+	}
+	if target.Mode != mode || !saved.Personal || saved.WorldID == "" || activity.Personal ||
+		activity.WorldID != "" || !activity.Unlisted || activity.ParentRoom != saved.ID ||
+		saved.Owner != activity.Owner || !r.modes[activity.Mode].acceptsLinkedActivity() {
+		return roomdirectory.RoomView{}, ErrForbidden
+	}
+	if caller.ID != saved.Owner {
+		if err := admission.RequireOnlineOwner(ctx, r.store.db, saved.Owner); err != nil {
+			return roomdirectory.RoomView{}, err
+		}
+	}
+	var eligible bool
+	err = r.store.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM authorized_personal_world_memberships
+		WHERE character_id=$1 AND world_id=$2 AND room_id=$3 AND session_id=$4)`,
+		character, saved.WorldID, source.ID, caller.SessionID).Scan(&eligible)
+	if err == nil && !eligible {
+		err = ErrForbidden
+	}
+	return target, err
 }
 
 func (r *Rooms) linkedRoom(ctx context.Context, source roomdirectory.RoomView, modeKey string) (roomdirectory.RoomView, error) {
@@ -305,7 +357,7 @@ func (r *Rooms) linkedRoom(ctx context.Context, source roomdirectory.RoomView, m
 }
 
 func (r *Rooms) beginPassage(ctx context.Context, source placement, destination roomdirectory.RoomView, caller Identity, character, key, request string,
-	member MemberRoom, transfer LinkedTransfer) (admission.Grant, error) {
+	member MemberRoom, transfer LinkedTransfer, linkedActivity bool) (admission.Grant, error) {
 	target, found := r.localRoom(destination.ID)
 	if !found {
 		return admission.Grant{}, ErrNotFound
@@ -371,9 +423,12 @@ func (r *Rooms) beginPassage(ctx context.Context, source placement, destination 
 		Character: character, Request: request, Portal: key, Source: source.room.Name(), Target: target.Name(),
 		SourceEpoch: fmt.Sprintf("%016x", source.room.Epoch()), SourceActor: uint32(member.Actor.ID),
 		TargetEpoch: fmt.Sprintf("%016x", target.Epoch()), ReservationEnd: grant.ExpiresAt.Truncate(time.Microsecond),
+		LinkedActivity: linkedActivity,
 	}
 	if destination.Personal {
 		intent.WorldID = destination.WorldID
+	} else if linkedActivity {
+		intent.WorldID = member.Room.WorldID
 	}
 	if r.directory != nil {
 		intent.Authority = r.directory.seatAuthority()
@@ -467,6 +522,9 @@ func (r *Rooms) finishPassage(ctx context.Context, character string, passage *pa
 		placed.room = passage.target
 		placed.access.Session = passage.intent.Session
 		placed.progress = passage.progress
+		if passage.intent.LinkedActivity {
+			placed.visitSuspended = !passage.grant.Room.Personal
+		}
 		r.setPlacement(character, placed)
 	}
 	if r.directory != nil {

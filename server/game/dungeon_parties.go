@@ -1,0 +1,306 @@
+package game
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"fmt"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+)
+
+var errDungeonPartyNotReady = &httpapi.HTTPError{Status: http.StatusConflict, Code: "dungeon_party_not_ready",
+	Message: "everyone in the party must confirm at the entrance"}
+
+func (s *Service) registerDungeonParties(routes GameplayRoutes) {
+	routes.Protect("GET /v1/dungeon-parties", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
+		parties, err := listDungeonParties(r.Context(), s.Store.DB(), user.ID)
+		return httpjson.OK(w, parties, err)
+	})
+	routes.ProtectRoom("POST /v1/rooms/{room}/dungeon-parties", s.inviteDungeonParty)
+	routes.ProtectRoom("PUT /v1/rooms/{room}/dungeon-parties/{party}/ready", s.readyDungeonParty)
+	routes.ProtectRoom("POST /v1/rooms/{room}/dungeon-parties/{party}/start", s.startDungeonParty)
+	routes.Protect("PUT /v1/rooms/{room}/dungeon-parties/{party}/enter", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
+		return s.enterDungeonParty(w, r, user, routes)
+	})
+	routes.Protect("PUT /v1/rooms/{room}/activity-exit", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
+		return s.exitActivity(w, r, user, routes)
+	})
+}
+
+func (s *Service) inviteDungeonParty(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
+	var input struct {
+		Character string   `json:"character_id"`
+		Activity  string   `json:"activity"`
+		Entrance  string   `json:"entrance"`
+		Guests    []string `json:"guests"`
+	}
+	request := r.Header.Get("Idempotency-Key")
+	if err := httpjson.Read(w, r, &input); err != nil || !keys.Valid(input.Character, 64) || !keys.Valid(request, 96) {
+		return postgres.ErrInvalid
+	}
+	activity, found := s.activity(input.Activity)
+	if !found || activity.WorldPartyCapacity == 0 {
+		return postgres.ErrNotFound
+	}
+	entrance, found := activity.Dungeon.Entrance(input.Entrance)
+	if !found || len(input.Guests) == 0 || len(input.Guests) >= activity.WorldPartyCapacity {
+		return postgres.ErrInvalid
+	}
+	members := make([]DungeonPartyMember, 0, 1+len(input.Guests))
+	members = append(members, DungeonPartyMember{Account: user.ID, Character: input.Character})
+	for _, guest := range input.Guests {
+		if !keys.Valid(guest, 64) || slices.ContainsFunc(members, func(m DungeonPartyMember) bool { return m.Account == guest }) {
+			return postgres.ErrInvalid
+		}
+		members = append(members, DungeonPartyMember{Account: guest})
+	}
+	slices.SortFunc(members, func(a, b DungeonPartyMember) int {
+		return cmp.Compare(a.Account, b.Account)
+	})
+	ctx, room := r.Context(), r.PathValue("room")
+	var party DungeonParty
+	err := s.withDungeonEntrance(ctx, room, user, input.Character, entrance, func(tx *sql.Tx, seat ExplorationSeat) error {
+		position := seat.Observation()
+		if position.Owner != user.ID {
+			return identity.ErrForbidden
+		}
+		// The invite roster belongs to this world and map. A guest's own
+		// confirmation still fences their real seat and game session.
+		nearby, err := s.ActivityRooms.ConnectedAccounts(room)
+		if err != nil {
+			return err
+		}
+		for _, guest := range input.Guests {
+			if !slices.Contains(nearby, guest) {
+				return identity.ErrForbidden
+			}
+		}
+		party, err = insertDungeonParty(ctx, tx, DungeonParty{ID: rand.Text(), Owner: user.ID, World: position.WorldID,
+			SourceRoom: room, SourceMap: position.Mode, SourceEpoch: epochKey(seat.AuthorityEpoch()),
+			Activity: activity.Key, Entrance: entrance.Key, Members: members}, request)
+		return err
+	})
+	return httpjson.OK(w, party, err)
+}
+
+type dungeonReadyInput struct {
+	Character string `json:"character_id"`
+	Ready     *bool  `json:"ready"`
+}
+
+func (s *Service) readyDungeonParty(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
+	var input dungeonReadyInput
+	if err := httpjson.Read(w, r, &input); err != nil || input.Ready == nil || !keys.Valid(input.Character, 64) {
+		return postgres.ErrInvalid
+	}
+	ctx, room := r.Context(), r.PathValue("room")
+	party, _, entrance, err := s.dungeonPartyEntry(ctx, r.PathValue("party"), room, user.ID)
+	if err != nil {
+		return err
+	}
+	if party.Owner == user.ID && !*input.Ready {
+		return postgres.ErrInvalid
+	}
+	var updated DungeonParty
+	err = s.withDungeonEntrance(ctx, room, user, input.Character, entrance, func(tx *sql.Tx, seat ExplorationSeat) error {
+		current, err := lockEntranceParty(ctx, tx, party, seat, user.ID)
+		if err != nil {
+			return err
+		}
+		if current.Started {
+			return postgres.ErrConflict
+		}
+		character := input.Character
+		if !*input.Ready {
+			character = ""
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE dungeon_party_members SET character_id=NULLIF($3,'')
+			WHERE party_id=$1 AND account_id=$2`, party.ID, user.ID, character); err != nil {
+			return err
+		}
+		updated, err = readDungeonParty(ctx, tx, party.ID, user.ID, false)
+		return err
+	})
+	return httpjson.OK(w, updated, err)
+}
+
+func (s *Service) startDungeonParty(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
+	var input passagePlayer
+	if err := httpjson.Read(w, r, &input); err != nil || !keys.Valid(input.Character, 64) {
+		return postgres.ErrInvalid
+	}
+	ctx, room := r.Context(), r.PathValue("room")
+	party, _, entrance, err := s.dungeonPartyEntry(ctx, r.PathValue("party"), room, user.ID)
+	if err != nil {
+		return err
+	}
+	if party.Owner != user.ID {
+		return identity.ErrForbidden
+	}
+	err = s.withDungeonEntrance(ctx, room, user, input.Character, entrance, func(tx *sql.Tx, seat ExplorationSeat) error {
+		current, err := lockEntranceParty(ctx, tx, party, seat, user.ID)
+		if err != nil {
+			return err
+		}
+		if current.Started {
+			party = current
+			return nil
+		}
+		if len(current.Members) < 2 {
+			return errDungeonPartyNotReady
+		}
+		for _, member := range current.Members {
+			if member.Character == "" {
+				return errDungeonPartyNotReady
+			}
+			if err := s.Exploration.WithMember(room, identity.Identity{Account: identity.Account{ID: member.Account}}, member.Character, func(seat ExplorationSeat) error {
+				observed := seat.Observation()
+				if !observed.HasActor || !withinDungeonEntrance(observed.Actor, entrance) {
+					return errInteractionOutOfRange
+				}
+				return nil
+			}); err != nil {
+				return errDungeonPartyNotReady
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE dungeon_parties SET started=TRUE,
+			ready_until=statement_timestamp() + interval '90 seconds',
+			check_after=statement_timestamp() + interval '90 seconds' WHERE id=$1`, current.ID); err != nil {
+			return err
+		}
+		party, err = readDungeonParty(ctx, tx, current.ID, user.ID, false)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	instance, err := s.ActivityRooms.OpenLinkedActivity(ctx, room, party.Owner, party.Activity, "dungeon-"+party.ID)
+	if err != nil {
+		return err
+	}
+	if instance.ParentRoom != room || instance.Owner != party.Owner || instance.Personal ||
+		instance.WorldID != "" || instance.Mode != party.Activity {
+		return postgres.ErrConflict
+	}
+	party.ActivityRoom = instance.ID
+	return httpjson.OK(w, party, assignDungeonPartyRoom(ctx, s.Store.DB(), party.ID, instance.ID))
+}
+
+func (s *Service) dungeonPartyEntry(ctx context.Context, id, room, account string) (DungeonParty, Activity, DungeonEntrance, error) {
+	if s.ActivityRooms == nil || !keys.Valid(id, 64) {
+		return DungeonParty{}, Activity{}, DungeonEntrance{}, postgres.ErrNotFound
+	}
+	party, err := readDungeonParty(ctx, s.Store.DB(), id, account, false)
+	if err != nil {
+		return DungeonParty{}, Activity{}, DungeonEntrance{}, err
+	}
+	activity, found := s.activity(party.Activity)
+	if !found || activity.WorldPartyCapacity == 0 || party.SourceRoom != room || party.EndedAt != nil {
+		return DungeonParty{}, Activity{}, DungeonEntrance{}, postgres.ErrNotFound
+	}
+	entrance, found := activity.Dungeon.Entrance(party.Entrance)
+	if !found || entrance.Map != party.SourceMap {
+		return DungeonParty{}, Activity{}, DungeonEntrance{}, postgres.ErrNotFound
+	}
+	return party, activity, entrance, nil
+}
+
+func lockEntranceParty(ctx context.Context, tx *sql.Tx, party DungeonParty, seat ExplorationSeat, account string) (DungeonParty, error) {
+	position := seat.Observation()
+	if position.ID != party.SourceRoom || position.WorldID != party.World || position.Owner != party.Owner ||
+		epochKey(seat.AuthorityEpoch()) != party.SourceEpoch {
+		return DungeonParty{}, identity.ErrForbidden
+	}
+	current, err := readDungeonParty(ctx, tx, party.ID, account, true)
+	if err != nil {
+		return DungeonParty{}, err
+	}
+	if current.EndedAt != nil || !time.Now().Before(current.ReadyUntil) {
+		return DungeonParty{}, postgres.ErrConflict
+	}
+	return current, nil
+}
+
+func (s *Service) withDungeonEntrance(ctx context.Context, room string, caller identity.Identity, character string,
+	entrance DungeonEntrance, run func(*sql.Tx, ExplorationSeat) error) error {
+	if s.ActivityRooms == nil || s.Exploration == nil {
+		return postgres.ErrNotFound
+	}
+	return s.Exploration.WithMember(room, caller, character, func(seat ExplorationSeat) error {
+		member := seat.Observation()
+		if !member.HasActor || !member.Personal || member.Mode != entrance.Map {
+			return identity.ErrForbidden
+		}
+		reach, err := s.dungeonEntranceReach(ctx, member, entrance)
+		if err != nil {
+			return err
+		}
+		if !reach(member.Actor) {
+			return errInteractionOutOfRange
+		}
+		_, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
+			if _, err := seat.LockCharacter(ctx, tx); err != nil {
+				return struct{}{}, err
+			}
+			save, err := readPlayerSave(ctx, tx, caller.ID)
+			if err != nil {
+				return struct{}{}, err
+			}
+			if save.ProtagonistID != character {
+				return struct{}{}, identity.ErrForbidden
+			}
+			if err := s.requireDungeonQuestProgress(ctx, tx, caller.ID); err != nil {
+				return struct{}{}, err
+			}
+			return struct{}{}, run(tx, seat)
+		})
+		return err
+	})
+}
+
+func (s *Service) requireDungeonQuestProgress(ctx context.Context, tx *sql.Tx, account string) error {
+	cursors, err := readQuestCursors(ctx, tx, account)
+	if err != nil {
+		return err
+	}
+	for _, quest := range s.quests {
+		cursor := cursors[quest.Key]
+		if !cursor.Completed && (quest.Required || quest.Kind == "main" && cursor.Entered) {
+			return errQuestActivity
+		}
+	}
+	return nil
+}
+
+func (s *Service) dungeonEntranceReach(ctx context.Context, member RoomObservation, entrance DungeonEntrance) (func(netcode.ActorState) bool, error) {
+	layout := s.layouts[entrance.Map]
+	if layout == nil {
+		return nil, postgres.ErrNotFound
+	}
+	reachable, err := s.interactionReachability(ctx, layout, member)
+	if err != nil {
+		return nil, err
+	}
+	return func(actor netcode.ActorState) bool {
+		return withinDungeonEntrance(actor, entrance) && reachable(actor, entrance.Position)
+	}, nil
+}
+
+func withinDungeonEntrance(actor netcode.ActorState, entrance DungeonEntrance) bool {
+	return actor.Space == 0 && exploration.WithinRadius(entrance.Position, actor, entrance.Radius) &&
+		combat.ReadView(actor).GetHealth() > 0
+}
+
+func epochKey(epoch uint64) string { return fmt.Sprintf("%016x", epoch) }

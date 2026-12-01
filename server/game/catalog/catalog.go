@@ -85,7 +85,21 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	for _, declaration := range declarations {
 		knownModes[declaration.key] = true
 	}
-	start, err = start.WithWorldPolicies(settings.Worlds, questLayouts, knownModes)
+	activities, defaultActivities := activityRules(settings)
+	worldPolicies := maps.Clone(settings.Worlds)
+	if worldPolicies == nil {
+		worldPolicies = make(map[string]game.WorldPolicy)
+	}
+	for key, rule := range activities {
+		if rule.Dungeon == nil || questLayouts[key] == nil {
+			continue
+		}
+		if existing, configured := worldPolicies[key]; configured && !existing.EndsWhenVacant() {
+			return nil, fmt.Errorf("dungeon %q requires a temporary world without saved map changes", key)
+		}
+		worldPolicies[key] = game.WorldPolicy{Lifetime: game.WorldTemporary}
+	}
+	start, err = start.WithWorldPolicies(worldPolicies, questLayouts, knownModes)
 	if err != nil {
 		return nil, fmt.Errorf("gameplay.worlds: %w", err)
 	}
@@ -217,7 +231,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 		}
 		*mode = mode.CloneDefinition()
 	}
-	if err := c.configurePlayerEntry(settings); err != nil {
+	if err := c.configurePlayerEntry(settings, activities, defaultActivities); err != nil {
 		return nil, err
 	}
 	return c, nil

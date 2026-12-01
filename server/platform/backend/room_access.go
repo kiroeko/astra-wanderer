@@ -129,7 +129,7 @@ func (r *Rooms) checkRoomRevocation(ctx context.Context, account, character stri
 	}
 	var ownerOffline bool
 	if !state.Revoked && placed.access.Generation == state.Generation {
-		if placed.personalWorld == "" {
+		if placed.personalWorld == "" || placed.visitSuspended {
 			return nil
 		}
 		var present bool

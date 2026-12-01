@@ -132,6 +132,7 @@ type roomInstance struct {
 }
 
 type placement struct {
+	visitSuspended       bool // the seat is in a temporary activity outside its saved map
 	room                 *netcode.Room
 	account              string
 	personalWorld        string
@@ -1090,10 +1091,8 @@ func (r *Rooms) beginRoomClose(ctx context.Context, roomID, requester string, ma
 	if r.creatingParent == roomID {
 		return roomInstance{}, false, fmt.Errorf("a linked room is still starting: %w", ErrConflict)
 	}
-	for _, child := range r.items {
-		if child.parentRoom == roomID && !child.room.Closed() && occupied(child.room.Occupancy()) {
-			return roomInstance{}, false, fmt.Errorf("a linked room still holds players: %w", ErrConflict)
-		}
+	if r.roomsHoldingDescendants()[roomID] {
+		return roomInstance{}, false, fmt.Errorf("a linked room still holds players: %w", ErrConflict)
 	}
 	interval := time.Second / time.Duration(r.modes[item.definition.Mode].Options.Config.TicksPerSecond)
 	deadline := time.Now().Add(max(500*time.Millisecond, 2*interval))
@@ -1122,12 +1121,10 @@ func (r *Rooms) close(ctx context.Context, id string, item roomInstance) error {
 	}
 	// Idle, forced and interrupted close paths must retire linked rooms too.
 	// A linked room holds its own seats and delayed result receipts.
-	if item.parentRoom == "" {
-		for childID, child := range r.items {
-			if child.parentRoom == id {
-				if err := r.close(ctx, childID, child); err != nil {
-					return err
-				}
+	for childID, child := range r.items {
+		if child.parentRoom == id {
+			if err := r.close(ctx, childID, child); err != nil {
+				return err
 			}
 		}
 	}
@@ -1273,14 +1270,24 @@ func (r *Rooms) Reap(ctx context.Context) error {
 	return errors.Join(failures...)
 }
 
-// Called with mu held. Recheck this list after closing the transition barrier.
-func (r *Rooms) roomsDueToRetire(now time.Time) []string {
-	parentsWithVisitors := make(map[string]bool)
+// Called with mu held. A linked activity can keep both its source map
+// and that map's root alive while participants are away.
+func (r *Rooms) roomsHoldingDescendants() map[string]bool {
+	parents := make(map[string]bool)
 	for _, item := range r.items {
-		if item.parentRoom != "" && occupied(item.room.Occupancy()) {
-			parentsWithVisitors[item.parentRoom] = true
+		if item.parentRoom == "" || item.room.Closed() || !occupied(item.room.Occupancy()) {
+			continue
+		}
+		for id := item.parentRoom; id != "" && !parents[id]; id = r.items[id].parentRoom {
+			parents[id] = true
 		}
 	}
+	return parents
+}
+
+// Called with mu held. Recheck this list after closing the transition barrier.
+func (r *Rooms) roomsDueToRetire(now time.Time) []string {
+	parentsWithVisitors := r.roomsHoldingDescendants()
 	var due []string
 	for id, item := range r.items {
 		if r.creatingParent == id {

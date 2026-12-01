@@ -73,6 +73,17 @@ type Passages interface {
 	Transfer(ctx context.Context, from string, caller identity.Identity, character, key, request string, plan func(RoomObservation) (admission.LinkedTransfer, error)) (admission.Grant, error)
 }
 
+// ActivityRooms provides the host-owned seat transitions for a temporary
+// activity attached to a saved map. The game owns the roster and entry rules.
+type ActivityRooms interface {
+	ActivityAlive(ctx context.Context, room string) (bool, error)
+	ConnectedAccounts(room string) ([]string, error)
+	OpenLinkedActivity(ctx context.Context, origin, owner, mode, request string) (directory.RoomView, error)
+	TransferLinkedActivity(ctx context.Context, from, to string, caller identity.Identity, character, key, request string,
+		plan func(RoomObservation) (admission.LinkedTransfer, error)) (admission.Grant, error)
+	LeaveActivity(ctx context.Context, room string, caller identity.Identity, character string) error
+}
+
 type settlementSignal func(context.Context, directory.PersonalResultSource, uint64, string, []byte) error
 
 // Service wires this game's persistent operations to its host and content catalog.
@@ -84,6 +95,7 @@ type Service struct {
 	EditableWorld      EditableWorld
 	PersonalWorld      PersonalMemberWorld
 	Passages           Passages
+	ActivityRooms      ActivityRooms
 	layouts            map[string]*exploration.Layout
 	growth             GrowthRules
 	templates          TemplateCatalog

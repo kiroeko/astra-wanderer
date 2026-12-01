@@ -250,18 +250,30 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 ### 活动与特殊玩法入口
 
-`gameplay.activities` 按玩法键声明单人和联机入口。省略时，对已启用的 `arena` 和 `skyway` 自动开放单人及联机，两人即可开局。只有一席的模式默认只开放单人。传空对象可隐藏全部活动。
+`gameplay.activities` 按玩法键声明单人和联机入口。省略时，对已启用的 `arena`、`skyway` 和 `forest-trial` 自动开放单人及联机，两人即可开局。只有一席的模式默认只开放单人。传空对象可隐藏全部活动。
 
 ```json
 {
   "gameplay": {
     "activities": {
       "arena": { "solo": true, "multiplayer": true },
-      "skyway": { "solo": true, "multiplayer": true, "players": 2 }
+      "skyway": { "solo": true, "multiplayer": true, "players": 2 },
+      "forest-trial": {
+        "solo": true,
+        "multiplayer": true,
+        "players": 2,
+        "dungeon": {
+          "entrances": [
+            { "key": "camp", "map": "expedition", "position": { "x": 0, "z": 0 }, "radius": 1000 }
+          ]
+        }
+      }
     }
   }
 }
 ```
+
+`dungeon` 选择独立的临时战斗地图。它用 `entrances` 配置本世界的入场位置和交互半径，入口地图必须启用且属于永久世界。公开匹配按 `players` 开局，本世界组队采用该秘境的生效房间容量。配置启用宿主分组时，把同一个秘境和它的入口地图交给同一组宿主。[秘境组队与回程](GAMEPLAY_DESIGN.md#秘境组队和回程)
 
 自定义活动以 `players` 指定联机开局人数，范围为 2 至该玩法的 `max_players`，省略时使用容量上限。等待时限、确认和匹配偏好沿用对应配置。秘境和小游戏活动必须是独立临时玩法，不可同时声明为私人持久世界、任务变体或子地图。最后一位在线玩家离开后回收实例。
 

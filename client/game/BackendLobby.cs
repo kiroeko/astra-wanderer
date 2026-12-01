@@ -294,6 +294,7 @@ public partial class BackendLobby : Control
         BackendException { Code: "world_recovering" } => "原世界正在恢复，请稍后重试。",
         BackendException { Code: "world_visits_closed" } => "世界主人暂时关闭了来访。",
         BackendException { Code: "world_owner_offline" } => "世界主人已下线。",
+        BackendException { Code: "dungeon_party_not_ready" } => "队友都需要在秘境入口确认。",
         BackendException { Code: "main_quest_guests_present" } => "请等访客离开后再进入主线。",
         BackendException { Code: "portal_reentry_required" } => "传送已结束。请从大厅重新进入探索，角色将从最近保存的位置继续。",
         BackendException { Code: "client_release_mismatch" } => "客户端版本与服务器不同，请下载当前版本。",
