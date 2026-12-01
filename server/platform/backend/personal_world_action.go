@@ -110,8 +110,8 @@ func (p PersonalRoom) activeMembers(ctx context.Context, db personalMemberQuery,
 		WHERE m.world_id=$1 AND m.room_id=$2 AND m.host_id=$3 AND m.host_incarnation=$4
 			AND m.token<>'' AND m.character_id=ANY($5::varchar[]) AND w.personal AND w.retired_at IS NULL AND o.deletion_requested_at IS NULL
 			AND ($6='' OR (c.account_id=$6 AND m.session_id=$7))
-			AND (w.owner_id=c.account_id OR (w.visits_open AND EXISTS (SELECT 1 FROM personal_world_visitors v
-				WHERE v.world_id=w.id AND v.account_id=c.account_id)))
+			AND (w.owner_id=c.account_id OR (w.visits_open AND (m.visit_approved_until IS NOT NULL OR EXISTS (
+				SELECT 1 FROM personal_world_visitors v WHERE v.world_id=w.id AND v.account_id=c.account_id))))
 		ORDER BY m.character_id`
 	if lock {
 		query += ` FOR SHARE OF m`

@@ -96,7 +96,12 @@ func scanPersonalWorld(row rowScanner) (PersonalWorld, error) {
 const personalWorldsFor = `SELECT w.id,w.owner_id,w.mode_key,o.display_name,(w.owner_id=$1 OR COALESCE(v.can_edit,false)),w.visits_open,w.visits_enabled,w.temporary
 	FROM world_states w JOIN accounts o ON o.id=w.owner_id
 	LEFT JOIN personal_world_visitors v ON v.world_id=w.id AND v.account_id=$1
-	WHERE w.personal AND w.retired_at IS NULL AND o.deletion_requested_at IS NULL AND (w.owner_id=$1 OR v.account_id IS NOT NULL)`
+	WHERE w.personal AND w.retired_at IS NULL AND o.deletion_requested_at IS NULL AND
+	(w.owner_id=$1 OR v.account_id IS NOT NULL OR EXISTS (SELECT 1 FROM personal_world_visit_requests g
+		WHERE g.world_id=w.id AND g.account_id=$1 AND g.approved_until>statement_timestamp()) OR EXISTS (
+		SELECT 1 FROM personal_world_memberships m JOIN characters c ON c.id=m.character_id
+		WHERE m.world_id=w.id AND c.account_id=$1 AND m.token<>'' AND m.visit_approved_until IS NOT NULL
+		AND (m.room_id<>'' OR m.visit_approved_until>statement_timestamp())))`
 
 func (s *Store) personalWorld(ctx context.Context, world, account string) (PersonalWorld, error) {
 	return scanPersonalWorld(s.db.QueryRowContext(ctx, personalWorldsFor+` AND w.id=$2`, account, world))
@@ -169,8 +174,10 @@ func (s *Store) beginPersonalVisit(ctx context.Context, world string, user Ident
 
 func (s *Store) recoverPersonalVisit(ctx context.Context, world string, user Identity, character, oldRoom string) (worldMembership, error) {
 	membership, err := scanWorldMembership(s.db.QueryRowContext(ctx, `SELECT `+worldMembershipColumns+`
-		FROM personal_world_memberships WHERE character_id=$1 AND world_id=$2 AND session_id=$3
-		AND (room_id=$4 OR previous_room_id=$4) AND room_id<>'' AND token<>''`, character, world, user.SessionID, oldRoom))
+		FROM personal_world_memberships m WHERE m.character_id=$1 AND m.world_id=$2 AND m.session_id=$3
+		AND (m.room_id=$4 OR m.previous_room_id=$4) AND m.room_id<>'' AND m.token<>''
+		AND (m.visit_approved_until IS NULL OR EXISTS (SELECT 1 FROM hosted_seats s
+			WHERE s.character_id=m.character_id AND s.room_id=m.room_id AND s.access_session_id=m.session_id))`, character, world, user.SessionID, oldRoom))
 	if err != nil {
 		return worldMembership{}, err
 	}
@@ -184,8 +191,9 @@ func (s *Store) validatePersonalReservation(ctx context.Context, proof personalR
 		SELECT 1 FROM personal_world_memberships m JOIN world_states w ON w.id=m.world_id
 		JOIN accounts o ON o.id=w.owner_id
 		WHERE m.character_id=$1 AND m.world_id=$2 AND m.token=$3 AND m.session_id=$4 AND w.personal AND w.retired_at IS NULL AND
-			o.deletion_requested_at IS NULL AND (w.owner_id=$5 OR w.visits_open AND EXISTS (SELECT 1 FROM personal_world_visitors v
-			WHERE v.world_id=w.id AND v.account_id=$5))
+			o.deletion_requested_at IS NULL AND (w.owner_id=$5 OR w.visits_open AND
+			((m.visit_approved_until IS NOT NULL AND (m.room_id<>'' OR m.visit_approved_until>statement_timestamp())) OR
+			EXISTS (SELECT 1 FROM personal_world_visitors v WHERE v.world_id=w.id AND v.account_id=$5)))
 		)`, character.ID, proof.WorldID, proof.Token, character.roomAccess.Session, character.AccountID).Scan(&valid)
 	if err == nil && !valid {
 		return ErrForbidden
@@ -203,7 +211,9 @@ func (r *Rooms) recordPersonalReservation(ctx context.Context, room string, proo
 		room_id=$4,host_id=$6,host_incarnation=$7,updated_at=statement_timestamp()
 		FROM world_states w WHERE m.character_id=$1 AND m.world_id=$2 AND m.token=$3 AND m.session_id=$8
 			AND w.id=m.world_id AND w.personal AND w.retired_at IS NULL AND ($5='' OR m.room_id=$5 OR m.previous_room_id=$5)
-			AND (w.owner_id=$9 OR w.visits_open AND EXISTS (SELECT 1 FROM personal_world_visitors v WHERE v.world_id=w.id AND v.account_id=$9))`,
+			AND (w.owner_id=$9 OR w.visits_open AND
+			((m.visit_approved_until IS NOT NULL AND (m.room_id<>'' OR m.visit_approved_until>statement_timestamp())) OR
+			EXISTS (SELECT 1 FROM personal_world_visitors v WHERE v.world_id=w.id AND v.account_id=$9)))`,
 		character.ID, proof.WorldID, proof.Token, room, proof.RecoverFrom, r.node.ID, generation,
 		character.roomAccess.Session, character.AccountID)
 	if err != nil {

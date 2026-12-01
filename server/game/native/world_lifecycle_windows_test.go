@@ -305,6 +305,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		}
 		approval := worldPath + "/visit-requests/"
 		put(approval+b.ID, c.AccessToken, `{"allow":true}`, http.StatusNotFound)
+		put(approval+b.ID, a.AccessToken, `{"allow":true,"can_edit":true}`, http.StatusBadRequest)
 		put(approval+b.ID, a.AccessToken, `{"allow":true}`, http.StatusNoContent)
 		var guest admission.Grant
 		call(worldPath+"/visit", b.AccessToken, joinB, &guest, http.StatusOK)
@@ -313,6 +314,22 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		if guest.Room.ID != continued.Grant.Room.ID || reply.GetWelcome() == nil {
 			t.Fatalf("guest did not enter the owner's running world: %+v, %v", guest.Room, reply)
 		}
+		var listed []backend.PersonalWorld
+		call("/v1/personal-worlds", b.AccessToken, nil, &listed, http.StatusOK)
+		if !slices.ContainsFunc(listed, func(world backend.PersonalWorld) bool { return world.ID == aSave.WorldID && !world.CanEdit }) {
+			t.Fatal("approved visit did not expose the current world as read-only")
+		}
+		request(http.MethodDelete, worldPath+"/presence/"+bSave.ProtagonistID, b.AccessToken, "", http.StatusNoContent)
+		link.Close()
+		call(worldPath+"/visit", b.AccessToken, joinB, nil, http.StatusNotFound)
+		call(requestPath, b.AccessToken, struct{}{}, nil, http.StatusNoContent)
+		put(approval+b.ID, a.AccessToken, `{"allow":true}`, http.StatusNoContent)
+		call(worldPath+"/visit", b.AccessToken, joinB, &guest, http.StatusOK)
+		newVisit, _, reply := connect(guest, nil)
+		defer newVisit.Close()
+		if reply.GetWelcome() == nil {
+			t.Fatalf("a new approval did not allow a second visit: %v", reply)
+		}
 		call(requestPath, c.AccessToken, struct{}{}, nil, http.StatusNoContent)
 		put(approval+c.ID, a.AccessToken, `{"allow":true}`, http.StatusNoContent)
 		joinC := map[string]string{"character_id": cSave.ProtagonistID}
@@ -320,8 +337,8 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		call(worldPath+"/visit", c.AccessToken, joinC, &unused, http.StatusOK)
 		put(worldPath+"/visit-policy", b.AccessToken, `{"open":false}`, http.StatusNotFound)
 		put(worldPath+"/visit-policy", a.AccessToken, `{"open":false}`, http.StatusOK)
-		call(worldPath+"/visit", b.AccessToken, joinB, nil, http.StatusConflict)
-		call(worldPath+"/recover", b.AccessToken, map[string]string{"character_id": bSave.ProtagonistID, "room_id": guest.Room.ID}, nil, http.StatusConflict)
+		call(worldPath+"/visit", b.AccessToken, joinB, nil, http.StatusNotFound)
+		call(worldPath+"/recover", b.AccessToken, map[string]string{"character_id": bSave.ProtagonistID, "room_id": guest.Room.ID}, nil, http.StatusNotFound)
 		var retained directory.RoomView
 		awaitRecovery(t, ctx, func() bool {
 			call("/v1/rooms/"+continued.Grant.Room.ID, a.AccessToken, nil, &retained, http.StatusOK)
@@ -333,6 +350,9 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		if refused.GetFailure() == nil {
 			t.Fatalf("reopening restored an invalidated guest ticket: %v", refused)
 		}
+		call(worldPath+"/visit", c.AccessToken, joinC, nil, http.StatusNotFound)
+		call(requestPath, c.AccessToken, struct{}{}, nil, http.StatusNoContent)
+		put(approval+c.ID, a.AccessToken, `{"allow":true}`, http.StatusNoContent)
 		call(worldPath+"/visit", c.AccessToken, joinC, &unused, http.StatusOK)
 		if unused.Room.ID != retained.ID {
 			t.Fatal("reopening moved the owner out of their world")
@@ -420,7 +440,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	cLink.Close()
 	put(entry, b.AccessToken, interaction, http.StatusOK)
 	put(bWorld+"/visit-policy", b.AccessToken, `{"open":true}`, http.StatusOK)
-	call(bWorld+"/visit", c.AccessToken, joinC, nil, http.StatusConflict)
+	call(bWorld+"/visit", c.AccessToken, joinC, nil, http.StatusNotFound)
 	call("/v1/activities/arena/enter", b.AccessToken, map[string]string{"play": "solo"}, nil, http.StatusForbidden)
 	request(http.MethodDelete, bWorld+"/presence/"+bSave.ProtagonistID, b.AccessToken, "", http.StatusNoContent)
 	bRootLink.Close()
@@ -476,6 +496,8 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		WHERE account_id=$1`, b.ID); err != nil {
 		t.Fatal(err)
 	}
+	call(bVisits, c.AccessToken, struct{}{}, nil, http.StatusNoContent)
+	put(bWorld+"/visit-requests/"+c.ID, b.AccessToken, `{"allow":true}`, http.StatusNoContent)
 	call(bWorld+"/visit", c.AccessToken, joinC, &cGrant, http.StatusOK)
 	put("/v1/player-save/world-level", b.AccessToken, `{"level":2}`, http.StatusConflict)
 	request(http.MethodDelete, bWorld+"/presence/"+cSave.ProtagonistID, c.AccessToken, "", http.StatusNoContent)

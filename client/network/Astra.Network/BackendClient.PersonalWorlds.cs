@@ -16,10 +16,10 @@ public sealed partial class BackendClient
     public Task RequestWorldVisitAsync(string owner, CancellationToken stop = default) =>
         AuthorizedAsync<object?>(HttpMethod.Post, $"v1/player-save/world-visits/{Uri.EscapeDataString(owner)}", null, stop);
 
-    public Task ResolveWorldVisitAsync(string world, string applicant, bool allow, bool edit = false, CancellationToken stop = default) =>
+    public Task ResolveWorldVisitAsync(string world, string applicant, bool allow, CancellationToken stop = default) =>
         AuthorizedAsync<object?>(HttpMethod.Put,
             $"v1/personal-worlds/{Uri.EscapeDataString(world)}/visit-requests/{Uri.EscapeDataString(applicant)}",
-            new { Allow = allow, CanEdit = edit }, stop);
+            new { Allow = allow }, stop);
 
     public Task CancelWorldVisitRequestAsync(string world, CancellationToken stop = default) =>
         AuthorizedAsync<object?>(HttpMethod.Delete, $"v1/personal-worlds/{Uri.EscapeDataString(world)}/visit-requests", null, stop);

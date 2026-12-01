@@ -33,6 +33,7 @@ CREATE TABLE personal_world_visit_requests (
     world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     requested_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    approved_until TIMESTAMPTZ(6),
     PRIMARY KEY (world_id, account_id)
 );
 CREATE INDEX personal_world_visit_requests_account ON personal_world_visit_requests (account_id, world_id);
@@ -42,6 +43,7 @@ CREATE TABLE personal_world_memberships (
     world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
     session_id VARCHAR(64) COLLATE "C" NOT NULL,
     token VARCHAR(64) COLLATE "C" NOT NULL,
+    visit_approved_until TIMESTAMPTZ(6),
     room_id VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
     previous_room_id VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
     host_id VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',

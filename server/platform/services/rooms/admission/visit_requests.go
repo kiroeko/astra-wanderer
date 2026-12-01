@@ -27,7 +27,8 @@ type VisitRequest struct {
 const visitRequests = `SELECT w.id,o.id,o.display_name,a.id,a.display_name,r.requested_at,w.visits_open
 	FROM personal_world_visit_requests r JOIN world_states w ON w.id=r.world_id
 	JOIN accounts o ON o.id=w.owner_id JOIN accounts a ON a.id=r.account_id
-	WHERE (o.id=$1 OR a.id=$1) AND w.retired_at IS NULL AND o.deletion_requested_at IS NULL AND a.deletion_requested_at IS NULL`
+	WHERE (o.id=$1 OR a.id=$1) AND w.retired_at IS NULL AND o.deletion_requested_at IS NULL AND a.deletion_requested_at IS NULL
+	AND r.approved_until IS NULL`
 
 func VisitRequests(ctx context.Context, db *sql.DB, account string) ([]VisitRequest, error) {
 	rows, err := db.QueryContext(ctx, visitRequests+` ORDER BY r.requested_at DESC,w.id,a.id LIMIT 128`, account)
@@ -62,11 +63,12 @@ func RequestVisitTx(ctx context.Context, tx *sql.Tx, world, applicant string) er
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO personal_world_visit_requests(world_id,account_id)
 		SELECT $1::varchar,$2::varchar WHERE NOT EXISTS (SELECT 1 FROM personal_world_visitors WHERE world_id=$1 AND account_id=$2)
-		ON CONFLICT DO NOTHING`, world, applicant)
+		ON CONFLICT (world_id,account_id) DO UPDATE SET requested_at=statement_timestamp(),approved_until=NULL
+		WHERE personal_world_visit_requests.approved_until<=statement_timestamp()`, world, applicant)
 	return err
 }
 
-func ResolveVisitTx(ctx context.Context, tx *sql.Tx, world, owner, applicant string, allow, edit bool) error {
+func ResolveVisitTx(ctx context.Context, tx *sql.Tx, world, owner, applicant string, allow bool) error {
 	var open bool
 	if err := tx.QueryRowContext(ctx, `SELECT visits_open FROM world_states
 		WHERE id=$1 AND owner_id=$2 AND personal AND NOT temporary AND retired_at IS NULL FOR UPDATE`, world, owner).Scan(&open); err != nil {
@@ -80,18 +82,15 @@ func ResolveVisitTx(ctx context.Context, tx *sql.Tx, world, owner, applicant str
 			return err
 		}
 	}
-	var consumed string
-	err := tx.QueryRowContext(ctx, `DELETE FROM personal_world_visit_requests WHERE world_id=$1 AND account_id=$2 RETURNING account_id`,
-		world, applicant).Scan(&consumed)
-	if err != nil || !allow {
-		return err
+	var account string
+	if !allow {
+		return tx.QueryRowContext(ctx, `DELETE FROM personal_world_visit_requests WHERE world_id=$1 AND account_id=$2 RETURNING account_id`,
+			world, applicant).Scan(&account)
 	}
-	// An approval can add editing rights. A simultaneous explicit grant may
-	// already have added them, so approval must not downgrade that grant.
-	_, err = tx.ExecContext(ctx, `INSERT INTO personal_world_visitors(world_id,account_id,can_edit)
-		VALUES($1,$2,$3) ON CONFLICT(world_id,account_id) DO UPDATE SET can_edit=personal_world_visitors.can_edit OR EXCLUDED.can_edit`,
-		world, applicant, edit)
-	return err
+	return tx.QueryRowContext(ctx, `UPDATE personal_world_visit_requests
+		SET approved_until=COALESCE(approved_until,statement_timestamp()+INTERVAL '5 minutes')
+		WHERE world_id=$1 AND account_id=$2 AND (approved_until IS NULL OR approved_until>statement_timestamp()) RETURNING account_id`,
+		world, applicant).Scan(&account)
 }
 
 func checkVisitParticipants(ctx context.Context, tx *sql.Tx, owner, applicant string) error {
@@ -134,6 +133,9 @@ func SetVisitsSuspendedTx(ctx context.Context, tx *sql.Tx, world, owner string, 
 }
 
 func cancelGuestVisitsTx(ctx context.Context, tx *sql.Tx, world, owner string) ([]VisitDeparture, error) {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM personal_world_visit_requests WHERE world_id=$1 AND approved_until IS NOT NULL`, world); err != nil {
+		return nil, err
+	}
 	rows, err := tx.QueryContext(ctx, `UPDATE personal_world_memberships m SET token='',updated_at=statement_timestamp()
 		FROM characters c WHERE m.world_id=$1 AND c.id=m.character_id AND c.account_id<>$2 AND m.token<>''
 		RETURNING m.room_id,m.character_id,c.account_id`, world, owner)

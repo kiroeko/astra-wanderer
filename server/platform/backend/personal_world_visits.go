@@ -34,13 +34,12 @@ func (a *API) resolveWorldVisitRequest(w http.ResponseWriter, r *http.Request, u
 	world, applicant := r.PathValue("world"), r.PathValue("account")
 	var input struct {
 		Allow *bool `json:"allow"`
-		Edit  bool  `json:"can_edit"`
 	}
-	if !ValidKey(world, 64) || !ValidKey(applicant, 64) || ReadJSON(w, r, &input) != nil || input.Allow == nil || input.Edit && !*input.Allow {
+	if !ValidKey(world, 64) || !ValidKey(applicant, 64) || ReadJSON(w, r, &input) != nil || input.Allow == nil {
 		return ErrInvalid
 	}
 	_, err := InTx(r.Context(), a.store, func(tx *sql.Tx) (struct{}, error) {
-		return struct{}{}, admission.ResolveVisitTx(r.Context(), tx, world, user.ID, applicant, *input.Allow, input.Edit)
+		return struct{}{}, admission.ResolveVisitTx(r.Context(), tx, world, user.ID, applicant, *input.Allow)
 	})
 	return emptyResponse(w, visitRequestError(err))
 }

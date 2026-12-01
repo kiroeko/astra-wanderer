@@ -78,6 +78,7 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresStandaloneInventoryAndTrading/retiring_account_blocks_exchange"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresWorldWriteRejectsRevokedSession"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresSchemaComponentDependencies"),
+    (f"{SERVER_MODULE}/platform/backend", "TestPostgresWorldVisitApprovalIsConsumedByOneAdmission"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresAdministratorOpensPlayableUsernameAccount"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresPasswordRecoveryConsumesCodeAndRevokesSessions"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresClientAnalyticsBatches"),
@@ -85,6 +86,7 @@ REQUIRED_SERVER_TESTS = {
 } | {(f"{SERVER_MODULE}/platform/backend", test) for test in PLATFORM_ASSEMBLIES.values()}
 if os.name == "nt":
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles/world_visits"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles/quest_guard_stages"))
 EXAMPLE_ASSEMBLIES = {
     "storage": "TestPostgresAccountsAndStorageFromEmptyDatabase",
