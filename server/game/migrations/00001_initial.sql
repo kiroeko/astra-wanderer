@@ -33,6 +33,7 @@ CREATE TABLE player_formations (
     first_character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
     second_character_id VARCHAR(64) COLLATE "C" REFERENCES characters(id) ON DELETE CASCADE,
     third_character_id VARCHAR(64) COLLATE "C" REFERENCES characters(id) ON DELETE CASCADE,
+    equipment_presets JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(equipment_presets) = 'object'),
     active BOOLEAN NOT NULL DEFAULT FALSE,
     CHECK (third_character_id IS NULL OR second_character_id IS NOT NULL),
     CHECK (first_character_id <> second_character_id AND first_character_id <> third_character_id AND second_character_id <> third_character_id)

@@ -2,10 +2,10 @@ package game
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 
@@ -36,16 +36,31 @@ type growthGear struct {
 	Item       string `json:"item"`
 	Name       string `json:"name"`
 	InstanceID string `json:"instance_id"`
+	Level      int    `json:"level"`
 }
 
 type growthGearOption struct {
-	Slot      string `json:"slot"`
-	Item      string `json:"item"`
-	Name      string `json:"name"`
+	Slot       string             `json:"slot"`
+	Item       string             `json:"item"`
+	Name       string             `json:"name"`
+	Material   string             `json:"material"`
+	Quantity   int64              `json:"quantity"`
+	Owned      bool               `json:"owned"`
+	Available  bool               `json:"available"`
+	InstanceID string             `json:"instance_id,omitempty"`
+	Level      int                `json:"level"`
+	Upgrade    *growthGearUpgrade `json:"upgrade,omitempty"`
+}
+
+type growthGearUpgrade struct {
 	Material  string `json:"material"`
 	Quantity  int64  `json:"quantity"`
-	Owned     bool   `json:"owned"`
 	Available bool   `json:"available"`
+}
+
+type growthPreset struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
 }
 
 type growthAcquisition struct {
@@ -70,6 +85,8 @@ type growthView struct {
 	Refinement          int                  `json:"refinement"`
 	CopiesReceived      int64                `json:"copies_received"`
 	Constellation       *growthConstellation `json:"constellation,omitempty"`
+	EquipmentPreset     string               `json:"equipment_preset"`
+	EquipmentPresets    []growthPreset       `json:"equipment_presets"`
 	Equipment           []growthGear         `json:"equipment"`
 	Options             []growthGearOption   `json:"options"`
 	Stats               growthStats          `json:"stats"`
@@ -89,23 +106,29 @@ type growthRequest struct {
 	Slot      string `json:"slot,omitempty"`
 	Item      string `json:"item,omitempty"`
 	Template  string `json:"template,omitempty"`
+	Preset    string `json:"equipment_preset,omitempty"`
+	Name      string `json:"name,omitempty"`
 	Quantity  int64  `json:"quantity,omitempty"`
 }
 
 func (s *Service) RegisterGrowthRoutes(a PlayerRoutes) {
 	const path = "/v1/characters/{character}/growth"
 	a.Protect("GET "+path, func(w http.ResponseWriter, r *http.Request, caller identity.Identity) error {
-		view, err := s.characterGrowth(r.Context(), caller.ID, r.PathValue("character"))
+		view, err := s.characterGrowth(r.Context(), caller.ID, r.PathValue("character"), r.URL.Query().Get("equipment_preset"))
 		return httpjson.OK(w, view, err)
 	})
 	a.Protect("POST "+path+"/equipment", func(w http.ResponseWriter, r *http.Request, caller identity.Identity) error {
-		var input struct{ Slot, Item string }
+		var input struct {
+			Slot   string `json:"slot"`
+			Item   string `json:"item"`
+			Preset string `json:"equipment_preset"`
+		}
 		if err := httpjson.Read(w, r, &input); err != nil || !keys.Valid(input.Slot, 32) ||
-			input.Item != "" && !keys.Valid(input.Item, 64) {
+			input.Item != "" && !keys.Valid(input.Item, 64) || input.Preset != "" && !keys.Valid(input.Preset, 64) {
 			return postgres.ErrInvalid
 		}
 		result, err := s.mutateGrowth(r.Context(), caller.ID, r.Header.Get("Idempotency-Key"), growthRequest{
-			Character: r.PathValue("character"), Operation: "equipment", Slot: input.Slot, Item: input.Item,
+			Character: r.PathValue("character"), Operation: "equipment", Slot: input.Slot, Item: input.Item, Preset: input.Preset,
 		})
 		return httpjson.OK(w, result, err)
 	})
@@ -138,10 +161,11 @@ func (s *Service) RegisterGrowthRoutes(a PlayerRoutes) {
 		})
 		return httpjson.OK(w, result, err)
 	})
+	s.registerEquipmentManagementRoutes(a, path)
 }
 
-func (s *Service) characterGrowth(ctx context.Context, account, id string) (growthView, error) {
-	if !keys.Valid(id, 64) {
+func (s *Service) characterGrowth(ctx context.Context, account, id, preset string) (growthView, error) {
+	if !keys.Valid(id, 64) || preset != "" && !keys.Valid(preset, 64) {
 		return growthView{}, postgres.ErrInvalid
 	}
 	tx, err := s.Store.DB().BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
@@ -153,23 +177,34 @@ func (s *Service) characterGrowth(ctx context.Context, account, id string) (grow
 	if err != nil {
 		return growthView{}, err
 	}
-	view, err := s.growthView(ctx, tx, character)
+	view, err := s.growthView(ctx, tx, character, preset)
 	if err != nil {
 		return growthView{}, err
 	}
 	return view, tx.Commit()
 }
 
-func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characters.Profile) (growthView, error) {
+func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characters.Profile, selected string) (growthView, error) {
 	saved, err := readGrowthSave(character)
 	if err != nil {
 		return growthView{}, err
 	}
-	profile := s.growth.profile(saved)
+	selected, preset, err := resolveEquipmentPreset(ctx, tx, character, saved.Growth, selected)
+	if err != nil {
+		return growthView{}, err
+	}
+	profile := s.growth.profile(saved, preset)
+	defaultPreset, _ := saved.Growth.equipmentPreset(defaultEquipmentPreset)
+	presets := []growthPreset{{Key: defaultEquipmentPreset, Name: defaultPreset.Name}}
+	for _, key := range slices.Sorted(maps.Keys(saved.Growth.Presets)) {
+		if key != defaultEquipmentPreset {
+			presets = append(presets, growthPreset{Key: key, Name: saved.Growth.Presets[key].Name})
+		}
+	}
 	template, _ := s.templates.lookup(character.Template)
 	view := growthView{CharacterID: character.ID, Level: saved.level(), Experience: saved.Experience, Refinement: saved.Growth.Refinement,
-		CopiesReceived: saved.Growth.copiesReceived(),
-		Equipment:      make([]growthGear, 0), Options: make([]growthGearOption, 0, len(s.growth.Equipment)),
+		CopiesReceived: saved.Growth.copiesReceived(), EquipmentPreset: selected, EquipmentPresets: presets,
+		Equipment: make([]growthGear, 0), Options: make([]growthGearOption, 0, len(s.growth.Equipment)),
 		Acquisitions:        make([]growthAcquisition, 0, len(s.templates.entries)),
 		ExperienceMaterials: make([]growthMaterial, 0, len(s.growth.ExperienceMaterials)),
 		ChargedBow:          slices.Contains(template.ProjectileActions, exploration.ChargedArrowAction),
@@ -195,15 +230,7 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characte
 	for _, material := range s.growth.ExperienceMaterials {
 		view.ExperienceMaterials = append(view.ExperienceMaterials, growthMaterial{ExperienceMaterialSpec: material, Quantity: materials[material.Key]})
 	}
-	for _, spec := range s.growth.Equipment {
-		owned := saved.Growth.Owned[spec.Key]
-		view.Options = append(view.Options, growthGearOption{Slot: spec.Slot, Item: spec.Key, Name: spec.Name,
-			Material: spec.Cost.Key, Quantity: spec.Cost.Quantity, Owned: owned.ID != "",
-			Available: owned.ID != "" || materials[spec.Cost.Key] >= spec.Cost.Quantity})
-		if owned.ID != "" && saved.Growth.Equipped[spec.Slot] == spec.Key {
-			view.Equipment = append(view.Equipment, growthGear{Slot: spec.Slot, Item: spec.Key, Name: spec.Name, InstanceID: owned.ID})
-		}
-	}
+	s.growth.projectEquipment(&view, saved.Growth, preset, materials)
 	for _, spec := range s.templates.entries {
 		if spec.UnlockCost == nil {
 			continue
@@ -259,7 +286,11 @@ func (s *Service) mutateGrowth(ctx context.Context, account, key string, request
 		var result any
 		switch request.Operation {
 		case "equipment":
-			result, err = s.equipGrowth(ctx, tx, character, key, request.Slot, request.Item)
+			result, err = s.equipGrowth(ctx, tx, character, key, request)
+		case "equipment-preset":
+			result, err = s.createEquipmentPreset(ctx, tx, character, request.Name)
+		case "equipment-destroy", "equipment-upgrade":
+			result, err = s.changeOwnedEquipment(ctx, tx, character, key, request)
 		case "acquire":
 			result, err = s.acquireGrowth(ctx, tx, character, key, request.Template)
 		case "constellation":
@@ -280,43 +311,6 @@ func (s *Service) mutateGrowth(ctx context.Context, account, key string, request
 			account, key, string(encoded), string(response))
 		return response, err
 	})
-}
-
-func (s *Service) equipGrowth(ctx context.Context, tx *sql.Tx, character characters.Profile, request, slot, item string) (growthView, error) {
-	saved, err := readGrowthSave(character)
-	if err != nil {
-		return growthView{}, err
-	}
-	growth := saved.Growth
-	if item == "" {
-		if !slices.ContainsFunc(s.growth.Equipment, func(spec EquipmentSpec) bool { return spec.Slot == slot }) && growth.Equipped[slot] == "" {
-			return growthView{}, postgres.ErrInvalid
-		}
-		delete(growth.Equipped, slot)
-	} else {
-		spec, found := s.growth.equipment(item)
-		if !found || spec.Slot != slot {
-			return growthView{}, postgres.ErrInvalid
-		}
-		if growth.Owned[item].ID == "" {
-			if _, err := spendGrowthMaterial(ctx, tx, character, request, spec.Cost); err != nil {
-				return growthView{}, err
-			}
-			if growth.Owned == nil {
-				growth.Owned = make(map[string]equipmentInstance)
-			}
-			growth.Owned[item] = equipmentInstance{ID: rand.Text(), Item: spec.Key}
-		}
-		if growth.Equipped == nil {
-			growth.Equipped = make(map[string]string)
-		}
-		growth.Equipped[slot] = item
-	}
-	updated, err := writeGrowthSave(ctx, tx, character, growth)
-	if err != nil {
-		return growthView{}, err
-	}
-	return s.growthView(ctx, tx, updated)
 }
 
 // Campaigns have a stable backpack attached to the protagonist's principal.
@@ -378,7 +372,7 @@ func (s *Service) applyExperienceMaterial(ctx context.Context, tx *sql.Tx, chara
 	if err != nil {
 		return growthView{}, err
 	}
-	return s.growthView(ctx, tx, updated)
+	return s.growthView(ctx, tx, updated, "")
 }
 
 func writeGrowthSave(ctx context.Context, tx *sql.Tx, character characters.Profile, growth characterGrowth) (characters.Profile, error) {

@@ -24,7 +24,7 @@
 
 ## 角色成长
 
-在大厅创建海军先锋，进林地打怪、拾取或开启营地补给箱，再从大厅的「角色成长」使用已到账的材料。默认每累积 100 经验提升一级，每个等级增量带来 5 点生命上限和 1 点攻击。巡林剑消耗 1 份补给材料，装上后增加 5 点攻击。遗迹护符消耗 1 枚遗迹信物，装上后增加 25 点生命上限。装备首次制作会绑定在该角色实例上，换装或卸下后可以再次装备。
+在大厅创建海军先锋，进林地打怪、拾取或开启营地补给箱，再从大厅的「角色成长」使用已到账的材料。默认每累积 100 经验提升一级，每个等级增量带来 5 点生命上限和 1 点攻击。巡林徽章消耗 1 份补给材料，装上后增加 5 点攻击。遗迹护符消耗 1 枚遗迹信物，装上后增加 25 点生命上限。装备首次制作会绑定在该角色实例上，换装或卸下后可以再次装备。角色手持的武器由模板定义。
 
 `gameplay.growth.experience_materials` 按道具键配置每份材料提供的角色经验。默认林地补给提供 25 点，遗迹信物提供 40 点。先选择角色，再在「角色成长」里使用材料。接口是 `POST /v1/characters/{character}/growth/experience`，提交 `item`、`quantity` 和请求头 `Idempotency-Key`。
 
@@ -33,6 +33,22 @@
 默认每阶命座增加 10 点生命上限和 2 点攻击。等级、命座和装备提供的攻击增量也作用于探索箭矢。成长面板和服务端入场使用同一套属性计算。变更装备或命座后，下一次正式入场会加载新属性，已在房间里的角色沿用本次入场快照。[模板与成长配置](CONFIGURATION.md#玩法与角色) · [属性计算](../../server/game/growth_rules.go)
 
 角色获取使用 `POST /v1/characters/{character}/growth/acquire`，请求体为 `{"template":"farshot"}`。返回角色实例 ID、获得次数和此次到账的物品或积分。命座提升使用 `POST /v1/characters/{character}/growth/constellation`，路径指定要培养的角色，返回该角色的最新成长视图。两条接口和装备、经验材料操作均要求 `Idempotency-Key`。扣费、设置、发放、资产流水和回执在同一 PostgreSQL 事务内提交。同一账号用同键重试同一请求会得到原回执。[成长接口](../../server/game/growth.go)
+
+### 配装预设与装备等级
+
+预设的槽位引用该角色拥有的装备实例。同一件徽章可以放进多套预设，升级后所有引用它的配装都读取同一等级。每套编队可以设置 `equipment_presets`，键为成员角色实例 ID，值为该角色的配装预设 ID。省略的成员使用默认槽位。大厅手动换装编辑出战编队所选的预设。销毁装备会在同一次保存清空每套预设里引用它的槽位，保留预设和编队。装备升级消耗配置的已确认材料，返回成长视图。
+
+以下路径相对于 `/v1/characters/{character}/growth`。写入接口使用 `Idempotency-Key`。
+
+| 方法与路径 | 请求及效果 |
+| --- | --- |
+| `GET ?equipment_preset={id}` | 查询指定预设的槽位、属性和可用材料。省略查询参数查看出战编队选择的预设。 |
+| `POST /equipment/presets` | 传 `name`，新建一套空槽预设并返回其视图。 |
+| `POST /equipment` | 传 `slot` 和装备模板 `item` 而装备或制作。将 `item` 留空可卸下。可加 `equipment_preset` 指定预设。 |
+| `POST /equipment/{instance}/upgrade` | 消耗一次材料并将装备实例升一级。 |
+| `POST /equipment/{instance}/destroy` | 销毁装备实例并清空它在各预设里的引用。 |
+
+编队用 `POST /v1/player-save/formations` 新建，用 `PUT /v1/player-save/formations/{formation}` 更新。[配装与销毁回归](../../server/game/growth_equipment_postgres_test.go)
 
 ## 发行验收
 

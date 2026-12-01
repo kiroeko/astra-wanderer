@@ -15,6 +15,7 @@ public partial class BackendLobby
     private OptionButton _growthItem = null!;
     private Button _equipGrowthItem = null!;
     private Button _unequipGrowthItem = null!;
+    private Button _upgradeGrowthItem = null!;
     private HBoxContainer _growthAcquisitionControls = null!;
     private OptionButton _growthAcquisition = null!;
     private Button _acquireGrowthCharacter = null!;
@@ -31,7 +32,7 @@ public partial class BackendLobby
     private BackendEquipmentOption[] _growthItems = [];
     private readonly Dictionary<string, PendingGrowth> _pendingGrowth = [];
 
-    private enum GrowthAction { Equipment, Acquire, Constellation, Experience }
+    private enum GrowthAction { Equipment, EquipmentUpgrade, Acquire, Constellation, Experience }
 
     private sealed record PendingGrowth(string Key, GrowthAction Action, string Item = "", string Slot = "", string Name = "",
         long Quantity = 0);
@@ -62,6 +63,7 @@ public partial class BackendLobby
         _growthItem.ItemSelected += _ => UpdateGrowthActions();
         _equipGrowthItem = AddControlButton(_growthEquipmentControls, "装备", () => Run(stop => EquipGrowthAsync(false, stop)), "EquipGrowthItem");
         _unequipGrowthItem = AddControlButton(_growthEquipmentControls, "卸下", () => Run(stop => EquipGrowthAsync(true, stop)), "UnequipGrowthItem");
+        _upgradeGrowthItem = AddControlButton(_growthEquipmentControls, "升级", () => Run(UpgradeGrowthItemAsync), "UpgradeGrowthItem");
 
         _growthAcquisitionControls = AddRow(_growthPanel);
         _growthAcquisition = AddPicker(_growthAcquisitionControls, "GrowthAcquisition");
@@ -135,8 +137,10 @@ public partial class BackendLobby
         var charged = growth.ChargedBow ? "　远射蓄力" : "";
         _growthSummary.Text = $"{characterName}　等级 {growth.Level}　经验 {growth.Experience}　命座 {growth.Refinement}/6\n" +
             $"生命 {stats.MaxHealth}　近战 {stats.AttackDamage}　远程伤害 +{stats.RangedDamageBonus}{charged}";
-        _growthEquipment.Text = growth.Equipment.Length == 0 ? "当前装备　无" : "当前装备　" + string.Join("　",
-            growth.Equipment.Select(item => $"{SlotName(item.Slot)} · {item.Name}"));
+        var preset = growth.EquipmentPresets.First(item => item.Key == growth.EquipmentPreset);
+        var equipped = growth.Equipment.Length == 0 ? "无装备" : string.Join("　",
+            growth.Equipment.Select(item => $"{SlotName(item.Slot)} · {item.Name} Lv.{item.Level}"));
+        _growthEquipment.Text = $"{preset.Name}配装　{equipped}";
 
         _growthSlots = growth.Options.Select(option => option.Slot).Concat(growth.Equipment.Select(item => item.Slot))
             .Distinct(StringComparer.Ordinal).ToArray();
@@ -162,7 +166,7 @@ public partial class BackendLobby
         var slot = Picked(_growthSlot, _growthSlots);
         var equipped = EquippedItem(slot);
         _growthItems = _growth?.Options.Where(option => option.Slot == slot).ToArray() ?? [];
-        SetOptions(_growthItem, _growthItems.Select(item => item.Owned ? $"{item.Name} · 已拥有" :
+        SetOptions(_growthItem, _growthItems.Select(item => item.Owned ? $"{item.Name} Lv.{item.Level}" :
             $"{item.Name} · {MaterialCost(item.Material, item.Quantity, item.Available)}"),
             Array.FindIndex(_growthItems, item => item.Item == equipped?.Item), "暂无装备");
         UpdateGrowthActions();
@@ -178,6 +182,8 @@ public partial class BackendLobby
         _equipGrowthItem.Text = option is { Owned: false } ? "制作并装备" : "装备";
         _equipGrowthItem.Disabled = blocked || option is null || !(option.Owned || option.Available) || equipped?.Item == option.Item;
         _unequipGrowthItem.Disabled = blocked || equipped is null;
+        _upgradeGrowthItem.Disabled = blocked || option?.Upgrade is not { Available: true };
+        _upgradeGrowthItem.TooltipText = option?.Upgrade is { } upgrade ? MaterialCost(upgrade.Material, upgrade.Quantity, upgrade.Available) : "";
         var acquisition = Picked(_growthAcquisition, _growth?.Acquisitions ?? []);
         _acquireGrowthCharacter.Text = acquisition is { CopiesReceived: > 0 } ? "再次获得" : "获得角色";
         _acquireGrowthCharacter.Disabled = blocked || acquisition is not { Available: true };
@@ -209,6 +215,12 @@ public partial class BackendLobby
             return Task.CompletedTask;
         return ApplyGrowthAsync(character, new(Guid.NewGuid().ToString("N"), GrowthAction.Acquire, Item: choice.Template, Name: choice.Name), false, stop);
     }
+
+    private Task UpgradeGrowthItemAsync(CancellationToken stop) =>
+        SelectedCharacter() is { } character && !_pendingGrowth.ContainsKey(character.Id) &&
+        Picked(_growthItem, _growthItems) is { InstanceId: { } instance, Upgrade.Available: true }
+            ? ApplyGrowthAsync(character, new(Guid.NewGuid().ToString("N"), GrowthAction.EquipmentUpgrade, Item: instance), false, stop)
+            : Task.CompletedTask;
 
     private Task IncreaseConstellationAsync(CancellationToken stop) =>
         SelectedCharacter() is { } character && !_pendingGrowth.ContainsKey(character.Id) &&
@@ -251,6 +263,7 @@ public partial class BackendLobby
                 var growth = mutation.Action switch
                 {
                     GrowthAction.Equipment => await _backend!.EquipAsync(character.Id, mutation.Slot, mutation.Item, mutation.Key, stop),
+                    GrowthAction.EquipmentUpgrade => await _backend!.UpgradeEquipmentAsync(character.Id, mutation.Item, mutation.Key, stop),
                     GrowthAction.Constellation => await _backend!.IncreaseConstellationAsync(character.Id, mutation.Key, stop),
                     GrowthAction.Experience => await _backend!.ApplyExperienceMaterialAsync(character.Id, mutation.Item, mutation.Quantity, mutation.Key, stop),
                     _ => throw new InvalidOperationException(),
@@ -262,6 +275,7 @@ public partial class BackendLobby
                 {
                     GrowthAction.Experience => $"已使用经验材料，{character.Name}的经验为 {growth.Experience}。",
                     GrowthAction.Constellation => $"{character.Name}的命座已提升至 {growth.Refinement}，下次进房生效。",
+                    GrowthAction.EquipmentUpgrade => "装备已升级，下次进房生效。",
                     _ => mutation.Item.Length == 0 ? "已卸下装备，下次进房生效。" : "已更换装备，下次进房生效。",
                 };
             }
@@ -296,7 +310,7 @@ public partial class BackendLobby
 
     private static string SlotName(string slot) => slot switch
     {
-        "weapon" => "武器",
+        "badge" => "徽章",
         "armor" => "护甲",
         "accessory" => "饰品",
         _ => slot,

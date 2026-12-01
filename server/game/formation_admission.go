@@ -20,7 +20,7 @@ func (s *Service) formationAdmission(ctx context.Context, account string, select
 		if err != nil {
 			return combat.FormationAdmission{}, err
 		}
-		raw, err := characterAdmission(character, s.templates, s.growth, "", nil)
+		raw, err := characterAdmission(character, s.templates, s.growth, "", selected.EquipmentPresets[id], nil)
 		if err != nil {
 			return combat.FormationAdmission{}, err
 		}

@@ -124,7 +124,7 @@ func run():
         if not await equip_and_reenter(lobby, hud):
             return
         mark("growth-verified")
-    elif not await wait_for(func(): return marked("growth-verified"), "first player rejoined with the crafted weapon"):
+    elif not await wait_for(func(): return marked("growth-verified"), "first player rejoined with the crafted equipment"):
         return
 
     probe.set_process(false)
@@ -170,7 +170,7 @@ func equip_and_reenter(lobby: Control, hud: Control) -> bool:
             and not equip.disabled, "level and a confirmed crafting material"):
         return false
     equip.pressed.emit()
-    if not await wait_for(func(): return "试炼剑" in equipment.text and "近战 11" in summary.text \
+    if not await wait_for(func(): return "试炼徽章" in equipment.text and "近战 11" in summary.text \
             and "远程伤害 +5" in summary.text, "craft and equip from the growth panel"):
         return false
     var back = lobby.find_child("GrowthBack", true, false)

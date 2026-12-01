@@ -26,11 +26,18 @@ type GrowthBonus struct {
 }
 
 type EquipmentSpec struct {
-	Key   string           `json:"key"`
-	Name  string           `json:"name"`
-	Slot  string           `json:"slot"`
-	Cost  assets.ItemStack `json:"cost"`
-	Bonus GrowthBonus      `json:"bonus"`
+	Key     string               `json:"key"`
+	Name    string               `json:"name"`
+	Slot    string               `json:"slot"`
+	Cost    assets.ItemStack     `json:"cost"`
+	Bonus   GrowthBonus          `json:"bonus"`
+	Upgrade EquipmentUpgradeSpec `json:"upgrade,omitzero"`
+}
+
+type EquipmentUpgradeSpec struct {
+	MaxLevel int              `json:"max_level"`
+	Cost     assets.ItemStack `json:"cost"`
+	PerLevel GrowthBonus      `json:"per_level"`
 }
 
 type GrowthRules struct {
@@ -57,8 +64,10 @@ func DefaultGrowthRules() GrowthRules {
 		DuplicateOverflow:   DuplicateOverflowSpec{DrawItem: "character-draw", Currency: "character-exchange", Points: 1},
 		ExperienceMaterials: []ExperienceMaterialSpec{{Key: "forest-supply", Experience: 25}, {Key: "ruins-token", Experience: 40}},
 		Equipment: []EquipmentSpec{
-			{Key: "trail-blade", Name: "巡林剑", Slot: "weapon", Cost: assets.ItemStack{Key: "forest-supply", Quantity: 1}, Bonus: GrowthBonus{Damage: 5}},
-			{Key: "ruin-charm", Name: "遗迹护符", Slot: "accessory", Cost: assets.ItemStack{Key: "ruins-token", Quantity: 1}, Bonus: GrowthBonus{Health: 25}},
+			{Key: "trail-emblem", Name: "巡林徽章", Slot: "badge", Cost: assets.ItemStack{Key: "forest-supply", Quantity: 1}, Bonus: GrowthBonus{Damage: 5},
+				Upgrade: EquipmentUpgradeSpec{MaxLevel: 20, Cost: assets.ItemStack{Key: "forest-supply", Quantity: 2}, PerLevel: GrowthBonus{Damage: 1}}},
+			{Key: "ruin-charm", Name: "遗迹护符", Slot: "accessory", Cost: assets.ItemStack{Key: "ruins-token", Quantity: 1}, Bonus: GrowthBonus{Health: 25},
+				Upgrade: EquipmentUpgradeSpec{MaxLevel: 20, Cost: assets.ItemStack{Key: "ruins-token", Quantity: 1}, PerLevel: GrowthBonus{Health: 3}}},
 		}}
 }
 
@@ -72,9 +81,13 @@ func (g GrowthRules) Validate() error {
 	}
 	seen := make(map[string]bool, len(g.Equipment))
 	for _, item := range g.Equipment {
-		if !keys.Valid(item.Key, 64) || !keys.Valid(item.Slot, 32) || item.Name == "" || len([]rune(item.Name)) > 64 ||
+		if !keys.Valid(item.Key, 64) || !keys.Valid(item.Slot, 32) || item.Slot == "weapon" || item.Name == "" || len([]rune(item.Name)) > 64 ||
 			seen[item.Key] || !validGrowthCost(item.Cost) || !item.Bonus.valid() {
 			return fmt.Errorf("invalid or duplicate growth equipment %q", item.Key)
+		}
+		if upgrade := item.Upgrade; upgrade != (EquipmentUpgradeSpec{}) && (upgrade.MaxLevel < 2 || upgrade.MaxLevel > 10_000 ||
+			!validGrowthCost(upgrade.Cost) || !upgrade.PerLevel.valid()) {
+			return fmt.Errorf("invalid growth equipment upgrade %q", item.Key)
 		}
 		seen[item.Key] = true
 	}
@@ -97,18 +110,36 @@ func (b GrowthBonus) valid() bool {
 }
 
 type equipmentInstance struct {
-	ID   string `json:"id"`
-	Item string `json:"item"`
+	Item  string `json:"item"`
+	Level int    `json:"level"`
+}
+
+const defaultEquipmentPreset = "default"
+
+type equipmentPreset struct {
+	Name  string            `json:"name"`
+	Slots map[string]string `json:"slots,omitempty"` // Slot to owned equipment instance ID.
 }
 
 type characterGrowth struct {
 	Refinement            int                          `json:"refinement,omitempty"`
 	DuplicateAcquisitions int64                        `json:"duplicate_acquisitions,omitempty"`
-	Owned                 map[string]equipmentInstance `json:"owned,omitempty"`    // Equipment template key to owned instance.
-	Equipped              map[string]string            `json:"equipped,omitempty"` // Slot to equipment template key.
+	Owned                 map[string]equipmentInstance `json:"owned_equipment,omitempty"` // Keyed by equipment instance ID.
+	Presets               map[string]equipmentPreset   `json:"equipment_presets,omitempty"`
 }
 
 func (g characterGrowth) copiesReceived() int64 { return 1 + g.DuplicateAcquisitions }
+
+func (g characterGrowth) equipmentPreset(key string) (equipmentPreset, bool) {
+	if key == "" || key == defaultEquipmentPreset {
+		if preset, found := g.Presets[defaultEquipmentPreset]; found {
+			return preset, true
+		}
+		return equipmentPreset{Name: "默认"}, true
+	}
+	preset, found := g.Presets[key]
+	return preset, found
+}
 
 type growthSave struct {
 	Level      *int                               `json:"level"`
@@ -125,18 +156,17 @@ func (s growthSave) level() int {
 	return 1
 }
 
-func (g GrowthRules) profile(saved growthSave) combat.PlayerProfile {
+func (g GrowthRules) profile(saved growthSave, preset equipmentPreset) combat.PlayerProfile {
 	level := int64(saved.level() - 1)
 	refinement := int64(saved.Growth.Refinement)
 	health := level*int64(g.PerLevel.Health) + refinement*int64(g.PerRefinement.Health)
 	damage := level*int64(g.PerLevel.Damage) + refinement*int64(g.PerRefinement.Damage)
-	for slot, item := range saved.Growth.Equipped {
-		if owned := saved.Growth.Owned[item]; owned.ID == "" || owned.Item != item {
-			continue
-		}
-		if spec, found := g.equipment(item); found && spec.Slot == slot {
-			health += int64(spec.Bonus.Health)
-			damage += int64(spec.Bonus.Damage)
+	for slot, instance := range preset.Slots {
+		owned := saved.Growth.Owned[instance]
+		if spec, found := g.equipment(owned.Item); found && spec.Slot == slot {
+			levels := int64(min(owned.Level, max(1, spec.Upgrade.MaxLevel)) - 1)
+			health += int64(spec.Bonus.Health) + levels*int64(spec.Upgrade.PerLevel.Health)
+			damage += int64(spec.Bonus.Damage) + levels*int64(spec.Upgrade.PerLevel.Damage)
 		}
 	}
 	attributes := saved.Attributes.Effective()
@@ -177,6 +207,9 @@ func parseCharacterSave(data json.RawMessage) (growthSave, error) {
 	if growth.DuplicateAcquisitions < 0 || growth.DuplicateAcquisitions >= math.MaxInt64 || growth.Refinement < 0 ||
 		growth.Refinement > maxRefinement || int64(growth.Refinement) > growth.DuplicateAcquisitions {
 		return growthSave{}, errors.New("invalid character duplicate acquisitions or refinement")
+	}
+	if err := growth.validateEquipment(); err != nil {
+		return growthSave{}, err
 	}
 	if err := (combat.PlayerProfile{Attributes: saved.Attributes}).Validate(); err != nil {
 		return growthSave{}, err

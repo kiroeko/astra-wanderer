@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 
@@ -46,13 +47,14 @@ func lockFormationUser(ctx context.Context, tx *sql.Tx, user identity.Identity) 
 
 func (s *Service) saveFormation(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
 	var input struct {
-		Name       string   `json:"name"`
-		Characters []string `json:"character_ids"`
+		Name             string            `json:"name"`
+		Characters       []string          `json:"character_ids"`
+		EquipmentPresets map[string]string `json:"equipment_presets"`
 	}
 	if err := httpjson.Read(w, r, &input); err != nil {
 		return err
 	}
-	draft := Formation{ID: r.PathValue("formation"), Name: input.Name, Characters: input.Characters}
+	draft := Formation{ID: r.PathValue("formation"), Name: input.Name, Characters: input.Characters, EquipmentPresets: input.EquipmentPresets}
 	if draft.ID != "" && !keys.Valid(draft.ID, 64) || validateFormation(draft) != nil {
 		return postgres.ErrInvalid
 	}
@@ -66,7 +68,7 @@ func (s *Service) saveFormation(w http.ResponseWriter, r *http.Request, user ide
 			if err != nil {
 				return Formation{}, err
 			}
-			if !slices.Equal(current.Characters, draft.Characters) {
+			if !slices.Equal(current.Characters, draft.Characters) || !maps.Equal(current.EquipmentPresets, draft.EquipmentPresets) {
 				if s.HasFormationSeat != nil {
 					held, err := s.HasFormationSeat(ctx, tx, user.ID)
 					if err != nil {

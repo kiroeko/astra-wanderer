@@ -21,16 +21,20 @@ func CharacterLevel(character characters.Profile) int {
 
 func PersonalPositionAdmission(templates TemplateCatalog, growth GrowthRules) func(characters.Profile, *worlds.PersonalPosition) ([]byte, error) {
 	return func(character characters.Profile, point *worlds.PersonalPosition) ([]byte, error) {
-		return characterAdmission(character, templates, growth, "", point)
+		return characterAdmission(character, templates, growth, "", "", point)
 	}
 }
 
-func characterAdmission(character characters.Profile, templates TemplateCatalog, growth GrowthRules, mapID string, spawn *netcode.SpatialPosition) ([]byte, error) {
+func characterAdmission(character characters.Profile, templates TemplateCatalog, growth GrowthRules, mapID, presetKey string, spawn *netcode.SpatialPosition) ([]byte, error) {
 	saved, err := readGrowthSave(character)
 	if err != nil {
 		return nil, errors.Join(postgres.ErrInvalid, err)
 	}
-	profile := growth.profile(saved)
+	preset, found := saved.Growth.equipmentPreset(presetKey)
+	if !found {
+		return nil, postgres.ErrInvalid
+	}
+	profile := growth.profile(saved, preset)
 	spec, _ := templates.lookup(character.Template)
 	profile.ProjectileActions = spec.ProjectileActions
 	if point, found := saved.Positions[mapID]; spawn == nil && mapID != "" && found {
@@ -51,7 +55,7 @@ func characterAdmission(character characters.Profile, templates TemplateCatalog,
 // simulation owns current health, timed buffs and attack cooldowns.
 func PositionProgress(mapID string, templates TemplateCatalog, growth GrowthRules) (func(characters.Profile) ([]byte, error), func(characters.Profile, netcode.ActorState) (json.RawMessage, error)) {
 	admission := func(character characters.Profile) ([]byte, error) {
-		return characterAdmission(character, templates, growth, mapID, nil)
+		return characterAdmission(character, templates, growth, mapID, "", nil)
 	}
 	checkpoint := func(character characters.Profile, actor netcode.ActorState) (json.RawMessage, error) {
 		var data map[string]json.RawMessage

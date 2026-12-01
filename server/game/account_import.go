@@ -140,9 +140,13 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 		return err
 	}
 	for _, saved := range archive.Formations {
-		formation := Formation{Name: saved.Name, Active: saved.Active, Characters: make([]string, len(saved.Characters))}
+		formation := Formation{Name: saved.Name, Active: saved.Active, Characters: make([]string, len(saved.Characters)),
+			EquipmentPresets: make(map[string]string, len(saved.EquipmentPresets))}
 		for i, character := range saved.Characters {
 			formation.Characters[i] = mapping[character]
+			if preset, found := saved.EquipmentPresets[character]; found {
+				formation.EquipmentPresets[mapping[character]] = preset
+			}
 		}
 		if _, err := writeFormation(ctx, tx, account, formation); err != nil {
 			return err

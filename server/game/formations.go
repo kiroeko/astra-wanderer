@@ -4,38 +4,42 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
 type Formation struct {
-	ID         string   `json:"id"`
-	Name       string   `json:"name"`
-	Characters []string `json:"character_ids"`
-	Active     bool     `json:"active"`
+	ID               string            `json:"id"`
+	Name             string            `json:"name"`
+	Characters       []string          `json:"character_ids"`
+	EquipmentPresets map[string]string `json:"equipment_presets"`
+	Active           bool              `json:"active"`
 }
 
-const formationRows = `SELECT id,name,first_character_id,second_character_id,third_character_id,active
+const formationRows = `SELECT id,name,first_character_id,second_character_id,third_character_id,equipment_presets,active
 	FROM player_formations WHERE account_id=$1`
 
 func scanFormation(row interface{ Scan(...any) error }) (Formation, error) {
 	var formation Formation
 	var first string
 	var second, third sql.NullString
-	err := row.Scan(&formation.ID, &formation.Name, &first, &second, &third, &formation.Active)
-	if err == nil {
-		formation.Characters = []string{first}
-		for _, slot := range []sql.NullString{second, third} {
-			if slot.Valid {
-				formation.Characters = append(formation.Characters, slot.String)
-			}
+	var equipment json.RawMessage
+	if err := row.Scan(&formation.ID, &formation.Name, &first, &second, &third, &equipment, &formation.Active); err != nil {
+		return Formation{}, err
+	}
+	formation.Characters = []string{first}
+	for _, slot := range []sql.NullString{second, third} {
+		if slot.Valid {
+			formation.Characters = append(formation.Characters, slot.String)
 		}
 	}
-	return formation, err
+	return formation, json.Unmarshal(equipment, &formation.EquipmentPresets)
 }
 
 func readFormations(ctx context.Context, db interface {
@@ -76,6 +80,11 @@ func validateFormation(f Formation) error {
 			return postgres.ErrInvalid
 		}
 	}
+	for character, preset := range f.EquipmentPresets {
+		if !slices.Contains(f.Characters, character) || !keys.Valid(preset, 64) {
+			return postgres.ErrInvalid
+		}
+	}
 	return nil
 }
 
@@ -85,21 +94,44 @@ func writeFormation(ctx context.Context, tx *sql.Tx, account string, f Formation
 	if err := validateFormation(f); err != nil {
 		return Formation{}, err
 	}
+	if f.EquipmentPresets == nil {
+		f.EquipmentPresets = map[string]string{}
+	}
+	for id, preset := range f.EquipmentPresets {
+		if preset == defaultEquipmentPreset {
+			continue
+		}
+		character, err := characters.ReadOwned(ctx, tx, account, id)
+		if err != nil {
+			return Formation{}, err
+		}
+		saved, err := readGrowthSave(character)
+		if err != nil {
+			return Formation{}, err
+		}
+		if _, found := saved.Growth.equipmentPreset(preset); !found {
+			return Formation{}, postgres.ErrInvalid
+		}
+	}
+	presets, err := json.Marshal(f.EquipmentPresets)
+	if err != nil {
+		return Formation{}, err
+	}
 	var slots [3]string
 	copy(slots[:], f.Characters)
 	if f.ID == "" {
 		f.ID = rand.Text()
 		result, err := tx.ExecContext(ctx, `INSERT INTO player_formations
-			(id,account_id,name,first_character_id,second_character_id,third_character_id,active)
-			SELECT $2::varchar,$1::varchar,$3::varchar,$4::varchar,NULLIF($5::varchar,''),NULLIF($6::varchar,''),$7::boolean
-			WHERE (SELECT count(*) FROM characters WHERE account_id=$1 AND id IN ($4,$5,$6))=$8::bigint`,
-			account, f.ID, f.Name, slots[0], slots[1], slots[2], f.Active, len(f.Characters))
+			(id,account_id,name,first_character_id,second_character_id,third_character_id,active,equipment_presets)
+			SELECT $2::varchar,$1::varchar,$3::varchar,$4::varchar,NULLIF($5::varchar,''),NULLIF($6::varchar,''),$7::boolean,$8::jsonb
+			WHERE (SELECT count(*) FROM characters WHERE account_id=$1 AND id IN ($4,$5,$6))=$9::bigint`,
+			account, f.ID, f.Name, slots[0], slots[1], slots[2], f.Active, string(presets), len(f.Characters))
 		return f, postgres.ChangedRevision(result, err)
 	}
 	updated, err := tx.ExecContext(ctx, `UPDATE player_formations SET name=$3,first_character_id=$4,
-		second_character_id=NULLIF($5::varchar,''),third_character_id=NULLIF($6::varchar,'') WHERE account_id=$1 AND id=$2
-		AND (SELECT count(*) FROM characters WHERE account_id=$1 AND id IN ($4,$5,$6))=$7::bigint`,
-		account, f.ID, f.Name, slots[0], slots[1], slots[2], len(f.Characters))
+		second_character_id=NULLIF($5::varchar,''),third_character_id=NULLIF($6::varchar,''),equipment_presets=$7::jsonb WHERE account_id=$1 AND id=$2
+		AND (SELECT count(*) FROM characters WHERE account_id=$1 AND id IN ($4,$5,$6))=$8::bigint`,
+		account, f.ID, f.Name, slots[0], slots[1], slots[2], string(presets), len(f.Characters))
 	if err := postgres.ChangedRevision(updated, err); err != nil {
 		return Formation{}, err
 	}
