@@ -70,7 +70,7 @@ func (start PlayerStart) WithWorldPolicies(policies map[string]WorldPolicy, layo
 					return PlayerStart{}, fmt.Errorf("disposable world %q requires a single map", mode)
 				}
 				if policy.UsesSavedWorld() && (candidate.Key == mode || candidate.Parent == mode) && (len(candidate.WorldObjects) > 0 ||
-					len(candidate.CollectionNodes) > 0 || len(candidate.CriticalEncounters) > 0) {
+					len(candidate.CollectionNodes) > 0 || len(candidate.CriticalEncounters) > 0 || candidate.Furnishing != nil) {
 					return PlayerStart{}, fmt.Errorf("world %q contains persistent changes on map %q", mode, candidate.Key)
 				}
 			}

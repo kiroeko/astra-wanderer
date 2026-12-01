@@ -58,6 +58,7 @@ type Layout struct {
 	Name                        string                `json:"name"`
 	Parent                      string                `json:"parent,omitempty"`
 	Home                        bool                  `json:"home,omitempty"`
+	Furnishing                  *Furnishing           `json:"furnishing,omitempty"`
 	Capacity                    int                   `json:"capacity"` // Authored default, or the effective value in room initial data.
 	Bounds                      Rect                  `json:"bounds"`
 	Camp                        Point                 `json:"camp"`
@@ -94,6 +95,7 @@ type MapView struct {
 	Camp                  Point             `json:"camp"`
 	Indoor                bool              `json:"indoor"`
 	Home                  bool              `json:"home,omitempty"`
+	FurnitureItems        []FurnitureType   `json:"furniture_items,omitempty"`
 	CellSize              int32             `json:"cell_size"`
 	PuzzleDoors           bool              `json:"puzzle_doors,omitempty"`
 	PreviewGuardDrop      *GuardDropPreview `json:"preview_guard_drop,omitempty"`
@@ -152,6 +154,9 @@ func (m *Layout) View() (MapView, error) {
 	view := MapView{Key: m.Key, Revision: catalog.groundRevision, Name: m.Name, Bounds: m.Bounds,
 		Camp: m.Camp, Indoor: m.Parent != "", Home: m.Home, CellSize: m.InterestGrid().CellSize, PuzzleDoors: catalog.HasPuzzleDoors(),
 		RangedSkills: m.ProjectileSkills(), ForbidCharacterSwitch: m.ForbidCharacterSwitch}
+	if m.Furnishing != nil {
+		view.FurnitureItems = slices.Clone(m.Furnishing.Items)
+	}
 	if m.Drop != nil {
 		view.PreviewGuardDrop = &GuardDropPreview{Key: m.Drop.Item, Quantity: m.Drop.Quantity}
 		for _, encounter := range m.CriticalEncounters {
@@ -298,6 +303,9 @@ func (m Layout) compileCollision() (*CollisionCatalog, error) {
 		return nil, fmt.Errorf("invalid player start in %q", m.Key)
 	}
 	if err := m.validateRecovery(collision); err != nil {
+		return nil, err
+	}
+	if err := m.validateFurnishing(); err != nil {
 		return nil, err
 	}
 	keys := make(map[string]bool, len(m.Portals))

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
@@ -33,7 +35,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	if dsn == "" || dll == "" {
 		t.Skip("requires PostgreSQL and the combined GNS and C++ bridge")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 85*time.Second)
 	defer cancel()
 	store, err := backend.OpenStore(ctx, dsn)
 	if err != nil {
@@ -776,5 +778,190 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 			return ended
 		})
 		call(worldPath+"/recover", guest.AccessToken, map[string]string{"character_id": guestSave.ProtagonistID, "room_id": grant.Room.ID}, nil, http.StatusNotFound)
+	})
+	t.Run("home furniture", func(t *testing.T) {
+		owner, home := player()
+		guest, visiting := player()
+		const planter = "forest-planter"
+		world := "/v1/personal-worlds/" + home.WorldID
+		settings := world + "/maps/" + homeMap
+		enter := "/v1/player-save/world-visits/" + owner.ID + "/maps/" + homeMap + "/enter"
+		request(http.MethodPost, "/v1/social/friends/"+guest.ID+"/request", owner.AccessToken, "", http.StatusNoContent)
+		request(http.MethodPost, "/v1/social/friends/"+owner.ID+"/accept", guest.AccessToken, "", http.StatusNoContent)
+		put(settings+"/visit-policy", owner.AccessToken, `{"policy":"friends_open"}`, http.StatusOK)
+		editor := settings + "/editors/" + guest.ID
+		ledger, err := assets.NewRepository(store.DB(), assets.GoldCurrency)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ledger.CreditReward(ctx, visiting.ProtagonistID, "fixture", "home-planters", nil,
+			assets.ItemStack{Key: planter, Quantity: 2}); err != nil {
+			t.Fatal(err)
+		}
+		holdings := func(character string, want int) {
+			t.Helper()
+			var amount int
+			if err := store.DB().QueryRowContext(ctx, `SELECT COALESCE((SELECT quantity FROM item_stacks
+				WHERE character_id=$1 AND item_key=$2),0)`, character, planter).Scan(&amount); err != nil || amount != want {
+				t.Fatalf("furniture inventory = %d, want %d (%v)", amount, want, err)
+			}
+		}
+		enterSeat := func(session backend.Session) (admission.Grant, *gns.Endpoint, *wire.Welcome) {
+			t.Helper()
+			var grant admission.Grant
+			call(enter, session.AccessToken, struct{}{}, &grant, http.StatusOK)
+			link, _, packet := connect(grant, nil)
+			if packet.GetWelcome() == nil || grant.Room.Mode != homeMap {
+				t.Fatalf("expected home seat, got %v", packet)
+			}
+			return grant, link, packet.GetWelcome()
+		}
+		// Test the pickup path available in an unmodified playtest.
+		ownerGrant, ownerLink, _ := enterSeat(owner)
+		call("/v1/rooms/"+ownerGrant.Room.ID+"/collections/garden-crate/claim", owner.AccessToken,
+			map[string]any{"character_id": home.ProtagonistID, "generation": 1}, nil, http.StatusOK)
+		holdings(home.ProtagonistID, 2)
+		put(editor, owner.AccessToken, `{"can_edit":false}`, http.StatusNoContent)
+		leave := func(session backend.Session, character string) {
+			t.Helper()
+			request(http.MethodDelete, world+"/presence/"+character, session.AccessToken, "", http.StatusNoContent)
+		}
+		leave(owner, home.ProtagonistID)
+		ownerLink.Close()
+		guestGrant, guestLink, guestWelcome := enterSeat(guest)
+		defer guestLink.Close()
+
+		change := func(grant admission.Grant, session backend.Session, key, body string, want int) game.HomeFurnitureReceipt {
+			t.Helper()
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+"/v1/rooms/"+grant.Room.ID+"/home-furniture", strings.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+session.AccessToken)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Idempotency-Key", key)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != want {
+				var failure any
+				_ = json.NewDecoder(resp.Body).Decode(&failure)
+				t.Fatalf("furniture %s got HTTP %d, want %d (%v)", key, resp.StatusCode, want, failure)
+			}
+			var result game.HomeFurnitureReceipt
+			if want == http.StatusOK {
+				if err := json.NewDecoder(resp.Body).Decode(&result); err != nil || result.ID == "" || result.Furniture.ID == "" {
+					t.Fatalf("missing furniture receipt: %+v (%v)", result, err)
+				}
+			}
+			return result
+		}
+		place := func(x int32) string {
+			t.Helper()
+			data, err := json.Marshal(map[string]any{"character_id": visiting.ProtagonistID, "operation": "place", "item": planter,
+				"position": exploration.Point{X: x, Z: 500}, "heading": 45})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(data)
+		}
+		reclaim := func(character, item string) string {
+			return `{"character_id":"` + character + `","operation":"reclaim","furniture_id":"` + item + `"}`
+		}
+		change(guestGrant, guest, "no-editor", place(700), http.StatusForbidden)
+		put(editor, owner.AccessToken, `{"can_edit":true}`, http.StatusNoContent)
+		request(http.MethodDelete, "/v1/sessions/current", owner.AccessToken, "", http.StatusNoContent)
+		change(guestGrant, guest, "too-far", place(6000), http.StatusConflict)
+		piece := change(guestGrant, guest, "plant-1", place(700), http.StatusOK)
+		if replay := change(guestGrant, guest, "plant-1", place(700), http.StatusOK); replay != piece {
+			t.Fatalf("idempotent place returned %+v, want %+v", replay, piece)
+		}
+		change(guestGrant, guest, "plant-1", place(800), http.StatusConflict)
+		change(guestGrant, guest, "occupied", place(700), http.StatusConflict)
+		holdings(visiting.ProtagonistID, 1)
+		second := change(guestGrant, guest, "plant-2", place(-700), http.StatusOK).Furniture
+		holdings(visiting.ProtagonistID, 0)
+		change(guestGrant, guest, "empty", place(950), http.StatusConflict)
+		guestLink.Close()
+		reconnected, _, resumed := connect(guestGrant, guestWelcome.ResumeToken)
+		defer reconnected.Close()
+		if resumed.GetWelcome().GetActorId() != guestWelcome.ActorId {
+			t.Fatalf("the short disconnect lost the furniture visitor's seat: %v", resumed)
+		}
+		call("/v1/sessions", "", logins[owner.ID], &owner, http.StatusCreated)
+		ownerGrant, ownerLink, _ = enterSeat(owner)
+		defer ownerLink.Close()
+		visibles := func(grant admission.Grant, session backend.Session, character string) *game.HomeDecorations {
+			t.Helper()
+			var view game.ExplorationStatus
+			call("/v1/rooms/"+grant.Room.ID+"/exploration?character_id="+character, session.AccessToken, nil, &view, http.StatusOK)
+			if view.Home == nil {
+				t.Fatal("home state is missing")
+			}
+			return view.Home
+		}
+		visible := func(items *game.HomeDecorations, item string, reclaimable bool) bool {
+			return slices.ContainsFunc(items.Furniture, func(f game.HomeFurnitureView) bool { return f.ID == item && f.Reclaimable == reclaimable })
+		}
+		if !visible(visibles(ownerGrant, owner, home.ProtagonistID), second.ID, false) ||
+			!visible(visibles(guestGrant, guest, visiting.ProtagonistID), second.ID, true) {
+			t.Fatal("the furniture did not preserve ownership through the guest's short disconnect")
+		}
+		change(ownerGrant, owner, "cannot-take", reclaim(home.ProtagonistID, second.ID), http.StatusForbidden)
+		put(editor, owner.AccessToken, `{"can_edit":false}`, http.StatusNoContent)
+		firstReclaim := reclaim(visiting.ProtagonistID, piece.Furniture.ID)
+		if change(guestGrant, guest, "take-1", firstReclaim, http.StatusOK) != change(guestGrant, guest, "take-1", firstReclaim, http.StatusOK) {
+			t.Fatal("reclaim retry changed its receipt")
+		}
+		holdings(visiting.ProtagonistID, 1)
+		leave(guest, visiting.ProtagonistID)
+		reconnected.Close()
+		if !visible(visibles(ownerGrant, owner, home.ProtagonistID), second.ID, true) {
+			t.Fatal("the guest's departure did not transfer the remaining furniture")
+		}
+		newVisit, newLink, _ := enterSeat(guest)
+		defer newLink.Close()
+		change(newVisit, guest, "cannot-get-gift-back", reclaim(visiting.ProtagonistID, second.ID), http.StatusForbidden)
+		change(ownerGrant, owner, "take-gift", reclaim(home.ProtagonistID, second.ID), http.StatusOK)
+		holdings(home.ProtagonistID, 3)
+		holdings(visiting.ProtagonistID, 1)
+		var actions int
+		if err := store.DB().QueryRowContext(ctx, `SELECT count(*) FROM home_furniture_actions WHERE world_id=$1`, home.WorldID).
+			Scan(&actions); err != nil || actions != 4 {
+			t.Fatalf("got %d successful actions, want four independently committed changes (%v)", actions, err)
+		}
+	})
+	t.Run("godot home furniture", func(t *testing.T) {
+		godot := os.Getenv("ASTRA_TEST_GODOT_EXE")
+		if godot == "" {
+			t.Skip("requires the actual Godot playtest")
+		}
+		owner, save := player()
+		work := t.TempDir()
+		command := exec.CommandContext(ctx, "python", "-B", "../../scripts/prepare_godot_fixture.py", godot, work)
+		if output, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("prepare Godot fixture: %v\n%s", err, output)
+		}
+		script, err := filepath.Abs("testdata/godot-home-furniture.gd")
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := exec.CommandContext(ctx, godot, "--headless", "--path", filepath.Join(work, "scene"), "--script", script)
+		credentials := logins[owner.ID]
+		client.Env = append(os.Environ(), "ASTRA_HOME_ORIGIN="+origin, "ASTRA_HOME_USER="+credentials["username"],
+			"ASTRA_HOME_PASSWORD="+credentials["password"])
+		if output, err := client.CombinedOutput(); err != nil {
+			t.Fatalf("playable home furnishing: %v\n%s", err, output)
+		}
+		var place, reclaim, quantity int
+		err = store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FILTER (WHERE operation='place'), COUNT(*) FILTER (WHERE operation='reclaim'),
+			(SELECT quantity FROM item_stacks WHERE character_id=$1 AND item_key='forest-planter')
+			FROM home_furniture_actions WHERE character_id=$1 AND world_id=$2`, save.ProtagonistID, save.WorldID).
+			Scan(&place, &reclaim, &quantity)
+		if err != nil || place != 1 || reclaim != 1 || quantity != 2 {
+			t.Fatalf("Godot actions did not update furniture and inventory exactly once: %d %d %d (%v)", place, reclaim, quantity, err)
+		}
 	})
 }

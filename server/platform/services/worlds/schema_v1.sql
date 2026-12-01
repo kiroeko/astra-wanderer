@@ -67,6 +67,8 @@ CREATE TABLE personal_world_memberships (
     session_id VARCHAR(64) COLLATE "C" NOT NULL,
     token VARCHAR(64) COLLATE "C" NOT NULL,
     visit_map VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
+    visit_handle VARCHAR(64) COLLATE "C" GENERATED ALWAYS AS
+        (CASE WHEN visit_map <> '' THEN NULLIF(token,'') END) STORED UNIQUE,
     visit_approved_until TIMESTAMPTZ(6),
     room_id VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
     previous_room_id VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',

@@ -75,6 +75,8 @@ public partial class ArenaClient : Node2D
         _hud.RestartRequested += RequestRestart;
         _hud.InteractionRequested += Interact;
         _hud.FarmPlotRequested += TendFarm;
+        _hud.PlaceFurnitureRequested += ToggleFurniturePlacement;
+        _hud.ReclaimFurnitureRequested += ReclaimNearbyFurniture;
         InitializeExpeditionBow();
         RegisterInput();
         ReadLaunchArguments();

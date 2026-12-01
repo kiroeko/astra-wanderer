@@ -7,6 +7,13 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 )
 
+// MemberAccess describes a verified seat in a saved world. VisitHandle
+// identifies one scoped guest visit and is kept inside the write transaction.
+type MemberAccess struct {
+	CanEdit     bool
+	VisitHandle string
+}
+
 type VisitPolicy string
 
 const (
@@ -22,6 +29,14 @@ func (p VisitPolicy) Valid() bool {
 
 func (p VisitPolicy) ValidForMap() bool {
 	return p == FriendsMayVisit || p == FriendsMayRequest || p == VisitsClosed
+}
+
+func ReadMapEditPermission(ctx context.Context, db rowReader, world, account, mapKey string) (bool, error) {
+	var allowed bool
+	err := db.QueryRowContext(ctx, `SELECT owner_id=$2 OR EXISTS (SELECT 1 FROM personal_world_map_editors e
+		WHERE e.world_id=$1 AND e.account_id=$2 AND e.map_key=$3) FROM world_states WHERE id=$1`,
+		world, account, mapKey).Scan(&allowed)
+	return allowed, err
 }
 
 func ReadMapVisitPolicy(ctx context.Context, db interface {

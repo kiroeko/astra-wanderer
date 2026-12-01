@@ -275,3 +275,36 @@ CREATE TABLE expedition_object_actions (
     CONSTRAINT expedition_object_activation UNIQUE (world_id, map_key, object_key)
 );
 CREATE INDEX expedition_object_actions_character_id_fk_idx ON expedition_object_actions (character_id);
+
+CREATE TABLE home_furniture (
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
+    map_key VARCHAR(64) COLLATE "C" NOT NULL,
+    id VARCHAR(64) COLLATE "C" NOT NULL,
+    item_key VARCHAR(64) COLLATE "C" NOT NULL,
+    x INTEGER NOT NULL,
+    z INTEGER NOT NULL,
+    heading SMALLINT NOT NULL CHECK (heading BETWEEN 0 AND 359),
+    visit_handle VARCHAR(64) COLLATE "C" REFERENCES personal_world_memberships(visit_handle)
+        ON UPDATE SET NULL ON DELETE SET NULL,
+    PRIMARY KEY (world_id,map_key,id),
+    UNIQUE (world_id,map_key,x,z)
+);
+CREATE INDEX home_furniture_visit_handle ON home_furniture(visit_handle) WHERE visit_handle IS NOT NULL;
+
+CREATE TABLE home_furniture_actions (
+    id VARCHAR(64) COLLATE "C" PRIMARY KEY,
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
+    map_key VARCHAR(64) COLLATE "C" NOT NULL,
+    character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    request_id VARCHAR(96) COLLATE "C" NOT NULL,
+    operation VARCHAR(8) COLLATE "C" NOT NULL CHECK (operation IN ('place','reclaim')),
+    request_data JSONB NOT NULL,
+    item_key VARCHAR(64) COLLATE "C" NOT NULL,
+    furniture_id VARCHAR(64) COLLATE "C" NOT NULL,
+    x INTEGER NOT NULL,
+    z INTEGER NOT NULL,
+    heading SMALLINT NOT NULL CHECK (heading BETWEEN 0 AND 359),
+    committed_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    UNIQUE (world_id,character_id,request_id)
+);
+CREATE INDEX home_furniture_actions_character ON home_furniture_actions(character_id);

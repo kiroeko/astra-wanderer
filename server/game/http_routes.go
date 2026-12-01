@@ -37,5 +37,6 @@ func (s *Service) RegisterRoutes(routes GameplayRoutes) {
 	s.RegisterFarmRoutes(routes)
 	s.RegisterExplorationRoutes(routes)
 	s.RegisterWorldObjectRoutes(routes)
+	s.registerHomeFurniture(routes)
 	s.RegisterGrowthRoutes(routes)
 }

@@ -86,8 +86,12 @@
       "parent": "expedition",
       "home": true,
       "capacity": 8,
+      "furnishing": { "capacity": 128, "items": [{ "item": "forest-planter", "name": "林地花盆" }] },
       "bounds": { "min": { "x": -7000, "z": -7000 }, "max": { "x": 7000, "z": 7000 } },
       "camp": { "x": 0, "z": 0 },
+      "collection_nodes": [
+        { "key": "garden-crate", "name": "家园花盆箱", "kind": "chest", "position": { "x": -900, "z": 0 }, "radius": 1100, "reward": { "item": "forest-planter", "quantity": 2 } }
+      ],
       "world_objects": [
         { "key": "garden-lantern", "name": "花园灯", "position": { "x": 600, "z": 0 }, "radius": 1800 }
       ],

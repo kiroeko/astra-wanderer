@@ -32,6 +32,14 @@ Godot 的「进入我的世界」按存档继续到自己的主地图或永久�
 
 家园和开放地图属于同一个 `world_id`。访客凭据绑定到获准的地图范围，跨范围要结束旧来访并在目的地入场。解除好友关系会作废该家园的批准、席位和编辑权。编辑权可由房主独立开启或收回，具有当次来访资格的好友获准后可以在房主离线时修改本地图的状态。[真实房间验收](../../server/game/native/world_lifecycle_windows_test.go)
 
+## 家园家具
+
+玩家从已确认的共享背包摆放家具。服务端验证有效家园席位、摆放权限、角色附近可达地面和该位置是否已占用。收回时仍需有效席位和可达距离，按当时持有人判断归属。两种操作都在同一个事务修改布局、库存和资产流水，并用请求键保存回执。
+
+家具摆在地上时是一件布局物品。访客仍拥有本次来访摆放的家具，房主也需等该次来访结束才能收回。数据库在来访凭据改变或删除时自动解除布局的来访引用，家具继续摆在原处并转归房主。主动离开、资格作废、断线无法再接原席都遵循该规则。集群宿主中断后保留现有的 75 秒来访恢复期，独立宿主重启会结束其上一进程的来访。账号存档包含房主已拥有的家具与朝向。
+
+Godot 试玩在林地家园的宝箱提供两个花盆。选择家具后可以看着半透明预览摆放，收回附近家具时背包先显示待确认。布局走家园的低频探索查询，玩家可在自己场景的兴趣范围内看见家具。当前试玩使用简化的家具图形，家具只影响家园布置。[家具联测](../../server/game/native/world_lifecycle_windows_test.go) · [存档回归](../../server/game/world_lifecycle_postgres_test.go)
+
 ## 关键遭遇和个人掉落
 
 远征地图可在 `critical_encounters` 里指定一次性遭遇。`key` 是存档使用的稳定标识。`guard` 从 1 开始对应地图里的守卫顺序。`reward` 可专门配置物品，省略时取地图的 `drop`。`delivery` 默认是 `inventory`，非重要奖励可以用 `ground`。`drop_audience` 省略时采用地图的分配方式。默认林地的遗迹守卫 `ruins-warden` 使用直接入背包。发布后应保留已使用的遭遇键。
@@ -84,6 +92,7 @@ Godot 的「进入我的世界」按存档继续到自己的主地图或永久�
 | `DELETE /v1/personal-worlds/{world}/visit-requests` | 申请人撤回自己的申请。 |
 | `PUT /v1/personal-worlds/{world}/maps/{map}/visit-requests/{account}` 或 `DELETE /v1/personal-worlds/{world}/maps/{map}/visit-requests` | 房主同意或拒绝当次家园申请，申请人可撤回自己的家园申请。列表中的 `map_key` 指定上述地图。 |
 | `PUT /v1/personal-worlds/{world}/visit-policy` | 房主提交 `policy` 保存来访偏好。列表返回 `visit_policy` 和实际准入 `visits_open`。 |
+| `POST /v1/rooms/{room}/home-furniture` | 发送 `Idempotency-Key` 和 `character_id`。摆放用 `operation: "place"`、`item`、`position: {"x":0,"z":0}` 和可选整数角度 `heading`。收回用 `operation: "reclaim"` 和 `furniture_id`。探索状态查询返回家园编辑权限、可见家具和逐件收回权限。 |
 | `POST /v1/personal-worlds/{mode}/open` | 提交 `character_id`，打开自己的世界并取票。 |
 | `POST /v1/player-save/continue` | 由服务端按复活、剧情及存档地图标记提供续玩席位。 |
 | `POST /v1/personal-worlds/{world}/visit` | 提交 `character_id`，访问已授权世界并取票。 |

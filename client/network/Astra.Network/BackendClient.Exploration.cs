@@ -9,7 +9,8 @@ public sealed record BackendWorldObjectReceipt(string Id, string WorldId, string
 public sealed record BackendMap(string Key, string Name, BackendMapRect Bounds, Position Camp, bool Indoor,
     int CellSize, string Revision, BackendItem? PreviewGuardDrop = null, bool PuzzleDoors = false,
     Dictionary<uint, BackendProjectileSkill>? RangedSkills = null, BackendSpatialMap? Spatial = null,
-    bool ForbidCharacterSwitch = false, uint[]? NoGuardLootPreview = null, bool Home = false);
+    bool ForbidCharacterSwitch = false, uint[]? NoGuardLootPreview = null, bool Home = false,
+    BackendFurnitureType[]? FurnitureItems = null);
 public readonly record struct BackendMapCell(int X, int Z);
 public sealed record BackendMapBlocker(uint Id, BackendMapRect Bounds, string? Mechanism = null);
 internal sealed record BackendCollisionPage(string Map, string Revision, int X, int Z, int Offset, int NextOffset,
@@ -17,7 +18,8 @@ internal sealed record BackendCollisionPage(string Map, string Revision, int X, 
 public sealed record BackendLoot(string Id, Position Position, BackendItem Item,
     string SourceRoom = "", ulong RoomEpoch = 0, ulong DefeatTick = 0, uint GuardActor = 0);
 public sealed record BackendProgress(int Level, long Experience);
-public sealed record BackendExploration(BackendProgress Progress, BackendLoot[] Drops, BackendCollectionNode[] Nodes);
+public sealed record BackendExploration(BackendProgress Progress, BackendLoot[] Drops, BackendCollectionNode[] Nodes,
+    BackendHomeDecorations? Home = null);
 public sealed record BackendPickup(string Id, BackendItem Item, BackendProgress Progress);
 public sealed record BackendPickupIntent(BackendPickup? Receipt);
 

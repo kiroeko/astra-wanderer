@@ -134,11 +134,7 @@ func (s *Store) listPersonalWorlds(ctx context.Context, account string) ([]Perso
 
 func canEditWorldTx(ctx context.Context, tx *sql.Tx, world, account, mapKey string) (bool, error) {
 	if mapKey != "" {
-		var edit bool
-		err := tx.QueryRowContext(ctx, `SELECT owner_id=$2 OR EXISTS (SELECT 1 FROM personal_world_map_editors e
-			WHERE e.world_id=$1 AND e.account_id=$2 AND e.map_key=$3) FROM world_states WHERE id=$1`,
-			world, account, mapKey).Scan(&edit)
-		return edit, err
+		return worlds.ReadMapEditPermission(ctx, tx, world, account, mapKey)
 	}
 	current, err := scanPersonalWorld(tx.QueryRowContext(ctx, personalWorldsFor+` AND w.id=$2`, account, world))
 	if errors.Is(err, ErrNotFound) {

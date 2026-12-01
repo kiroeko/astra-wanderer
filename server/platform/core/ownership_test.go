@@ -69,6 +69,8 @@ func TestDomainWriteOwnership(t *testing.T) {
 		"match_ticket_members":           matchmaking,
 		"match_queue_positions":          matchmaking,
 		"world_states":                   worlds,
+		"home_furniture":                 "game/",
+		"home_furniture_actions":         "game/",
 		"room_access_changes":            accessChanges,
 		"realtime_stream_messages":       streams,
 		"realtime_streams":               streams,

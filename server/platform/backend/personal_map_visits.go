@@ -79,6 +79,13 @@ func (r *Rooms) VisitPersonalMap(ctx context.Context, user Identity, characterKe
 	return r.joinPersonalWorld(ctx, world, user, character, "", mapKey)
 }
 
+func (r *Rooms) EndInterruptedLocalMapVisits(ctx context.Context) error {
+	if r.directory != nil || !r.node.Role.AllowsRooms() {
+		return nil
+	}
+	return directory.New(r.store.db).EndInterruptedLocalMapVisits(ctx, r.node.ID)
+}
+
 type mapVisitSettings struct {
 	WorldID string             `json:"world_id"`
 	MapKey  string             `json:"map_key"`

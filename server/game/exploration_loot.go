@@ -50,6 +50,7 @@ type ExplorationStatus struct {
 	Progress ExplorationProgress  `json:"progress"`
 	Drops    []Loot               `json:"drops"`
 	Nodes    []CollectionNodeView `json:"nodes"`
+	Home     *HomeDecorations     `json:"home,omitempty"`
 }
 
 type PickupReceipt struct {

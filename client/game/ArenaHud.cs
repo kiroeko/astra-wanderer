@@ -15,6 +15,8 @@ public partial class ArenaHud : Control
     internal event Action? RestartRequested;
     internal event Action? InteractionRequested;
     internal event Action<int>? FarmPlotRequested;
+    internal event Action<string>? PlaceFurnitureRequested;
+    internal event Action? ReclaimFurnitureRequested;
 
     private Control _shade = null!;
     private Control _connection = null!;
@@ -39,6 +41,11 @@ public partial class ArenaHud : Control
     private readonly HashSet<uint> _visibleProjectiles = [];
     private Control _actions = null!;
     private Button _interact = null!;
+    private Control _homeFurniture = null!;
+    private OptionButton _furnitureTypes = null!;
+    private Button _placeFurniture = null!;
+    private Button _reclaimFurniture = null!;
+    private BackendFurnitureType[]? _furnitureOptions;
     private Label _progress = null!;
     private Label _message = null!;
     private Label _roomStatus = null!;
@@ -95,6 +102,10 @@ public partial class ArenaHud : Control
         _chargedBow = GetNode<Button>("%ChargedBow");
         _actions = GetNode<Control>("ArenaHud/Actions");
         _interact = GetNode<Button>("%Interact");
+        _homeFurniture = GetNode<Control>("%HomeFurniture");
+        _furnitureTypes = GetNode<OptionButton>("%FurnitureTypes");
+        _placeFurniture = GetNode<Button>("%PlaceFurniture");
+        _reclaimFurniture = GetNode<Button>("%ReclaimFurniture");
         _progress = GetNode<Label>("%ExplorationProgress");
         _message = GetNode<Label>("%ConnectionMessage");
         _roomStatus = GetNode<Label>("%RoomStatusLabel");
@@ -123,6 +134,12 @@ public partial class ArenaHud : Control
         _chargedBow.Pressed += () => ProjectileRequested?.Invoke(ArenaClient.ChargedBowAction);
         _restart.Pressed += () => RestartRequested?.Invoke();
         _interact.Pressed += () => InteractionRequested?.Invoke();
+        _placeFurniture.Pressed += () =>
+        {
+            if (_furnitureOptions is { } items && _furnitureTypes.Selected >= 0)
+                PlaceFurnitureRequested?.Invoke(items[_furnitureTypes.Selected].Item);
+        };
+        _reclaimFurniture.Pressed += () => ReclaimFurnitureRequested?.Invoke();
         GetNode<Button>("%FarmLeave").Pressed += () => LeaveRequested?.Invoke();
         GetNode<Button>("%FarmCommunity").Pressed += () => CommunityRequested?.Invoke();
         var plots = GetNode<GridContainer>("%FarmPlots");
@@ -200,6 +217,23 @@ public partial class ArenaHud : Control
     {
         _farmPlots[index].Text = label;
         _farmPlots[index].Disabled = !enabled;
+    }
+
+    internal void SetHomeFurnitureActions(BackendFurnitureType[]? items, bool canEdit, bool hasFurniture, bool canReclaim, bool placing, bool busy)
+    {
+        if (!ReferenceEquals(items, _furnitureOptions))
+        {
+            _furnitureOptions = items;
+            _furnitureTypes.Clear();
+            foreach (var item in items ?? [])
+                _furnitureTypes.AddItem(item.Name);
+        }
+        _homeFurniture.Visible = canEdit || hasFurniture;
+        _furnitureTypes.Visible = _placeFurniture.Visible = canEdit && items is { Length: > 0 };
+        _placeFurniture.Text = placing ? "取消摆放" : "摆放家具";
+        _placeFurniture.Disabled = busy;
+        _reclaimFurniture.Visible = hasFurniture;
+        _reclaimFurniture.Disabled = busy || !canReclaim;
     }
 
     internal void SetFarmStatus(string message) => _farmStatus.Text = message;

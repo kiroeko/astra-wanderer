@@ -376,6 +376,39 @@ size_flags_horizontal = 3
 focus_mode = 0
 text = "互动  [F]"
 
+[node name="HomeFurniture" type="PanelContainer" parent="ArenaHud"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 0
+offset_left = 30.0
+offset_top = 126.0
+offset_right = 282.0
+offset_bottom = 210.0
+
+[node name="Choices" type="VBoxContainer" parent="ArenaHud/HomeFurniture"]
+layout_mode = 2
+
+[node name="FurnitureTypes" type="OptionButton" parent="ArenaHud/HomeFurniture/Choices"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Actions" type="HBoxContainer" parent="ArenaHud/HomeFurniture/Choices"]
+layout_mode = 2
+
+[node name="PlaceFurniture" type="Button" parent="ArenaHud/HomeFurniture/Choices/Actions"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+text = "摆放家具"
+
+[node name="ReclaimFurniture" type="Button" parent="ArenaHud/HomeFurniture/Choices/Actions"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+text = "收回附近家具"
+
 [node name="Feedback" type="Label" parent="ArenaHud"]
 unique_name_in_owner = true
 visible = false

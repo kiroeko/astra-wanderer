@@ -61,6 +61,8 @@ func CheckSchema(ctx context.Context, store GameplayPersistence) error {
 		{"exploration_encounter_declines", "world_id, source_room_id, source_epoch, source_tick, guard_actor"},
 		{"farm_actions", "id, world_id, character_id, request_id, operation, plot, revision"},
 		{"expedition_object_actions", "id, world_id, character_id, request_id, map_key, object_key, revision"},
+		{"home_furniture", "world_id, map_key, id, item_key, x, z, heading, visit_handle"},
+		{"home_furniture_actions", "id, world_id, map_key, character_id, request_id, operation, request_data, item_key, furniture_id, x, z, heading"},
 	} {
 		rows, err := store.DB().QueryContext(ctx, "SELECT "+table.columns+" FROM "+table.name+" LIMIT 0")
 		if err != nil {

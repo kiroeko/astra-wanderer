@@ -63,6 +63,11 @@ type EditableWorld interface {
 		mutate func(*sql.Tx, worlds.Snapshot, RoomObservation) (json.RawMessage, error)) error
 }
 
+type PersonalMemberWorld interface {
+	UpdatePersonalMemberWorld(ctx context.Context, room string, caller identity.Identity, character string,
+		mutate func(*sql.Tx, worlds.Snapshot, RoomObservation, worlds.MemberAccess) (json.RawMessage, error)) error
+}
+
 type Passages interface {
 	PassageRoute(ctx context.Context, from string, caller identity.Identity, character, portal, request string) (string, error)
 	Transfer(ctx context.Context, from string, caller identity.Identity, character, key, request string, plan func(RoomObservation) (admission.LinkedTransfer, error)) (admission.Grant, error)
@@ -77,6 +82,7 @@ type Service struct {
 	Exploration         ExplorationAccess
 	FarmWorld           FarmWorld
 	EditableWorld       EditableWorld
+	PersonalWorld       PersonalMemberWorld
 	Passages            Passages
 	layouts             map[string]*exploration.Layout
 	growth              GrowthRules

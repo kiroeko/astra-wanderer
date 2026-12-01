@@ -105,6 +105,10 @@ type PersonalVisit struct {
 
 const personalVisitRecoveryGrace = `INTERVAL '75 seconds'`
 
+const guestHostRecoveryOpen = `(COALESCE(m.recover_until>statement_timestamp(),FALSE) OR EXISTS (
+	SELECT 1 FROM room_hosts h WHERE h.id=m.host_id AND h.incarnation=m.host_incarnation
+	AND h.lease_until+` + personalVisitRecoveryGrace + `>statement_timestamp()))`
+
 // ReadPersonalVisitForRecovery looks up a bound visit even when a different
 // survivor already opened the world and the old directory seats are gone.
 func (r Repository) ReadPersonalVisitForRecovery(ctx context.Context, world, character, session, oldRoom string) (PersonalVisit, error) {
@@ -112,14 +116,33 @@ func (r Repository) ReadPersonalVisitForRecovery(ctx context.Context, world, cha
 	err := r.db.QueryRowContext(ctx, `SELECT m.world_id,m.token,m.room_id,m.visit_map FROM authorized_personal_world_memberships m
 		WHERE m.character_id=$1 AND m.world_id=$2 AND m.session_id=$3
 		AND (m.room_id=$4 OR m.previous_room_id=$4) AND m.room_id<>'' AND m.token<>''
-		AND (m.visit_approved_until IS NULL AND m.visit_map='' OR m.recover_until>statement_timestamp() OR EXISTS (
-			SELECT 1 FROM room_hosts h WHERE h.id=m.host_id AND h.incarnation=m.host_incarnation
-			AND h.lease_until+`+personalVisitRecoveryGrace+`>statement_timestamp()))`, character, world, session, oldRoom).
+		AND (m.visit_approved_until IS NULL AND m.visit_map='' OR `+guestHostRecoveryOpen+`)`, character, world, session, oldRoom).
 		Scan(&visit.World, &visit.Token, &visit.Room, &visit.Map)
 	if isMissing(err) {
 		return PersonalVisit{}, ErrNotFound
 	}
 	return visit, err
+}
+
+// EndExpiredMapVisits clears scoped visits whose departed host can no longer
+// hand off their seat. This also releases any data held for that visit.
+func (r Repository) EndExpiredMapVisits(ctx context.Context) error {
+	_, err := r.db.ExecContext(ctx, `WITH ended AS (
+		SELECT m.character_id FROM personal_world_memberships m
+		WHERE m.visit_map<>'' AND m.token<>'' AND m.room_id<>'' AND m.host_incarnation<>''
+		AND NOT `+guestHostRecoveryOpen+` ORDER BY m.host_id,m.host_incarnation,m.character_id
+		LIMIT 128 FOR UPDATE OF m SKIP LOCKED
+	) UPDATE personal_world_memberships m SET token='',updated_at=statement_timestamp()
+	FROM ended e WHERE m.character_id=e.character_id`)
+	return err
+}
+
+// EndInterruptedLocalMapVisits runs when the standalone host starts. Its
+// predecessor's in-memory rooms cannot hold any resumable seats.
+func (r Repository) EndInterruptedLocalMapVisits(ctx context.Context, host string) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE personal_world_memberships SET token='',updated_at=statement_timestamp()
+		WHERE host_id=$1 AND host_incarnation='' AND visit_map<>'' AND token<>''`, host)
+	return err
 }
 
 // HasWorldGuestsTx checks the default visitor scope, including reservations

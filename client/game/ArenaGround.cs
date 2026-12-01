@@ -12,6 +12,8 @@ public partial class ArenaGround : Node2D
     private BackendPortal[] _portals = [];
     private BackendWorldObject[] _worldObjects = [];
     private BackendCollectionNode[] _collections = [];
+    private BackendFurniture[] _furniture = [];
+    private Position? _furniturePreview;
     private BackendLoot[] _loot = [];
     private Position[] _lootPreviews = [];
     private BackendQuestReach? _questGoal;
@@ -24,6 +26,8 @@ public partial class ArenaGround : Node2D
         _portals = [];
         _worldObjects = [];
         _collections = [];
+        _furniture = [];
+        _furniturePreview = null;
         _loot = [];
         _lootPreviews = [];
         _questGoal = null;
@@ -77,6 +81,22 @@ public partial class ArenaGround : Node2D
         if (_collections.SequenceEqual(nodes))
             return;
         _collections = nodes;
+        QueueRedraw();
+    }
+
+    internal void SetFurniture(BackendFurniture[] furniture)
+    {
+        if (_furniture.SequenceEqual(furniture))
+            return;
+        _furniture = furniture;
+        QueueRedraw();
+    }
+
+    internal void SetFurniturePreview(Position? preview)
+    {
+        if (_furniturePreview == preview)
+            return;
+        _furniturePreview = preview;
         QueueRedraw();
     }
 
@@ -175,6 +195,10 @@ public partial class ArenaGround : Node2D
                 DrawCircle(position + new Vector2(5, -6), 5, leaves);
             }
         }
+        foreach (var item in _furniture)
+            DrawFurniture(Project(item.Position), item.Heading, 1);
+        if (_furniturePreview is { } preview)
+            DrawFurniture(Project(preview), 0, 0.48f);
         foreach (var drop in _loot)
         {
             var position = Project(drop.Position);
@@ -192,6 +216,16 @@ public partial class ArenaGround : Node2D
             DrawArc(position, 10, 0, MathF.Tau, 20, tint, 2, true);
         }
         DrawRect(bounds, edge, false, 9);
+    }
+
+    private void DrawFurniture(Vector2 position, int heading, float opacity)
+    {
+        var pot = new Color("#b58360") { A = opacity };
+        var leaves = new Color("#80bc7e") { A = opacity };
+        DrawRect(new Rect2(position - new Vector2(10, 5), new Vector2(20, 17)), pot);
+        var stem = new Vector2(7, 0).Rotated(Mathf.DegToRad(heading));
+        DrawCircle(position + stem - new Vector2(0, 7), 8, leaves);
+        DrawCircle(position - stem - new Vector2(0, 8), 7, leaves);
     }
 
     private void DrawExpedition()

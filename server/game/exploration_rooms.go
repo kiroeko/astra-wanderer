@@ -59,6 +59,9 @@ func (s *Service) explorationStatus(ctx context.Context, room string, caller ide
 	if err == nil && place.worldID != "" {
 		status.Nodes, err = s.nearbyCollections(ctx, place, profile)
 	}
+	if err == nil && place.worldID != "" && s.layouts[place.mapKey].Home {
+		status.Home, err = s.readHomeDecorations(ctx, place, profile)
+	}
 	return status, err
 }
 

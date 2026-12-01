@@ -309,6 +309,8 @@ public partial class BackendLobby : Control
         BackendException { Code: "interaction_out_of_range" } => "请靠近目标，或检查掉落是否已经过期。",
         BackendException { Code: "collection_unavailable" } => "当前无法领取，请等待采集点刷新。",
         BackendException { Code: "collection_locked" } => "附近的机关尚未开启宝箱。",
+        BackendException { Code: "furniture_unavailable" } => "背包里没有可摆放的这件家具。",
+        BackendException { Code: "home_full" } => "家园已放满家具，收回一件后再试。",
         BackendException { Code: "growth_material_missing" } => "已确认的材料不足。返回林地收集后再试。",
         BackendException { Code: "growth_refinement_max" } => "这个角色的培养已达上限。",
         BackendException { Code: "invalid_reset_code" } => "重置码无效或已过期。",

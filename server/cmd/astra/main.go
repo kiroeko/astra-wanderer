@@ -373,6 +373,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	gameService.Exploration = gameplayHost
 	gameService.FarmWorld = rooms
 	gameService.EditableWorld = gameplayHost
+	gameService.PersonalWorld = gameplayHost
 	gameService.Passages = gameplayHost
 	gameService.SignalRoom = rooms.Signal
 	gameService.HasFormationSeat = rooms.HasAccountSeat
@@ -393,6 +394,9 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	finishPrepare()
 	if err != nil {
 		return fmt.Errorf("prepare service persistence: %w", err)
+	}
+	if err := rooms.EndInterruptedLocalMapVisits(startup); err != nil {
+		return fmt.Errorf("release interrupted standalone visits: %w", err)
 	}
 	server.Handler = api
 	server.ConnState = api.ObserveHTTPConnection

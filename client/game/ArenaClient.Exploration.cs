@@ -32,6 +32,7 @@ public partial class ArenaClient
         _visiblePortals = [];
         _visibleWorldObjects = [];
         SetCollectionNodes([]);
+        ResetHomeFurniture();
         _worldObjectView?.Dispose();
         _worldObjectView = _client is { } client && _managedGrant?.Map is { Spatial: null } ? WorldObjectsGraph.Bind(client) : null;
         if (_worldObjectView is { } view)
@@ -78,10 +79,11 @@ public partial class ArenaClient
         }
         TickGuardLootPreviews(delta);
         _explorationPollDue -= delta;
-        if (_explorationPollDue <= 0 && !_pollingExploration && !_interacting)
+        if (_explorationPollDue <= 0 && !_pollingExploration && !_interacting && !_changingFurniture)
             PollExploration(grant);
 
         _hud.SetInteraction(InteractionLabel());
+        UpdateFurniturePlacement(grant);
     }
 
     private string? InteractionLabel()
@@ -111,11 +113,13 @@ public partial class ArenaClient
         try
         {
             var status = await _lobby.ExplorationAsync(grant);
-            if (_exiting || _interacting || version != _lootVersion || !ReferenceEquals(grant, _managedGrant))
+            if (_exiting || _interacting || _changingFurniture || version != _lootVersion || !ReferenceEquals(grant, _managedGrant))
                 return;
             _visibleLoot = AcceptCanonicalExplorationLoot(grant, status.Drops);
             RedrawAvailableLoot();
             SetCollectionNodes(status.Nodes);
+            _homeDecorations = status.Home;
+            _ground.SetFurniture(status.Home?.Furniture ?? []);
             _hud.UpdateExplorationProgress(status.Progress);
         }
         catch (Exception error) when (BackendLobby.IsBackendError(error))

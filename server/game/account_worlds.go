@@ -22,6 +22,7 @@ type accountWorldExport struct {
 	State          json.RawMessage               `json:"state"`
 	VisitPolicy    worlds.VisitPolicy            `json:"visit_policy"`
 	MapVisits      map[string]worlds.VisitPolicy `json:"map_visits,omitempty"`
+	Furniture      []archivedHomeFurniture       `json:"furniture,omitempty"`
 	RevivalUnlocks []string                      `json:"revival_unlocks"`
 	Positions      []accountWorldPosition        `json:"positions"`
 	Collections    []accountCollectionState      `json:"collections"`
@@ -46,6 +47,9 @@ func exportAccountWorlds(ctx context.Context, tx *sql.Tx, account string, rows, 
 		COALESCE(q.quest_key,'') AS quest,w.state_data AS state,w.visit_policy,COALESCE(h.revival_point,'') AS revival_point,
 		COALESCE((SELECT json_object_agg(v.map_key,v.visit_policy) FROM personal_world_map_visits v
 			WHERE v.world_id=w.id),'{}') AS map_visits,
+		COALESCE((SELECT json_agg(json_build_object('map',f.map_key,'id',f.id,'item',f.item_key,
+			'position',json_build_object('x',f.x,'z',f.z),'heading',f.heading) ORDER BY f.map_key,f.id)
+			FROM home_furniture f WHERE f.world_id=w.id AND f.visit_handle IS NULL),'[]') AS furniture,
 		json_build_object('x',COALESCE(h.safe_x,0),'y',COALESCE(h.safe_y,0),'z',COALESCE(h.safe_z,0)) AS safe_position,
 		COALESCE((SELECT json_agg(r.point_key ORDER BY r.point_key) FROM player_revival_unlocks r WHERE r.world_id=w.id),'[]') AS revival_unlocks,
 		COALESCE((SELECT json_agg(json_build_object('character',p.character_id,'map',p.mode_key,
@@ -108,6 +112,9 @@ func validImportedWorlds(start PlayerStart, archive accountPlayerSaveExport, cha
 			if world.Quest != "" || start.homeParents[key] != world.Mode || !policy.ValidForMap() {
 				return false
 			}
+		}
+		if !validArchivedHomeFurniture(start, world) {
+			return false
 		}
 	}
 	return active && firstWorld
@@ -199,6 +206,9 @@ func restoreArchivedWorldProgress(ctx context.Context, tx *sql.Tx, account, worl
 			return err
 		}
 		if err := restoreMapVisitPolicies(ctx, tx, world, account, previous.MapVisits); err != nil {
+			return err
+		}
+		if err := restoreHomeFurniture(ctx, tx, world, previous.Furniture); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE player_main_worlds SET safe_x=$2,safe_y=$3,safe_z=$4,revival_point=$5 WHERE world_id=$1`,

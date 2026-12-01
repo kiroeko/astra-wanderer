@@ -10,7 +10,7 @@ import (
 
 func (m *Layout) prepareSpatial() error {
 	if !validKey(m.Key) || !validLabel(m.Name) || m.Capacity < 1 || m.Capacity > netcode.MaxRoomPlayers ||
-		m.Parent != "" || len(m.Portals)+len(m.Guards)+len(m.Blockers)+len(m.WorldObjects)+len(m.CollectionNodes)+
+		m.Parent != "" || m.Furnishing != nil || len(m.Portals)+len(m.Guards)+len(m.Blockers)+len(m.WorldObjects)+len(m.CollectionNodes)+
 		len(m.CriticalEncounters)+len(m.CollisionLayers)+len(m.CollisionTransitions)+len(m.RangedSkills) != 0 || m.Drop != nil {
 		return fmt.Errorf("invalid spatial exploration layout %q", m.Key)
 	}

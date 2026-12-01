@@ -60,6 +60,14 @@ func (r gameplayRooms) UpdateEditableMemberWorld(ctx context.Context, room strin
 		})
 }
 
+func (r gameplayRooms) UpdatePersonalMemberWorld(ctx context.Context, room string, caller identity.Identity, character string,
+	mutate func(*sql.Tx, worlds.Snapshot, game.RoomObservation, worlds.MemberAccess) (json.RawMessage, error)) error {
+	return r.Rooms.UpdatePersonalMemberWorld(ctx, room, caller, character,
+		func(tx *sql.Tx, saved worlds.Snapshot, member backend.MemberRoom, access worlds.MemberAccess) (json.RawMessage, error) {
+			return mutate(tx, saved, observeMember(member), access)
+		})
+}
+
 func (r gameplayRooms) Transfer(ctx context.Context, from string, caller identity.Identity, character, key, request string,
 	plan func(game.RoomObservation) (admission.LinkedTransfer, error)) (admission.Grant, error) {
 	return r.Rooms.Transfer(ctx, from, caller, character, key, request,

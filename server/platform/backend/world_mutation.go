@@ -43,6 +43,22 @@ func (r *Rooms) UpdateEditableMemberWorld(ctx context.Context, room string, call
 	if mutate == nil {
 		return ErrInvalid
 	}
+	return r.UpdatePersonalMemberWorld(ctx, room, caller, character, func(tx *sql.Tx, world worlds.Snapshot, member MemberRoom,
+		access worlds.MemberAccess) (json.RawMessage, error) {
+		if !access.CanEdit {
+			return nil, ErrForbidden
+		}
+		return mutate(tx, world, member)
+	})
+}
+
+// UpdatePersonalMemberWorld locks the current visit and the world before
+// invoking a gameplay write. The callback decides which operations need edit access.
+func (r *Rooms) UpdatePersonalMemberWorld(ctx context.Context, room string, caller Identity, character string,
+	mutate func(*sql.Tx, worlds.Snapshot, MemberRoom, worlds.MemberAccess) (json.RawMessage, error)) error {
+	if mutate == nil {
+		return ErrInvalid
+	}
 	return r.WithMember(room, caller.ID, character, func(member MemberRoom) error {
 		if member.Room.WorldID == "" {
 			return ErrNotFound
@@ -55,14 +71,24 @@ func (r *Rooms) UpdateEditableMemberWorld(ctx context.Context, room string, call
 			if err := r.requirePersonalMemberTx(ctx, tx, member, caller, character); err != nil {
 				return nil, err
 			}
-			allowed, err := canEditWorldTx(ctx, tx, world.ID, caller.ID, r.modes[member.Room.Mode].visitScope())
+			scope := r.modes[member.Room.Mode].visitScope()
+			allowed, err := canEditWorldTx(ctx, tx, world.ID, caller.ID, scope)
 			if err != nil {
 				return nil, err
 			}
-			if !allowed {
-				return nil, ErrForbidden
+			access := worlds.MemberAccess{CanEdit: allowed}
+			if scope != "" && member.Room.Owner != caller.ID {
+				err := tx.QueryRowContext(ctx, `SELECT visit_handle FROM personal_world_memberships
+					WHERE character_id=$1 AND world_id=$2 AND room_id=$3 AND visit_map=$4 AND visit_handle IS NOT NULL`,
+					character, world.ID, member.Room.ID, scope).Scan(&access.VisitHandle)
+				if IsMissing(err) {
+					return nil, ErrForbidden
+				}
+				if err != nil {
+					return nil, err
+				}
 			}
-			return mutate(tx, world, member)
+			return mutate(tx, world, member, access)
 		})
 	})
 }

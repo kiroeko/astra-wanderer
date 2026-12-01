@@ -13,6 +13,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
@@ -21,9 +22,10 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 	store := testStore(t)
 	s, profile, initial := progressionFixture(t, store)
 	ctx, account := t.Context(), profile.AccountID
-	const island, dream = "fixture-island", "fixture-dream"
+	const island, islandHome, dream = "fixture-island", "fixture-island-home", "fixture-dream"
 	gate := exploration.WorldObject{Key: "shore-gate", QuestOnly: true, OpensDoor: &exploration.Rect{}}
 	s.layouts[island] = &exploration.Layout{Key: island, Camp: exploration.Point{X: 2000, Z: 1000}, WorldObjects: []exploration.WorldObject{gate}}
+	s.layouts[islandHome] = &exploration.Layout{Key: islandHome, Parent: island, Home: true}
 	s.layouts[dream] = &exploration.Layout{Key: dream, WorldObjects: []exploration.WorldObject{{Key: "dream-gate"}}}
 	quest := QuestDefinition{Key: "world-scope", Name: "Dream passage", Kind: "main", RoomVariant: dream, Abandonable: true,
 		Entry: &QuestEntry{Trigger: questEnterInteract, Location: &QuestEntryLocation{Mode: initial.WorldMode,
@@ -151,6 +153,7 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	safe := worlds.PersonalPosition{X: 2100, Z: 1150}
+	visit := rand.Text()
 	transact(func(tx *sql.Tx) error {
 		if err := worlds.WritePersonalPosition(ctx, tx, unlocked.ID, profile.ID, island, safe); err != nil {
 			return err
@@ -164,6 +167,20 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO exploration_guard_refreshes (world_id,map_key,spawn_key,defeated_at,ready_at)
 			VALUES ($1,$2,'shore-guard',statement_timestamp(),statement_timestamp()+interval '5 minute')`, unlocked.ID, island); err != nil {
+			return err
+		}
+		if _, err := admission.SetMapVisitPolicyTx(ctx, tx, unlocked.ID, account, islandHome, worlds.FriendsMayVisit); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO personal_world_memberships
+			(character_id,world_id,session_id,token,visit_map,room_id,host_id,host_incarnation,recover_until)
+			VALUES ($1,$2,'fixture-session',$3,$4,'departed-room','departed-host','one',statement_timestamp()+interval '30 seconds')`,
+			copyHero.ID, unlocked.ID, visit, islandHome); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO home_furniture(world_id,map_key,id,item_key,x,z,heading,visit_handle)
+			VALUES ($1,$2,'house-chair','chair',500,600,45,NULL), ($1,$2,'guest-chair','chair',700,600,0,$3)`,
+			unlocked.ID, islandHome, visit); err != nil {
 			return err
 		}
 		return writePlayerSave(ctx, tx, account, PlayerSave{WorldID: unlocked.ID, ProtagonistID: profile.ID, ResumeCharacterID: profile.ID, ResumeMap: island})
@@ -191,4 +208,36 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 		t.Fatalf("restored save lost a world or its resource state: %+v (%d worlds, %d collections, %d cooldowns) %v / %v",
 			loaded, roots, collections, cooldowns, err, countErr)
 	}
+	mode, err := worlds.ReadMapVisitPolicy(ctx, store.DB(), loaded.WorldID, islandHome)
+	var furniture int
+	copiedErr := store.DB().QueryRowContext(ctx, `SELECT count(*) FROM home_furniture WHERE world_id=$1 AND map_key=$2
+		AND id='house-chair' AND item_key='chair' AND (x,z,heading)=(500,600,45) AND visit_handle IS NULL`,
+		loaded.WorldID, islandHome).Scan(&furniture)
+	if err != nil || copiedErr != nil || mode != worlds.FriendsMayVisit || furniture != 1 {
+		t.Fatalf("archive lost the home preference or owner's furniture: %s %d (%v, %v)", mode, furniture, err, copiedErr)
+	}
+	if err := store.DB().QueryRowContext(ctx, `SELECT count(*) FROM home_furniture WHERE world_id=$1`, loaded.WorldID).Scan(&furniture); err != nil || furniture != 1 {
+		t.Fatalf("the house archive copied a visitor's furniture: %d (%v)", furniture, err)
+	}
+	repository := directory.New(store.DB())
+	holder := func(want sql.NullString) {
+		t.Helper()
+		var got sql.NullString
+		if err := store.DB().QueryRowContext(ctx, `SELECT visit_handle FROM home_furniture WHERE world_id=$1
+			AND map_key=$2 AND id='guest-chair'`, unlocked.ID, islandHome).Scan(&got); err != nil || got != want {
+			t.Fatalf("furniture guest handle = %+v, want %+v (%v)", got, want, err)
+		}
+	}
+	if err := repository.EndExpiredMapVisits(ctx); err != nil {
+		t.Fatal(err)
+	}
+	holder(sql.NullString{String: visit, Valid: true})
+	if _, err := store.DB().ExecContext(ctx, `UPDATE personal_world_memberships SET recover_until=statement_timestamp()-interval '1 second'
+		WHERE character_id=$1`, copyHero.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.EndExpiredMapVisits(ctx); err != nil {
+		t.Fatal(err)
+	}
+	holder(sql.NullString{})
 }
