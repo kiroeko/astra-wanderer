@@ -30,6 +30,7 @@ func (s *Service) playerSaveView(ctx context.Context, account string) (PlayerSav
 	if err != nil {
 		return PlayerSave{}, err
 	}
+	save.PlayerLevel = s.progression.playerLevel(save.PlayerExperience)
 	cursors, err := readQuestCursors(ctx, s.Store.DB(), account)
 	if err != nil {
 		return PlayerSave{}, err
@@ -316,6 +317,9 @@ func (s *Service) advanceQuest(ctx context.Context, tx *sql.Tx, account, step st
 	}
 	if !cursor.Completed && updated.Completed {
 		if err := s.finishQuestWorldUnlocks(ctx, tx, account, quest); err != nil {
+			return questCursor{}, err
+		}
+		if err := s.awardPlayerExperience(ctx, tx, account, quest.PlayerXP); err != nil {
 			return questCursor{}, err
 		}
 		if err := s.objectives.record(ctx, tx, objectiveEvent{Kind: objectiveQuest, Map: member.Mode, Source: quest.Key,

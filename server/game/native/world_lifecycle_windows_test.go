@@ -53,7 +53,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 			Area: &game.QuestArea{Mode: "expedition", Bounds: exploration.Rect{
 				Min: exploration.Point{X: -2000, Z: -11000}, Max: exploration.Point{X: -1000, Z: -10000}}},
 			Steps: []game.QuestStep{{Key: "waypoint", Text: "Arrive", Mode: "expedition", Scene: "arrival", Dialogue: "greeting"}}},
-		{Key: "stone-story", Name: "Stone story", Kind: "main",
+		{Key: "stone-story", Name: "Stone story", Kind: "main", PlayerXP: 2,
 			Entry: &game.QuestEntry{Trigger: "interact", Location: &game.QuestEntryLocation{Mode: "expedition",
 				Position: netcode.SpatialPosition{X: -1500, Z: -11000}, Radius: 500, Interaction: "stone-guide"}},
 			Steps: []game.QuestStep{{Key: "return", Text: "Resume", Mode: "forest-chamber", Scene: "chamber", Dialogue: "second"}}},
@@ -64,7 +64,8 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		"host": map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true, "dll": dll,
 			"cluster_key": rand.Text() + rand.Text(), "effect_journal_directory": filepath.Join(work, "effects")},
 		"gameplay": map[string]any{"enabled_modes": []string{"arena", "expedition", "forest-chamber"},
-			"worlds": map[string]game.WorldPolicy{"arena": {Lifetime: game.WorldTemporary}}, "quests": quests},
+			"worlds": map[string]game.WorldPolicy{"arena": {Lifetime: game.WorldTemporary}}, "quests": quests,
+			"player_progression": game.PlayerProgressRules{ExperienceThresholds: []int64{0, 1, 2}, WorldUnlockLevels: []int{1, 2, 3}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -443,6 +444,21 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	if err := store.DB().QueryRowContext(ctx, `SELECT visits_open FROM world_states WHERE id=$1`, bSave.WorldID).Scan(&visitsOpen); err != nil || !visitsOpen {
 		t.Fatalf("the completed story did not restore the owner's visit preference: %t, %v", visitsOpen, err)
 	}
+	var ranked game.PlayerSave
+	call("/v1/player-save", b.AccessToken, nil, &ranked, http.StatusOK)
+	if ranked.PlayerExperience != 2 || ranked.PlayerLevel != 3 || ranked.WorldLevel != 3 ||
+		ranked.UnlockedWorldLevel != 3 || ranked.WorldChangeAfter == nil {
+		t.Fatalf("the completed story did not apply the new rank immediately: %+v", ranked.WorldProgress)
+	}
+	put("/v1/player-save/world-level", b.AccessToken, `{"level":2}`, http.StatusConflict)
+	if _, err := store.DB().ExecContext(ctx, `UPDATE player_saves SET world_change_after=clock_timestamp()-interval '1 second'
+		WHERE account_id=$1`, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	call(bWorld+"/visit", c.AccessToken, joinC, &cGrant, http.StatusOK)
+	put("/v1/player-save/world-level", b.AccessToken, `{"level":2}`, http.StatusConflict)
+	request(http.MethodDelete, bWorld+"/presence/"+cSave.ProtagonistID, c.AccessToken, "", http.StatusNoContent)
+	put("/v1/player-save/world-level", b.AccessToken, `{"level":2}`, http.StatusOK)
 	baseline := joined.GetWelcome().GetBaseline()
 	sendUDP(t, childLink, childConnection, &wire.Packet{Body: &wire.Packet_Move{Move: &wire.Move{
 		Epoch: baseline.GetEpoch(), Sequence: 1, X: -1,
@@ -464,7 +480,8 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	var saved game.PlayerSave
 	call("/v1/player-save", fresh.AccessToken, nil, &saved, http.StatusOK)
 	if saved.Dialogue != nil || saved.ResumeMap != otherMap.Mode || saved.WorldID != bSave.WorldID || saved.Away ||
-		saved.Position.X >= -100 || saved.SafePosition != bSave.SafePosition || saved.Health == nil || *saved.Health != 49 {
+		saved.Position.X >= -100 || saved.SafePosition != bSave.SafePosition || saved.Health == nil || *saved.Health != 49 ||
+		saved.WorldLevel != 2 || saved.UnlockedWorldLevel != 3 {
 		t.Fatalf("the saved child bookmark lost authoritative state: %+v", saved)
 	}
 	var resume struct{ Grant admission.Grant }

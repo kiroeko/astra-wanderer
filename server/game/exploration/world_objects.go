@@ -27,6 +27,7 @@ type WorldObject struct {
 	Radius    int32  `json:"radius"`
 	OpensDoor *Rect  `json:"opens_door,omitempty"`
 	QuestOnly bool   `json:"quest_only,omitempty"`
+	PlayerXP  int64  `json:"player_xp,omitempty"`
 }
 
 func (m Layout) WorldObject(key string) (WorldObject, bool) {
@@ -66,7 +67,8 @@ func (c *CollisionCatalog) indexWorldObjects(objects []WorldObject) error {
 	budget := netcode.MeasureRegionUpdate(c.portals)
 	for i, object := range ordered {
 		if _, exists := c.worldObjects[object.Key]; exists || !validKey(object.Key) || !validLabel(object.Name) ||
-			!c.Walkable(0, object.Position) || object.Radius < 1 || object.Radius > 3_000 {
+			!c.Walkable(0, object.Position) || object.Radius < 1 || object.Radius > 3_000 ||
+			object.PlayerXP < 0 || object.PlayerXP > MaxPlayerXPAward || object.QuestOnly && object.PlayerXP != 0 {
 			return fmt.Errorf("invalid or duplicate personal world object %q", object.Key)
 		}
 		id := "m" + strconv.FormatInt(int64(i), 36)

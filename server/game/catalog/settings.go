@@ -53,6 +53,7 @@ type Settings struct {
 	StartingWorld       string                       `json:"starting_world,omitempty"`
 	Quests              []game.QuestDefinition       `json:"quests,omitempty"`
 	Objectives          []game.ObjectiveDefinition   `json:"objectives,omitempty"`
+	PlayerProgression   *game.PlayerProgressRules    `json:"player_progression,omitempty"`
 	Worlds              map[string]game.WorldPolicy  `json:"worlds,omitempty"`
 	Growth              *game.GrowthRules            `json:"growth,omitempty"`
 	ArenaVictory        *backend.Payout              `json:"arena_victory"`

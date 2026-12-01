@@ -12,6 +12,7 @@ const (
 	CollectionChest  = "chest"
 	CollectionGather = "gather"
 	maxNodesPerCell  = 16
+	MaxPlayerXPAward = 1_000_000_000
 )
 
 // CollectionNode is the immutable definition of a shared map object and its reward.
@@ -24,6 +25,7 @@ type CollectionNode struct {
 	RespawnSeconds    uint32 `json:"respawn_seconds,omitempty"`
 	RequiresMechanism string `json:"requires_mechanism,omitempty"`
 	Reward            Drop   `json:"reward"`
+	PlayerXP          int64  `json:"player_xp,omitempty"`
 }
 
 func (c *CollisionCatalog) indexCollectionNodes(nodes []CollectionNode) error {
@@ -39,7 +41,8 @@ func (c *CollisionCatalog) indexCollectionNodes(nodes []CollectionNode) error {
 		if duplicate || !validKey(node.Key) || !validLabel(node.Name) || !validKind ||
 			node.Radius < 1 || node.Radius > 3_000 || !c.Walkable(0, node.Position) ||
 			!validKey(node.Reward.Item) || node.Reward.Quantity < 1 || node.Reward.Quantity > 10_000 ||
-			node.Reward.Experience < 0 || node.Reward.Experience > 10_000 {
+			node.Reward.Experience < 0 || node.Reward.Experience > 10_000 ||
+			node.PlayerXP < 0 || node.PlayerXP > MaxPlayerXPAward {
 			return fmt.Errorf("invalid collection node %q", node.Key)
 		}
 		if node.RequiresMechanism != "" {

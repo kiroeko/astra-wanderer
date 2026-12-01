@@ -20,11 +20,11 @@ import (
 // PlayerSave identifies the player's campaign, protagonist and last permanent
 // world. Character growth, assets and social links stay in their own stores.
 type PlayerSave struct {
+	WorldProgress
 	ProtagonistID     string                  `json:"protagonist_id"`
 	WorldID           string                  `json:"world_id"`
 	WorldMode         string                  `json:"world_mode"`
 	ResumeMap         string                  `json:"resume_map"`
-	WorldLevel        int                     `json:"world_level"`
 	ResumeCharacterID string                  `json:"resume_character_id"`
 	Position          worlds.PersonalPosition `json:"position"`
 	SafePosition      worlds.PersonalPosition `json:"safe_position"`
@@ -56,6 +56,7 @@ type PlayerStart struct {
 	position      worlds.PersonalPosition
 	quests        questCatalog
 	objectives    objectiveCatalog
+	progression   PlayerProgressRules
 	worldPolicies map[string]WorldPolicy
 }
 
@@ -65,12 +66,14 @@ type PlayerStartDefinition struct {
 	Position      worlds.PersonalPosition `json:"position"`
 	Quests        []QuestDefinition       `json:"quests"`
 	Objectives    []ObjectiveDefinition   `json:"objectives,omitempty"`
+	Progression   PlayerProgressRules     `json:"player_progression"`
 	WorldPolicies map[string]WorldPolicy  `json:"world_policies"`
 }
 
 func (start PlayerStart) Definition() PlayerStartDefinition {
 	return PlayerStartDefinition{Template: start.template.Key, World: start.mode, Position: start.position,
-		Quests: cloneQuests(start.quests), Objectives: cloneObjectives(start.objectives), WorldPolicies: maps.Clone(start.worldPolicies)}
+		Quests: cloneQuests(start.quests), Objectives: cloneObjectives(start.objectives), Progression: start.progression.clone(),
+		WorldPolicies: maps.Clone(start.worldPolicies)}
 }
 
 func NewPlayerStart(templates TemplateCatalog, templateKey string, layout exploration.Layout) (PlayerStart, error) {
@@ -86,7 +89,8 @@ func NewPlayerStart(templates TemplateCatalog, templateKey string, layout explor
 		return PlayerStart{}, fmt.Errorf("starting world %q must be a personal map with a walkable starting point", layout.Key)
 	}
 	return PlayerStart{template: spec.public(), mode: layout.Key,
-		position: worlds.PersonalPosition{X: spawn.X, Z: spawn.Z}, quests: defaultQuests(layout, spawn)}, nil
+		position: worlds.PersonalPosition{X: spawn.X, Z: spawn.Z}, quests: defaultQuests(layout, spawn),
+		progression: DefaultPlayerProgressRules()}, nil
 }
 
 func (start PlayerStart) Initialize(ctx context.Context, tx *sql.Tx, account identity.Account) (characters.Profile, error) {
@@ -101,7 +105,7 @@ func (start PlayerStart) Initialize(ctx context.Context, tx *sql.Tx, account ide
 	if err := worlds.WritePersonalPosition(ctx, tx, world.ID, character.ID, start.mode, start.position); err != nil {
 		return characters.Profile{}, err
 	}
-	if err := writePlayerSave(ctx, tx, account.ID, PlayerSave{ProtagonistID: character.ID, WorldID: world.ID, WorldLevel: 1, ResumeMap: start.mode,
+	if err := writePlayerSave(ctx, tx, account.ID, PlayerSave{ProtagonistID: character.ID, WorldID: world.ID, ResumeMap: start.mode,
 		ResumeCharacterID: character.ID}); err != nil {
 		return characters.Profile{}, err
 	}
@@ -129,15 +133,15 @@ func (start PlayerStart) Initialize(ctx context.Context, tx *sql.Tx, account ide
 }
 
 func writePlayerSave(ctx context.Context, tx *sql.Tx, account string, save PlayerSave) error {
-	result, err := tx.ExecContext(ctx, `INSERT INTO player_saves (account_id,protagonist_id,world_id,world_level,resume_character_id,away,resume_map_key)
-		SELECT c.account_id,c.id,w.id,$4,resume.id,$6,$7 FROM characters c JOIN world_states w ON w.owner_id=c.account_id
+	result, err := tx.ExecContext(ctx, `INSERT INTO player_saves (account_id,protagonist_id,world_id,resume_character_id,away,resume_map_key)
+		SELECT c.account_id,c.id,w.id,resume.id,$5,$6 FROM characters c JOIN world_states w ON w.owner_id=c.account_id
 		JOIN player_main_worlds home ON home.world_id=w.id
-		JOIN characters resume ON resume.account_id=c.account_id AND resume.id=$5
+		JOIN characters resume ON resume.account_id=c.account_id AND resume.id=$4
 		WHERE c.id=$2 AND c.account_id=$1 AND w.id=$3 AND w.personal
 		ON CONFLICT (account_id) DO UPDATE
-		SET protagonist_id=EXCLUDED.protagonist_id, world_id=EXCLUDED.world_id, world_level=EXCLUDED.world_level,
+		SET protagonist_id=EXCLUDED.protagonist_id, world_id=EXCLUDED.world_id,
 		    resume_character_id=EXCLUDED.resume_character_id,away=EXCLUDED.away,resume_map_key=EXCLUDED.resume_map_key`,
-		account, save.ProtagonistID, save.WorldID, save.WorldLevel, save.ResumeCharacterID, save.Away, save.ResumeMap)
+		account, save.ProtagonistID, save.WorldID, save.ResumeCharacterID, save.Away, save.ResumeMap)
 	return postgres.ChangedRevision(result, err)
 }
 
@@ -146,6 +150,7 @@ func readPlayerSave(ctx context.Context, db interface {
 }, account string) (PlayerSave, error) {
 	var save PlayerSave
 	err := db.QueryRowContext(ctx, `SELECT s.protagonist_id,s.world_id,w.mode_key,s.resume_map_key,s.world_level,
+		s.player_experience,s.unlocked_world_level,s.world_change_after,
 		COALESCE(s.resume_character_id,s.protagonist_id),s.away,home.safe_x,home.safe_y,home.safe_z,home.revival_point,v.health,r.account_id IS NOT NULL,
 		COALESCE(r.room_id,''),COALESCE(r.actor_id,0),COALESCE(r.motion_revision,0),
 		COALESCE(r.x,CASE WHEN s.away THEN home.safe_x ELSE COALESCE(p.x,home.safe_x) END),
@@ -157,7 +162,8 @@ func readPlayerSave(ctx context.Context, db interface {
 		LEFT JOIN player_character_vitals v ON v.character_id=COALESCE(s.resume_character_id,s.protagonist_id)
 		LEFT JOIN player_revival_resume r ON r.account_id=s.account_id
 		WHERE s.account_id=$1`, account).Scan(&save.ProtagonistID, &save.WorldID, &save.WorldMode, &save.ResumeMap,
-		&save.WorldLevel, &save.ResumeCharacterID, &save.Away, &save.SafePosition.X, &save.SafePosition.Y,
+		&save.WorldLevel, &save.PlayerExperience, &save.UnlockedWorldLevel, &save.WorldChangeAfter,
+		&save.ResumeCharacterID, &save.Away, &save.SafePosition.X, &save.SafePosition.Y,
 		&save.SafePosition.Z, &save.RevivalPoint, &save.Health, &save.Reviving, &save.RevivalRoom, &save.revivalActor, &save.revivalRevision,
 		&save.Position.X, &save.Position.Y, &save.Position.Z)
 	return save, err
@@ -172,6 +178,7 @@ func (s *Service) registerPlayerSave(routes PlayerRoutes) {
 		return httpjson.OK(w, save, err)
 	})
 	routes.Protect("POST /v1/player-save/continue", s.continuePlayer)
+	routes.Protect("PUT /v1/player-save/world-level", s.putWorldLevel)
 	s.registerMainWorlds(routes)
 }
 

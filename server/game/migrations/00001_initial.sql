@@ -12,11 +12,15 @@ CREATE TABLE player_saves (
     account_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
     protagonist_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
     world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_main_worlds(world_id) ON DELETE CASCADE,
-    world_level INTEGER NOT NULL CHECK (world_level >= 1),
+    world_level INTEGER NOT NULL DEFAULT 1 CHECK (world_level BETWEEN 1 AND 256),
+    unlocked_world_level INTEGER NOT NULL DEFAULT 1 CHECK (unlocked_world_level BETWEEN 1 AND 256),
+    player_experience BIGINT NOT NULL DEFAULT 0 CHECK (player_experience BETWEEN 0 AND 1000000000000),
+    world_change_after TIMESTAMPTZ(6),
     resume_character_id VARCHAR(64) COLLATE "C" REFERENCES characters(id) ON DELETE SET NULL,
     resume_map_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (resume_map_key <> ''),
     away BOOLEAN NOT NULL DEFAULT FALSE,
-    quest_revision BIGINT NOT NULL DEFAULT 0 CHECK (quest_revision >= 0)
+    quest_revision BIGINT NOT NULL DEFAULT 0 CHECK (quest_revision >= 0),
+    CHECK (world_level<=unlocked_world_level AND world_level>=unlocked_world_level-1)
 );
 CREATE INDEX player_saves_protagonist_fk ON player_saves (protagonist_id);
 CREATE INDEX player_saves_world_fk ON player_saves (world_id);

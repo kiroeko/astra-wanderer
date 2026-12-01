@@ -77,6 +77,10 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	if err != nil {
 		return nil, fmt.Errorf("gameplay.objectives: %w", err)
 	}
+	start, err = start.WithProgression(settings.PlayerProgression)
+	if err != nil {
+		return nil, fmt.Errorf("gameplay.player_progression: %w", err)
+	}
 	knownModes := make(map[string]bool, len(declarations))
 	for _, declaration := range declarations {
 		knownModes[declaration.key] = true

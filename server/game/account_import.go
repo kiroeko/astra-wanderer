@@ -53,7 +53,7 @@ func prepareAccountImportData(raw json.RawMessage, sourceCharacters []string, st
 	if player != nil {
 		if !keys.Valid(player.WorldID, 64) || !keys.Valid(player.WorldMode, 64) || !keys.Valid(player.ResumeMap, 64) ||
 			!slices.Contains(sourceCharacters, player.ProtagonistID) || !slices.Contains(sourceCharacters, player.ResumeCharacterID) ||
-			player.WorldLevel < 1 || int64(player.WorldLevel) > 1<<31-1 || player.Health != nil || player.RevivalRoom != "" ||
+			!validArchivedPlayerRank(player.WorldProgress) || player.Health != nil || player.RevivalRoom != "" ||
 			player.RequiredQuest != nil || player.MainQuest != nil || len(player.ActiveQuests) != 0 || player.Dialogue != nil ||
 			!validImportedQuests(start.quests, player.Quests) ||
 			!validImportedContinuity(*player, sourceCharacters) || !validImportedWorlds(start, *player, sourceCharacters) {
@@ -119,6 +119,10 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 	}
 	save.WorldID = active
 	if err := writePlayerSave(ctx, tx, account, save); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET player_experience=$2,world_level=$3,unlocked_world_level=$4,
+		world_change_after=$5 WHERE account_id=$1`, account, save.PlayerExperience, save.WorldLevel, save.UnlockedWorldLevel, save.WorldChangeAfter); err != nil {
 		return err
 	}
 	var priorMain string

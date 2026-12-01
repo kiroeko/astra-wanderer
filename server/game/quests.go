@@ -26,6 +26,7 @@ type QuestDefinition struct {
 	RoomVariant  string            `json:"room_variant,omitempty"`
 	Appearance   string            `json:"appearance,omitempty"`
 	Replayable   bool              `json:"replayable,omitempty"`
+	PlayerXP     int64             `json:"player_xp,omitempty"`
 	Entry        *QuestEntry       `json:"entry,omitempty"`
 	Area         *QuestArea        `json:"area,omitempty"`
 	Steps        []QuestStep       `json:"steps"`
@@ -100,7 +101,7 @@ func defaultQuests(layout exploration.Layout, spawn exploration.Point) []QuestDe
 		}
 	}
 	quests := []QuestDefinition{{
-		Key: "first-steps", Name: "新手教程", Kind: "main", AutoAccept: true, Required: true,
+		Key: "first-steps", Name: "新手教程", Kind: "main", AutoAccept: true, Required: true, PlayerXP: 20,
 		Area: &QuestArea{Mode: layout.Key, Bounds: bounds},
 		Steps: []QuestStep{
 			{Key: "opening", Text: "观看开场", Mode: layout.Key, Scene: "arrival", Dialogue: "arrival"},
@@ -109,8 +110,9 @@ func defaultQuests(layout exploration.Layout, spawn exploration.Point) []QuestDe
 	}}
 	if len(layout.Guards) != 0 {
 		quests = append(quests, QuestDefinition{Key: "local-patrol", Name: "林地巡查", Kind: "side", Abandonable: true,
-			Entry: &QuestEntry{Trigger: questEnterOnAccept},
-			Steps: []QuestStep{{Key: "guards", Text: "在探索中击败十个守卫", Mode: layout.Key, Defeats: 10}}})
+			PlayerXP: 80,
+			Entry:    &QuestEntry{Trigger: questEnterOnAccept},
+			Steps:    []QuestStep{{Key: "guards", Text: "在探索中击败十个守卫", Mode: layout.Key, Defeats: 10}}})
 	}
 	return quests
 }
@@ -222,7 +224,7 @@ func (start PlayerStart) WithQuests(content []QuestDefinition, layouts map[strin
 	required := 0
 	for _, quest := range start.quests {
 		if !keys.Valid(quest.Key, 64) || seen[quest.Key] || quest.Name == "" || len(quest.Name) > 192 || len(quest.Steps) == 0 || len(quest.Steps) > 64 ||
-			quest.Kind != "main" && quest.Kind != "side" {
+			quest.Kind != "main" && quest.Kind != "side" || quest.PlayerXP < 0 || quest.PlayerXP > exploration.MaxPlayerXPAward {
 			return PlayerStart{}, fmt.Errorf("invalid quest definition %q", quest.Key)
 		}
 		seen[quest.Key] = true

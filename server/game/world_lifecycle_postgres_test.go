@@ -166,7 +166,7 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 			VALUES ($1,$2,'shore-guard',statement_timestamp(),statement_timestamp()+interval '5 minute')`, unlocked.ID, island); err != nil {
 			return err
 		}
-		return writePlayerSave(ctx, tx, account, PlayerSave{WorldID: unlocked.ID, WorldLevel: 1, ProtagonistID: profile.ID, ResumeCharacterID: profile.ID, ResumeMap: island})
+		return writePlayerSave(ctx, tx, account, PlayerSave{WorldID: unlocked.ID, ProtagonistID: profile.ID, ResumeCharacterID: profile.ID, ResumeMap: island})
 	})
 	archive, err = store.ExportAccount(ctx, account, ExportAccountData)
 	if err != nil {

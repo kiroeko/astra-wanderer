@@ -299,6 +299,12 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 }
 ```
 
+### 玩家等级和世界等级
+
+`gameplay.player_progression.experience_thresholds` 是各玩家等级所需的累计经验，从第 1 级的 `0` 开始递增。`world_unlock_levels` 列出每档世界等级所需的玩家等级，从 `1` 开始递增。例如 `[1,3,5]` 表示在玩家第 1、3、5 级解锁世界第 1、2、3 档。
+
+任务、采集节点和地图机关的 `player_xp` 指定权威结果提交时增加的玩家经验。`GET /v1/player-save` 提供玩家等级、世界当前档、最高解锁档和下次允许改档的时间。房主通过 `PUT /v1/player-save/world-level` 提交 `{"level":2}` 确认调整。成功手动改档和自动解锁均重开 24 小时冷却。
+
 ## 房间频率和容量
 
 探索地图的 `record_grid.cell_size`、`radius` 和 `idle_grace_ticks` 随地图目录在启动时载入。内置林地使用 8,000 单位格宽、1 格订阅半径和 60 tick 的休眠宽限。地图选区与本节的网络发布频率可独立配置。[地图目录中的九宫格配置](../network/OPEN_WORLD_AOI.md#服务器何时让区块休眠)

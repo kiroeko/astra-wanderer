@@ -103,6 +103,9 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller i
 		if err != nil {
 			return nil, err
 		}
+		if err := s.awardPlayerExperience(ctx, tx, caller.ID, object.PlayerXP); err != nil {
+			return nil, err
+		}
 		return data, s.objectives.record(ctx, tx, objectiveEvent{Kind: objectiveWorldObject, Map: layout.Key, Source: object.Key,
 			Key: receipt.ID, At: time.Now().UTC(), Account: caller.ID})
 	})
