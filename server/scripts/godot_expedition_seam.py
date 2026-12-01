@@ -2,8 +2,8 @@
 
 from contextlib import ExitStack
 from pathlib import Path
+import json
 import os
-import secrets
 import subprocess
 import sys
 import time
@@ -17,20 +17,19 @@ TESTDATA = SERVER / "game" / "native" / "testdata"
 
 
 def run(godot: Path, host: str, work: Path) -> None:
+    players = json.load(sys.stdin)
     project = prepare(godot, work, TESTDATA / "GodotSeamProbe.cs")
     engine = [godot, "--headless", "--path", project]
 
     participants = []
     room = None
-    for role, template in [("a", "seam-alpha"), ("b", "seam-bravo")]:
-        username, password = f"{secrets.token_hex(16)}", secrets.token_hex(24)
+    for role, player in zip(("a", "b"), players, strict=True):
+        username, password, name = player["username"], player["password"], player["name"]
         credentials = {"username": username, "password": password}
-        name = f"Godot explorer {role.upper()}"
-        request(host, "/v1/accounts", dict(credentials, display_name=name))
         session = request(host, "/v1/sessions", credentials)["access_token"]
         if role == "b":
             name += " outfitted"
-            character = request(host, "/v1/characters", {"name": name, "template": template}, session)
+            character = request(host, "/v1/characters", {"name": name, "template": "seam-bravo"}, session)
         else:
             character = request(host, "/v1/characters", token=session)[0]
         if room is None:

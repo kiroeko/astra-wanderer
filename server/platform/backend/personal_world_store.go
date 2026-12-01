@@ -68,6 +68,14 @@ func (s *Store) openPersonalWorld(ctx context.Context, owner, mode string) (worl
 	})
 }
 
+func (r *Rooms) openPersonalWorld(ctx context.Context, owner string, mode Mode) (worlds.Snapshot, error) {
+	if !mode.ProvisionedPersonalWorld {
+		return r.store.openPersonalWorld(ctx, owner, mode.Key)
+	}
+	saved, err := worlds.ReadOwned(ctx, r.store.db, owner, mode.Key, true)
+	return saved, WorldStateError(err)
+}
+
 func openPersonalWorld(ctx context.Context, tx *sql.Tx, owner, mode string) (worlds.Snapshot, error) {
 	world, err := worlds.OpenTx(ctx, tx, owner, mode, true, []byte("{}"))
 	return world, WorldStateError(err)
@@ -85,7 +93,7 @@ func scanPersonalWorld(row rowScanner) (PersonalWorld, error) {
 const personalWorldsFor = `SELECT w.id,w.owner_id,w.mode_key,o.display_name,(w.owner_id=$1 OR COALESCE(v.can_edit,false))
 	FROM world_states w JOIN accounts o ON o.id=w.owner_id
 	LEFT JOIN personal_world_visitors v ON v.world_id=w.id AND v.account_id=$1
-	WHERE w.personal AND o.deletion_requested_at IS NULL AND (w.owner_id=$1 OR v.account_id IS NOT NULL)`
+	WHERE w.personal AND w.retired_at IS NULL AND o.deletion_requested_at IS NULL AND (w.owner_id=$1 OR v.account_id IS NOT NULL)`
 
 func (s *Store) personalWorld(ctx context.Context, world, account string) (PersonalWorld, error) {
 	return scanPersonalWorld(s.db.QueryRowContext(ctx, personalWorldsFor+` AND w.id=$2`, account, world))
@@ -159,7 +167,7 @@ func (s *Store) validatePersonalReservation(ctx context.Context, proof personalR
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM personal_world_memberships m JOIN world_states w ON w.id=m.world_id
 		JOIN accounts o ON o.id=w.owner_id
-		WHERE m.character_id=$1 AND m.world_id=$2 AND m.token=$3 AND m.session_id=$4 AND w.personal AND
+		WHERE m.character_id=$1 AND m.world_id=$2 AND m.token=$3 AND m.session_id=$4 AND w.personal AND w.retired_at IS NULL AND
 			o.deletion_requested_at IS NULL AND (w.owner_id=$5 OR EXISTS (SELECT 1 FROM personal_world_visitors v
 			WHERE v.world_id=w.id AND v.account_id=$5))
 		)`, character.ID, proof.WorldID, proof.Token, character.roomAccess.Session, character.AccountID).Scan(&valid)
@@ -178,7 +186,7 @@ func (r *Rooms) recordPersonalReservation(ctx context.Context, room string, proo
 		previous_room_id=CASE WHEN $5<>'' THEN $5 WHEN m.room_id<>$4 THEN '' ELSE m.previous_room_id END,
 		room_id=$4,host_id=$6,host_incarnation=$7,updated_at=statement_timestamp()
 		FROM world_states w WHERE m.character_id=$1 AND m.world_id=$2 AND m.token=$3 AND m.session_id=$8
-			AND w.id=m.world_id AND w.personal AND ($5='' OR m.room_id=$5 OR m.previous_room_id=$5)
+			AND w.id=m.world_id AND w.personal AND w.retired_at IS NULL AND ($5='' OR m.room_id=$5 OR m.previous_room_id=$5)
 			AND (w.owner_id=$9 OR EXISTS (SELECT 1 FROM personal_world_visitors v WHERE v.world_id=w.id AND v.account_id=$9))`,
 		character.ID, proof.WorldID, proof.Token, room, proof.RecoverFrom, r.node.ID, generation,
 		character.roomAccess.Session, character.AccountID)

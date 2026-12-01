@@ -27,6 +27,11 @@ public partial class ArenaClient
             var receipt = await _lobby.ClaimCollectionAsync(grant, target);
             if (!_exiting && ReferenceEquals(grant, _managedGrant))
             {
+                if (target.Kind == "chest")
+                {
+                    _lootVersion++;
+                    SetCollectionNodes(_visibleCollections.Where(node => node.Key != target.Key).ToArray());
+                }
                 _hud.UpdateExplorationProgress(receipt.Progress);
                 _hud.ShowFeedback($"已获得 {receipt.Item.Key} × {receipt.Item.Quantity}");
             }

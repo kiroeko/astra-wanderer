@@ -84,16 +84,19 @@ func (s *Service) revivalPoint(w http.ResponseWriter, r *http.Request, user iden
 			if _, err := seat.LockCharacter(ctx, tx); err != nil {
 				return struct{}{}, err
 			}
-			save, err := readPlayerSave(ctx, tx, user.ID)
+			world, err := readMainWorld(ctx, tx, user.ID, member.WorldID)
+			if postgres.IsMissing(err) {
+				return struct{}{}, identity.ErrForbidden
+			}
 			if err != nil {
 				return struct{}{}, err
 			}
-			if save.WorldID != member.WorldID || save.WorldMode != member.Mode {
+			if world.Mode != member.Mode {
 				return struct{}{}, identity.ErrForbidden
 			}
 			_, err = tx.ExecContext(ctx, `WITH unlocked AS (
-				INSERT INTO player_revival_unlocks (account_id,point_key) VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING point_key
-			) UPDATE player_saves SET revival_point=unlocked.point_key FROM unlocked WHERE account_id=$1`, user.ID, point.Key)
+				INSERT INTO player_revival_unlocks (world_id,point_key) VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING point_key
+			) UPDATE player_main_worlds SET revival_point=unlocked.point_key FROM unlocked WHERE world_id=$1`, world.ID, point.Key)
 			return struct{}{}, err
 		})
 		return err
@@ -148,6 +151,13 @@ func (s *Service) revivePlayer(w http.ResponseWriter, r *http.Request, user iden
 				return struct{}{}, errRosterStillAlive
 			}
 			if s.SignalRoom != nil {
+				home, err := readMainWorld(ctx, tx, user.ID, member.WorldID)
+				if err != nil && !postgres.IsMissing(err) {
+					return struct{}{}, err
+				}
+				if home.ID != "" {
+					save.WorldID, save.WorldMode, save.SafePosition, save.RevivalPoint = home.ID, home.Mode, home.SafePosition, home.RevivalPoint
+				}
 				unlocked := false
 				if layout := s.layouts[save.WorldMode]; layout != nil {
 					_, unlocked = layout.Revival(save.RevivalPoint)
@@ -157,6 +167,9 @@ func (s *Service) revivePlayer(w http.ResponseWriter, r *http.Request, user iden
 					position := save.SafePosition
 					if save.WorldID == member.WorldID && save.WorldMode == member.Mode {
 						position = worlds.PersonalPosition{X: defeated.X, Y: defeated.Y, Z: defeated.Z}
+					}
+					if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET world_id=$2 WHERE account_id=$1 AND world_id<>$2`, user.ID, save.WorldID); err != nil {
+						return struct{}{}, err
 					}
 					return struct{}{}, recordRevival(ctx, tx, user.ID, input.Character, position, room, defeated)
 				}

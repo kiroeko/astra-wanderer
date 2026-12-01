@@ -14,10 +14,6 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
-func inOwnMainWorld(save PlayerSave, room directory.RoomView) bool {
-	return room.Personal && room.WorldID == save.WorldID && room.Mode == save.WorldMode
-}
-
 func (s *Service) hasCampaignVitals(room directory.RoomView) bool {
 	layout := s.layouts[room.Mode]
 	return room.Personal && layout != nil && layout.Spatial == nil
@@ -45,20 +41,26 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 			}
 		}
 	}
-	ownMain := inOwnMainWorld(save, room)
+	// Serialize the position bookmark, per-world safety point and all roster
+	// samples. A visitor or a transient activity keeps the previous own world.
+	if err := tx.QueryRowContext(ctx, `SELECT world_id FROM player_saves WHERE account_id=$1 FOR UPDATE`, profile.AccountID).Scan(&save.WorldID); err != nil {
+		return err
+	}
+	save, err = readPlayerSave(ctx, tx, profile.AccountID)
+	if err != nil {
+		return err
+	}
+	home, err := readMainWorld(ctx, tx, profile.AccountID, room.WorldID)
+	if err != nil && !postgres.IsMissing(err) {
+		return err
+	}
+	if home.ID != "" {
+		save.WorldID, save.WorldMode, save.SafePosition, save.RevivalPoint = home.ID, home.Mode, home.SafePosition, home.RevivalPoint
+	}
+	ownMain := room.Personal && home.ID != "" && room.Mode == home.Mode
 	point := exploration.Point{X: actor.X, Z: actor.Z}
-	safe := save.SafePosition
 	fighter := combat.ReadView(actor)
 	if s.hasCampaignVitals(room) && fighter.GetMaxHealth() > 0 {
-		// Serialize a wipe and the individual health samples of that roster.
-		if err := tx.QueryRowContext(ctx, `SELECT world_id FROM player_saves WHERE account_id=$1 FOR UPDATE`, profile.AccountID).Scan(&save.WorldID); err != nil {
-			return err
-		}
-		save, err = readPlayerSave(ctx, tx, profile.AccountID)
-		if err != nil {
-			return err
-		}
-		ownMain, safe = inOwnMainWorld(save, room), save.SafePosition
 		if save.RevivalRoom == room.ID && save.revivalActor == uint32(actor.ID) && save.revivalRevision == actor.MotionRevision {
 			return nil
 		}
@@ -68,7 +70,10 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 			return err
 		}
 		if ownMain && fighter.GetHealth() > 0 && s.layouts[room.Mode].SafeToReturn(point) {
-			safe = worlds.PersonalPosition{X: actor.X, Y: actor.Y, Z: actor.Z}
+			if _, err := tx.ExecContext(ctx, `UPDATE player_main_worlds SET safe_x=$2,safe_y=$3,safe_z=$4
+				WHERE world_id=$1 AND (safe_x,safe_y,safe_z) IS DISTINCT FROM ($2,$3,$4)`, home.ID, actor.X, actor.Y, actor.Z); err != nil {
+				return err
+			}
 		}
 		if departing && fighter.GetHealth() == 0 && !save.Reviving {
 			if err := s.saveRevival(ctx, tx, profile.AccountID, profile.ID, save, ownMain,
@@ -82,9 +87,9 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 			}
 		}
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE player_saves SET resume_character_id=$2::varchar,away=$3,safe_x=$4,safe_y=$5,safe_z=$6
-		WHERE account_id=$1 AND (resume_character_id,away,safe_x,safe_y,safe_z) IS DISTINCT FROM ($2::varchar,$3,$4,$5,$6)`,
-		profile.AccountID, profile.ID, !ownMain, safe.X, safe.Y, safe.Z)
+	_, err = tx.ExecContext(ctx, `UPDATE player_saves SET resume_character_id=$2::varchar,away=$3,world_id=$4::varchar
+		WHERE account_id=$1 AND (resume_character_id,away,world_id) IS DISTINCT FROM ($2::varchar,$3,$4::varchar)`,
+		profile.AccountID, profile.ID, !ownMain, save.WorldID)
 	return err
 }
 
@@ -108,9 +113,14 @@ func (s *Service) restorePlayerActor(ctx context.Context, room directory.RoomVie
 	if err != nil && !postgres.IsMissing(err) {
 		return nil, err
 	}
-	if inOwnMainWorld(save, room) && (save.Away || save.Reviving || restore.Spawn == nil || !s.layouts[room.Mode].Walkable(*restore.Spawn)) {
-		fallback := exploration.Point{X: save.SafePosition.X, Z: save.SafePosition.Z}
-		if save.Reviving {
+	home, err := readMainWorld(ctx, s.Store.DB(), profile.AccountID, room.WorldID)
+	if err != nil && !postgres.IsMissing(err) {
+		return nil, err
+	}
+	returning := home.ID != "" && home.ID == save.WorldID && (save.Away || save.Reviving)
+	if home.ID != "" && home.Mode == room.Mode && (returning || restore.Spawn == nil || !s.layouts[room.Mode].Walkable(*restore.Spawn)) {
+		fallback := exploration.Point{X: home.SafePosition.X, Z: home.SafePosition.Z}
+		if returning && save.Reviving {
 			fallback = exploration.Point{X: save.Position.X, Z: save.Position.Z}
 		}
 		if !s.layouts[room.Mode].Walkable(fallback) {

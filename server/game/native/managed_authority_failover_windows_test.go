@@ -21,7 +21,6 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -72,15 +71,8 @@ func TestPostgresManagedArenaRecoversAcrossSignedProductionHosts(t *testing.T) {
 		player := &players[i]
 		player.Lead = i == 0
 		player.Username, player.Password = strings.ToLower(rand.Text()), rand.Text()
-		account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: player.Username, DisplayName: "Recovery fighter", Password: player.Password}, backend.Player)
-		if err != nil {
-			t.Fatal(err)
-		}
 		data := json.RawMessage(fmt.Sprintf(`{"level":1,"positions":{"arena":{"x":2500,"z":0}},"attributes":{"max_health":10000,"attack_damage":%d,"attack_range":1200}}`, damage))
-		characters[i], err = store.CreateCharacter(ctx, account.ID, "Recovery fighter", "vanguard", data)
-		if err != nil {
-			t.Fatal(err)
-		}
+		characters[i] = registerFixtureCampaignPlayer(t, ctx, store, origin, player.Username, player.Password, "Recovery fighter", data)
 		player.Character = characters[i].ID
 	}
 

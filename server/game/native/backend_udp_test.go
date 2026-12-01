@@ -347,7 +347,7 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 			defer close(done)
 			api.RunRewardDelivery(settlement)
 		}()
-		output, err := exec.CommandContext(ctx, "dotnet", client, "backend", host.URL).CombinedOutput()
+		output, err := exec.CommandContext(ctx, "dotnet", client, "backend-platform", host.URL).CombinedOutput()
 		stop()
 		<-done
 		<-liveDone

@@ -5,7 +5,7 @@ Godot 大厅的「进入我的世界」读取玩家存档里的个人世界。�
 | 标识 | 含义 |
 | --- | --- |
 | `map_key` | 地形、默认机关、守卫和出生点的地图内容。 |
-| `world_id` | 每账号、每远征模式的一份长期存档。林地与从林地进入的子地图共享这一标识。 |
+| `world_id` | 同一张地图内容可以用于不同账号的永久世界和变化可保存的临时任务世界。林地与从林地进入的副地图共享这一标识。 |
 | `room_id`、`epoch` | 当前模拟房间及其实例代次。原地接管保留两者，安全重进分配新房间和新代次。 |
 
 ## 访客与持久写入
@@ -30,9 +30,9 @@ Godot 大厅的「进入我的世界」读取玩家存档里的个人世界。�
 
 ## 私人宝箱与采集点
 
-地图的 `collection_nodes` 登记节点键、名称、类型、位置、交互半径和奖励。`chest` 在同一世界中每个角色可开一次。`gather` 配置 `respawn_seconds`，每个角色领取后从数据库时间计算下次可采时间。林地营地附近提供一个补给箱和一株薄荷。节点键用于持久化，发布后的名称、造型和位置可以调整。状态按世界、地图、节点和角色隔离。房主撤销访客访问权后，访客失去该世界的领取权限。允许访问的访客可独立领取，和共享机关的编辑权分别判断。[地图示例](../../server/game/exploration/layouts.json) · [权限与结算](../../server/game/exploration_collections.go)
+地图的 `collection_nodes` 登记节点键、名称、类型、位置、交互半径和奖励。`chest` 按世界、地图、节点和领取账号去重，换角色时沿用领取记录。`gather` 配置 `respawn_seconds`，每个角色领取后从数据库时间计算下次可采时间。林地营地附近提供一个补给箱和一株薄荷。节点键用于持久化，发布后的名称、造型和位置可以调整。房主撤销访客访问权后，访客失去该世界的领取权限。允许访问的访客可独立领取，和共享机关的编辑权分别判断。[地图示例](../../server/game/exploration/layouts.json) · [权限与结算](../../server/game/exploration_collections.go)
 
-探索状态的 `nodes` 返回当前九宫格中的定义，以及请求角色的领取代次、可用状态和刷新时间。Godot 按 F 可开箱或采集，界面立即显示动作等待状态。服务端核对权威位置、存活状态和席位，之后在同一事务中提交奖励、流水、经验和收据。调用使用视图里的 `generation`。提交后再次发同一代次返回原收据。刷新后要领取下一代次，提前猜下一代次会被拒绝。永久箱和冷却进度存于 PostgreSQL，可随同世界安全重进继续。[领取事务回归](../../server/game/exploration_collections_postgres_test.go)
+探索状态的 `nodes` 返回当前视野内该玩家尚未领取的宝箱，以及采集节点的代次、可用状态和刷新时间。Godot 按 F 可开箱或采集，确认后从视图移除已领取的宝箱。服务端核对权威位置、存活状态和席位，之后在同一事务中提交奖励、流水、经验和收据。调用使用视图里的 `generation`。同一角色重试同一代次返回原收据。采集刷新后要领取下一代次，提前猜下一代次会被拒绝。永久箱和冷却进度存于 PostgreSQL，可随同世界安全重进继续。[领取事务回归](../../server/game/exploration_collections_postgres_test.go)
 
 ### 共享机关与上锁宝箱
 
@@ -67,7 +67,7 @@ Godot 大厅的「进入我的世界」读取玩家存档里的个人世界。�
 | `POST /v1/personal-worlds/{world}/recover` | 提交原 `character_id` 及 `room_id`，取得替换票。等待旧权威退出时返回 `409 world_recovering`，客户端按现有重试间隔等待。 |
 | `DELETE /v1/personal-worlds/{world}/presence/{character}` | 本次离开世界，作废恢复资格并释放当前席位。 |
 | `POST /v1/rooms/{room}/world-objects/{object}` | 提交 `character_id` 和请求头 `Idempotency-Key`，请求激活采用此协议的物件。 |
-| `POST /v1/rooms/{room}/collections/{node}/claim` | 提交 `character_id` 和视图给出的 `generation`，领取角色自己的节点奖励。 |
+| `POST /v1/rooms/{room}/collections/{node}/claim` | 提交 `character_id` 和视图给出的 `generation`。宝箱权益属账号，奖励入当前角色的仓库。 |
 
 ## 验收
 

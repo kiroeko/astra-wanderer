@@ -1,16 +1,20 @@
 -- +goose Up
 
-CREATE TABLE player_saves (
-    account_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
-    protagonist_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
-    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
-    world_level INTEGER NOT NULL CHECK (world_level >= 1),
-    resume_character_id VARCHAR(64) COLLATE "C" REFERENCES characters(id) ON DELETE SET NULL,
-    away BOOLEAN NOT NULL DEFAULT FALSE,
+CREATE TABLE player_main_worlds (
+    world_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES world_states(id) ON DELETE CASCADE,
     safe_x INTEGER NOT NULL,
     safe_y INTEGER NOT NULL,
     safe_z INTEGER NOT NULL,
-    revival_point VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
+    revival_point VARCHAR(64) COLLATE "C" NOT NULL DEFAULT ''
+);
+
+CREATE TABLE player_saves (
+    account_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    protagonist_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_main_worlds(world_id) ON DELETE CASCADE,
+    world_level INTEGER NOT NULL CHECK (world_level >= 1),
+    resume_character_id VARCHAR(64) COLLATE "C" REFERENCES characters(id) ON DELETE SET NULL,
+    away BOOLEAN NOT NULL DEFAULT FALSE,
     quest_revision BIGINT NOT NULL DEFAULT 0 CHECK (quest_revision >= 0)
 );
 CREATE INDEX player_saves_protagonist_fk ON player_saves (protagonist_id);
@@ -23,9 +27,9 @@ CREATE TABLE player_character_vitals (
 );
 
 CREATE TABLE player_revival_unlocks (
-    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_main_worlds(world_id) ON DELETE CASCADE,
     point_key VARCHAR(64) COLLATE "C" NOT NULL,
-    PRIMARY KEY (account_id, point_key)
+    PRIMARY KEY (world_id, point_key)
 );
 
 CREATE TABLE player_revival_resume (
@@ -42,7 +46,9 @@ CREATE TABLE player_quests (
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,
     quest_key VARCHAR(64) COLLATE "C" NOT NULL,
     step_key VARCHAR(64) COLLATE "C" NOT NULL,
+    world_id VARCHAR(64) COLLATE "C" UNIQUE REFERENCES world_states(id) ON DELETE SET NULL,
     entered BOOLEAN NOT NULL DEFAULT FALSE,
+    entry_authorized BOOLEAN NOT NULL DEFAULT FALSE,
     completed BOOLEAN NOT NULL DEFAULT FALSE,
     playing BOOLEAN NOT NULL DEFAULT FALSE,
     objective_count INTEGER NOT NULL DEFAULT 0 CHECK (objective_count BETWEEN 0 AND 10000),
@@ -132,6 +138,15 @@ CREATE TABLE exploration_collection_receipts (
     CHECK (available_at IS NULL OR available_at > claimed_at)
 );
 CREATE INDEX exploration_collection_character ON exploration_collection_receipts (character_id);
+
+CREATE TABLE exploration_chest_claims (
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    map_key VARCHAR(64) COLLATE "C" NOT NULL,
+    node_key VARCHAR(64) COLLATE "C" NOT NULL,
+    PRIMARY KEY (world_id,account_id,map_key,node_key)
+);
+CREATE INDEX exploration_chest_claims_account ON exploration_chest_claims (account_id);
 
 CREATE TABLE exploration_encounter_completions (
     world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,

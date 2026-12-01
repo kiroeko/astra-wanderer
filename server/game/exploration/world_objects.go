@@ -26,6 +26,7 @@ type WorldObject struct {
 	Position  Point  `json:"position"`
 	Radius    int32  `json:"radius"`
 	OpensDoor *Rect  `json:"opens_door,omitempty"`
+	QuestOnly bool   `json:"quest_only,omitempty"`
 }
 
 func (m Layout) WorldObject(key string) (WorldObject, bool) {

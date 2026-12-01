@@ -1,6 +1,9 @@
 package netcode
 
-import "slices"
+import (
+	"fmt"
+	"slices"
+)
 
 // CloneDefinition gives another owner independent room declaration data.
 // Schema internals are immutable. Callbacks and live I/O handles stay shared.
@@ -60,6 +63,9 @@ func clonePlugin(plugin *RoomPlugin, clones map[*RoomPlugin]*RoomPlugin) *RoomPl
 // transport is constructed. Instance-local plugins and recovery are validated
 // when the room starts.
 func (o RoomOptions) ValidateContract() error {
+	if o.EndWhenVacant && o.Recovery != nil {
+		return fmt.Errorf("room recovery requires retaining a vacant instance")
+	}
 	if _, err := stateContracts(o.StateSchemas, o.StateGraphs); err != nil {
 		return err
 	}

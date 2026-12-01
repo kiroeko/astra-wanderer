@@ -80,6 +80,10 @@
     "enabled_modes": ["arena", "farm", "expedition", "forest-chamber", "skyway"],
     "starting_character": "vanguard",
     "starting_world": "expedition",
+    "worlds": {
+      "expedition": { "record_changes": true, "lifetime": "permanent" },
+      "skyway": { "record_changes": false, "lifetime": "temporary" }
+    },
     "prefer_filled_rooms": [],
     "character_templates": [
       {

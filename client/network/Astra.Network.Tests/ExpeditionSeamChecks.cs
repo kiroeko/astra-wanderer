@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Text.Json;
 using Astra.Network;
 using ResultCode = Astra.Network.Wire.ResultCode;
 
@@ -6,6 +7,7 @@ internal static partial class ExplorationChecks
 {
     private const int SeamX = 8000;
     private const int PursuitStopX = 8220;
+    private sealed record SeamPlayer(string Username, string Password, string Name);
 
     internal static async Task RunSeamPursuitAsync(string host)
     {
@@ -15,15 +17,13 @@ internal static partial class ExplorationChecks
         using var second = new BackendClient(host);
         BackendClient[] apis = [first, second];
         var characters = new BackendCharacter[2];
+        var players = JsonSerializer.Deserialize<SeamPlayer[]>(Console.ReadLine()!, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
         for (var i = 0; i < apis.Length; i++)
         {
-            var username = Guid.NewGuid().ToString("N");
-            var password = Guid.NewGuid().ToString("N");
-            var name = $"Seam explorer {i + 1}";
-            await apis[i].RegisterAsync(username, name, password, stop: stop);
-            await apis[i].LoginAsync(username, password, stop);
+            var player = players[i];
+            await apis[i].LoginAsync(player.Username, player.Password, stop);
             characters[i] = i == 0 ? (await apis[i].CharactersAsync(stop)).Single()
-                : await apis[i].CreateCharacterAsync(name + " fighter", "seam-bravo", stop);
+                : await apis[i].CreateCharacterAsync(player.Name + " fighter", "seam-bravo", stop);
         }
         var forest = await first.CreateRoomAsync("Same-room guard pursuit", "expedition", false, stop);
         var grants = await Task.WhenAll(apis.Select((api, i) => api.ReserveAsync(forest.Id, characters[i].Id, stop)));

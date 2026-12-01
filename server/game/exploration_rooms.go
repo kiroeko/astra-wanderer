@@ -57,7 +57,7 @@ func (s *Service) explorationStatus(ctx context.Context, room string, caller ide
 	}
 	status, err := s.nearbyLoot(ctx, place, profile, place.member.Actor, grid)
 	if err == nil && place.worldID != "" {
-		status.Nodes, err = s.nearbyCollections(ctx, place, character)
+		status.Nodes, err = s.nearbyCollections(ctx, place, profile)
 	}
 	return status, err
 }

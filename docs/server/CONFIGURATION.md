@@ -242,6 +242,26 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 `initial` 是创角时写入的实例初始存档。启动校验和入房读取使用同一份等级、经验、成长、位置和战斗属性定义，自定义字段随实例保留。省略的战斗属性使用大厅、成长计算和模拟共用的玩法默认值，显式填写的 `0` 按该属性允许的取值处理。投射物授权始终按实例的模板键从服务器模板读取。[角色模板](../../server/game/template.go)
 
+### 世界与任务
+
+`gameplay.worlds` 按顶层地图或玩法键配置 `record_changes` 和 `lifetime`。`lifetime` 取 `permanent` 或 `temporary`。副地图沿用父地图的世界策略。起始地图默认保存变化且永久存在。其他永久世界须在 `gameplay.worlds` 声明，再由任务的 `unlock_worlds` 解锁。配置为不保存变化的临时秘境每次新开使用同一份地图定义，最后一条玩家连接断开后结束，适用于单地图模式。
+
+有变更需要保存的临时世界由任务的 `room_variant` 引用，配置 `record_changes: true` 和 `lifetime: "temporary"`。通过地图目录配置该场景的怪物、机关与碰撞。任务配置使用 `unlock_gates` 指定 `{ "world": "expedition", "map": "expedition", "gate": "ruins-gate" }` 这样的目标。目标地图的对应 `world_objects` 项应开启 `quest_only` 并定义 `opens_door`，以便在任务完成时解除地图碰撞。
+
+`gameplay.quests` 声明任务内容。地点交互型的 `entry` 可以写成下面这样。位置和半径使用地图坐标单位，省略 `y` 时取零。`manual` 在领取后手动进入，`on_accept` 在领取时开始参与。新手教程默认领取即进入，其他任务省略 `entry` 时默认手动进入。内置林地巡查显式采用领取即进入。[任务流程和接口](../gameplay/PLAYER_PROGRESSION.md) · [世界与地图](../gameplay/WORLDS_AND_MAPS.md)
+
+```json
+{
+  "trigger": "interact",
+  "location": {
+    "mode": "expedition",
+    "interaction_key": "ruins-guide",
+    "position": { "x": -1500, "z": -10500 },
+    "radius": 500
+  }
+}
+```
+
 ## 房间频率和容量
 
 探索地图的 `record_grid.cell_size`、`radius` 和 `idle_grace_ticks` 随地图目录在启动时载入。内置林地使用 8,000 单位格宽、1 格订阅半径和 60 tick 的休眠宽限。地图选区与本节的网络发布频率可独立配置。[地图目录中的九宫格配置](../network/OPEN_WORLD_AOI.md#服务器何时让区块休眠)

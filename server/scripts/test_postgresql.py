@@ -43,6 +43,8 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/game", "TestPostgresRetiredSettlementRetriesWhenDeletionStartsDuringRecipientQuery"),
     (f"{SERVER_MODULE}/game", "TestGameplayBuildDoesNotImportBackend"),
     (f"{SERVER_MODULE}/game", "TestPostgresRegistrationCreatesOneIndependentPlayerSave"),
+    (f"{SERVER_MODULE}/game", "TestPostgresPersistentWorldScopesRoundTrip"),
+    (f"{SERVER_MODULE}/game", "TestPostgresQuestEntryUsesCommittedRoomPosition"),
     (f"{SERVER_MODULE}/game/native", "TestBackendHTTPAndManagedUDP"),
     (f"{SERVER_MODULE}/platform/core", "TestDomainWriteOwnership"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresPlatformIdentityAndExactlyOnceRedemption"),
@@ -61,6 +63,8 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresClientAnalyticsBatches"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresClientAnalyticsBackpressure"),
 } | {(f"{SERVER_MODULE}/platform/backend", test) for test in PLATFORM_ASSEMBLIES.values()}
+if os.name == "nt":
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles"))
 EXAMPLE_ASSEMBLIES = {
     "storage": "TestPostgresAccountsAndStorageFromEmptyDatabase",
     "configs": "TestPostgresConfigurationFromEmptyDatabase",

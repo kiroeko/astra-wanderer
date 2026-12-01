@@ -61,7 +61,8 @@ internal static class PersonalPuzzleChecks
         using var restored = Dial(owner, reopened);
         await Until([restored], default, () => restored.RecordsReady && restored.Records.Keys.Any(key => key.Collection == "puzzle.open-doors"),
             "loading the open door in a fresh room baseline", stop);
-        Require(await ReadChest(owner, reopened, stop) is { Locked: false, Ready: false }, "The fresh room lost either the unlock or the consumed chest.");
+        var exploration = await owner.ExplorationAsync(reopened.Room.Id, reopened.CharacterId, stop);
+        Require(exploration.Nodes.All(node => node.Key != Chest), "The fresh room displayed a consumed personal chest.");
         Console.WriteLine("PERSONAL_PUZZLE_PASS");
     }
 

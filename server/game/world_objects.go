@@ -52,6 +52,9 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller i
 		if !found {
 			return nil, postgres.ErrNotFound
 		}
+		if object.QuestOnly {
+			return nil, identity.ErrForbidden
+		}
 		catalog, err := layout.CollisionCatalog()
 		if err != nil {
 			return nil, err

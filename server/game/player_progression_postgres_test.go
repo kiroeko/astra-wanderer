@@ -82,7 +82,7 @@ func TestPostgresQuestNodesAndDefeatsSurviveReentry(t *testing.T) {
 			if err != nil {
 				return questCursor{}, err
 			}
-			return applyQuestAction(ctx, tx, profile.AccountID, step, op, observation, definition, cursors[quest])
+			return applyQuestAction(ctx, tx, profile.AccountID, step, op, observation, definition, cursors[quest], "")
 		})
 		if !errors.Is(err, expected) {
 			t.Fatalf("%s/%s action %d: %v, expected %v", quest, step, op, err, expected)
@@ -233,7 +233,7 @@ func TestPostgresPlayerSafeReturnHealthAndRosterRevival(t *testing.T) {
 	if save := read(); save.Reviving || save.Health == nil || *save.Health != 0 {
 		t.Fatalf("a living roster member should prevent full revival: %+v", save)
 	}
-	if _, err := store.DB().ExecContext(ctx, `UPDATE player_saves SET revival_point='southern-lookout' WHERE account_id=$1`, profile.AccountID); err != nil {
+	if _, err := store.DB().ExecContext(ctx, `UPDATE player_main_worlds SET revival_point='southern-lookout' WHERE world_id=$1`, initial.WorldID); err != nil {
 		t.Fatal(err)
 	}
 	checkpoint(child, second.Profile, worlds.PersonalPosition{X: 100, Z: 400}, 0)

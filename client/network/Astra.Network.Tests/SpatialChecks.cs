@@ -8,9 +8,8 @@ internal static class SpatialChecks
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var stop = deadline.Token;
         using var api = new BackendClient(host);
-        var account = $"{Guid.NewGuid():N}";
-        var password = Guid.NewGuid().ToString("N");
-        await api.RegisterAsync(account, "Spatial witness", password, stop: stop);
+        var account = Environment.GetEnvironmentVariable("ASTRA_SKYWAY_USERNAME") ?? throw new InvalidOperationException("The Skyway fixture requires a player account.");
+        var password = Environment.GetEnvironmentVariable("ASTRA_SKYWAY_PASSWORD") ?? throw new InvalidOperationException("The Skyway fixture requires a player password.");
         await api.LoginAsync(account, password, stop);
         var character = (await api.CharactersAsync(stop)).Single();
         var room = await api.CreateRoomAsync("Spatial placement", "skyway", false, stop);

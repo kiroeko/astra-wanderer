@@ -226,8 +226,8 @@ internal static class PersonalWorldRecoveryChecks
                 if (i < supplies.Length)
                 {
                     var replay = await apis[i].ClaimCollectionAsync(replacement.Id, accounts[i].Character, Supply, 1, stop);
-                    Require(replay == supplies[i] && status.Nodes is [{ Key: Supply, Ready: false }],
-                        $"Seat {i + 1} could not retrieve its original chest receipt after takeover.");
+                    Require(replay == supplies[i] && status.Nodes.All(node => node.Key != Supply),
+                        $"Seat {i + 1} could not retrieve its receipt or could still see the chest after takeover.");
                 }
             }
 

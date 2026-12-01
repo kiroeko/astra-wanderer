@@ -3,6 +3,7 @@
 package native
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -26,7 +27,9 @@ func TestPostgresExpeditionPursuitAcrossOneRoomSeam(t *testing.T) {
 	defer stop()
 	work := t.TempDir()
 	store, host, node := startSeamPursuitHost(t, ctx, work, dsn, dll)
-	output, err := exec.CommandContext(ctx, "dotnet", managed, "expedition-seam", host).CombinedOutput()
+	command := exec.CommandContext(ctx, "dotnet", managed, "expedition-seam", host)
+	command.Stdin = bytes.NewReader(fixtureCampaignCredentials(t, ctx, store, host, "Seam explorer 1", "Seam explorer 2"))
+	output, err := command.CombinedOutput()
 	t.Logf("%s", output)
 	if err != nil {
 		t.Fatalf("native C# seam pursuit: %v", err)
@@ -43,6 +46,7 @@ func TestPostgresGodotExpeditionPursuitAcrossOneRoomSeam(t *testing.T) {
 	defer stop()
 	work := t.TempDir()
 	store, host, node := startSeamPursuitHost(t, ctx, work, dsn, dll)
+	players := fixtureCampaignCredentials(t, ctx, store, host, "Godot explorer A", "Godot explorer B")
 	hold, err := store.DB().BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +60,9 @@ func TestPostgresGodotExpeditionPursuitAcrossOneRoomSeam(t *testing.T) {
 		barrier <- requireMovementBeforeDropSettlement(ctx, store, work, node)
 		_ = hold.Rollback()
 	}()
-	output, err := exec.CommandContext(ctx, "python", "-B", "-u", "../../scripts/godot_expedition_seam.py", godot, host, work).CombinedOutput()
+	command := exec.CommandContext(ctx, "python", "-B", "-u", "../../scripts/godot_expedition_seam.py", godot, host, work)
+	command.Stdin = bytes.NewReader(players)
+	output, err := command.CombinedOutput()
 	t.Logf("%s", output)
 	if err != nil {
 		t.Fatalf("two Godot exploration scenes: %v", err)

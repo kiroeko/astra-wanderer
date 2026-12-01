@@ -2,8 +2,8 @@
 
 from contextlib import ExitStack
 from pathlib import Path
+import json
 import os
-import secrets
 import subprocess
 import sys
 import time
@@ -55,19 +55,16 @@ def check_protection_analytics(host, room, upper, token):
 
 
 def run(godot: Path, host: str, work: Path) -> None:
+    players = json.load(sys.stdin)
     project = prepare(godot, work, TESTDATA / "GodotSkywayProbe.cs")
     operator_token = os.environ["ASTRA_SKYWAY_OPERATOR_TOKEN"]
     participants = {}
     room = None
-    for role in ("upper", "lower"):
-        credentials = {"username": f"{secrets.token_hex(16)}", "password": secrets.token_hex(24)}
-        name = f"Skyway {role}"
-        created = request(host, "/v1/admin/accounts",
-                          dict(credentials, display_name=name, reason="Skyway playtest"),
-                          operator_token, request_key=secrets.token_hex(16))
+    for role, player in zip(("upper", "lower"), players, strict=True):
+        credentials = {"username": player["username"], "password": player["password"]}
         token = request(host, "/v1/sessions", credentials)["access_token"]
         characters = request(host, "/v1/characters", token=token)
-        if [character["id"] for character in characters] != [created["character"]["id"]]:
+        if [character["id"] for character in characters] != [player["character"]]:
             raise RuntimeError("The provisioned account could not load its starter character")
         if room is None:
             room = request(host, "/v1/rooms", {"name": "Skyway scene stream", "mode": "skyway"}, token)

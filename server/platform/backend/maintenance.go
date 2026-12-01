@@ -76,6 +76,18 @@ func (r *Rooms) RunMaintenance(ctx context.Context, logger *slog.Logger) {
 	jobs := []maintenanceJob{
 		{failure: "Room cleanup delayed", run: r.Reap, level: slog.LevelError},
 	}
+	if r.store != nil {
+		var temporaryModes []string
+		for _, mode := range r.modes {
+			if mode.TemporaryPersonalWorld {
+				temporaryModes = append(temporaryModes, mode.Key)
+			}
+		}
+		if len(temporaryModes) != 0 {
+			jobs = append(jobs, maintenanceJob{failure: "Saved world retirement delayed", level: slog.LevelWarn,
+				run: func(ctx context.Context) error { return r.reapRetiredWorlds(ctx, temporaryModes) }})
+		}
+	}
 	if directory := r.directory; directory != nil {
 		jobs = append(jobs,
 			maintenanceJob{failure: "Room directory update delayed", run: r.refreshDirectory, level: slog.LevelError},

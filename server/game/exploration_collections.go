@@ -52,7 +52,7 @@ type CollectionReceipt struct {
 	AvailableAt *time.Time          `json:"available_at,omitempty"`
 }
 
-func (s *Service) nearbyCollections(ctx context.Context, place lootLocation, character string) ([]CollectionNodeView, error) {
+func (s *Service) nearbyCollections(ctx context.Context, place lootLocation, profile characters.Profile) ([]CollectionNodeView, error) {
 	nodes := s.layouts[place.mapKey].CollectionNodesInView(place.member.Actor)
 	views := make([]CollectionNodeView, len(nodes))
 	if len(nodes) == 0 {
@@ -75,12 +75,14 @@ func (s *Service) nearbyCollections(ctx context.Context, place lootLocation, cha
 		views[index] = CollectionNodeView{Key: node.Key, Name: node.Name, Kind: node.Kind, Position: node.Position,
 			Radius: node.Radius, Generation: 1, Ready: !locked, Locked: locked}
 	}
-	rows, err := s.Store.DB().QueryContext(ctx, `SELECT keys.key, latest.generation, latest.available_at,
-		COALESCE(latest.available_at <= statement_timestamp(), FALSE)
+	rows, err := s.Store.DB().QueryContext(ctx, `SELECT keys.key, COALESCE(latest.generation,0), latest.available_at,
+		COALESCE(latest.available_at <= statement_timestamp(), FALSE), chest.node_key IS NOT NULL
 		FROM unnest($4::varchar[]) keys(key)
-		JOIN LATERAL (SELECT generation, available_at FROM exploration_collection_receipts
+		LEFT JOIN LATERAL (SELECT generation, available_at FROM exploration_collection_receipts
 			WHERE world_id = $1 AND map_key = $2 AND character_id = $3 AND node_key = keys.key
-			ORDER BY generation DESC LIMIT 1) latest ON TRUE`, place.worldID, place.mapKey, character, keys)
+			ORDER BY generation DESC LIMIT 1) latest ON TRUE
+		LEFT JOIN exploration_chest_claims chest ON chest.world_id=$1 AND chest.map_key=$2 AND chest.account_id=$5 AND chest.node_key=keys.key`,
+		place.worldID, place.mapKey, profile.ID, keys, profile.AccountID)
 	if err != nil {
 		return nil, err
 	}
@@ -89,11 +91,18 @@ func (s *Service) nearbyCollections(ctx context.Context, place lootLocation, cha
 		var key string
 		var generation int64
 		var available sql.NullTime
-		var ready bool
-		if err := rows.Scan(&key, &generation, &available, &ready); err != nil {
+		var ready, claimed bool
+		if err := rows.Scan(&key, &generation, &available, &ready, &claimed); err != nil {
 			return nil, err
 		}
 		view := &views[indices[key]]
+		if view.Kind == exploration.CollectionChest && claimed {
+			view.Key = ""
+			continue
+		}
+		if generation == 0 {
+			continue
+		}
 		view.Generation, view.Ready = generation, false
 		if generation < math.MaxInt64 {
 			view.Generation++
@@ -101,7 +110,7 @@ func (s *Service) nearbyCollections(ctx context.Context, place lootLocation, cha
 		}
 		view.AvailableAt = collectionTime(available)
 	}
-	return views, rows.Err()
+	return slices.DeleteFunc(views, func(view CollectionNodeView) bool { return view.Key == "" }), rows.Err()
 }
 
 func collectionTime(value sql.NullTime) *time.Time {
@@ -183,6 +192,20 @@ func claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootLocation, prof
 	}
 	if !ready || prior == math.MaxInt64 || generation != prior+1 || node.Kind == exploration.CollectionChest && prior != 0 {
 		return CollectionReceipt{}, errCollectionUnavailable
+	}
+	if node.Kind == exploration.CollectionChest {
+		result, err := tx.ExecContext(ctx, `INSERT INTO exploration_chest_claims (world_id,account_id,map_key,node_key)
+			VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, place.worldID, profile.AccountID, place.mapKey, node.Key)
+		if err != nil {
+			return CollectionReceipt{}, err
+		}
+		claimed, err := result.RowsAffected()
+		if err != nil {
+			return CollectionReceipt{}, err
+		}
+		if claimed == 0 {
+			return CollectionReceipt{}, errCollectionUnavailable
+		}
 	}
 	progress, err := readProgress(profile)
 	if err != nil {

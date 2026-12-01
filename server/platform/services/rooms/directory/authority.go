@@ -20,7 +20,7 @@ const checkpointRootCanMove = `NOT EXISTS (SELECT 1 FROM hosted_rooms child JOIN
 // seats still match the checkpoint.
 const checkpointWorldBoundary = `(r.world_id IS NULL OR (
 	EXISTS (SELECT 1 FROM world_states w WHERE w.id = r.world_id AND w.personal AND w.owner_id = r.owner_id
-		AND w.mode_key = r.mode_key AND w.revision = cp.world_revision)
+		AND w.mode_key = r.mode_key AND w.revision = cp.world_revision AND w.retired_at IS NULL)
 	AND ` + checkpointRootCanMove + `
 	AND cp.principals = ARRAY(SELECT s.character_id FROM hosted_seats s WHERE s.room_id = r.id ORDER BY s.character_id)
 	AND NOT EXISTS (SELECT 1 FROM hosted_seats s JOIN characters c ON c.id = s.character_id JOIN accounts a ON a.id = c.account_id

@@ -75,6 +75,7 @@ func (s *Service) registerQuests(routes GameplayRoutes) {
 	})
 	routes.Protect("PUT /v1/quests/{quest}", s.changeQuestAcceptance)
 	routes.Protect("DELETE /v1/quests/{quest}", s.changeQuestAcceptance)
+	routes.Protect("POST /v1/quests/{quest}/enter-world", s.enterQuestWorld)
 	const base = "/v1/rooms/{room}/quests/{quest}"
 	routes.ProtectRoom("PUT "+base+"/participation", s.roomQuestAction(enterQuest))
 	routes.ProtectRoom("DELETE "+base+"/participation", s.roomQuestAction(exitQuest))
@@ -122,14 +123,31 @@ func (s *Service) changeQuestAcceptance(w http.ResponseWriter, r *http.Request, 
 			if cursor.Entered {
 				return QuestView{}, postgres.ErrConflict
 			}
+			if err := retireQuestWorld(ctx, tx, user.ID, cursor); err != nil {
+				return QuestView{}, err
+			}
 			_, err := tx.ExecContext(ctx, `DELETE FROM player_quests WHERE account_id=$1 AND quest_key=$2`, user.ID, quest.Key)
 			return QuestView{QuestDefinition: quest, Status: "available"}, err
 		}
 		if cursor.Key == "" {
+			if quest.entryTrigger() == questEnterOnAccept {
+				if quest.RoomVariant == "" && quest.restrictsActivity() {
+					return QuestView{}, errQuestEntry
+				}
+				if active, entered := s.quests.entered(cursors); entered && (active.Required || quest.restrictsActivity()) {
+					return QuestView{}, errQuestActivity
+				}
+			}
 			if err := acceptQuest(ctx, tx, user.ID, quest); err != nil {
 				return QuestView{}, err
 			}
 			cursor = questCursor{Key: quest.Key, Step: quest.Steps[0].Key}
+			if quest.entryTrigger() == questEnterOnAccept {
+				if err := setQuestParticipation(ctx, tx, user.ID, quest.Key, true); err != nil {
+					return QuestView{}, err
+				}
+				cursor.Entered, cursor.EntryAuthorized = true, true
+			}
 		}
 		return quest.view(cursor)
 	})
@@ -142,9 +160,11 @@ func (s *Service) changeRoomQuest(w http.ResponseWriter, r *http.Request, user i
 		return postgres.ErrNotFound
 	}
 	var input struct {
-		Character string `json:"character_id"`
+		Character   string `json:"character_id"`
+		Interaction string `json:"interaction_key,omitempty"`
 	}
-	if err := httpjson.Read(w, r, &input); err != nil || !keys.Valid(input.Character, 64) {
+	if err := httpjson.Read(w, r, &input); err != nil || !keys.Valid(input.Character, 64) ||
+		input.Interaction != "" && (action != enterQuest || !keys.Valid(input.Interaction, 64)) {
 		return httpjson.ErrInvalid
 	}
 	ctx := r.Context()
@@ -166,7 +186,13 @@ func (s *Service) changeRoomQuest(w http.ResponseWriter, r *http.Request, user i
 			}
 			cursor := cursors[quest.Key]
 			if cursor.Key == "" {
-				return QuestView{}, postgres.ErrNotFound
+				if action != enterQuest || quest.entryTrigger() == questEnterManual {
+					return QuestView{}, postgres.ErrNotFound
+				}
+				if err := acceptQuest(ctx, tx, user.ID, quest); err != nil {
+					return QuestView{}, err
+				}
+				cursor = questCursor{Key: quest.Key, Step: quest.Steps[0].Key}
 			}
 			// A delayed combat result may update this objective concurrently.
 			if err := tx.QueryRowContext(ctx, `SELECT objective_count FROM player_quests
@@ -184,7 +210,7 @@ func (s *Service) changeRoomQuest(w http.ResponseWriter, r *http.Request, user i
 					}
 				}
 			}
-			updated, err := applyQuestAction(ctx, tx, user.ID, r.PathValue("step"), action, member, quest, cursor)
+			updated, err := s.advanceQuest(ctx, tx, user.ID, r.PathValue("step"), action, member, quest, cursor, input.Interaction)
 			if err != nil {
 				return QuestView{}, err
 			}
@@ -226,10 +252,30 @@ func (s *Service) changeRoomQuest(w http.ResponseWriter, r *http.Request, user i
 	return httpjson.OK(w, view, err)
 }
 
+func (s *Service) advanceQuest(ctx context.Context, tx *sql.Tx, account, step string, action questAction,
+	member RoomObservation, quest QuestDefinition, cursor questCursor, interaction string) (questCursor, error) {
+	updated, err := applyQuestAction(ctx, tx, account, step, action, member, quest, cursor, interaction)
+	if err != nil {
+		return questCursor{}, err
+	}
+	if !cursor.Completed && updated.Completed {
+		if err := s.finishQuestWorldUnlocks(ctx, tx, account, quest); err != nil {
+			return questCursor{}, err
+		}
+	}
+	if action == exitQuest || updated.Completed {
+		if err := retireQuestWorld(ctx, tx, account, cursor); err != nil {
+			return questCursor{}, err
+		}
+		updated.WorldID = ""
+	}
+	return updated, nil
+}
+
 func applyQuestAction(ctx context.Context, tx *sql.Tx, account, requestedStep string, action questAction,
-	member RoomObservation, quest QuestDefinition, cursor questCursor) (questCursor, error) {
+	member RoomObservation, quest QuestDefinition, cursor questCursor, interaction string) (questCursor, error) {
 	if action == enterQuest || action == exitQuest {
-		return changeQuestParticipation(ctx, tx, account, member, quest, cursor, action == enterQuest)
+		return changeQuestParticipation(ctx, tx, account, member, quest, cursor, action == enterQuest, interaction)
 	}
 	index, current := quest.stepIndex(requestedStep), quest.stepIndex(cursor.Step)
 	if index < 0 || current < 0 {
@@ -267,21 +313,22 @@ func applyQuestAction(ctx context.Context, tx *sql.Tx, account, requestedStep st
 		}
 		cursor.Playing = false
 		if current+1 == len(quest.Steps) {
-			cursor.Completed, cursor.Entered = true, false
+			cursor.Completed, cursor.Entered, cursor.EntryAuthorized = true, false, false
 		} else {
 			cursor.Step = quest.Steps[current+1].Key
 			cursor.Count = 0
 		}
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE player_quests SET step_key=$3::varchar, entered=$4, completed=$5, playing=$6, objective_count=$7,
+	_, err := tx.ExecContext(ctx, `UPDATE player_quests SET step_key=$3::varchar, entered=$4, completed=$5, playing=$6, objective_count=$7, entry_authorized=$9,
 		step_since=CASE WHEN step_key <> $3::varchar THEN $8::timestamptz ELSE step_since END
-		WHERE account_id=$1 AND quest_key=$2`, account, quest.Key, cursor.Step, cursor.Entered, cursor.Completed, cursor.Playing, cursor.Count, time.Now().UTC())
+		WHERE account_id=$1 AND quest_key=$2`, account, quest.Key, cursor.Step, cursor.Entered, cursor.Completed,
+		cursor.Playing, cursor.Count, time.Now().UTC(), cursor.EntryAuthorized)
 	return cursor, err
 }
 
 func changeQuestParticipation(ctx context.Context, tx *sql.Tx, account string, member RoomObservation,
-	quest QuestDefinition, cursor questCursor, enter bool) (questCursor, error) {
-	if cursor.Completed {
+	quest QuestDefinition, cursor questCursor, enter bool, interaction string) (questCursor, error) {
+	if cursor.Completed || enter && cursor.Entered {
 		return cursor, nil
 	}
 	if !enter && quest.Required {
@@ -292,14 +339,20 @@ func changeQuestParticipation(ctx context.Context, tx *sql.Tx, account string, m
 		if index < 0 {
 			return questCursor{}, postgres.ErrConflict
 		}
-		if err := checkQuestPosition(member, quest, quest.Steps[index]); err != nil {
+		var err error
+		if quest.entryTrigger() == questEnterInteract {
+			err = quest.checkInteraction(member, interaction)
+		} else {
+			err = checkQuestPosition(member, quest, quest.Steps[index])
+		}
+		if err != nil {
 			return questCursor{}, err
 		}
 	}
 	if err := setQuestParticipation(ctx, tx, account, quest.Key, enter); err != nil {
 		return questCursor{}, err
 	}
-	cursor.Entered, cursor.Playing = enter, cursor.Playing && enter
+	cursor.Entered, cursor.EntryAuthorized, cursor.Playing = enter, enter, cursor.Playing && enter
 	return cursor, nil
 }
 

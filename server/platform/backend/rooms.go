@@ -55,8 +55,13 @@ type Mode struct {
 	// The world factory receives saved data instead of the configured defaults.
 	Persistent bool
 	// PersonalWorld permits explicitly opening a private, durable world for this map family.
-	PersonalWorld       bool
-	PreparePersonalRoom func(context.Context, PersonalRoom, netcode.RoomOptions) (netcode.RoomOptions, error)
+	PersonalWorld bool
+	// ProvisionedPersonalWorld requires the application to create the saved
+	// world before issuing an admission or creating a runtime room for it.
+	ProvisionedPersonalWorld bool
+	// TemporaryPersonalWorld allows the host to clean up retired worlds of this mode.
+	TemporaryPersonalWorld bool
+	PreparePersonalRoom    func(context.Context, PersonalRoom, netcode.RoomOptions) (netcode.RoomOptions, error)
 	// PendingRoomResults reports locally accepted persistent effects of this
 	// room. Closing retains their authority after removing the live route.
 	PendingRoomResults func(string) (pending bool, ordered []netcode.Tick)
@@ -349,7 +354,7 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 		if creation.parentWorld != "" {
 			saved, err = r.store.world(ctx, creation.parentWorld)
 		} else {
-			saved, err = r.store.openPersonalWorld(ctx, owner, mode.Key)
+			saved, err = r.openPersonalWorld(ctx, owner, mode)
 		}
 		if err != nil {
 			return roomdirectory.RoomView{}, err
@@ -605,7 +610,7 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 	if !found || filter != nil && !filter.MatchesListing(item.definition, item.parentRoom) {
 		return nil, ErrNotFound
 	}
-	if item.parentRoom != "" {
+	if item.parentRoom != "" && (!item.definition.Personal || personal == nil) {
 		return nil, ErrForbidden
 	}
 	if draining {

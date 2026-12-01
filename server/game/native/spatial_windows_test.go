@@ -3,6 +3,7 @@
 package native
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -25,7 +26,16 @@ func TestPostgresSkywayNativeClient(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
 	defer cancel()
 	host, _ := startNativeWorldFixture(t, ctx, []string{"skyway"})
-	output, err := exec.CommandContext(ctx, "dotnet", client, "skyway", host).CombinedOutput()
+	store, err := backend.OpenStore(ctx, os.Getenv("ASTRA_TEST_POSTGRES_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	username, password := strings.ToLower(rand.Text()), rand.Text()
+	registerFixtureCampaignPlayer(t, ctx, store, host, username, password, "Spatial witness", nil)
+	command := exec.CommandContext(ctx, "dotnet", client, "skyway", host)
+	command.Env = append(os.Environ(), "ASTRA_SKYWAY_USERNAME="+username, "ASTRA_SKYWAY_PASSWORD="+password)
+	output, err := command.CombinedOutput()
 	t.Logf("%s", output)
 	if err != nil || !strings.Contains(string(output), "SKYWAY_GNS_PASS") {
 		t.Fatalf("Skyway C# client: %v", err)
@@ -50,7 +60,13 @@ func TestPostgresSkywayGodotSceneStreaming(t *testing.T) {
 	if err != nil || code != http.StatusCreated || session.AccessToken == "" {
 		t.Fatalf("sign in as Skyway operator: HTTP %d, %v", code, err)
 	}
+	store, err := backend.OpenStore(ctx, os.Getenv("ASTRA_TEST_POSTGRES_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
 	command := exec.CommandContext(ctx, "python", "-B", "-u", "../../scripts/godot_skyway.py", godot, host, work)
+	command.Stdin = bytes.NewReader(fixtureCampaignCredentials(t, ctx, store, host, "Skyway upper", "Skyway lower"))
 	command.Env = append(os.Environ(), "ASTRA_SKYWAY_OPERATOR_TOKEN="+session.AccessToken)
 	output, err := command.CombinedOutput()
 	t.Logf("%s", output)

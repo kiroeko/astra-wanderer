@@ -372,6 +372,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	gameService.SignalRoom = rooms.Signal
 	gameService.ReleaseDefeatedSeat = rooms.LeavePersonalMember
 	gameService.OpenOwnedWorld = rooms.OpenOwnedWorld
+	gameService.OpenOwnedWorldMap = rooms.OpenOwnedWorldMap
 	gameService.OpenActivityRoom = rooms.OpenUnlistedRoom
 	gameService.CloseQuestRoom = func(ctx context.Context, room, account string) error {
 		return rooms.Close(ctx, room, account, false)

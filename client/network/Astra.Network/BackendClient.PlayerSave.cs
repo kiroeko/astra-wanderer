@@ -9,10 +9,14 @@ public sealed record BackendPlayerSave(string ProtagonistId, string WorldId, str
 
 public sealed record BackendQuestDialogue(string Quest, string Step, string Mode, string Scene, string Node);
 public sealed record BackendSaveEntry(BackendGrant Grant, BackendQuestDialogue? Dialogue);
+public sealed record BackendMainWorld(string WorldId, string Mode, BackendPlayerPosition SafePosition, string? RevivalPoint);
 
 public sealed record BackendQuest(string Key, string Name, string Kind, string Status, BackendQuestStep? Current,
     bool Playing, bool Required, bool Abandonable, bool CanReplay, string? RoomVariant, string? Appearance,
-    int Count, BackendQuestStep[] Steps);
+    int Count, BackendQuestStep[] Steps, string? WorldId, BackendQuestEntry? Entry, bool EntryAuthorized);
+
+public sealed record BackendQuestEntry(string Trigger, BackendQuestEntryLocation? Location);
+public sealed record BackendQuestEntryLocation(string Mode, string InteractionKey, BackendPlayerPosition Position, int Radius);
 
 public sealed record BackendQuestStep(string Key, string Text, string Mode, string? Scene, string? Dialogue, BackendQuestReach? Reach, int Defeats);
 
@@ -26,6 +30,13 @@ public sealed partial class BackendClient
     public Task<BackendSaveEntry> ContinuePlayerAsync(CancellationToken stop = default) =>
         AuthorizedAsync<BackendSaveEntry>(HttpMethod.Post, "v1/player-save/continue", null, stop);
 
+    public Task<BackendMainWorld[]> MainWorldsAsync(CancellationToken stop = default) =>
+        AuthorizedAsync<BackendMainWorld[]>(HttpMethod.Get, "v1/player-save/worlds", null, stop);
+
+    public Task<BackendGrant> EnterMainWorldAsync(string world, string character, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendGrant>(HttpMethod.Post, $"v1/player-save/worlds/{Uri.EscapeDataString(world)}/enter",
+            new { character_id = character }, stop);
+
     public Task<BackendQuest[]> QuestsAsync(CancellationToken stop = default) =>
         AuthorizedAsync<BackendQuest[]>(HttpMethod.Get, "v1/quests", null, stop);
 
@@ -35,9 +46,17 @@ public sealed partial class BackendClient
     public Task<BackendQuest> AbandonQuestAsync(string quest, CancellationToken stop = default) =>
         AuthorizedAsync<BackendQuest>(HttpMethod.Delete, $"v1/quests/{Uri.EscapeDataString(quest)}", null, stop);
 
+    public Task<BackendGrant> EnterQuestWorldAsync(string quest, string character, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendGrant>(HttpMethod.Post, $"v1/quests/{Uri.EscapeDataString(quest)}/enter-world",
+            new { character_id = character }, stop);
+
     public Task<BackendQuest> ChangeQuestParticipationAsync(BackendGrant grant, string quest, bool enter, CancellationToken stop = default) =>
         AuthorizedAsync<BackendQuest>(enter ? HttpMethod.Put : HttpMethod.Delete,
             $"{RoomQuestPath(grant, quest)}/participation", new { character_id = grant.CharacterId }, stop);
+
+    public Task<BackendQuest> InteractToEnterQuestAsync(BackendGrant grant, string quest, string interactionKey, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendQuest>(HttpMethod.Put, $"{RoomQuestPath(grant, quest)}/participation",
+            new { character_id = grant.CharacterId, interaction_key = interactionKey }, stop);
 
     public Task<BackendQuest> BeginQuestDialogueAsync(BackendGrant grant, string quest, string step, CancellationToken stop = default) =>
         AuthorizedAsync<BackendQuest>(HttpMethod.Put, $"{RoomQuestPath(grant, quest)}/steps/{Uri.EscapeDataString(step)}/dialogue",

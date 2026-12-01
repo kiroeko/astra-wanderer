@@ -19,7 +19,6 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
@@ -63,16 +62,9 @@ func TestPostgresExplorerReentersAfterProductionPortalHostLoss(t *testing.T) {
 	survivor, _ := startProductionRecoveryHost(t, ctx, bin, config, work, rand.Text())
 
 	username, password := strings.ToLower(rand.Text()), rand.Text()
-	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: username, DisplayName: "Portal explorer", Password: password}, backend.Player)
-	if err != nil {
-		t.Fatal(err)
-	}
-	login, err := store.Login(ctx, username, password)
-	if err != nil {
-		t.Fatal(err)
-	}
-	character, err := store.CreateCharacter(ctx, account.ID, "Portal explorer", "vanguard",
+	character := registerFixtureCampaignPlayer(t, ctx, store, original, username, password, "Portal explorer",
 		json.RawMessage(`{"experience":100,"positions":{"expedition":{"x":5500,"z":-1600}},"attributes":{"max_health":10000}}`))
+	login, err := store.Login(ctx, username, password)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +189,7 @@ func TestPostgresExplorerReentersAfterProductionPortalHostLoss(t *testing.T) {
 	}
 	for _, actor := range rejoined.GetBaseline().GetActors() {
 		if actor.Id == rejoined.ActorId && actor.X == 5500 && actor.Z == -1600 {
-			profile, err := store.Character(ctx, account.ID, character.ID)
+			profile, err := store.Character(ctx, login.ID, character.ID)
 			var progress struct {
 				Experience int `json:"experience"`
 			}

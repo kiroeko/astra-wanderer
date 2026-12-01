@@ -1,0 +1,201 @@
+package game
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"slices"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
+)
+
+type accountWorldExport struct {
+	MainWorld
+	Quest          string                 `json:"quest,omitempty"`
+	State          json.RawMessage        `json:"state"`
+	RevivalUnlocks []string               `json:"revival_unlocks"`
+	Positions      []accountWorldPosition `json:"positions"`
+	Chests         []accountChestClaim    `json:"chests"`
+}
+
+type accountWorldPosition struct {
+	Character string                  `json:"character"`
+	Map       string                  `json:"map"`
+	Position  worlds.PersonalPosition `json:"position"`
+}
+
+type accountChestClaim struct {
+	Map  string `json:"map"`
+	Node string `json:"node"`
+}
+
+func exportAccountWorlds(ctx context.Context, tx *sql.Tx, account string, rows, bytesLeft *int) ([]accountWorldExport, error) {
+	payload, err := exportGameRows(ctx, tx, account, rows, bytesLeft, `SELECT w.id AS world_id, w.mode_key AS mode,
+		COALESCE(q.quest_key,'') AS quest,w.state_data AS state,COALESCE(h.revival_point,'') AS revival_point,
+		json_build_object('x',COALESCE(h.safe_x,0),'y',COALESCE(h.safe_y,0),'z',COALESCE(h.safe_z,0)) AS safe_position,
+		COALESCE((SELECT json_agg(r.point_key ORDER BY r.point_key) FROM player_revival_unlocks r WHERE r.world_id=w.id),'[]') AS revival_unlocks,
+		COALESCE((SELECT json_agg(json_build_object('character',p.character_id,'map',p.mode_key,
+			'position',json_build_object('x',p.x,'y',p.y,'z',p.z)) ORDER BY p.character_id,p.mode_key)
+			FROM personal_world_positions p JOIN characters c ON c.id=p.character_id
+			WHERE p.world_id=w.id AND c.account_id=$1),'[]') AS positions,
+		COALESCE((SELECT json_agg(json_build_object('map',k.map_key,'node',k.node_key) ORDER BY k.map_key,k.node_key)
+			FROM exploration_chest_claims k WHERE k.world_id=w.id AND k.account_id=$1),'[]') AS chests
+		FROM world_states w LEFT JOIN player_main_worlds h ON h.world_id=w.id
+		LEFT JOIN player_quests q ON q.world_id=w.id AND q.account_id=$1
+		WHERE w.owner_id=$1 AND w.retired_at IS NULL AND (h.world_id IS NOT NULL OR q.world_id IS NOT NULL)
+		ORDER BY w.mode_key`)
+	if err != nil {
+		return nil, err
+	}
+	var saved []accountWorldExport
+	err = json.Unmarshal(payload, &saved)
+	return saved, err
+}
+
+func validImportedWorlds(start PlayerStart, archive accountPlayerSaveExport, characters []string) bool {
+	modes := make(map[string]bool, len(archive.Worlds))
+	ids := make(map[string]bool, len(archive.Worlds))
+	cursors := make(map[string]questCursor, len(archive.Quests))
+	for _, quest := range archive.Quests {
+		cursors[quest.Key] = quest
+	}
+	active, firstWorld := false, start.mode == ""
+	for _, world := range archive.Worlds {
+		state := bytes.TrimSpace(world.State)
+		if !keys.Valid(world.ID, 64) || !keys.Valid(world.Mode, 64) || ids[world.ID] || modes[world.Mode] ||
+			len(state) == 0 || state[0] != '{' || len(state) > netcode.MaxWorldStateBytes || !json.Valid(state) {
+			return false
+		}
+		ids[world.ID], modes[world.Mode] = true, true
+		if world.Quest == "" {
+			if start.mode != "" && world.Mode != start.mode && start.worldPolicies[world.Mode].Lifetime != WorldPermanent {
+				return false
+			}
+			firstWorld = firstWorld || world.Mode == start.mode
+			active = active || world.ID == archive.WorldID && world.Mode == archive.WorldMode &&
+				world.SafePosition == archive.SafePosition && world.RevivalPoint == archive.RevivalPoint
+		} else {
+			quest, known := start.quests.find(world.Quest)
+			policy := start.worldPolicies[world.Mode]
+			cursor, accepted := cursors[world.Quest]
+			if !known || !accepted || cursor.Completed || quest.RoomVariant != world.Mode ||
+				!policy.RecordChanges || policy.Lifetime != WorldTemporary || len(world.RevivalUnlocks) != 0 || world.RevivalPoint != "" {
+				return false
+			}
+		}
+		if !validArchivedWorldProgress(world, characters) {
+			return false
+		}
+	}
+	return active && firstWorld
+}
+
+func validArchivedWorldProgress(world accountWorldExport, characters []string) bool {
+	if len(world.RevivalUnlocks) > 128 || world.RevivalPoint != "" && !slices.Contains(world.RevivalUnlocks, world.RevivalPoint) {
+		return false
+	}
+	points := make(map[string]bool, len(world.RevivalUnlocks))
+	for _, point := range world.RevivalUnlocks {
+		if !keys.Valid(point, 64) || points[point] {
+			return false
+		}
+		points[point] = true
+	}
+	positions := make(map[[2]string]bool, len(world.Positions))
+	for _, position := range world.Positions {
+		key := [2]string{position.Character, position.Map}
+		if !keys.Valid(position.Map, 64) || !slices.Contains(characters, position.Character) || positions[key] {
+			return false
+		}
+		positions[key] = true
+	}
+	for _, chest := range world.Chests {
+		if !keys.Valid(chest.Map, 64) || !keys.Valid(chest.Node, 64) {
+			return false
+		}
+	}
+	return true
+}
+
+func restoreAccountWorlds(ctx context.Context, tx *sql.Tx, account string, archive accountPlayerSaveExport, mapping map[string]string) (string, map[string]string, error) {
+	var active string
+	quests := make(map[string]string)
+	for _, previous := range archive.Worlds {
+		var saved worlds.Snapshot
+		var err error
+		if previous.Quest == "" {
+			saved, err = unlockMainWorld(ctx, tx, account, previous.Mode, previous.SafePosition)
+			if err == nil {
+				saved, err = worlds.LockPersonalTx(ctx, tx, saved.ID)
+			}
+		} else {
+			saved, err = worlds.LockOwnedTemporaryTx(ctx, tx, account, previous.Mode)
+			if postgres.IsMissing(err) {
+				saved, err = worlds.CreateTemporaryTx(ctx, tx, account, previous.Mode, previous.State)
+			}
+		}
+		if err != nil {
+			return "", nil, worlds.StateError(err)
+		}
+		if !bytes.Equal(saved.Data, previous.State) {
+			if _, err := worlds.SaveTx(ctx, tx, saved, previous.State); err != nil {
+				return "", nil, worlds.StateError(err)
+			}
+		}
+		if err := restoreArchivedWorldProgress(ctx, tx, account, saved.ID, previous, mapping); err != nil {
+			return "", nil, err
+		}
+		if previous.ID == archive.WorldID {
+			active = saved.ID
+		}
+		if previous.Quest != "" {
+			quests[previous.Quest] = saved.ID
+		}
+	}
+	old, err := readQuestCursors(ctx, tx, account)
+	if err != nil {
+		return "", nil, err
+	}
+	for _, cursor := range old {
+		if cursor.WorldID != "" && cursor.WorldID != quests[cursor.Key] {
+			if err := retireQuestWorld(ctx, tx, account, cursor); err != nil {
+				return "", nil, err
+			}
+		}
+	}
+	return active, quests, nil
+}
+
+func restoreArchivedWorldProgress(ctx context.Context, tx *sql.Tx, account, world string, previous accountWorldExport, mapping map[string]string) error {
+	if previous.Quest == "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE player_main_worlds SET safe_x=$2,safe_y=$3,safe_z=$4,revival_point=$5 WHERE world_id=$1`,
+			world, previous.SafePosition.X, previous.SafePosition.Y, previous.SafePosition.Z, previous.RevivalPoint); err != nil {
+			return err
+		}
+		for _, point := range previous.RevivalUnlocks {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO player_revival_unlocks (world_id,point_key) VALUES ($1,$2) ON CONFLICT DO NOTHING`, world, point); err != nil {
+				return err
+			}
+		}
+	}
+	for _, position := range previous.Positions {
+		character := mapping[position.Character]
+		if character == "" {
+			return postgres.ErrInvalid
+		}
+		if err := worlds.WritePersonalPosition(ctx, tx, world, character, position.Map, position.Position); err != nil {
+			return err
+		}
+	}
+	for _, chest := range previous.Chests {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO exploration_chest_claims (world_id,account_id,map_key,node_key)
+			VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, world, account, chest.Map, chest.Node); err != nil {
+			return err
+		}
+	}
+	return nil
+}

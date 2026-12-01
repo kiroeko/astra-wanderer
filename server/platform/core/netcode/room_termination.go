@@ -39,7 +39,12 @@ var (
 	ErrInvalidRoomTermination = errors.New("invalid room termination plan")
 	errRoomTerminationElapsed = errors.New("room termination deadline elapsed")
 	errRoomAuthorityLost      = errors.New("room authority lost")
+	errRoomVacated            = errors.New("room has no live players")
 )
+
+func (r *Room) vacated() bool {
+	return r.endWhenVacant && r.hadLivePlayer && len(r.byPeer) == 0
+}
 
 // BeginTermination schedules one planned stop for a running room. It returns
 // without waiting on the tick owner. The first plan retains its reason and

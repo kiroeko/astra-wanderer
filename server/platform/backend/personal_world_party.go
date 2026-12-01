@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 func (a *API) sharePartyPersonalWorld(w http.ResponseWriter, r *http.Request, user Identity) error {
@@ -19,7 +20,7 @@ func (a *API) sharePartyPersonalWorld(w http.ResponseWriter, r *http.Request, us
 	if r.URL.RawQuery != "" || ReadJSON(w, r, &input) != nil || !ValidKey(input.Party, 64) {
 		return ErrInvalid
 	}
-	world, err := a.store.sharePartyWorld(r.Context(), user.ID, input.Party, mode.Key, mode.Options.Config.MaxPlayers)
+	world, err := a.store.sharePartyWorld(r.Context(), user.ID, input.Party, mode)
 	return Respond(w, world, err)
 }
 
@@ -45,14 +46,14 @@ func (a *API) visitPartyPersonalWorld(w http.ResponseWriter, r *http.Request, us
 	if err != nil {
 		return err
 	}
-	grant, err := a.rooms.joinPersonalWorld(ctx, world, user, character, "")
+	grant, err := a.rooms.joinPersonalWorld(ctx, world, user, character, "", "")
 	return Respond(w, grant, err)
 }
 
 // sharePartyWorld is an explicit owner grant to the current roster. It takes
 // the same world lock as individual grants and revocations, and a retry never
 // changes the editing rights of players the owner previously granted access.
-func (s *Store) sharePartyWorld(ctx context.Context, owner, party, mode string, capacity int) (PersonalWorld, error) {
+func (s *Store) sharePartyWorld(ctx context.Context, owner, party string, mode Mode) (PersonalWorld, error) {
 	return InTx(ctx, s, func(tx *sql.Tx) (PersonalWorld, error) {
 		leader, _, err := lockParty(ctx, tx, party)
 		if err != nil {
@@ -65,10 +66,16 @@ func (s *Store) sharePartyWorld(ctx context.Context, owner, party, mode string, 
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM party_members WHERE party_id=$1`, party).Scan(&members); err != nil {
 			return PersonalWorld{}, err
 		}
-		if members > capacity {
+		if members > mode.Options.Config.MaxPlayers {
 			return PersonalWorld{}, netcode.ErrRoomFull
 		}
-		saved, err := openPersonalWorld(ctx, tx, owner, mode)
+		var saved worlds.Snapshot
+		if mode.ProvisionedPersonalWorld {
+			saved, err = worlds.ReadOwned(ctx, tx, owner, mode.Key, true)
+			err = WorldStateError(err)
+		} else {
+			saved, err = openPersonalWorld(ctx, tx, owner, mode.Key)
+		}
 		if err != nil {
 			return PersonalWorld{}, err
 		}

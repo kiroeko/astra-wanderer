@@ -50,7 +50,7 @@ func (a *API) openOwnPersonalWorld(w http.ResponseWriter, r *http.Request, user 
 	if err != nil {
 		return err
 	}
-	grant, err := a.rooms.openOwnedWorld(r.Context(), user, character, r.PathValue("mode"))
+	grant, err := a.rooms.openOwnedWorld(r.Context(), user, character, r.PathValue("mode"), "")
 	return Respond(w, grant, err)
 }
 
@@ -61,15 +61,15 @@ func (r *Rooms) OpenOwnedWorld(ctx context.Context, user Identity, character, mo
 		return admission.Grant{}, err
 	}
 	profile.roomAccess = roomAccessFor(user)
-	return r.openOwnedWorld(ctx, user, profile, mode)
+	return r.openOwnedWorld(ctx, user, profile, mode, "")
 }
 
-func (r *Rooms) openOwnedWorld(ctx context.Context, user Identity, character Character, modeKey string) (admission.Grant, error) {
+func (r *Rooms) openOwnedWorld(ctx context.Context, user Identity, character Character, modeKey, mapKey string) (admission.Grant, error) {
 	mode := r.modes[modeKey]
 	if !mode.PersonalWorld || mode.Parent != "" {
 		return admission.Grant{}, ErrNotFound
 	}
-	saved, err := r.store.openPersonalWorld(ctx, user.ID, mode.Key)
+	saved, err := r.openPersonalWorld(ctx, user.ID, mode)
 	if err != nil {
 		return admission.Grant{}, err
 	}
@@ -77,7 +77,22 @@ func (r *Rooms) openOwnedWorld(ctx context.Context, user Identity, character Cha
 	if err != nil {
 		return admission.Grant{}, err
 	}
-	return r.joinPersonalWorld(ctx, world, user, character, "")
+	return r.joinPersonalWorld(ctx, world, user, character, "", mapKey)
+}
+
+// OpenOwnedWorldMap resumes a trusted gameplay checkpoint on a secondary map.
+// Ordinary map travel still uses a portal and the linked transfer path.
+func (r *Rooms) OpenOwnedWorldMap(ctx context.Context, user Identity, character, mapKey string) (admission.Grant, error) {
+	child := r.modes[mapKey]
+	if !child.PersonalWorld || child.Parent == "" {
+		return admission.Grant{}, ErrNotFound
+	}
+	profile, err := r.store.Character(ctx, user.ID, character)
+	if err != nil {
+		return admission.Grant{}, err
+	}
+	profile.roomAccess = roomAccessFor(user)
+	return r.openOwnedWorld(ctx, user, profile, child.Parent, mapKey)
 }
 
 func (a *API) visitPersonalWorld(w http.ResponseWriter, r *http.Request, user Identity) error {
@@ -101,12 +116,12 @@ func (a *API) joinPersonalWorld(w http.ResponseWriter, r *http.Request, user Ide
 	if err != nil {
 		return err
 	}
-	grant, err := a.rooms.joinPersonalWorld(r.Context(), world, user, character, oldRoom)
+	grant, err := a.rooms.joinPersonalWorld(r.Context(), world, user, character, oldRoom, "")
 	return Respond(w, grant, err)
 }
 
 func (r *Rooms) joinPersonalWorld(ctx context.Context, world PersonalWorld, user Identity, character Character,
-	oldRoom string) (admission.Grant, error) {
+	oldRoom, mapKey string) (admission.Grant, error) {
 	mode := r.modes[world.Mode]
 	if !mode.PersonalWorld || mode.Parent != "" {
 		return admission.Grant{}, ErrNotFound
@@ -141,6 +156,12 @@ func (r *Rooms) joinPersonalWorld(ctx context.Context, world PersonalWorld, user
 	}
 	if view.ID == oldRoom {
 		return admission.Grant{}, errPersonalWorldRecovering
+	}
+	if mapKey != "" {
+		view, err = r.linkedRoom(ctx, view, mapKey)
+		if err != nil {
+			return admission.Grant{}, err
+		}
 	}
 	grants, err := r.reserveHostedPersonal(ctx, view, []Character{character}, nil, &membership.personalReservation)
 	if err != nil {

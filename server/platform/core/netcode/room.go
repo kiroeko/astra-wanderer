@@ -76,6 +76,9 @@ type RoomOptions struct {
 	Active func() bool
 	// Recovery enables completed authority checkpoints for a supported world.
 	Recovery *RoomRecovery
+	// EndWhenVacant ends a played room as soon as its last live link leaves,
+	// before a disconnected seat or unconsumed ticket can join again.
+	EndWhenVacant bool
 }
 
 type RoomEvents struct {
@@ -165,6 +168,8 @@ type Room struct {
 	commitEvents       func(context.Context, RoomEvents) error
 	observe            func(RoomEvents) error
 	observeSeats       func(SeatLifecycleEvent)
+	endWhenVacant      bool
+	hadLivePlayer      bool
 	visible            func(receiver, other ActorState) bool
 	visibleRecord      func(receiver ActorState, record RoomRecord) bool
 	projectionPriority func(receiver ActorState, record RoomRecord) RecordProjectionPriority
@@ -273,7 +278,7 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 	var initialHash [sha256.Size]byte
 	var contractsHash [sha256.Size]byte
 	if options.Recovery != nil {
-		if options.Ruleset == "" || len(options.Plugins) != 0 || signals != nil && !options.Recovery.RetrySignals ||
+		if options.EndWhenVacant || options.Ruleset == "" || len(options.Plugins) != 0 || signals != nil && !options.Recovery.RetrySignals ||
 			options.Recovery.Publish != nil && len(options.Recovery.Checkpoint) == 0 {
 			return nil, ErrRoomRecoveryUnsupported
 		}
@@ -320,7 +325,8 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 		latest: newHistory(options.Config.RewindTicks, initial),
 		world:  world, inbox: make(chan roomInput, options.Config.InboxSize),
 		commitEvents: options.CommitEvents, observe: options.ObserveEvents, observeSeats: options.ObserveSeats,
-		visible: options.VisibleActor, visibleRecord: options.VisibleRecord, active: options.Active,
+		endWhenVacant: options.EndWhenVacant,
+		visible:       options.VisibleActor, visibleRecord: options.VisibleRecord, active: options.Active,
 		projectionPriority: options.ProjectionPriority,
 		inspectState:       options.InspectState,
 		signals:            signals, actions: actions, plugins: plugins, done: make(chan struct{}), control: make(chan func(*TickInput) error, 64),
@@ -487,7 +493,7 @@ func (r *Room) run(ctx context.Context) {
 					case errRoomAuthorityLost:
 						seatReason = SeatAuthorityLost
 						err = nil
-					case errRoomTerminationElapsed, errRestoredRoomResumeElapsed:
+					case errRoomTerminationElapsed, errRestoredRoomResumeElapsed, errRoomVacated:
 						err = nil
 					}
 					return
@@ -802,12 +808,18 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 	if err := r.detachExpired(&input); err != nil {
 		return err
 	}
+	if r.vacated() {
+		return errRoomVacated
+	}
 	if len(r.reservations) != 0 {
 		r.expireReservations(time.Now())
 	}
 	for range len(r.control) {
 		if err := (<-r.control)(&input); err != nil {
 			return err
+		}
+		if r.vacated() {
+			return errRoomVacated
 		}
 	}
 	for count := len(r.inbox); count > 0; count-- {
@@ -1280,6 +1292,7 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 			}
 			queued := s.peer.sendReliable(packetBytes(packet))
 			s.welcomed = true
+			r.hadLivePlayer = true
 			s.baselineTick = r.tick
 			s.peer.joined.Store(true)
 			if queued {

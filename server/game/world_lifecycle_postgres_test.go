@@ -1,0 +1,174 @@
+package game
+
+import (
+	"crypto/rand"
+	"database/sql"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
+)
+
+func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
+	store := testStore(t)
+	s, profile, initial := progressionFixture(t, store)
+	ctx, account := t.Context(), profile.AccountID
+	const island, dream = "fixture-island", "fixture-dream"
+	gate := exploration.WorldObject{Key: "shore-gate", QuestOnly: true, OpensDoor: &exploration.Rect{}}
+	s.layouts[island] = &exploration.Layout{Key: island, Camp: exploration.Point{X: 2000, Z: 1000}, WorldObjects: []exploration.WorldObject{gate}}
+	s.layouts[dream] = &exploration.Layout{Key: dream, WorldObjects: []exploration.WorldObject{{Key: "dream-gate"}}}
+	quest := QuestDefinition{Key: "world-scope", Name: "Dream passage", Kind: "main", RoomVariant: dream, Abandonable: true,
+		Steps:        []QuestStep{{Key: "farewell", Text: "Farewell", Mode: dream, Scene: "dream", Dialogue: "farewell"}},
+		UnlockWorlds: []string{island}, UnlockGates: []QuestGateUnlock{{World: island, Map: island, Gate: gate.Key}}}
+	start := PlayerStart{mode: initial.WorldMode, quests: append(s.quests, quest)}
+	start, err := start.WithWorldPolicies(map[string]WorldPolicy{
+		island: {RecordChanges: true, Lifetime: WorldPermanent}, dream: {RecordChanges: true, Lifetime: WorldTemporary},
+	}, s.layouts, map[string]bool{initial.WorldMode: true, island: true, dream: true, "skyway": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.quests, s.worldPolicies = start.quests, start.worldPolicies
+	transact := func(run func(*sql.Tx) error) {
+		t.Helper()
+		if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) { return struct{}{}, run(tx) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	transact(func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE player_quests SET step_key='waypoint',completed=TRUE,entered=FALSE
+			WHERE account_id=$1 AND quest_key='first-steps'`, account); err != nil {
+			return err
+		}
+		return acceptQuest(ctx, tx, account, quest)
+	})
+	if _, err := worlds.ReadOwned(ctx, store.DB(), account, island, true); !postgres.IsMissing(err) {
+		t.Fatalf("new world was available before its quest: %v", err)
+	}
+	cursors, err := s.prepareQuestVariant(ctx, account, quest.Key, false)
+	if err != nil || cursors[quest.Key].WorldID == "" || cursors[quest.Key].Entered {
+		t.Fatalf("opening an instance should prepare a world before entering the quest: %v, %v", cursors, err)
+	}
+	dreamID := cursors[quest.Key].WorldID
+	transact(func(tx *sql.Tx) error {
+		state, err := worlds.LockPersonalTx(ctx, tx, dreamID)
+		if err != nil {
+			return err
+		}
+		data, _, err := exploration.ActivateWorldObject(state.Data, dream, "dream-gate")
+		if err != nil {
+			return err
+		}
+		_, err = worlds.SaveTx(ctx, tx, state, data)
+		return err
+	})
+	dreamRoom := directory.RoomView{ID: "dream-run", WorldID: dreamID, Owner: account,
+		CreateRoom: directory.CreateRoom{Mode: dream, Personal: true, Unlisted: true}}
+	actor := combat.WithView(netcode.ActorState{ID: 1, X: 20, Z: 10}, &combat.View{Health: 120, MaxHealth: 200})
+	if _, err := s.PreparePlayerAdmission(ctx, dreamRoom, profile, []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	transact(func(tx *sql.Tx) error { return s.SavePlayerActor(ctx, tx, dreamRoom, profile, actor, true) })
+	reopened, err := s.prepareQuestVariant(ctx, account, quest.Key, true)
+	saved, loadErr := worlds.ReadPersonal(ctx, store.DB(), dreamID)
+	if err != nil || loadErr != nil || reopened[quest.Key].WorldID != dreamID || !strings.Contains(string(saved.Data), "dream-gate") {
+		t.Fatalf("room shutdown reset a live quest world: %v %v %s", err, loadErr, saved.Data)
+	}
+	observation := RoomObservation{ID: dreamRoom.ID, WorldID: dreamID, Mode: dream, Personal: true, Actor: actor, HasActor: true}
+	advance := func(action questAction) {
+		t.Helper()
+		transact(func(tx *sql.Tx) error {
+			cursors, err := readQuestCursors(ctx, tx, account)
+			if err != nil {
+				return err
+			}
+			_, err = s.advanceQuest(ctx, tx, account, "farewell", action, observation, quest, cursors[quest.Key], "")
+			return err
+		})
+	}
+	advance(startQuestDialogue)
+	archive, err := store.ExportAccount(ctx, account, ExportAccountData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := start.PrepareAccountImportData(archive.GameData, []string{profile.ID})
+	if err != nil || plan.Apply == nil {
+		t.Fatalf("could not prepare an archive with a quest world: %v", err)
+	}
+	copyAccount, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: strings.ToLower(rand.Text()),
+		DisplayName: "Imported explorer", Password: rand.Text()}, backend.Player)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyHero, err := store.CreateCharacter(ctx, copyAccount.ID, "Imported explorer", profile.Template, profile.Save.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	importArchive := func() {
+		t.Helper()
+		transact(func(tx *sql.Tx) error {
+			return plan.Apply(ctx, tx, copyAccount.ID, map[string]string{profile.ID: copyHero.ID})
+		})
+	}
+	importArchive()
+	imported, err := readQuestCursors(ctx, store.DB(), copyAccount.ID)
+	copyWorld, copyErr := worlds.ReadPersonal(ctx, store.DB(), imported[quest.Key].WorldID)
+	if err != nil || copyErr != nil || copyWorld.ID == dreamID || string(copyWorld.Data) != string(saved.Data) || !imported[quest.Key].Playing {
+		t.Fatalf("import lost the cursor or used another player's quest world: %v %v %+v", err, copyErr, imported)
+	}
+	advance(completeQuestStep)
+	advance(completeQuestStep)
+	if _, err := worlds.ReadPersonal(ctx, store.DB(), dreamID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("completed quest still allowed reads of its prior instance: %v", err)
+	}
+	unlocked, err := worlds.ReadOwned(ctx, store.DB(), account, island, true)
+	if err != nil || unlocked.Revision != 2 || !strings.Contains(string(unlocked.Data), gate.Key) {
+		t.Fatalf("permanent world and gate did not unlock exactly once: %+v, %v", unlocked, err)
+	}
+	retired, err := worlds.RetiredTemporaryIDs(ctx, store.DB(), []string{dream}, 1)
+	if err != nil || len(retired) != 1 || retired[0] != dreamID {
+		t.Fatalf("hosts for this quest mode could not find the retired world: %v, %v", retired, err)
+	}
+	if err := worlds.DeleteRetiredTemporary(ctx, store.DB(), dreamID); err != nil {
+		t.Fatal(err)
+	}
+	safe := worlds.PersonalPosition{X: 2100, Z: 1150}
+	transact(func(tx *sql.Tx) error {
+		if err := worlds.WritePersonalPosition(ctx, tx, unlocked.ID, profile.ID, island, safe); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE player_main_worlds SET safe_x=$2,safe_z=$3 WHERE world_id=$1`, unlocked.ID, safe.X, safe.Z); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO exploration_chest_claims (world_id,account_id,map_key,node_key)
+			VALUES ($1,$2,$3,'shore-chest')`, unlocked.ID, account, island); err != nil {
+			return err
+		}
+		return writePlayerSave(ctx, tx, account, PlayerSave{WorldID: unlocked.ID, WorldLevel: 1, ProtagonistID: profile.ID, ResumeCharacterID: profile.ID})
+	})
+	archive, err = store.ExportAccount(ctx, account, ExportAccountData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err = start.PrepareAccountImportData(archive.GameData, []string{profile.ID})
+	if err != nil || plan.Apply == nil {
+		t.Fatalf("could not prepare an archive with two permanent worlds: %v", err)
+	}
+	importArchive()
+	loaded, err := readPlayerSave(ctx, store.DB(), copyAccount.ID)
+	var roots, chestClaims int
+	countErr := store.DB().QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM player_main_worlds h JOIN world_states w ON w.id=h.world_id WHERE w.owner_id=$1),
+		(SELECT count(*) FROM exploration_chest_claims WHERE account_id=$1 AND world_id=$2)`, copyAccount.ID, loaded.WorldID).Scan(&roots, &chestClaims)
+	if err != nil || countErr != nil || loaded.WorldMode != island || loaded.WorldID == unlocked.ID || loaded.Position != safe ||
+		roots != 2 || chestClaims != 1 {
+		t.Fatalf("restored save lost an independent world or its claim: %+v (%d worlds, %d claims) %v / %v", loaded, roots, chestClaims, err, countErr)
+	}
+}

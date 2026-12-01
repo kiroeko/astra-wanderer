@@ -72,12 +72,20 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	if err != nil {
 		return nil, fmt.Errorf("gameplay.quests: %w", err)
 	}
+	knownModes := make(map[string]bool, len(declarations))
+	for _, declaration := range declarations {
+		knownModes[declaration.key] = true
+	}
+	start, err = start.WithWorldPolicies(settings.Worlds, questLayouts, knownModes)
+	if err != nil {
+		return nil, fmt.Errorf("gameplay.worlds: %w", err)
+	}
 	configs, err := settings.roomConfigs(declarations, defaults, overrides, properties, stringProperties, confirmationSeconds, waitStages)
 	if err != nil {
 		return nil, err
 	}
 	c := &Catalog{configs: configs, templates: templates, growth: growth, start: start,
-		layouts: make(map[string]*exploration.Layout), declarations: make(map[string]modeDeclaration)}
+		layouts: questLayouts, declarations: make(map[string]modeDeclaration)}
 	availableRecovery := make(map[string]bool)
 	for _, declaration := range declarations {
 		rule := declaration.rules
@@ -102,7 +110,16 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 		}
 		mode.Options.Config = cfg
 		mode.Options.Ruleset = rule.id
-		if rule.requestRecovery != nil && rule.requestRecovery(settings) && mode.Parent == "" {
+		if policy, exists := start.WorldPolicy(mode.Key); exists {
+			if mode.Persistent {
+				return nil, fmt.Errorf("mode %q already owns a persistent activity", mode.Key)
+			}
+			mode.ProvisionedPersonalWorld = policy.UsesSavedWorld()
+			mode.PersonalWorld = policy.UsesSavedWorld()
+			mode.TemporaryPersonalWorld = mode.PersonalWorld && policy.Lifetime == game.WorldTemporary
+			mode.Options.EndWhenVacant = policy.EndsWhenVacant()
+		}
+		if rule.requestRecovery != nil && rule.requestRecovery(settings) && mode.Parent == "" && !mode.Options.EndWhenVacant {
 			mode.Options.Recovery = &netcode.RoomRecovery{}
 			availableRecovery[rule.recoverySetting] = true
 		}
@@ -117,9 +134,6 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			}
 		}
 		c.declarations[mode.Key] = declaration
-		if declaration.layout != nil {
-			c.layouts[mode.Key] = declaration.layout
-		}
 		c.modes = append(c.modes, mode)
 	}
 	for _, rule := range rulesets {

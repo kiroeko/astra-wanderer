@@ -6,10 +6,15 @@ CREATE TABLE world_states (
     revision NUMERIC(20, 0) NOT NULL DEFAULT 1 CHECK (revision BETWEEN 0 AND 18446744073709551615),
     state_data JSONB NOT NULL,
     personal BOOLEAN NOT NULL DEFAULT FALSE,
+    temporary BOOLEAN NOT NULL DEFAULT FALSE,
+    retired_at TIMESTAMPTZ(6),
     updated_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
-    CONSTRAINT world_owner_mode UNIQUE (owner_id, mode_key),
+    CHECK (NOT temporary OR personal),
+    CHECK (retired_at IS NULL OR temporary),
     FOREIGN KEY (owner_id) REFERENCES accounts(id)
 );
+CREATE UNIQUE INDEX world_owner_mode ON world_states (owner_id,mode_key) WHERE retired_at IS NULL;
+CREATE INDEX world_states_retired ON world_states (retired_at,id) WHERE retired_at IS NOT NULL;
 CREATE TRIGGER world_states_updated_at BEFORE UPDATE ON world_states
     FOR EACH ROW EXECUTE FUNCTION astra_touch_updated_at();
 

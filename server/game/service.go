@@ -82,10 +82,13 @@ type Service struct {
 	growth              GrowthRules
 	templates           TemplateCatalog
 	quests              questCatalog
+	worldPolicies       map[string]WorldPolicy
+	startingWorld       string
 	SignalRoom          func(context.Context, string, string, []byte) ([]byte, error)
 	CloseQuestRoom      func(context.Context, string, string) error
 	ReleaseDefeatedSeat func(context.Context, string, identity.Identity, string, netcode.ActorID, uint32) error
 	OpenOwnedWorld      func(context.Context, identity.Identity, string, string) (admission.Grant, error)
+	OpenOwnedWorldMap   func(context.Context, identity.Identity, string, string) (admission.Grant, error)
 	OpenActivityRoom    func(context.Context, identity.Identity, string, string) (admission.Grant, error)
 	settlementSignal    atomic.Pointer[settlementSignal]
 }
@@ -94,7 +97,8 @@ type Service struct {
 // The simulation and the gameplay service treat those compiled maps as immutable.
 func NewService(store GameplayPersistence, configs GameplayConfigs, layouts map[string]*exploration.Layout,
 	growth GrowthRules, templates TemplateCatalog, start PlayerStart) *Service {
-	return &Service{Store: store, Configs: configs, layouts: layouts, growth: growth, templates: templates, quests: start.quests}
+	return &Service{Store: store, Configs: configs, layouts: layouts, growth: growth, templates: templates,
+		quests: start.quests, worldPolicies: start.worldPolicies, startingWorld: start.mode}
 }
 
 // BindSettlementSignal publishes the host's result notification to the running effect worker.

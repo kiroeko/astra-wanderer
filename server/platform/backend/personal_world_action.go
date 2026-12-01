@@ -20,7 +20,7 @@ func (r *Rooms) LockPersonalMemberCharacter(ctx context.Context, tx *sql.Tx, mem
 		return Character{}, err
 	}
 	var world string
-	err := tx.QueryRowContext(ctx, `SELECT id FROM world_states WHERE id=$1 AND personal FOR SHARE`, member.Room.WorldID).Scan(&world)
+	err := tx.QueryRowContext(ctx, `SELECT id FROM world_states WHERE id=$1 AND personal AND retired_at IS NULL FOR SHARE`, member.Room.WorldID).Scan(&world)
 	if IsMissing(err) {
 		return Character{}, ErrForbidden
 	}
@@ -108,7 +108,7 @@ func (p PersonalRoom) activeMembers(ctx context.Context, db personalMemberQuery,
 		JOIN characters c ON c.id=m.character_id
 		JOIN accounts o ON o.id=w.owner_id
 		WHERE m.world_id=$1 AND m.room_id=$2 AND m.host_id=$3 AND m.host_incarnation=$4
-			AND m.token<>'' AND m.character_id=ANY($5::varchar[]) AND w.personal AND o.deletion_requested_at IS NULL
+			AND m.token<>'' AND m.character_id=ANY($5::varchar[]) AND w.personal AND w.retired_at IS NULL AND o.deletion_requested_at IS NULL
 			AND ($6='' OR (c.account_id=$6 AND m.session_id=$7))
 			AND (w.owner_id=c.account_id OR EXISTS (SELECT 1 FROM personal_world_visitors v
 				WHERE v.world_id=w.id AND v.account_id=c.account_id))

@@ -102,6 +102,12 @@ func (s *Service) PersistPersonalExpeditionResult(ctx context.Context, message o
 }
 
 func (result personalExpeditionResult) persist(ctx context.Context, tx *sql.Tx, quests questCatalog) ([]netcode.ActorID, error) {
+	if _, err := worlds.ReadPersonal(ctx, tx, result.Source.World); err != nil {
+		if postgres.IsMissing(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
 	ordinary := result.Ordinary
 	var denied []netcode.ActorID
 	_, err := result.Source.SettleTx(ctx, tx, ordinary.Epoch, ordinary.Tick, len(result.Critical) > 0,

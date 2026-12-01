@@ -138,6 +138,7 @@ type remoteRoomAllocation struct {
 	Request         roomdirectory.CreateRoom `json:"request"`
 	RequestID       string                   `json:"request_id"`
 	Match           bool                     `json:"match"`
+	Parent          string                   `json:"parent,omitempty"`
 	JoinFilterKey   string                   `json:"join_filter_key,omitempty"`
 	ModeFingerprint string                   `json:"mode_fingerprint,omitempty"`
 }
@@ -158,15 +159,16 @@ func (a *API) registerHostRoutes() {
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		if !ValidKey(input.Owner, 64) || !ValidKey(input.RequestID, 96) {
+		if !ValidKey(input.Owner, 64) || input.Parent == "" && !ValidKey(input.RequestID, 96) ||
+			input.Parent != "" && (!ValidKey(input.Parent, 64) || !input.Request.Unlisted || input.Match || input.RequestID != "") {
 			return ErrInvalid
 		}
 		if _, enabled := a.rooms.modes[input.Request.Mode]; !enabled ||
-			d.modeFingerprints[input.Request.Mode] != input.ModeFingerprint {
+			a.rooms.roomModeFingerprint(input.Request.Mode) != input.ModeFingerprint {
 			// An endpoint can be replaced after it was selected. Let the entry try another host.
 			return netcode.ErrRoomLocked
 		}
-		room, err := a.rooms.createRoom(r.Context(), input.Owner, input.Request, input.RequestID, input.Match, "", input.JoinFilterKey)
+		room, err := a.rooms.createRoom(r.Context(), input.Owner, input.Request, input.RequestID, input.Match, input.Parent, input.JoinFilterKey)
 		return Respond(w, room, err)
 	})
 	a.handle("DELETE /internal/v1/rooms/{room}", func(w http.ResponseWriter, r *http.Request) error {
@@ -229,7 +231,7 @@ func (a *API) registerHostRoutes() {
 			len(input.Members) > a.rooms.modes[view.Mode].Options.Config.MaxPlayers {
 			return ErrInvalid
 		}
-		if d.modeFingerprints[view.Mode] != input.ModeFingerprint {
+		if a.rooms.roomModeFingerprint(view.Mode) != input.ModeFingerprint {
 			return netcode.ErrRoomLocked
 		}
 		members := make([]Character, 0, len(input.Members))
@@ -356,6 +358,13 @@ func (r *Rooms) reserveHosted(ctx context.Context, room roomdirectory.RoomView, 
 	return r.reserveHostedPersonal(ctx, room, characters, filter, nil)
 }
 
+func (r *Rooms) roomModeFingerprint(mode string) string {
+	if parent := r.modes[mode].Parent; parent != "" {
+		mode = parent
+	}
+	return r.directory.modeFingerprints[mode]
+}
+
 func (r *Rooms) reserveHostedPersonal(ctx context.Context, room roomdirectory.RoomView, characters []Character,
 	filter *JoinRoomFilter, personal *personalReservation) ([]admission.Grant, error) {
 	if room.Node.ID == r.node.ID {
@@ -370,7 +379,7 @@ func (r *Rooms) reserveHostedPersonal(ctx context.Context, room roomdirectory.Ro
 		members = append(members, admissionMember(character))
 	}
 	grants, err := hostCall[[]admission.Grant](ctx, d, room.Node, http.MethodPost, "/internal/v1/rooms/"+room.ID+"/reservations",
-		remotePartyAdmission{Mode: room.Mode, ModeFingerprint: d.modeFingerprints[room.Mode], Members: members, Filter: filter, Personal: personal})
+		remotePartyAdmission{Mode: room.Mode, ModeFingerprint: r.roomModeFingerprint(room.Mode), Members: members, Filter: filter, Personal: personal})
 	if err != nil {
 		return nil, err
 	}

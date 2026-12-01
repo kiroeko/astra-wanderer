@@ -480,7 +480,7 @@ static void CheckUdp(string address)
     }
 }
 
-static async Task CheckBackendAsync(string origin, string? roomHost)
+static async Task CheckBackendAsync(string origin, string? roomHost, bool platformOnly)
 {
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
     var stop = timeout.Token;
@@ -720,6 +720,8 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
         var password = Guid.NewGuid().ToString("N");
         await backend.RegisterAsync(username, name, password, stop: stop);
         await backend.LoginAsync(username, password, stop);
+        if (platformOnly)
+            return (await backend.CreateCharacterAsync(name, "vanguard", stop), username, password);
         var character = (await backend.CharactersAsync(stop)).Single();
         Check(character.Revision == 1 && (await backend.PlayerSaveAsync(stop)).ProtagonistId == character.Id,
             "The initialized protagonist was absent from the account.");
@@ -881,8 +883,8 @@ if (args.Length == 2 && args[0] == "nine-cells")
     NineCellNeighborhood.Run(args[1]);
 if (args.Length == 2 && args[0] == "hot-objects")
     HotObjectCombat.Run(args[1]);
-if (args.Length is 2 or 3 && args[0] == "backend")
-    await CheckBackendAsync(args[1], args.Length == 3 ? args[2] : null);
+if (args.Length is 2 or 3 && (args[0] is "backend" or "backend-platform"))
+    await CheckBackendAsync(args[1], args.Length == 3 ? args[2] : null, args[0] == "backend-platform");
 if (args.Length == 3 && args[0] == "certified")
     await CheckCertifiedAsync(args[1], args[2]);
 if (args.Length == 2 && args[0] == "expedition-seam")

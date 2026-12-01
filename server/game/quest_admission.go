@@ -13,7 +13,7 @@ import (
 )
 
 func (s *Service) RetireEmptyRoom(room directory.CreateRoom) bool {
-	if room.Personal {
+	if room.Personal || s.worldPolicies[room.Mode].EndsWhenVacant() {
 		return true
 	}
 	for _, quest := range s.quests {
@@ -27,6 +27,13 @@ func (s *Service) RetireEmptyRoom(room directory.CreateRoom) bool {
 // PreparePlayerAdmission evaluates quests against the room that would actually
 // host the character. Normal room modes declare their own simulation data.
 func (s *Service) PreparePlayerAdmission(ctx context.Context, room directory.RoomView, profile characters.Profile, raw []byte) ([]byte, error) {
+	root := room.Mode
+	if layout := s.layouts[root]; layout != nil && layout.Parent != "" {
+		root = layout.Parent
+	}
+	if root != s.startingWorld && s.worldPolicies[root].Lifetime == WorldPermanent && !room.Personal {
+		return nil, errQuestActivity
+	}
 	cursors, err := readQuestCursors(ctx, s.Store.DB(), profile.AccountID)
 	if err != nil {
 		return nil, err
@@ -34,13 +41,19 @@ func (s *Service) PreparePlayerAdmission(ctx context.Context, room directory.Roo
 	for _, quest := range s.quests {
 		cursor := cursors[quest.Key]
 		if quest.RoomVariant == room.Mode {
-			if cursor.Key == "" || cursor.Completed || room.Personal || !room.Unlisted || room.Owner != profile.AccountID {
+			records := s.worldPolicies[room.Mode].RecordChanges
+			if cursor.Key == "" || cursor.Completed || room.Personal != records || !room.Unlisted || room.Owner != profile.AccountID ||
+				quest.entryTrigger() == questEnterInteract && !cursor.EntryAuthorized ||
+				records && (cursor.WorldID == "" || cursor.WorldID != room.WorldID) {
 				return nil, errQuestActivity
 			}
 			if !cursor.Entered {
-				cursors, err = s.enterQuestVariant(ctx, profile.AccountID, quest.Key)
+				cursors, err = s.prepareQuestVariant(ctx, profile.AccountID, quest.Key, true)
 				if err != nil {
 					return nil, err
+				}
+				if records && cursors[quest.Key].WorldID != room.WorldID {
+					return nil, errQuestActivity
 				}
 			}
 		}
@@ -90,6 +103,9 @@ func (s *Service) PreparePlayerAdmission(ctx context.Context, room directory.Roo
 			restore.Spawn = &combat.SpawnPosition{X: save.Position.X, Z: save.Position.Z}
 		} else if step := quest.Steps[index]; step.Reach != nil {
 			restore.Spawn = &step.Reach.Position
+		} else if layout := s.layouts[room.Mode]; layout != nil {
+			spawn := mapStart(layout)
+			restore.Spawn = &combat.SpawnPosition{X: spawn.X, Z: spawn.Z}
 		}
 		if restore.Spawn == nil || !policy.Bounds.Contains(restore.Spawn.X, restore.Spawn.Z) {
 			return nil, errQuestActivity
@@ -99,7 +115,7 @@ func (s *Service) PreparePlayerAdmission(ctx context.Context, room directory.Roo
 	return json.Marshal(restore)
 }
 
-func (s *Service) enterQuestVariant(ctx context.Context, account, key string) (map[string]questCursor, error) {
+func (s *Service) prepareQuestVariant(ctx context.Context, account, key string, enter bool) (map[string]questCursor, error) {
 	return postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (map[string]questCursor, error) {
 		if err := identity.LockAccounts(ctx, tx, account); err != nil {
 			return nil, err
@@ -113,16 +129,28 @@ func (s *Service) enterQuestVariant(ctx context.Context, account, key string) (m
 		if cursor.Key == "" || cursor.Completed || entered && active.Key != key {
 			return nil, errQuestActivity
 		}
-		if !cursor.Entered {
+		quest, found := s.quests.find(key)
+		if !found || quest.RoomVariant == "" {
+			return nil, postgres.ErrNotFound
+		}
+		if quest.entryTrigger() == questEnterInteract && !cursor.EntryAuthorized {
+			return nil, errQuestEntry
+		}
+		if s.worldPolicies[quest.RoomVariant].RecordChanges {
+			if err := createQuestWorld(ctx, tx, account, quest, &cursor); err != nil {
+				return nil, err
+			}
+		}
+		if enter && !cursor.Entered {
 			if err := setQuestParticipation(ctx, tx, account, key, true); err != nil {
 				return nil, err
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET quest_revision=quest_revision+1 WHERE account_id=$1`, account); err != nil {
 				return nil, err
 			}
-			cursor.Entered = true
-			cursors[key] = cursor
+			cursor.Entered, cursor.EntryAuthorized = true, true
 		}
+		cursors[key] = cursor
 		return cursors, nil
 	})
 }

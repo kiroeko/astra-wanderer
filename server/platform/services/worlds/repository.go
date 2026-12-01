@@ -70,8 +70,8 @@ type rowReader interface {
 }
 
 const columns = "id, revision, format_version, state_data"
-const selectID = `SELECT ` + columns + ` FROM world_states WHERE id = $1`
-const selectOwner = `SELECT ` + columns + ` FROM world_states WHERE owner_id = $1 AND mode_key = $2 AND personal = $3`
+const selectID = `SELECT ` + columns + ` FROM world_states WHERE id = $1 AND retired_at IS NULL`
+const selectOwner = `SELECT ` + columns + ` FROM world_states WHERE owner_id = $1 AND mode_key = $2 AND personal = $3 AND retired_at IS NULL`
 
 func validData(data []byte) bool {
 	return len(data) <= netcode.MaxWorldStateBytes && bytes.HasPrefix(bytes.TrimSpace(data), []byte{'{'}) &&
@@ -122,9 +122,13 @@ func LockOwnedTx(ctx context.Context, tx *sql.Tx, owner, mode string, personal b
 	return scan(tx.QueryRowContext(ctx, selectOwner+` FOR UPDATE`, owner, mode, personal))
 }
 
+func LockOwnedTemporaryTx(ctx context.Context, tx *sql.Tx, owner, mode string) (Snapshot, error) {
+	return scan(tx.QueryRowContext(ctx, selectOwner+` AND temporary FOR UPDATE`, owner, mode, true))
+}
+
 // OpenTx returns the existing world or initializes it once for this owner and mode.
 func OpenTx(ctx context.Context, tx *sql.Tx, owner, mode string, personal bool, initial []byte) (Snapshot, error) {
-	saved, err := ReadOwned(ctx, tx, owner, mode, personal)
+	saved, err := scan(tx.QueryRowContext(ctx, selectOwner+` AND NOT temporary`, owner, mode, personal))
 	if !errors.Is(err, sql.ErrNoRows) {
 		return saved, err
 	}
@@ -132,21 +136,29 @@ func OpenTx(ctx context.Context, tx *sql.Tx, owner, mode string, personal bool, 
 	if !errors.Is(err, sql.ErrNoRows) {
 		return saved, err
 	}
-	return ReadOwned(ctx, tx, owner, mode, personal)
+	return scan(tx.QueryRowContext(ctx, selectOwner+` AND NOT temporary`, owner, mode, personal))
 }
 
 // CreateTx initializes a v1 world and returns sql.ErrNoRows if another world
 // occupied the owner/mode slot or the owner was already retired.
 func CreateTx(ctx context.Context, tx *sql.Tx, owner, mode string, personal bool, initial []byte) (Snapshot, error) {
+	return createTx(ctx, tx, owner, mode, personal, false, initial)
+}
+
+func CreateTemporaryTx(ctx context.Context, tx *sql.Tx, owner, mode string, initial []byte) (Snapshot, error) {
+	return createTx(ctx, tx, owner, mode, true, true, initial)
+}
+
+func createTx(ctx context.Context, tx *sql.Tx, owner, mode string, personal, temporary bool, initial []byte) (Snapshot, error) {
 	if !validData(initial) {
 		return Snapshot{}, ErrInvalid
 	}
 	var data []byte
 	saved := Snapshot{ID: rand.Text()}
-	err := tx.QueryRowContext(ctx, `INSERT INTO world_states (id, owner_id, mode_key, format_version, state_data, personal)
-		SELECT $1, id, $3, $4, $5::jsonb, $6 FROM accounts WHERE id = $2 AND deletion_requested_at IS NULL
-		ON CONFLICT (owner_id, mode_key) DO NOTHING RETURNING revision, state_data`,
-		saved.ID, owner, mode, formatVersion, string(initial), personal).Scan(&saved.Revision, &data)
+	err := tx.QueryRowContext(ctx, `INSERT INTO world_states (id, owner_id, mode_key, format_version, state_data, personal, temporary)
+		SELECT $1, id, $3, $4, $5::jsonb, $6, $7 FROM accounts WHERE id = $2 AND deletion_requested_at IS NULL
+		ON CONFLICT (owner_id, mode_key) WHERE retired_at IS NULL DO NOTHING RETURNING revision, state_data`,
+		saved.ID, owner, mode, formatVersion, string(initial), personal, temporary).Scan(&saved.Revision, &data)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -190,7 +202,7 @@ func SaveBatchTx(ctx context.Context, tx *sql.Tx, changes []Change) error {
 	}
 	rows, err := tx.QueryContext(ctx, `UPDATE world_states w SET state_data = pending.document::jsonb, revision = w.revision + 1
 		FROM unnest($1::varchar[], $2::text[], $3::text[]) AS pending(id, revision, document)
-		WHERE w.id = pending.id AND w.format_version = $4 AND w.revision = pending.revision::numeric
+		WHERE w.id = pending.id AND w.retired_at IS NULL AND w.format_version = $4 AND w.revision = pending.revision::numeric
 		RETURNING octet_length(w.state_data::text)`, ids, revisions, documents, formatVersion)
 	if err != nil {
 		return err

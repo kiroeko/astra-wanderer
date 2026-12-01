@@ -255,7 +255,17 @@ func (r *Rooms) linkedRoom(ctx context.Context, source roomdirectory.RoomView, m
 	if !found || mode.Parent != source.Mode {
 		return roomdirectory.RoomView{}, ErrInvalid
 	}
-	return r.createRoom(ctx, source.Owner, roomdirectory.CreateRoom{Name: mode.Name, Mode: mode.Key, Unlisted: true}, "", false, source.ID, "")
+	request := roomdirectory.CreateRoom{Name: mode.Name, Mode: mode.Key, Unlisted: true}
+	if r.directory == nil || source.Node.ID == r.node.ID {
+		return r.createRoom(ctx, source.Owner, request, "", false, source.ID, "")
+	}
+	room, err := r.directory.createOnHost(ctx, source.Node, remoteRoomAllocation{Owner: source.Owner, Request: request,
+		Parent: source.ID, ModeFingerprint: r.roomModeFingerprint(modeKey)})
+	if err == nil && (room.ParentRoom != source.ID || room.WorldID != source.WorldID || room.Node.ID != source.Node.ID ||
+		room.Mode != modeKey || room.Personal != source.Personal || room.Owner != source.Owner) {
+		return roomdirectory.RoomView{}, roomdirectory.ErrUnavailable
+	}
+	return room, err
 }
 
 func (r *Rooms) beginPassage(ctx context.Context, source placement, destination roomdirectory.RoomView, caller Identity, character, key, request string,

@@ -20,7 +20,6 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresPersonalWorldRalliesEightPlayersAcrossSignedProductionHosts(t *testing.T) {
@@ -53,14 +52,14 @@ func testPostgresPersonalWorldRally(t *testing.T, configuredCapacity int, resume
 	front, pointAt := personalRecoveryProxy(t, origin)
 	players := make([]personalRecoveryPlayer, capacity)
 	for i := range players {
-		players[i] = createPersonalRecoveryPlayer(t, ctx, store)
+		players[i] = createPersonalRecoveryPlayer(t, ctx, store, origin)
 	}
 	fixture := struct {
 		Origin, Source, Survivor string
 		Players                  []personalRecoveryPlayer
 		Outsider                 personalRecoveryPlayer
 		ResumeAuthority          bool
-	}{front, sourceID, survivorID, players, createPersonalRecoveryPlayer(t, ctx, store), resumeAuthority}
+	}{front, sourceID, survivorID, players, createPersonalRecoveryPlayer(t, ctx, store, origin), resumeAuthority}
 	client := startProductionManagedClient(t, ctx, managed, "personal-world-recovery", fixture)
 	fields := 3
 	if resumeAuthority {
@@ -308,20 +307,56 @@ type personalRecoveryPlayer struct{ Username, Password, Character string }
 
 const personalRecoveryCharacterSave = `{"level":1,"positions":{"expedition":{"x":0,"z":0}},"attributes":{"max_health":5000,"move_units_per_tick":24,"attack_damage":4,"attack_range":1400}}`
 
-func createPersonalRecoveryPlayer(t *testing.T, ctx context.Context, store *backend.Store) personalRecoveryPlayer {
+func createPersonalRecoveryPlayer(t *testing.T, ctx context.Context, store *backend.Store, origin string) personalRecoveryPlayer {
 	t.Helper()
 	player := personalRecoveryPlayer{Username: strings.ToLower(rand.Text()), Password: rand.Text()}
-	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: player.Username, DisplayName: "Rally Explorer", Password: player.Password}, backend.Player)
-	if err != nil {
-		t.Fatal(err)
-	}
-	data := json.RawMessage(personalRecoveryCharacterSave)
-	character, err := store.CreateCharacter(ctx, account.ID, "Rally Explorer", "vanguard", data)
-	if err != nil {
-		t.Fatal(err)
-	}
+	character := registerFixtureCampaignPlayer(t, ctx, store, origin, player.Username, player.Password, "Rally Explorer", []byte(personalRecoveryCharacterSave))
 	player.Character = character.ID
 	return player
+}
+
+func registerFixtureCampaignPlayer(t *testing.T, ctx context.Context, store *backend.Store, origin, username, password, name string,
+	save json.RawMessage) backend.Character {
+	t.Helper()
+	var account backend.Account
+	status, err := nativeRecoveryHTTP(ctx, origin+"/v1/accounts", "", map[string]string{
+		"username": username, "password": password, "display_name": name,
+	}, &account)
+	if err != nil || status != http.StatusCreated {
+		t.Fatalf("register fixture player: HTTP %d, %v", status, err)
+	}
+	roster, err := store.Characters(ctx, account.ID)
+	if err != nil || len(roster) != 1 {
+		t.Fatalf("find fixture protagonist: %+v, %v", roster, err)
+	}
+	character := roster[0]
+	if len(save) != 0 {
+		if err := store.SaveCharacter(ctx, account.ID, character.ID, character.Revision, save); err != nil {
+			t.Fatal(err)
+		}
+		character.Save.Data = save
+		character.Revision++
+	}
+	if _, err := store.DB().ExecContext(ctx, `UPDATE player_quests SET step_key='waypoint',completed=TRUE,entered=FALSE
+		WHERE account_id=$1 AND quest_key='first-steps'`, account.ID); err != nil {
+		t.Fatal(err)
+	}
+	return character
+}
+
+func fixtureCampaignCredentials(t *testing.T, ctx context.Context, store *backend.Store, origin string, names ...string) []byte {
+	t.Helper()
+	players := make([]map[string]string, 0, len(names))
+	for _, name := range names {
+		username, password := strings.ToLower(rand.Text()), rand.Text()
+		character := registerFixtureCampaignPlayer(t, ctx, store, origin, username, password, name, nil)
+		players = append(players, map[string]string{"username": username, "password": password, "character": character.ID, "name": name})
+	}
+	encoded, err := json.Marshal(players)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
 }
 
 func assertPersonalRecoveryCommit(t *testing.T, ctx context.Context, store *backend.Store, world, room string, wantDrops, wantPaid int) {

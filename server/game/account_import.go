@@ -15,7 +15,6 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
 	"github.com/kiroeko/astra-wanderer/server/platform/application/accountrestore"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
-	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
@@ -48,16 +47,15 @@ func prepareAccountImportData(raw json.RawMessage, sourceCharacters []string, st
 	}
 	var plan accountrestore.GamePlan
 	player := archive.PlayerSave
-	if worldMode != "" && (player == nil || player.WorldMode != worldMode) {
+	if worldMode != "" && player == nil {
 		return plan, postgres.ErrInvalid
 	}
 	if player != nil {
-		state := bytes.TrimSpace(player.WorldState)
 		if !keys.Valid(player.WorldID, 64) || !keys.Valid(player.WorldMode, 64) ||
 			!slices.Contains(sourceCharacters, player.ProtagonistID) || !slices.Contains(sourceCharacters, player.ResumeCharacterID) ||
 			player.WorldLevel < 1 || int64(player.WorldLevel) > 1<<31-1 || player.Health != nil || player.RevivalRoom != "" ||
 			player.RequiredQuest != nil || len(player.ActiveQuests) != 0 || player.Dialogue != nil || !validImportedQuests(start.quests, player.Quests) ||
-			!validImportedContinuity(*player, sourceCharacters) || len(state) == 0 || state[0] != '{' || len(state) > netcode.MaxWorldStateBytes || !json.Valid(state) {
+			!validImportedContinuity(*player, sourceCharacters) || !validImportedWorlds(start, *player, sourceCharacters) {
 			return plan, postgres.ErrInvalid
 		}
 		plan.Sections = append(plan.Sections, "game_data.player_save")
@@ -114,20 +112,11 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 	if save.ProtagonistID == "" || save.ResumeCharacterID == "" {
 		return postgres.ErrInvalid
 	}
-	world, err := worlds.LockOwnedTx(ctx, tx, account, save.WorldMode, true)
-	switch {
-	case postgres.IsMissing(err):
-		world, err = worlds.CreateTx(ctx, tx, account, save.WorldMode, true, archive.WorldState)
-	case err == nil:
-		world, err = worlds.SaveTx(ctx, tx, world, archive.WorldState)
-	}
+	active, questWorlds, err := restoreAccountWorlds(ctx, tx, account, archive, mapping)
 	if err != nil {
-		return worlds.StateError(err)
-	}
-	save.WorldID = world.ID
-	if err := worlds.WritePersonalPosition(ctx, tx, world.ID, save.ResumeCharacterID, save.WorldMode, save.Position); err != nil {
 		return err
 	}
+	save.WorldID = active
 	if err := writePlayerSave(ctx, tx, account, save); err != nil {
 		return err
 	}
@@ -135,8 +124,9 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 		return err
 	}
 	for _, cursor := range archive.Quests {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO player_quests (account_id, quest_key, step_key, entered, completed, playing, objective_count)
-			VALUES ($1,$2,$3,$4,$5,$6,$7)`, account, cursor.Key, cursor.Step, cursor.Entered, cursor.Completed, cursor.Playing, cursor.Count); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO player_quests (account_id,quest_key,step_key,entered,completed,playing,objective_count,world_id,entry_authorized)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9)`, account, cursor.Key, cursor.Step, cursor.Entered,
+			cursor.Completed, cursor.Playing, cursor.Count, questWorlds[cursor.Key], cursor.EntryAuthorized); err != nil {
 			return err
 		}
 	}
@@ -144,8 +134,7 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 }
 
 func validImportedContinuity(archive accountPlayerSaveExport, sourceCharacters []string) bool {
-	if len(archive.RevivalUnlocks) > 128 || len(archive.Vitals) > len(sourceCharacters) ||
-		archive.RevivalPoint != "" && !slices.Contains(archive.RevivalUnlocks, archive.RevivalPoint) {
+	if len(archive.Vitals) > len(sourceCharacters) {
 		return false
 	}
 	for character, health := range archive.Vitals {
@@ -153,20 +142,12 @@ func validImportedContinuity(archive accountPlayerSaveExport, sourceCharacters [
 			return false
 		}
 	}
-	seen := make(map[string]bool, len(archive.RevivalUnlocks))
-	for _, point := range archive.RevivalUnlocks {
-		if !keys.Valid(point, 64) || seen[point] {
-			return false
-		}
-		seen[point] = true
-	}
 	return true
 }
 
 func restoreAccountContinuity(ctx context.Context, tx *sql.Tx, account string, archive accountPlayerSaveExport, mapping map[string]string) error {
 	for _, query := range []string{
 		`DELETE FROM player_character_vitals v USING characters c WHERE v.character_id=c.id AND c.account_id=$1`,
-		`DELETE FROM player_revival_unlocks WHERE account_id=$1`,
 		`DELETE FROM player_revival_resume WHERE account_id=$1`,
 	} {
 		if _, err := tx.ExecContext(ctx, query, account); err != nil {
@@ -175,11 +156,6 @@ func restoreAccountContinuity(ctx context.Context, tx *sql.Tx, account string, a
 	}
 	for _, character := range slices.Sorted(maps.Keys(archive.Vitals)) {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO player_character_vitals (character_id,health) VALUES ($1,$2)`, mapping[character], archive.Vitals[character]); err != nil {
-			return err
-		}
-	}
-	for _, point := range archive.RevivalUnlocks {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO player_revival_unlocks (account_id,point_key) VALUES ($1,$2)`, account, point); err != nil {
 			return err
 		}
 	}
@@ -201,6 +177,7 @@ func validImportedQuests(catalog questCatalog, cursors []questCursor) bool {
 		quest, found := catalog.find(cursor.Key)
 		index := quest.stepIndex(cursor.Step)
 		if !found || seen[cursor.Key] || index < 0 || cursor.Completed && (cursor.Entered || index != len(quest.Steps)-1) ||
+			quest.entryTrigger() == questEnterInteract && cursor.Entered && !cursor.EntryAuthorized ||
 			cursor.Playing && (playing || !cursor.Entered || quest.Steps[index].Dialogue == "") ||
 			cursor.Count < 0 || cursor.Count > quest.Steps[index].Defeats ||
 			cursor.Entered && quest.restrictsActivity() && entered || quest.Required && !cursor.Entered && !cursor.Completed {

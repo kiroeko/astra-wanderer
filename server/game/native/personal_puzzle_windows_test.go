@@ -26,7 +26,7 @@ func TestPostgresPersonalPuzzleSharedDoorAndPrivateChest(t *testing.T) {
 	fixture := struct {
 		Origin       string
 		Owner, Guest personalRecoveryPlayer
-	}{origin, createPersonalRecoveryPlayer(t, ctx, store), createPersonalRecoveryPlayer(t, ctx, store)}
+	}{origin, createPersonalRecoveryPlayer(t, ctx, store, origin), createPersonalRecoveryPlayer(t, ctx, store, origin)}
 	client := startProductionManagedClient(t, ctx, managed, "personal-puzzle", fixture)
 	client.readFields("PERSONAL_PUZZLE_PASS", 0)
 	client.finish()

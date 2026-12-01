@@ -16,18 +16,21 @@ import (
 // QuestDefinition describes content and participation rules. Each accepted
 // quest has its own cursor and completion record in the player's save.
 type QuestDefinition struct {
-	Key         string      `json:"key"`
-	Name        string      `json:"name"`
-	Kind        string      `json:"kind"`
-	AutoAccept  bool        `json:"auto_accept,omitempty"`
-	Required    bool        `json:"required,omitempty"`
-	Abandonable bool        `json:"abandonable,omitempty"`
-	LockTravel  bool        `json:"lock_travel,omitempty"`
-	RoomVariant string      `json:"room_variant,omitempty"`
-	Appearance  string      `json:"appearance,omitempty"`
-	Replayable  bool        `json:"replayable,omitempty"`
-	Area        *QuestArea  `json:"area,omitempty"`
-	Steps       []QuestStep `json:"steps"`
+	Key          string            `json:"key"`
+	Name         string            `json:"name"`
+	Kind         string            `json:"kind"`
+	AutoAccept   bool              `json:"auto_accept,omitempty"`
+	Required     bool              `json:"required,omitempty"`
+	Abandonable  bool              `json:"abandonable,omitempty"`
+	LockTravel   bool              `json:"lock_travel,omitempty"`
+	RoomVariant  string            `json:"room_variant,omitempty"`
+	Appearance   string            `json:"appearance,omitempty"`
+	Replayable   bool              `json:"replayable,omitempty"`
+	Entry        *QuestEntry       `json:"entry,omitempty"`
+	Area         *QuestArea        `json:"area,omitempty"`
+	Steps        []QuestStep       `json:"steps"`
+	UnlockWorlds []string          `json:"unlock_worlds,omitempty"`
+	UnlockGates  []QuestGateUnlock `json:"unlock_gates,omitempty"`
 }
 
 type QuestArea struct {
@@ -57,20 +60,24 @@ type QuestReach struct {
 
 type QuestView struct {
 	QuestDefinition
-	Status    string     `json:"status"`
-	Current   *QuestStep `json:"current,omitempty"`
-	Playing   bool       `json:"playing,omitempty"`
-	CanReplay bool       `json:"can_replay,omitempty"`
-	Count     int        `json:"count,omitempty"`
+	Status          string     `json:"status"`
+	Current         *QuestStep `json:"current,omitempty"`
+	Playing         bool       `json:"playing,omitempty"`
+	CanReplay       bool       `json:"can_replay,omitempty"`
+	Count           int        `json:"count,omitempty"`
+	WorldID         string     `json:"world_id,omitempty"`
+	EntryAuthorized bool       `json:"entry_authorized,omitempty"`
 }
 
 type questCursor struct {
-	Key       string `json:"quest_key"`
-	Step      string `json:"step_key"`
-	Entered   bool   `json:"entered"`
-	Completed bool   `json:"completed"`
-	Playing   bool   `json:"playing"`
-	Count     int    `json:"count"`
+	Key             string `json:"quest_key"`
+	Step            string `json:"step_key"`
+	WorldID         string `json:"-"`
+	Entered         bool   `json:"entered"`
+	EntryAuthorized bool   `json:"entry_authorized"`
+	Completed       bool   `json:"completed"`
+	Playing         bool   `json:"playing"`
+	Count           int    `json:"count"`
 }
 
 type questCatalog []QuestDefinition
@@ -100,6 +107,7 @@ func defaultQuests(layout exploration.Layout, spawn exploration.Point) []QuestDe
 	}}
 	if layout.Drop != nil {
 		quests = append(quests, QuestDefinition{Key: "local-patrol", Name: "林地巡查", Kind: "side", Abandonable: true,
+			Entry: &QuestEntry{Trigger: questEnterOnAccept},
 			Steps: []QuestStep{{Key: "guards", Text: "在探索中击败十个守卫", Mode: layout.Key, Defeats: 10}}})
 	}
 	return quests
@@ -143,7 +151,8 @@ func (quest QuestDefinition) view(cursor questCursor) (QuestView, error) {
 	if index == -1 {
 		return QuestView{}, fmt.Errorf("quest %q has unknown saved step %q: %w", quest.Key, cursor.Step, postgres.ErrConflict)
 	}
-	view.Status, view.Current, view.Playing, view.Count = "accepted", &quest.Steps[index], cursor.Playing, cursor.Count
+	view.Status, view.Current, view.Playing, view.Count, view.WorldID = "accepted", &quest.Steps[index], cursor.Playing, cursor.Count, cursor.WorldID
+	view.EntryAuthorized = cursor.EntryAuthorized
 	if cursor.Entered {
 		view.Status = "entered"
 	}
@@ -155,7 +164,8 @@ type questReader interface {
 }
 
 func readQuestCursors(ctx context.Context, db questReader, account string) (map[string]questCursor, error) {
-	rows, err := db.QueryContext(ctx, `SELECT quest_key, step_key, entered, completed, playing, objective_count FROM player_quests WHERE account_id=$1`, account)
+	rows, err := db.QueryContext(ctx, `SELECT quest_key,step_key,COALESCE(world_id,''),entered,entry_authorized,completed,playing,objective_count
+		FROM player_quests WHERE account_id=$1`, account)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +173,7 @@ func readQuestCursors(ctx context.Context, db questReader, account string) (map[
 	cursors := make(map[string]questCursor)
 	for rows.Next() {
 		var cursor questCursor
-		if err := rows.Scan(&cursor.Key, &cursor.Step, &cursor.Entered, &cursor.Completed, &cursor.Playing, &cursor.Count); err != nil {
+		if err := rows.Scan(&cursor.Key, &cursor.Step, &cursor.WorldID, &cursor.Entered, &cursor.EntryAuthorized, &cursor.Completed, &cursor.Playing, &cursor.Count); err != nil {
 			return nil, err
 		}
 		cursors[cursor.Key] = cursor
@@ -178,7 +188,7 @@ func acceptQuest(ctx context.Context, tx *sql.Tx, account string, quest QuestDef
 }
 
 func setQuestParticipation(ctx context.Context, tx *sql.Tx, account, quest string, entered bool) error {
-	result, err := tx.ExecContext(ctx, `UPDATE player_quests SET entered=$3, playing=playing AND $3,
+	result, err := tx.ExecContext(ctx, `UPDATE player_quests SET entered=$3,entry_authorized=$3,playing=playing AND $3,
 		step_since=CASE WHEN $3 AND NOT entered THEN $4::timestamptz ELSE step_since END
 		WHERE account_id=$1 AND quest_key=$2 AND NOT completed`, account, quest, entered, time.Now().UTC())
 	return postgres.ChangedRevision(result, err)
@@ -258,6 +268,9 @@ func (start PlayerStart) WithQuests(content []QuestDefinition, layouts map[strin
 				return PlayerStart{}, fmt.Errorf("quest %q has an invalid dialogue in %q", quest.Key, step.Key)
 			}
 		}
+		if err := quest.validateEntry(layouts); err != nil {
+			return PlayerStart{}, err
+		}
 	}
 	if required != 1 {
 		return PlayerStart{}, fmt.Errorf("exactly one required starting quest is needed")
@@ -269,11 +282,21 @@ func cloneQuests(quests []QuestDefinition) questCatalog {
 	result := slices.Clone(quests)
 	for i := range result {
 		quest := &result[i]
+		if quest.Entry != nil {
+			entry := *quest.Entry
+			if entry.Location != nil {
+				location := *entry.Location
+				entry.Location = &location
+			}
+			quest.Entry = &entry
+		}
 		if quest.Area != nil {
 			area := *quest.Area
 			quest.Area = &area
 		}
 		quest.Steps = slices.Clone(quest.Steps)
+		quest.UnlockWorlds = slices.Clone(quest.UnlockWorlds)
+		quest.UnlockGates = slices.Clone(quest.UnlockGates)
 		for j := range quest.Steps {
 			if quest.Steps[j].Reach != nil {
 				reach := *quest.Steps[j].Reach

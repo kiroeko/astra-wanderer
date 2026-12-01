@@ -1,0 +1,71 @@
+package game
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"fmt"
+	"slices"
+
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
+)
+
+type QuestGateUnlock struct {
+	World string `json:"world"`
+	Map   string `json:"map"`
+	Gate  string `json:"gate"`
+}
+
+func (start PlayerStart) validateQuestWorldUnlocks(layouts map[string]*exploration.Layout) error {
+	for _, quest := range start.quests {
+		for _, key := range quest.UnlockWorlds {
+			if start.worldPolicies[key].Lifetime != WorldPermanent {
+				return fmt.Errorf("quest %q unlocks an undefined permanent world %q", quest.Key, key)
+			}
+		}
+		for _, unlock := range quest.UnlockGates {
+			policy := start.worldPolicies[unlock.World]
+			layout := layouts[unlock.Map]
+			if !policy.RecordChanges || policy.Lifetime != WorldPermanent || layout == nil ||
+				layout.Key != unlock.World && layout.Parent != unlock.World {
+				return fmt.Errorf("quest %q unlocks a gate outside its permanent world", quest.Key)
+			}
+			gate, exists := layout.WorldObject(unlock.Gate)
+			if !exists || !gate.QuestOnly || gate.OpensDoor == nil {
+				return fmt.Errorf("quest %q requires a quest-controlled gate %q on map %q", quest.Key, unlock.Gate, unlock.Map)
+			}
+		}
+	}
+	return nil
+}
+
+// finishQuestWorldUnlocks runs inside the quest completion transaction. Older
+// checkpoints see the committed world revision through the existing projection.
+func (s *Service) finishQuestWorldUnlocks(ctx context.Context, tx *sql.Tx, account string, quest QuestDefinition) error {
+	for _, mode := range quest.UnlockWorlds {
+		if _, err := unlockMainWorld(ctx, tx, account, mode, mapStart(s.layouts[mode])); err != nil {
+			return err
+		}
+	}
+	gates := slices.Clone(quest.UnlockGates)
+	slices.SortStableFunc(gates, func(a, b QuestGateUnlock) int {
+		return cmp.Compare(a.World, b.World)
+	})
+	for _, unlock := range gates {
+		saved, err := worlds.LockOwnedTx(ctx, tx, account, unlock.World, true)
+		if err != nil {
+			return worlds.StateError(err)
+		}
+		data, changed, err := exploration.ActivateWorldObject(saved.Data, unlock.Map, unlock.Gate)
+		if err != nil {
+			return err
+		}
+		if changed {
+			if _, err := worlds.SaveTx(ctx, tx, saved, data); err != nil {
+				return worlds.StateError(err)
+			}
+		}
+	}
+	return nil
+}

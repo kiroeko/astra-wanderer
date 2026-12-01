@@ -22,7 +22,6 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"google.golang.org/protobuf/proto"
@@ -62,16 +61,9 @@ func TestPostgresNativeArenaContinuesAfterProductionHostLoss(t *testing.T) {
 	characters := make([]backend.Character, ArenaPlayerCapacity)
 	for i := range players {
 		username, password := strings.ToLower(rand.Text()), rand.Text()
-		account, err := store.CreateAccount(ctx, identity.PasswordRegistration{Username: username, DisplayName: "Recovery pilot", Password: password}, backend.Player)
-		if err != nil {
-			t.Fatal(err)
-		}
-		players[i], err = store.Login(ctx, username, password)
-		if err != nil {
-			t.Fatal(err)
-		}
-		characters[i], err = store.CreateCharacter(ctx, account.ID, "Recovery pilot", "vanguard",
+		characters[i] = registerFixtureCampaignPlayer(t, ctx, store, original, username, password, "Recovery pilot",
 			json.RawMessage(`{"level":1,"positions":{"arena":{"x":2500,"z":0}},"attributes":{"max_health":10000,"attack_damage":60,"attack_range":1200}}`))
+		players[i], err = store.Login(ctx, username, password)
 		if err != nil {
 			t.Fatal(err)
 		}
