@@ -131,6 +131,7 @@ type characterGrowth struct {
 	DuplicateAcquisitions int64                        `json:"duplicate_acquisitions,omitempty"`
 	Owned                 map[string]equipmentInstance `json:"owned_equipment,omitempty"` // Keyed by equipment instance ID.
 	Presets               map[string]equipmentPreset   `json:"equipment_presets,omitempty"`
+	SkillLevels           map[string]int               `json:"skill_levels,omitempty"`
 }
 
 func (g characterGrowth) copiesReceived() int64 { return 1 + g.DuplicateAcquisitions }
@@ -215,6 +216,11 @@ func parseCharacterSave(data json.RawMessage) (growthSave, error) {
 	}
 	if err := growth.validateEquipment(); err != nil {
 		return growthSave{}, err
+	}
+	for key, level := range growth.SkillLevels {
+		if !keys.Valid(key, 64) || level < 2 || level > 10_000 {
+			return growthSave{}, errors.New("invalid saved skill level")
+		}
 	}
 	if err := (combat.PlayerProfile{Attributes: saved.Attributes}).Validate(); err != nil {
 		return growthSave{}, err

@@ -15,7 +15,7 @@ import (
 
 const (
 	ArenaRuleset                 = "arena/v1"
-	ArenaMelee                   = 1
+	ArenaMelee                   = combat.MeleeAction
 	ArenaAttackBuff              = 2
 	ArenaRestart                 = 3
 	ArenaNPC                     = combat.FirstGuardActor

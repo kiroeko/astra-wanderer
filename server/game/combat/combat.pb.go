@@ -176,7 +176,9 @@ type ProjectileSkillView struct {
 	Action    uint32                 `protobuf:"varint,1,opt,name=action,proto3" json:"action,omitempty"`
 	ReadyTick uint64                 `protobuf:"varint,2,opt,name=ready_tick,json=readyTick,proto3" json:"ready_tick,omitempty"`
 	// Room tick at which an active windup releases, or zero without a windup.
-	ReleaseTick   uint64 `protobuf:"varint,3,opt,name=release_tick,json=releaseTick,proto3" json:"release_tick,omitempty"`
+	ReleaseTick uint64 `protobuf:"varint,3,opt,name=release_tick,json=releaseTick,proto3" json:"release_tick,omitempty"`
+	// Effective damage for this admission, including character progression.
+	Damage        int32 `protobuf:"zigzag32,4,opt,name=damage,proto3" json:"damage,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -232,6 +234,13 @@ func (x *ProjectileSkillView) GetReleaseTick() uint64 {
 	return 0
 }
 
+func (x *ProjectileSkillView) GetDamage() int32 {
+	if x != nil {
+		return x.Damage
+	}
+	return 0
+}
+
 var File_astra_game_v1_combat_proto protoreflect.FileDescriptor
 
 const file_astra_game_v1_combat_proto_rawDesc = "" +
@@ -253,12 +262,13 @@ const file_astra_game_v1_combat_proto_rawDesc = "" +
 	"\fcharacter_id\x18\r \x01(\tR\vcharacterId\x12-\n" +
 	"\x12character_template\x18\x0e \x01(\tR\x11characterTemplate\x12 \n" +
 	"\vwithdrawing\x18\x0f \x01(\bR\vwithdrawing\x12:\n" +
-	"\x19awaiting_formation_switch\x18\x10 \x01(\bR\x17awaitingFormationSwitch\"o\n" +
+	"\x19awaiting_formation_switch\x18\x10 \x01(\bR\x17awaitingFormationSwitch\"\x87\x01\n" +
 	"\x13ProjectileSkillView\x12\x16\n" +
 	"\x06action\x18\x01 \x01(\rR\x06action\x12\x1d\n" +
 	"\n" +
 	"ready_tick\x18\x02 \x01(\x04R\treadyTick\x12!\n" +
-	"\frelease_tick\x18\x03 \x01(\x04R\vreleaseTickBVZ;github.com/kiroeko/astra-wanderer/server/game/combat;combat\xaa\x02\x16Astra.Network.Gameplayb\x06proto3"
+	"\frelease_tick\x18\x03 \x01(\x04R\vreleaseTick\x12\x16\n" +
+	"\x06damage\x18\x04 \x01(\x11R\x06damageBVZ;github.com/kiroeko/astra-wanderer/server/game/combat;combat\xaa\x02\x16Astra.Network.Gameplayb\x06proto3"
 
 var (
 	file_astra_game_v1_combat_proto_rawDescOnce sync.Once

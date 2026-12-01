@@ -33,16 +33,16 @@ namespace Astra.Network.Gameplay {
             "cmEuZ2FtZS52MS5Qcm9qZWN0aWxlU2tpbGxWaWV3EhsKE3JhbmdlZF9kYW1h",
             "Z2VfYm9udXMYDCABKBESFAoMY2hhcmFjdGVyX2lkGA0gASgJEhoKEmNoYXJh",
             "Y3Rlcl90ZW1wbGF0ZRgOIAEoCRITCgt3aXRoZHJhd2luZxgPIAEoCBIhChlh",
-            "d2FpdGluZ19mb3JtYXRpb25fc3dpdGNoGBAgASgIIk8KE1Byb2plY3RpbGVT",
+            "d2FpdGluZ19mb3JtYXRpb25fc3dpdGNoGBAgASgIIl8KE1Byb2plY3RpbGVT",
             "a2lsbFZpZXcSDgoGYWN0aW9uGAEgASgNEhIKCnJlYWR5X3RpY2sYAiABKAQS",
-            "FAoMcmVsZWFzZV90aWNrGAMgASgEQlZaO2dpdGh1Yi5jb20va2lyb2Vrby9h",
-            "c3RyYS13YW5kZXJlci9zZXJ2ZXIvZ2FtZS9jb21iYXQ7Y29tYmF0qgIWQXN0",
-            "cmEuTmV0d29yay5HYW1lcGxheWIGcHJvdG8z"));
+            "FAoMcmVsZWFzZV90aWNrGAMgASgEEg4KBmRhbWFnZRgEIAEoEUJWWjtnaXRo",
+            "dWIuY29tL2tpcm9la28vYXN0cmEtd2FuZGVyZXIvc2VydmVyL2dhbWUvY29t",
+            "YmF0O2NvbWJhdKoCFkFzdHJhLk5ldHdvcmsuR2FtZXBsYXliBnByb3RvMw=="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { },
           new pbr::GeneratedClrTypeInfo(null, null, new pbr::GeneratedClrTypeInfo[] {
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.View), global::Astra.Network.Gameplay.View.Parser, new[]{ "Health", "MaxHealth", "HitRadius", "AttackImpactTick", "AttackReadyTick", "AttackDamage", "AttackRange", "AttackWindupTicks", "ProjectileSkills", "RangedDamageBonus", "CharacterId", "CharacterTemplate", "Withdrawing", "AwaitingFormationSwitch" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.ProjectileSkillView), global::Astra.Network.Gameplay.ProjectileSkillView.Parser, new[]{ "Action", "ReadyTick", "ReleaseTick" }, null, null, null, null)
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.ProjectileSkillView), global::Astra.Network.Gameplay.ProjectileSkillView.Parser, new[]{ "Action", "ReadyTick", "ReleaseTick", "Damage" }, null, null, null, null)
           }));
     }
     #endregion
@@ -761,6 +761,7 @@ namespace Astra.Network.Gameplay {
       action_ = other.action_;
       readyTick_ = other.readyTick_;
       releaseTick_ = other.releaseTick_;
+      damage_ = other.damage_;
       _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
     }
 
@@ -809,6 +810,21 @@ namespace Astra.Network.Gameplay {
       }
     }
 
+    /// <summary>Field number for the "damage" field.</summary>
+    public const int DamageFieldNumber = 4;
+    private int damage_;
+    /// <summary>
+    /// Effective damage for this admission, including character progression.
+    /// </summary>
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public int Damage {
+      get { return damage_; }
+      set {
+        damage_ = value;
+      }
+    }
+
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public override bool Equals(object other) {
@@ -827,6 +843,7 @@ namespace Astra.Network.Gameplay {
       if (Action != other.Action) return false;
       if (ReadyTick != other.ReadyTick) return false;
       if (ReleaseTick != other.ReleaseTick) return false;
+      if (Damage != other.Damage) return false;
       return Equals(_unknownFields, other._unknownFields);
     }
 
@@ -837,6 +854,7 @@ namespace Astra.Network.Gameplay {
       if (Action != 0) hash ^= Action.GetHashCode();
       if (ReadyTick != 0UL) hash ^= ReadyTick.GetHashCode();
       if (ReleaseTick != 0UL) hash ^= ReleaseTick.GetHashCode();
+      if (Damage != 0) hash ^= Damage.GetHashCode();
       if (_unknownFields != null) {
         hash ^= _unknownFields.GetHashCode();
       }
@@ -867,6 +885,10 @@ namespace Astra.Network.Gameplay {
         output.WriteRawTag(24);
         output.WriteUInt64(ReleaseTick);
       }
+      if (Damage != 0) {
+        output.WriteRawTag(32);
+        output.WriteSInt32(Damage);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(output);
       }
@@ -889,6 +911,10 @@ namespace Astra.Network.Gameplay {
         output.WriteRawTag(24);
         output.WriteUInt64(ReleaseTick);
       }
+      if (Damage != 0) {
+        output.WriteRawTag(32);
+        output.WriteSInt32(Damage);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(ref output);
       }
@@ -907,6 +933,9 @@ namespace Astra.Network.Gameplay {
       }
       if (ReleaseTick != 0UL) {
         size += 1 + pb::CodedOutputStream.ComputeUInt64Size(ReleaseTick);
+      }
+      if (Damage != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeSInt32Size(Damage);
       }
       if (_unknownFields != null) {
         size += _unknownFields.CalculateSize();
@@ -928,6 +957,9 @@ namespace Astra.Network.Gameplay {
       }
       if (other.ReleaseTick != 0UL) {
         ReleaseTick = other.ReleaseTick;
+      }
+      if (other.Damage != 0) {
+        Damage = other.Damage;
       }
       _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
     }
@@ -960,6 +992,10 @@ namespace Astra.Network.Gameplay {
             ReleaseTick = input.ReadUInt64();
             break;
           }
+          case 32: {
+            Damage = input.ReadSInt32();
+            break;
+          }
         }
       }
     #endif
@@ -989,6 +1025,10 @@ namespace Astra.Network.Gameplay {
           }
           case 24: {
             ReleaseTick = input.ReadUInt64();
+            break;
+          }
+          case 32: {
+            Damage = input.ReadSInt32();
             break;
           }
         }

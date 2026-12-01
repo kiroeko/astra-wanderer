@@ -20,6 +20,7 @@ type TemplateSpec struct {
 	UnlockCost            *assets.ItemStack `json:"unlock_cost,omitempty"`
 	RequiresAcquisition   bool              `json:"requires_acquisition,omitempty"`
 	ConstellationMaterial string            `json:"constellation_material,omitempty"`
+	SkillGrowth           []SkillGrowthSpec `json:"skill_growth,omitempty"`
 }
 
 // TemplateCatalog owns the validated startup definitions and never exposes its
@@ -44,8 +45,8 @@ func NewTemplateCatalog(specs []TemplateSpec) (TemplateCatalog, error) {
 		if err != nil {
 			return TemplateCatalog{}, fmt.Errorf("[%d].initial: %w", i, err)
 		}
-		if initial.level() != 1 || initial.Experience != 0 || initial.Growth.DuplicateAcquisitions != 0 {
-			return TemplateCatalog{}, fmt.Errorf("[%d].initial: a newly acquired character starts at level 1 with no experience or duplicates", i)
+		if initial.level() != 1 || initial.Experience != 0 || initial.Growth.DuplicateAcquisitions != 0 || len(initial.Growth.SkillLevels) > 0 {
+			return TemplateCatalog{}, fmt.Errorf("[%d].initial: a newly acquired character and its skills start at level 1 with no experience or duplicates", i)
 		}
 		if _, found := result.byKey[spec.Key]; found {
 			return TemplateCatalog{}, fmt.Errorf("[%d]: duplicate key", i)
@@ -54,6 +55,9 @@ func NewTemplateCatalog(specs []TemplateSpec) (TemplateCatalog, error) {
 		slices.Sort(spec.ProjectileActions)
 		if err := combat.ValidateProjectileActions(spec.ProjectileActions); err != nil {
 			return TemplateCatalog{}, fmt.Errorf("[%d].projectile_actions: %w", i, err)
+		}
+		if err := validateSkillGrowth(spec.SkillGrowth); err != nil {
+			return TemplateCatalog{}, fmt.Errorf("[%d].skill_growth: %w", i, err)
 		}
 		if spec.UnlockCost != nil && !validGrowthCost(*spec.UnlockCost) {
 			return TemplateCatalog{}, fmt.Errorf("[%d].unlock_cost: invalid material cost", i)
@@ -92,6 +96,7 @@ func (c TemplateCatalog) ValidateAcquisitionRewards(overflow DuplicateOverflowSp
 func (s TemplateSpec) clone() TemplateSpec {
 	s.Initial = slices.Clone(s.Initial)
 	s.ProjectileActions = slices.Clone(s.ProjectileActions)
+	s.SkillGrowth = slices.Clone(s.SkillGrowth)
 	if s.UnlockCost != nil {
 		cost := *s.UnlockCost
 		s.UnlockCost = &cost

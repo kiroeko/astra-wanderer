@@ -51,6 +51,7 @@ type expedition struct {
 	campaign                  []bool
 	projectileGrants          [][]uint32
 	rangedDamageBonus         []int32
+	projectileDamageBonuses   []map[uint32]int32
 	revisions                 []uint32
 	fighters                  []fighterView
 	applied                   []uint32
@@ -155,6 +156,7 @@ func (e *expedition) configureRuntime(seats, npcCapacity, eventCapacity int, rat
 	e.campaign = make([]bool, seats)
 	e.projectileGrants = make([][]uint32, seats)
 	e.rangedDamageBonus = make([]int32, seats)
+	e.projectileDamageBonuses = make([]map[uint32]int32, seats)
 	e.revisions = make([]uint32, seats)
 	e.fighters = make([]fighterView, seats)
 	e.applied = make([]uint32, seats)
@@ -230,6 +232,7 @@ func (e *expedition) changeSeat(change netcode.SeatChange) error {
 		e.campaign[seat] = false
 		e.projectileGrants[seat] = nil
 		e.rangedDamageBonus[seat] = 0
+		e.projectileDamageBonuses[seat] = nil
 		e.projectiles.clearSeat(seat)
 		for _, hits := range e.hits {
 			delete(hits, change.Actor)
@@ -257,6 +260,7 @@ func (e *expedition) changeSeat(change netcode.SeatChange) error {
 		e.activities[seat] = *admission.Activity
 	}
 	e.rangedDamageBonus[seat] = admission.RangedDamageBonus
+	e.projectileDamageBonuses[seat] = admission.ProjectileDamageBonus
 	e.fighters[seat] = fighterView{}
 	return nil
 }
@@ -472,7 +476,7 @@ func (e *expedition) frameActors() []netcode.ActorState {
 				if e.projectiles.canUse(action, e.projectileGrants[seat]) {
 					state := e.projectiles.states[action][seat]
 					view.ProjectileSkills = append(view.ProjectileSkills, &combat.ProjectileSkillView{Action: action,
-						ReadyTick: uint64(state.ready), ReleaseTick: uint64(state.charge.releaseTick)})
+						ReadyTick: uint64(state.ready), ReleaseTick: uint64(state.charge.releaseTick), Damage: e.projectileDamage(seat, action)})
 				}
 			}
 			actors = append(actors, fighterState(id, e.fighters[seat], e.revisions[seat], 0, e.tick, view))

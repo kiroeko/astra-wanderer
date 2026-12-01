@@ -86,12 +86,11 @@ public partial class ArenaClient
         var start = Math.Max(client.NextActionTick, readyTick);
         var charge = skill.ChargeTicks(client.TickRate);
         var lifetime = (double)skill.LifetimeTicks(client.TickRate) / client.TickRate;
-        var damage = Math.Min(1_000_000, skill.Damage + actor.State.RangedDamageBonus);
         if (use is null)
             _localProjectileSkills.Add(action, use = new());
         use.Cooldown.Start(sequence, start, charge + skill.CooldownTicks(client.TickRate));
         use.LastSequence = sequence;
-        use.Launch = new(sequence, start, charge, step, lifetime, damage);
+        use.Launch = new(sequence, start, charge, step, lifetime, state.Damage);
         _pending.Add(sequence, (ArenaAction)action);
         AdvanceProjectileLaunch(use, actor, client.NextActionTick);
     }

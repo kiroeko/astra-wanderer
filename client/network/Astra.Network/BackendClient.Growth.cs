@@ -11,11 +11,13 @@ public sealed record BackendEquipmentPreset(string Key, string Name);
 public sealed record BackendCharacterAcquisition(string Template, string Name, string Material, long Quantity, bool Available,
     long CopiesReceived);
 public sealed record BackendExperienceMaterial(string Key, long Experience, long Quantity);
+public sealed record BackendGrowthSkill(string Key, string Name, uint Action, int Level, int MaxLevel, int DamageBonus,
+    BackendItem Cost, bool Available);
 public sealed record BackendConstellation(string Material, long Quantity, bool Available);
 public sealed record BackendGrowth(string CharacterId, int Level, long Experience, int Refinement, long CopiesReceived,
     long Favor, long ControlledSeconds, BackendConstellation? Constellation, string EquipmentPreset, BackendEquipmentPreset[] EquipmentPresets,
     BackendEquippedItem[] Equipment, BackendEquipmentOption[] Options, BackendGrowthStats Stats, bool ChargedBow,
-    BackendCharacterAcquisition[] Acquisitions, BackendExperienceMaterial[] ExperienceMaterials);
+    BackendCharacterAcquisition[] Acquisitions, BackendExperienceMaterial[] ExperienceMaterials, BackendGrowthSkill[] Skills);
 public sealed record BackendAcquiredCharacter(string CharacterId, string Template, long CopiesReceived, bool Created,
     BackendItem? Item, string? Currency, long Points);
 
@@ -52,4 +54,7 @@ public sealed partial class BackendClient
 
     public Task<BackendGrowth> IncreaseConstellationAsync(string character, string requestId, CancellationToken stop = default) =>
         AuthorizedAsync<BackendGrowth>(HttpMethod.Post, GrowthPath(character) + "/constellation", null, stop, requestId);
+
+    public Task<BackendGrowth> UpgradeCharacterSkillAsync(string character, string skill, string requestId, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendGrowth>(HttpMethod.Post, GrowthPath(character) + $"/skills/{Uri.EscapeDataString(skill)}/upgrade", null, stop, requestId);
 }

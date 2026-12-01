@@ -22,7 +22,7 @@ public readonly record struct ActorStatus(uint Id, ulong ExpiresAtTick)
 }
 
 /// <summary>A projectile skill available to the actor, with its authoritative activation and cooldown timing.</summary>
-public readonly record struct ProjectileSkillState(uint Action, ulong ReadyTick, ulong ReleaseTick);
+public readonly record struct ProjectileSkillState(uint Action, ulong ReadyTick, ulong ReleaseTick, int Damage);
 
 public readonly record struct ActorState(
     uint Id,
@@ -238,10 +238,11 @@ internal sealed class SnapshotFrame(ulong tick, ActorState[] actors)
         for (var index = 0; index < skills.Length; index++)
         {
             var skill = view.ProjectileSkills[index];
-            if (skill.Action <= previous || skill.ReadyTick >= (1UL << 52) || skill.ReleaseTick >= (1UL << 52))
+            if (skill.Action <= previous || skill.ReadyTick >= (1UL << 52) || skill.ReleaseTick >= (1UL << 52) ||
+                skill.Damage is < 1 or > 1_000_000)
                 throw new InvalidDataException("Invalid or unordered projectile skill state.");
             previous = skill.Action;
-            skills[index] = new(skill.Action, skill.ReadyTick, skill.ReleaseTick);
+            skills[index] = new(skill.Action, skill.ReadyTick, skill.ReleaseTick, skill.Damage);
         }
         return skills;
     }

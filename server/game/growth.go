@@ -89,6 +89,7 @@ type growthView struct {
 	Constellation       *growthConstellation `json:"constellation,omitempty"`
 	EquipmentPreset     string               `json:"equipment_preset"`
 	EquipmentPresets    []growthPreset       `json:"equipment_presets"`
+	Skills              []growthSkill        `json:"skills"`
 	Equipment           []growthGear         `json:"equipment"`
 	Options             []growthGearOption   `json:"options"`
 	Stats               growthStats          `json:"stats"`
@@ -110,6 +111,7 @@ type growthRequest struct {
 	Template  string `json:"template,omitempty"`
 	Preset    string `json:"equipment_preset,omitempty"`
 	Name      string `json:"name,omitempty"`
+	Skill     string `json:"skill,omitempty"`
 	Quantity  int64  `json:"quantity,omitempty"`
 }
 
@@ -164,6 +166,16 @@ func (s *Service) RegisterGrowthRoutes(a PlayerRoutes) {
 		return httpjson.OK(w, result, err)
 	})
 	s.registerEquipmentManagementRoutes(a, path)
+	a.Protect("POST "+path+"/skills/{skill}/upgrade", func(w http.ResponseWriter, r *http.Request, caller identity.Identity) error {
+		skill := r.PathValue("skill")
+		if !keys.Valid(skill, 64) {
+			return postgres.ErrInvalid
+		}
+		result, err := s.mutateGrowth(r.Context(), caller.ID, r.Header.Get("Idempotency-Key"), growthRequest{
+			Character: r.PathValue("character"), Operation: "skill", Skill: skill,
+		})
+		return httpjson.OK(w, result, err)
+	})
 }
 
 func (s *Service) characterGrowth(ctx context.Context, account, id, preset string) (growthView, error) {
@@ -204,6 +216,7 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characte
 		}
 	}
 	template, _ := s.templates.lookup(character.Template)
+	template.addSkillBonuses(&profile, saved.Growth)
 	view := growthView{CharacterID: character.ID, Level: saved.level(), Experience: saved.Experience, Refinement: saved.Growth.Refinement,
 		CopiesReceived: saved.Growth.copiesReceived(), EquipmentPreset: selected, EquipmentPresets: presets,
 		Equipment: make([]growthGear, 0), Options: make([]growthGearOption, 0, len(s.growth.Equipment)),
@@ -240,6 +253,7 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characte
 		view.ExperienceMaterials = append(view.ExperienceMaterials, growthMaterial{ExperienceMaterialSpec: material, Quantity: materials[material.Key]})
 	}
 	s.growth.projectEquipment(&view, saved.Growth, preset, materials)
+	view.Skills = template.skillGrowthView(saved.Growth, materials)
 	for _, spec := range s.templates.entries {
 		if spec.UnlockCost == nil {
 			continue
@@ -306,6 +320,8 @@ func (s *Service) mutateGrowth(ctx context.Context, account, key string, request
 			result, err = s.increaseConstellation(ctx, tx, character, key)
 		case "experience":
 			result, err = s.applyExperienceMaterial(ctx, tx, character, key, assets.ItemStack{Key: request.Item, Quantity: request.Quantity})
+		case "skill":
+			result, err = s.upgradeCharacterSkill(ctx, tx, character, key, request.Skill)
 		default:
 			return nil, postgres.ErrInvalid
 		}

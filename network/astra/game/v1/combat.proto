@@ -28,4 +28,6 @@ message ProjectileSkillView {
   uint64 ready_tick = 2;
   // Room tick at which an active windup releases, or zero without a windup.
   uint64 release_tick = 3;
+  // Effective damage for this admission, including character progression.
+  sint32 damage = 4;
 }

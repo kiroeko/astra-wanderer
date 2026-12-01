@@ -4,6 +4,7 @@ package combat
 import "errors"
 
 const (
+	MeleeAction          = 1
 	MinProjectileAction  = 8 // Lower action IDs belong to other combat commands.
 	MaxProjectileActions = 8
 )
@@ -19,9 +20,10 @@ type PlayerProfile struct {
 	Health     *int32            `json:"health,omitempty"`
 	Campaign   bool              `json:"campaign,omitempty"`
 	// ProjectileActions comes from the admitted character's authored template.
-	ProjectileActions []uint32            `json:"projectile_actions,omitempty"`
-	RangedDamageBonus int32               `json:"ranged_damage_bonus,omitempty"`
-	Formation         *FormationAdmission `json:"formation,omitempty"`
+	ProjectileActions     []uint32            `json:"projectile_actions,omitempty"`
+	RangedDamageBonus     int32               `json:"ranged_damage_bonus,omitempty"`
+	ProjectileDamageBonus map[uint32]int32    `json:"projectile_damage_bonus,omitempty"`
+	Formation             *FormationAdmission `json:"formation,omitempty"`
 }
 
 // PassageCombat is generated solely by the expedition authority at a source
@@ -102,6 +104,14 @@ func (p PlayerProfile) Validate() error {
 	}
 	if p.RangedDamageBonus < 0 || p.RangedDamageBonus > 1_000_000 {
 		return errors.New("ranged damage bonus is outside the supported range")
+	}
+	if len(p.ProjectileDamageBonus) > MaxProjectileActions {
+		return errors.New("too many projectile damage bonuses")
+	}
+	for action, bonus := range p.ProjectileDamageBonus {
+		if action < MinProjectileAction || bonus < 1 || bonus > 1_000_000 {
+			return errors.New("invalid projectile damage bonus")
+		}
 	}
 	if p.Passage != nil {
 		if err := p.Passage.Validate(); err != nil {

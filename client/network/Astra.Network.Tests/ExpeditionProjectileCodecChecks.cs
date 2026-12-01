@@ -52,21 +52,21 @@ internal static class ExpeditionProjectileCodecChecks
         {
             Id = 18,
             Data = new Astra.Network.Gameplay.View { RangedDamageBonus = 7,
-                ProjectileSkills = { new Astra.Network.Gameplay.ProjectileSkillView { Action = 27, ReleaseTick = 150 } } }.ToByteString(),
+                ProjectileSkills = { new Astra.Network.Gameplay.ProjectileSkillView { Action = 27, ReleaseTick = 150, Damage = 42 } } }.ToByteString(),
         });
         snapshot.Actors.Add(new Astra.Network.Wire.Actor
         {
             Id = 19,
             Data = new Astra.Network.Gameplay.View
             {
-                ProjectileSkills = { new Astra.Network.Gameplay.ProjectileSkillView { Action = 27, ReadyTick = 175 } },
+                ProjectileSkills = { new Astra.Network.Gameplay.ProjectileSkillView { Action = 27, ReadyTick = 175, Damage = 19 } },
             }.ToByteString(),
         });
         var actors = SnapshotFrame.FromWire(snapshot).Actors;
         Require(actors[0].ProjectileSkills.IsEmpty && actors[0].RangedDamageBonus == 0 &&
-            actors[1].TryGetProjectileSkill(27, out var winding) && winding == new ProjectileSkillState(27, 0, 150) &&
+            actors[1].TryGetProjectileSkill(27, out var winding) && winding == new ProjectileSkillState(27, 0, 150, 42) &&
             actors[1].RangedDamageBonus == 7 &&
-            actors[2].TryGetProjectileSkill(27, out var recovering) && recovering == new ProjectileSkillState(27, 175, 0),
+            actors[2].TryGetProjectileSkill(27, out var recovering) && recovering == new ProjectileSkillState(27, 175, 0, 19),
             "The actor baseline lost template capability, ranged damage, current charge time, or cooldown for a resumed client.");
 
         var cooldown = new ProjectileCooldown();

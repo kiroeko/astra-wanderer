@@ -76,6 +76,10 @@ func (p *expeditionProjectiles) canUse(action uint32, grants []uint32) bool {
 	return exists && (!skill.RequiresGrant || slices.Contains(grants, action))
 }
 
+func (e *expedition) projectileDamage(seat int, action uint32) int32 {
+	return min(1_000_000, e.projectiles.skills[action].Damage+e.rangedDamageBonus[seat]+e.projectileDamageBonuses[seat][action])
+}
+
 // step uses positions after the native movement tick. An accepted launch starts
 // moving on the next tick. Terrain queries never change chunk residency.
 func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, applied []bool, deferred *[]netcode.Tick) (
@@ -106,7 +110,7 @@ func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, app
 			guard := &targets.guards[index]
 			// A flight belongs to the admission revision. The growth bonus stays
 			// fixed for that revision, including across checkpoint restoration.
-			damage := min(1_000_000, p.skills[arrow.action].Damage+e.rangedDamageBonus[arrow.seat])
+			damage := e.projectileDamage(arrow.seat, arrow.action)
 			switch status := e.lib.damageExpeditionNPC(e.handle, expeditionOwnerCode(arrow.seat), guard.code, damage); {
 			case status < 0:
 				return nil, nil, false, fmt.Errorf("apply expedition projectile %d to guard %d: native status %d", arrow.ID, guard.code, status)

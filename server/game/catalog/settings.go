@@ -97,7 +97,9 @@ func (g Settings) templates() (game.TemplateCatalog, game.GrowthRules, error) {
 		input = []CharacterTemplate{
 			{Key: "vanguard", Name: "海军先锋", Initial: initial},
 			{Key: "farshot", Name: "远射手", ProjectileActions: []uint32{exploration.ChargedArrowAction},
-				UnlockCost: &backend.ItemStack{Key: "forest-mark", Quantity: 2}, Initial: initial},
+				UnlockCost: &backend.ItemStack{Key: "forest-mark", Quantity: 2}, Initial: initial,
+				SkillGrowth: []game.SkillGrowthSpec{{Key: "charged-shot", Name: "蓄力射击", Action: exploration.ChargedArrowAction,
+					MaxLevel: 10, Cost: backend.ItemStack{Key: "ruins-token", Quantity: 1}, DamagePerLevel: 3}}},
 		}
 	}
 	templates, err := game.NewTemplateCatalog(input)

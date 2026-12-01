@@ -153,10 +153,14 @@ func TestExpeditionArrowKeepsGrowthDamageAfterRestore(t *testing.T) {
 	layout.Guards = []exploration.Point{{X: 1_600, Z: layout.Camp.Z}}
 	lib := expeditionLibrary(t)
 	world := residencyWorld(t, lib, layout)
-	input := netcode.TickInput{Seats: []netcode.SeatChange{{Actor: 1, Join: true, Initial: []byte(`{"ranged_damage_bonus":6}`)}},
+	input := netcode.TickInput{Seats: []netcode.SeatChange{{Actor: 1, Join: true,
+		Initial: []byte(`{"ranged_damage_bonus":6,"projectile_actions":[9],"projectile_damage_bonus":{"8":8}}`)}},
 		Players: []netcode.PlayerInput{{Actor: 1, Observing: true}}}
 	frame := residencyStep(t, world, input)
 	actor := residencyActor(t, frame, 1)
+	if skills := combat.ReadView(actor).GetProjectileSkills(); len(skills) != 2 || skills[0].GetDamage() != 38 || skills[1].GetDamage() != 61 {
+		t.Fatalf("prediction damage was not resolved per skill: %v", skills)
+	}
 	input.Seats = nil
 	input.Commands = []netcode.Command{{Actor: 1, Kind: ExpeditionBow, Sequence: 1,
 		Payload: expeditionArrowPayload(actor.MotionRevision, projectile.Point{X: 1})}}
@@ -176,8 +180,8 @@ func TestExpeditionArrowKeepsGrowthDamageAfterRestore(t *testing.T) {
 	for range 3 {
 		frame = residencyStep(t, resumed, input)
 	}
-	if view := combat.ReadView(residencyActor(t, frame, ArenaNPC)); view.Health != 20 {
-		t.Fatalf("restored arrow did not deal 24 base + 6 growth damage: %d HP", view.Health)
+	if view := combat.ReadView(residencyActor(t, frame, ArenaNPC)); view.Health != 12 {
+		t.Fatalf("restored arrow did not deal 24 base + 6 general + 8 skill damage: %d HP", view.Health)
 	}
 }
 

@@ -39,13 +39,14 @@ type expeditionCheckpoint struct {
 }
 
 type expeditionCheckpointSeat struct {
-	Actor             netcode.ActorID
-	Profile           [7]int32
-	Revision          uint32
-	ProjectileGrants  []uint32              `json:",omitempty"`
-	RangedDamageBonus int32                 `json:",omitempty"`
-	Activity          combat.ActivityPolicy `json:",omitzero"`
-	Campaign          bool                  `json:",omitempty"`
+	Actor                 netcode.ActorID
+	Profile               [7]int32
+	Revision              uint32
+	ProjectileGrants      []uint32              `json:",omitempty"`
+	RangedDamageBonus     int32                 `json:",omitempty"`
+	ProjectileDamageBonus map[uint32]int32      `json:",omitempty"`
+	Activity              combat.ActivityPolicy `json:",omitzero"`
+	Campaign              bool                  `json:",omitempty"`
 }
 
 type expeditionCheckpointHits struct {
@@ -69,7 +70,8 @@ func (e *expedition) SaveReplayState() ([]byte, error) {
 		saved.Seats[index] = expeditionCheckpointSeat{
 			Actor: id, Profile: [7]int32{int32(profile.fields), profile.x, profile.z, profile.maxHealth, profile.speed, profile.damage, profile.reach},
 			Revision: e.revisions[index], ProjectileGrants: e.projectileGrants[index], RangedDamageBonus: e.rangedDamageBonus[index], Activity: e.activities[index],
-			Campaign: e.campaign[index]}
+			ProjectileDamageBonus: e.projectileDamageBonuses[index],
+			Campaign:              e.campaign[index]}
 	}
 	saved.Completed = slices.Sorted(maps.Keys(e.completedGuards))
 	for _, guard := range slices.Sorted(maps.Keys(e.hits)) {
@@ -196,10 +198,12 @@ func (e *expedition) restoreExpeditionActors(saved expeditionCheckpoint) error {
 	for index, seat := range saved.Seats {
 		p := seat.Profile
 		if seat.Actor >= ArenaNPC || seat.Actor != 0 && players[seat.Actor] || p[0] < 0 || p[0] > 31 ||
-			seat.Actor == 0 && (p != [7]int32{} || len(seat.ProjectileGrants) != 0 || seat.RangedDamageBonus != 0 || seat.Activity != (combat.ActivityPolicy{}) || seat.Campaign) {
+			seat.Actor == 0 && (p != [7]int32{} || len(seat.ProjectileGrants) != 0 || seat.RangedDamageBonus != 0 ||
+				len(seat.ProjectileDamageBonus) != 0 || seat.Activity != (combat.ActivityPolicy{}) || seat.Campaign) {
 			return errors.New("invalid seat in expedition checkpoint")
 		}
-		profile := combat.PlayerProfile{RangedDamageBonus: seat.RangedDamageBonus, ProjectileActions: seat.ProjectileGrants, Activity: &seat.Activity}
+		profile := combat.PlayerProfile{RangedDamageBonus: seat.RangedDamageBonus, ProjectileActions: seat.ProjectileGrants,
+			ProjectileDamageBonus: seat.ProjectileDamageBonus, Activity: &seat.Activity}
 		values := []**int32{&profile.Attributes.MaxHealth, &profile.Attributes.MoveSpeed, &profile.Attributes.Damage, &profile.Attributes.Range}
 		for offset, value := range values {
 			if p[0]&(1<<(offset+1)) != 0 {
@@ -216,6 +220,7 @@ func (e *expedition) restoreExpeditionActors(saved expeditionCheckpoint) error {
 		e.campaign[index] = seat.Campaign
 		e.projectileGrants[index] = seat.ProjectileGrants
 		e.rangedDamageBonus[index] = seat.RangedDamageBonus
+		e.projectileDamageBonuses[index] = seat.ProjectileDamageBonus
 	}
 	if saved.Loaded {
 		e.completedGuards = make(map[uint32]bool, len(saved.Completed))
