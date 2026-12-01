@@ -17,9 +17,7 @@ func (s *Store) FriendCharacters(ctx context.Context, viewer, friend string) ([]
 	return characters, relationshipError(err)
 }
 
-const onlineSQL = `EXISTS (SELECT 1 FROM account_presence p JOIN auth_sessions ss ON p.session_id = ss.id
-	WHERE p.account_id = a.id AND p.expires_at > statement_timestamp() AND ss.revoked_at IS NULL
-	AND ss.scope = 'game' AND ss.access_expires > statement_timestamp())`
+const onlineSQL = `EXISTS (SELECT 1 FROM online_game_presence p WHERE p.account_id = a.id)`
 
 const notBlockedSQL = `NOT EXISTS (SELECT 1 FROM account_blocks b WHERE (b.blocker_id = a.id AND b.target_id = $1)
 	OR (b.blocker_id = $1 AND b.target_id = a.id))`

@@ -117,6 +117,11 @@ func (a *API) joinPersonalWorld(w http.ResponseWriter, r *http.Request, user Ide
 	if err != nil {
 		return err
 	}
+	if oldRoom != "" {
+		if err := admission.CheckVisitEnded(r.Context(), a.store.db, worldID, oldRoom, character.ID, user.SessionID); err != nil {
+			return err
+		}
+	}
 	world, err := a.store.personalWorld(r.Context(), worldID, user.ID)
 	if err != nil {
 		return err
@@ -133,6 +138,15 @@ func (r *Rooms) joinPersonalWorld(ctx context.Context, world PersonalWorld, user
 	}
 	if world.Owner != user.ID && !world.VisitsOpen {
 		return admission.Grant{}, admission.ErrVisitsClosed
+	}
+	destinationMode := mode
+	if mapKey != "" {
+		destinationMode = r.modes[mapKey]
+	}
+	if destinationMode.RequireOnlineOwnerForVisitors && world.Owner != user.ID {
+		if err := admission.RequireOnlineOwner(ctx, r.store.db, world.Owner); err != nil {
+			return admission.Grant{}, err
+		}
 	}
 	var membership worldMembership
 	var err error

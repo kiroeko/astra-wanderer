@@ -166,6 +166,10 @@ func cancelGuestVisitsTx(ctx context.Context, tx *sql.Tx, world, owner string, o
 	if err != nil {
 		return nil, err
 	}
+	return publishVisitDepartures(ctx, tx, rows)
+}
+
+func publishVisitDepartures(ctx context.Context, tx *sql.Tx, rows *sql.Rows) ([]VisitDeparture, error) {
 	defer rows.Close()
 	var departures []VisitDeparture
 	accounts := make(map[string]bool)

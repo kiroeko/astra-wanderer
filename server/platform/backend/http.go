@@ -541,6 +541,8 @@ func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 		status, code = http.StatusConflict, "mode_paused"
 	case errors.Is(err, admission.ErrVisitsClosed):
 		status, code = http.StatusConflict, "world_visits_closed"
+	case errors.Is(err, admission.ErrWorldOwnerOffline):
+		status, code = http.StatusConflict, "world_owner_offline"
 	case errors.Is(err, netcode.ErrRoomLocked):
 		status, code = http.StatusConflict, "room_locked"
 	case errors.Is(err, errRateLimited), errors.Is(err, identity.ErrOperatorPasswordLocked), errors.Is(err, netcode.ErrRoomBusy):

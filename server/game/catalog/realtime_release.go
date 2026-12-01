@@ -41,6 +41,8 @@ type releaseMode struct {
 	Properties      []string
 	Text            map[string][]string
 	Payout          *backend.Payout `json:",omitempty"`
+
+	RequireOnlineOwnerForVisitors bool
 }
 
 // RealtimeFingerprints identifies the effective startup contract of each room
@@ -100,7 +102,8 @@ func (c *Catalog) RealtimeFingerprints(release string) (map[string]string, error
 		families[root] = append(families[root], releaseMode{
 			Key: mode.Key, Name: mode.Name, Parent: mode.Parent, Ruleset: mode.Options.Ruleset, Ranked: mode.Ranked,
 			Persistent: mode.Persistent, PersonalWorld: mode.PersonalWorld, Recovery: mode.Options.Recovery != nil, Config: mode.Options.Config,
-			PlayerEntry: mode.PlayerEntry, Activity: activity,
+			RequireOnlineOwnerForVisitors: mode.RequireOnlineOwnerForVisitors,
+			PlayerEntry:                   mode.PlayerEntry, Activity: activity,
 			Initial: mode.Options.Initial, Actions: actions, Schemas: schemas, Graphs: graphs, Signals: signals, PersonalSignals: personalSignals,
 			PublicMap: mode.PublicMap, Layouts: c.layouts[mode.Key], Labels: labels, Properties: properties, Text: text, Payout: declaration.payout,
 		})

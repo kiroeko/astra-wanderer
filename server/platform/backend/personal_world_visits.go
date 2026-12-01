@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"net/http"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/realtime/presence"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
@@ -40,7 +41,23 @@ func (a *API) resolveWorldVisitRequest(w http.ResponseWriter, r *http.Request, u
 		return ErrInvalid
 	}
 	_, err := InTx(r.Context(), a.store, func(tx *sql.Tx) (struct{}, error) {
-		return struct{}{}, admission.ResolveVisitTx(r.Context(), tx, world, user.ID, applicant, *input.Allow)
+		ctx := r.Context()
+		if *input.Allow {
+			var mode string
+			if err := tx.QueryRowContext(ctx, `SELECT mode_key FROM world_states WHERE id=$1 AND owner_id=$2`, world, user.ID).
+				Scan(&mode); err != nil {
+				return struct{}{}, err
+			}
+			if a.rooms.modes[mode].RequireOnlineOwnerForVisitors {
+				if err := lockGameSession(ctx, tx, user); err != nil {
+					return struct{}{}, err
+				}
+				if err := presence.Renew(ctx, tx, user.ID, user.SessionID); err != nil {
+					return struct{}{}, err
+				}
+			}
+		}
+		return struct{}{}, admission.ResolveVisitTx(ctx, tx, world, user.ID, applicant, *input.Allow)
 	})
 	return emptyResponse(w, visitRequestError(err))
 }

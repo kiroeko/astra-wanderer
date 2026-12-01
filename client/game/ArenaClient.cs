@@ -419,7 +419,8 @@ public partial class ArenaClient : Node2D
             if (_exiting)
                 return;
             _managedGrant = null;
-            _personalWorldReached = _personalWorldRecoveryAttempted = _personalWorldRecoveryBlocked = _personalWorldArrival = null;
+            _personalWorldReached = _personalWorldRecoveryAttempted = _personalWorldRecoveryBlocked = null;
+            _personalWorldArrival = null;
             _leaving = false;
             _client?.Dispose();
             _client = null;
@@ -475,10 +476,10 @@ public partial class ArenaClient : Node2D
                     _hud.ShowSpatial(_managedGrant?.Room.Name ?? _lastJoin.Room);
                 else
                     _hud.ShowArena(_managedGrant?.Room.Name ?? _lastJoin.Room, IsExpedition);
-                if (ReferenceEquals(_personalWorldArrival, _managedGrant) && _personalWorldArrival is not null)
+                if (_personalWorldArrival is { } arrival && ReferenceEquals(arrival.Grant, _managedGrant))
                 {
                     _personalWorldArrival = null;
-                    _hud.ShowFeedback("已返回原世界。进行中的战斗已重开。");
+                    _hud.ShowFeedback(arrival.Notice);
                 }
                 else if (_personalWorldReached is not null && resumedOnNewAuthority)
                     _hud.ShowFeedback("已接回原席位，可以继续当前探索。");
@@ -499,6 +500,9 @@ public partial class ArenaClient : Node2D
                     "连接已断开。确认服务端正在运行后重试。", false, CanResume());
                 break;
             case ClientState.Failed:
+                if (client.ServerFailure == FailureCode.VisitOwnerOffline &&
+                    TryRecoverPersonalWorld(automatic: true, ownerOffline: true))
+                    break;
                 if (_personalWorldRecovery is not null || MayRecoverAfterLoss(client) && TryRecoverPersonalWorld(automatic: true))
                     break;
                 if (_personalWorldArrival is not null && !ReferenceEquals(_personalWorldRecoveryBlocked, _personalWorldReached))
@@ -533,6 +537,7 @@ public partial class ArenaClient : Node2D
         FailureCode.RoomClosed => "房间已关闭。",
         FailureCode.RoomFailed => "房间运行异常，已停止连接。",
         FailureCode.RoomAuthorityLost => "原宿主已失去房间权威。",
+        FailureCode.VisitOwnerOffline => "世界主人已下线。",
         FailureCode.ResumeExpired => "原席位已过期，可以重新进入房间。",
         _ => "连接失败。请检查服务端是否已启动。",
     };

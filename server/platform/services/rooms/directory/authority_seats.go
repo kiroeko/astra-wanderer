@@ -211,6 +211,7 @@ func (r Repository) BeginPersonalVisit(ctx context.Context, world, character, se
 		host_incarnation=CASE WHEN EXCLUDED.visit_approved_until IS NULL AND personal_world_memberships.world_id=$2 AND personal_world_memberships.session_id=$3
 			THEN personal_world_memberships.host_incarnation ELSE '' END,
 		recover_until=NULL,
+		ended_by_owner_offline=FALSE,
 		updated_at=statement_timestamp()
 		WHERE (personal_world_memberships.world_id, personal_world_memberships.session_id) = ($2,$3)
 		OR NOT EXISTS (SELECT 1 FROM hosted_seats s JOIN hosted_rooms r ON r.id=s.room_id

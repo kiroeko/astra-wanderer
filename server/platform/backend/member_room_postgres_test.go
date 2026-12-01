@@ -110,7 +110,7 @@ func TestPostgresPersonalPassageMovesRecoveryRecordWithSeat(t *testing.T) {
 	if err := first.directory.seats().Claim(ctx, first.directory.seatAuthority(), source.ID, admissionMembers([]Character{character})); err != nil {
 		t.Fatal(err)
 	}
-	if err := first.recordPersonalReservation(ctx, source.ID, membership.personalReservation, character); err != nil {
+	if err := first.recordPersonalReservation(ctx, source.ID, membership.personalReservation, character, ""); err != nil {
 		t.Fatal(err)
 	}
 	other, err := store.openPersonalWorld(ctx, guest.ID, root.Key)

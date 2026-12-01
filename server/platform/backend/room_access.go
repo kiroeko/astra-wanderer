@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/accesschanges"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
@@ -120,16 +121,23 @@ func (r *Rooms) checkRoomRevocation(ctx context.Context, account, character stri
 	if state.Generation < 0 {
 		return nil
 	}
+	var ownerOffline bool
 	if !state.Revoked && placed.access.Generation == state.Generation {
 		if placed.personalWorld == "" {
 			return nil
 		}
-		present, err := r.store.hasPersonalPresence(ctx, placed.personalWorld, placed.room.Name(), character, placed.access.Session)
+		var present bool
+		present, ownerOffline, err = r.store.personalPresence(ctx, placed.personalWorld, placed.room.Name(), character, placed.access.Session)
 		if err != nil || present {
 			return err
 		}
 	}
-	if err := placed.room.Leave(ctx, character); err != nil && !errors.Is(err, netcode.ErrRoomClosed) {
+	if ownerOffline {
+		err = placed.room.Evict(ctx, character, wire.FailureCode_FAILURE_CODE_VISIT_OWNER_OFFLINE)
+	} else {
+		err = placed.room.Leave(ctx, character)
+	}
+	if err != nil && !errors.Is(err, netcode.ErrRoomClosed) {
 		return err
 	}
 	// The next sweep retries a temporarily failed checkpoint and release.

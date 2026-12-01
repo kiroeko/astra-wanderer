@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
 )
 
 const (
@@ -263,6 +265,15 @@ func (r *Room) SetAccepting(ctx context.Context, accepting bool) error {
 // Leave releases a reservation or a seat, including disconnected seats. It is
 // safe to repeat after the seat has gone.
 func (r *Room) Leave(ctx context.Context, principal string) error {
+	return r.leave(ctx, principal, wire.FailureCode_FAILURE_CODE_UNSPECIFIED)
+}
+
+// Evict ends the seat and sends the failure to its current connection.
+func (r *Room) Evict(ctx context.Context, principal string, code wire.FailureCode) error {
+	return r.leave(ctx, principal, code)
+}
+
+func (r *Room) leave(ctx context.Context, principal string, code wire.FailureCode) error {
 	_, err := callRoom(ctx, r, func(input *TickInput) (struct{}, error) {
 		for ticket, reservation := range r.reservations {
 			if reservation.admission.Principal == principal {
@@ -272,7 +283,14 @@ func (r *Room) Leave(ctx context.Context, principal string) error {
 			}
 		}
 		if s := r.identities[principal]; s != nil {
-			return struct{}{}, r.removeSeat(s, input, RoomPluginLeft)
+			departure := RoomPluginLeft
+			if code != wire.FailureCode_FAILURE_CODE_UNSPECIFIED {
+				departure = RoomPluginWorldKick
+				if s.peer != nil {
+					s.peer.fail(code)
+				}
+			}
+			return struct{}{}, r.removeSeat(s, input, departure)
 		}
 		return struct{}{}, nil
 	})

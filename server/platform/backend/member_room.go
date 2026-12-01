@@ -255,6 +255,12 @@ func (r *Rooms) Transfer(ctx context.Context, from string, caller Identity, char
 	if err := r.checkModeAdmission(ctx, target.Mode); err != nil {
 		return admission.Grant{}, err
 	}
+	if caller.ID != member.Room.Owner && (r.modes[member.Room.Mode].RequireOnlineOwnerForVisitors ||
+		r.modes[target.Mode].RequireOnlineOwnerForVisitors) {
+		if err := admission.RequireOnlineOwner(ctx, r.store.db, member.Room.Owner); err != nil {
+			return admission.Grant{}, err
+		}
+	}
 	destination, err := r.linkedRoom(ctx, member.Room, target.Mode)
 	if err != nil {
 		return admission.Grant{}, err

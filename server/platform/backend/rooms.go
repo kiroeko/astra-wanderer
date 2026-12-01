@@ -71,7 +71,9 @@ type Mode struct {
 	ProvisionedPersonalWorld bool
 	// TemporaryPersonalWorld allows the host to clean up retired worlds of this mode.
 	TemporaryPersonalWorld bool
-	PreparePersonalRoom    func(context.Context, PersonalRoom, netcode.RoomOptions) (netcode.RoomOptions, error)
+	// RequireOnlineOwnerForVisitors makes current game presence a visit condition.
+	RequireOnlineOwnerForVisitors bool
+	PreparePersonalRoom           func(context.Context, PersonalRoom, netcode.RoomOptions) (netcode.RoomOptions, error)
 	// LoadPersonalRoomStart reads committed first-tick data for a fresh
 	// personal instance after the previous room's ordered results settled.
 	LoadPersonalRoomStart func(context.Context, *sql.Tx, string, uint32) ([]byte, error)
@@ -664,10 +666,17 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 	defer releaseCharacters()
 	forgetAdmissions := r.trackAdmissions(characters)
 	defer forgetAdmissions()
+	var onlineOwner string
 	if item.definition.Personal {
 		if personal == nil || personal.WorldID != item.worldID || len(characters) != 1 || filter != nil ||
 			characters[0].roomAccess == nil || !ValidKey(personal.Token, 64) {
 			return nil, ErrForbidden
+		}
+		if mode.RequireOnlineOwnerForVisitors && characters[0].AccountID != item.owner {
+			onlineOwner = item.owner
+			if err := admission.RequireOnlineOwner(ctx, r.store.db, onlineOwner); err != nil {
+				return nil, err
+			}
 		}
 		if err := r.store.validatePersonalReservation(ctx, *personal, characters[0]); err != nil {
 			return nil, err
@@ -799,8 +808,8 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 		return nil, err
 	}
 	if personal != nil {
-		if err := r.recordPersonalReservation(ctx, roomID, *personal, characters[0]); err != nil {
-			if !allHeld || errors.Is(err, ErrForbidden) {
+		if err := r.recordPersonalReservation(ctx, roomID, *personal, characters[0], onlineOwner); err != nil {
+			if !allHeld || errors.Is(err, ErrForbidden) || errors.Is(err, admission.ErrWorldOwnerOffline) {
 				work, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 				defer cancel()
 				_ = item.room.Leave(work, characters[0].ID)

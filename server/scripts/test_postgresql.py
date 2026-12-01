@@ -88,6 +88,7 @@ if os.name == "nt":
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles/world_visits"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles/quest_guard_stages"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles/owner_presence_expires"))
 EXAMPLE_ASSEMBLIES = {
     "storage": "TestPostgresAccountsAndStorageFromEmptyDatabase",
     "configs": "TestPostgresConfigurationFromEmptyDatabase",
@@ -359,6 +360,8 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, native: Path, 
         required = set(REQUIRED_SERVER_TESTS)
         if os.name == "nt" and "ASTRA_CLIENT_TEST_DLL" in env:
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresPersonalWorldSharedDoorAndResourceRefresh"))
+        if os.name == "nt" and env.get("ASTRA_TEST_GODOT_EXE"):
+            required.add((f"{SERVER_MODULE}/game/native", "TestPostgresGodotReturnsVisitorWhenWorldOwnerLogsOut"))
         result = run_go_acceptance(SERVER, env, DEFAULT_PACKAGES, required)
     if result != 0:
         return result

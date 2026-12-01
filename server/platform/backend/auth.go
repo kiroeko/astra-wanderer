@@ -8,6 +8,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/gameaccess"
 )
 
 const (
@@ -56,7 +57,16 @@ func (s *Store) Refresh(ctx context.Context, refreshToken string) (Session, erro
 }
 
 func (s *Store) Logout(ctx context.Context, user Identity) error {
-	return identity.Logout(ctx, s.db, user)
+	if user.Scope != "game" {
+		return identity.Logout(ctx, s.db, user)
+	}
+	_, err := InTx(ctx, s, func(tx *sql.Tx) (int64, error) {
+		if err := identity.LockAccounts(ctx, tx, user.ID); err != nil {
+			return 0, err
+		}
+		return gameaccess.RevokeGameSessionTx(ctx, tx, user.ID, user.SessionID)
+	})
+	return err
 }
 
 func lockGameSession(ctx context.Context, tx *sql.Tx, user Identity) error {

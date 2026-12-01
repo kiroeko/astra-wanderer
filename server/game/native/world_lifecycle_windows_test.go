@@ -252,7 +252,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	if len(presets) != 2 || !presets[0].Active || len(presets[0].Characters) != 1 || presets[1].ID != selected.ID {
 		t.Fatalf("expected one selected solo formation and an additional preset: %+v", presets)
 	}
-	request := func(method, path, token, body string, status int) {
+	request := func(method, path, token, body string, status int) string {
 		t.Helper()
 		req, err := http.NewRequestWithContext(ctx, method, origin+path, strings.NewReader(body))
 		if err != nil {
@@ -268,6 +268,14 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		if reply.StatusCode != status {
 			t.Fatalf("%s returned %d, wanted %d", path, reply.StatusCode, status)
 		}
+		if status != http.StatusConflict {
+			return ""
+		}
+		var failure struct{ Code string }
+		if err := json.NewDecoder(reply.Body).Decode(&failure); err != nil {
+			t.Fatalf("decode conflict from %s: %v", path, err)
+		}
+		return failure.Code
 	}
 	put := func(path, token, body string, status int) {
 		t.Helper()
@@ -592,5 +600,60 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		put(actions+"after/dialogue", stagePlayer.AccessToken, character, http.StatusOK)
 		put(actions+"after/complete", stagePlayer.AccessToken, character, http.StatusOK)
 		awaitDisposed(stageGrant.Room.ID)
+	})
+	t.Run("owner presence expires", func(t *testing.T) {
+		owner, ownerSave := player()
+		visitor, visitorSave := player()
+		waiting, waitingSave := player()
+		world := "/v1/personal-worlds/" + ownerSave.WorldID
+		for _, guest := range []backend.Session{visitor, waiting} {
+			call("/v1/player-save/world-visits/"+owner.ID, guest.AccessToken, struct{}{}, nil, http.StatusNoContent)
+			put(world+"/visit-requests/"+guest.ID, owner.AccessToken, `{"allow":true}`, http.StatusNoContent)
+		}
+		var visit admission.Grant
+		call(world+"/visit", visitor.AccessToken, map[string]string{"character_id": visitorSave.ProtagonistID}, &visit, http.StatusOK)
+		link, _, welcome := connect(visit, nil)
+		if welcome.GetWelcome() == nil {
+			t.Fatalf("the guest did not enter the owner's world: %v", welcome)
+		}
+		link.Close()
+		wait, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		var view directory.RoomView
+		awaitRecovery(t, wait, func() bool {
+			call("/v1/rooms/"+visit.Room.ID, owner.AccessToken, nil, &view, http.StatusOK)
+			return view.Reconnecting == 1
+		})
+		recoverRequest := `{"character_id":"` + visitorSave.ProtagonistID + `","room_id":"` + visit.Room.ID + `"}`
+		if code := request(http.MethodPost, world+"/recover", visitor.AccessToken, recoverRequest, http.StatusConflict); code != "world_recovering" {
+			t.Fatalf("short guest link loss should retain the visit: %s", code)
+		}
+		if _, err := store.DB().ExecContext(ctx, `UPDATE account_presence SET expires_at=statement_timestamp()-interval '1 second'
+			WHERE account_id=$1`, owner.ID); err != nil {
+			t.Fatal(err)
+		}
+		waitingRequest := `{"character_id":"` + waitingSave.ProtagonistID + `"}`
+		if code := request(http.MethodPost, world+"/visit", waiting.AccessToken, waitingRequest, http.StatusConflict); code != "world_owner_offline" {
+			t.Fatalf("an unused approval should wait for the owner to be online: %s", code)
+		}
+		awaitRecovery(t, wait, func() bool {
+			var ended bool
+			if err := store.DB().QueryRowContext(wait, `SELECT EXISTS (
+				SELECT 1 FROM personal_world_memberships m WHERE m.character_id=$1 AND m.room_id=$2
+				AND m.token='' AND m.ended_by_owner_offline
+				AND NOT EXISTS (SELECT 1 FROM hosted_seats h WHERE h.character_id=m.character_id))`,
+				visitorSave.ProtagonistID, visit.Room.ID).Scan(&ended); err != nil {
+				t.Fatal(err)
+			}
+			return ended
+		})
+		if code := request(http.MethodPost, world+"/recover", visitor.AccessToken, recoverRequest, http.StatusConflict); code != "world_owner_offline" {
+			t.Fatalf("the departed authority lost the reason for the guest's return: %s", code)
+		}
+		var returned struct{ Grant admission.Grant }
+		call("/v1/player-save/continue", visitor.AccessToken, struct{}{}, &returned, http.StatusOK)
+		if returned.Grant.Room.WorldID != visitorSave.WorldID || returned.Grant.Room.ID == visit.Room.ID {
+			t.Fatalf("the disconnected visitor could not continue their own saved world: %+v", returned.Grant.Room)
+		}
 	})
 }

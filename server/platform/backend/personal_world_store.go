@@ -185,19 +185,23 @@ func (s *Store) validatePersonalReservation(ctx context.Context, proof personalR
 	return err
 }
 
-func (r *Rooms) recordPersonalReservation(ctx context.Context, room string, proof personalReservation, character Character) error {
+func (r *Rooms) recordPersonalReservation(ctx context.Context, room string, proof personalReservation, character Character, onlineOwner string) error {
 	generation := ""
 	if r.directory != nil {
 		generation = r.directory.incarnation
 	}
-	result, err := r.store.db.ExecContext(ctx, `UPDATE personal_world_memberships m SET
+	query := `UPDATE personal_world_memberships m SET
 		previous_room_id=CASE WHEN $5<>'' THEN $5 WHEN m.room_id<>$4 THEN '' ELSE m.previous_room_id END,
 		room_id=$4,host_id=$6,host_incarnation=$7,recover_until=NULL,updated_at=statement_timestamp()
 		FROM world_states w WHERE m.character_id=$1 AND m.world_id=$2 AND m.token=$3 AND m.session_id=$8
 			AND w.id=m.world_id AND w.personal AND w.retired_at IS NULL AND ($5='' OR m.room_id=$5 OR m.previous_room_id=$5)
 			AND (w.owner_id=$9 OR w.visits_open AND
 			((m.visit_approved_until IS NOT NULL AND (m.room_id<>'' OR m.visit_approved_until>statement_timestamp())) OR
-			EXISTS (SELECT 1 FROM personal_world_visitors v WHERE v.world_id=w.id AND v.account_id=$9)))`,
+			EXISTS (SELECT 1 FROM personal_world_visitors v WHERE v.world_id=w.id AND v.account_id=$9)))`
+	if onlineOwner != "" {
+		query += ` AND EXISTS (SELECT 1 FROM online_game_presence p WHERE p.account_id=w.owner_id)`
+	}
+	result, err := r.store.db.ExecContext(ctx, query,
 		character.ID, proof.WorldID, proof.Token, room, proof.RecoverFrom, r.node.ID, generation,
 		character.roomAccess.Session, character.AccountID)
 	if err != nil {
@@ -205,6 +209,11 @@ func (r *Rooms) recordPersonalReservation(ctx context.Context, room string, proo
 	}
 	count, err := result.RowsAffected()
 	if err == nil && count != 1 {
+		if onlineOwner != "" {
+			if err := admission.RequireOnlineOwner(ctx, r.store.db, onlineOwner); err != nil {
+				return err
+			}
+		}
 		return ErrForbidden
 	}
 	return err
@@ -243,12 +252,14 @@ func (s *Store) changePersonalVisitor(ctx context.Context, world, owner, visitor
 	})
 }
 
-func (s *Store) hasPersonalPresence(ctx context.Context, world, room, character, session string) (bool, error) {
-	var present bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM personal_world_memberships
-		WHERE character_id=$1 AND world_id=$2 AND room_id=$3 AND session_id=$4 AND token<>'')`,
-		character, world, room, session).Scan(&present)
-	return present, err
+func (s *Store) personalPresence(ctx context.Context, world, room, character, session string) (present, ownerOffline bool, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT token<>'',ended_by_owner_offline FROM personal_world_memberships
+		WHERE character_id=$1 AND world_id=$2 AND room_id=$3 AND session_id=$4`,
+		character, world, room, session).Scan(&present, &ownerOffline)
+	if IsMissing(err) {
+		err = nil
+	}
+	return
 }
 
 func (s *Store) personalPosition(ctx context.Context, world, mode, character string) (*PersonalPosition, error) {

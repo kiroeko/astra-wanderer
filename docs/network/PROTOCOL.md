@@ -25,6 +25,8 @@
 
 房间运行故障返回 `ROOM_FAILED`。已到达个人世界的 Godot 客户端凭原会话向后端申请安全重进。房间失去宿主权威时返回 `ROOM_AUTHORITY_LOST`，SDK 先按现有重连流程定位原席。显式关房使用 `ROOM_CLOSED`。 [个人世界恢复](../server/PLAYER_WORLDS.md#断线与宿主更替)
 
+开放地图的房主离线导致访客席位结束时，原连接收到 `VISIT_OWNER_OFFLINE`。SDK 结束该席位的重连，Godot 使用自己的存档自动返回。没有收到通知的断线访客可通过恢复接口读到同一原因。[访客与持久写入](../server/PLAYER_WORLDS.md#访客与持久写入)
+
 ### 自动重连原席位
 
 Godot 客户端会尝试从短暂断网恢复原席位。嵌入 C# SDK 的调用方可设置 `ClientOptions.Reconnect = new ReconnectPolicy()`，并继续在游戏循环调用 `GameClient.Update`。启用后，已进入的房间遇到应用层静默或 GNS 链路超时，会用原房间、原令牌和原宿主自动重试。重连成功时会收到权威基线，Actor ID 与房间 epoch 保持原值。

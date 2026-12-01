@@ -49,6 +49,7 @@ CREATE TABLE personal_world_memberships (
     host_id VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
     host_incarnation VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
     recover_until TIMESTAMPTZ(6),
+    ended_by_owner_offline BOOLEAN NOT NULL DEFAULT FALSE,
     updated_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp()
 );
 CREATE INDEX personal_world_memberships_world ON personal_world_memberships (world_id, character_id);

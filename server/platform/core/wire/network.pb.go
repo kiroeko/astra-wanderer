@@ -145,6 +145,7 @@ const (
 	FailureCode_FAILURE_CODE_KICKED              FailureCode = 11
 	FailureCode_FAILURE_CODE_ROOM_FAILED         FailureCode = 12
 	FailureCode_FAILURE_CODE_ROOM_AUTHORITY_LOST FailureCode = 13
+	FailureCode_FAILURE_CODE_VISIT_OWNER_OFFLINE FailureCode = 14
 )
 
 // Enum value maps for FailureCode.
@@ -164,6 +165,7 @@ var (
 		11: "FAILURE_CODE_KICKED",
 		12: "FAILURE_CODE_ROOM_FAILED",
 		13: "FAILURE_CODE_ROOM_AUTHORITY_LOST",
+		14: "FAILURE_CODE_VISIT_OWNER_OFFLINE",
 	}
 	FailureCode_value = map[string]int32{
 		"FAILURE_CODE_UNSPECIFIED":         0,
@@ -180,6 +182,7 @@ var (
 		"FAILURE_CODE_KICKED":              11,
 		"FAILURE_CODE_ROOM_FAILED":         12,
 		"FAILURE_CODE_ROOM_AUTHORITY_LOST": 13,
+		"FAILURE_CODE_VISIT_OWNER_OFFLINE": 14,
 	}
 )
 
@@ -2669,7 +2672,7 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"\x14RESULT_CODE_REJECTED\x10\x02\x12\x17\n" +
 	"\x13RESULT_CODE_EXPIRED\x10\x03\x12!\n" +
 	"\x1dRESULT_CODE_ALREADY_PROCESSED\x10\x04\x12\x1c\n" +
-	"\x18RESULT_CODE_OUT_OF_ORDER\x10\x05*\xc1\x03\n" +
+	"\x18RESULT_CODE_OUT_OF_ORDER\x10\x05*\xe7\x03\n" +
 	"\vFailureCode\x12\x1c\n" +
 	"\x18FAILURE_CODE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15FAILURE_CODE_PROTOCOL\x10\x01\x12\x1f\n" +
@@ -2685,7 +2688,8 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"\x12\x17\n" +
 	"\x13FAILURE_CODE_KICKED\x10\v\x12\x1c\n" +
 	"\x18FAILURE_CODE_ROOM_FAILED\x10\f\x12$\n" +
-	" FAILURE_CODE_ROOM_AUTHORITY_LOST\x10\rBWZ@github.com/kiroeko/astra-wanderer/server/platform/core/wire;wire\xaa\x02\x12Astra.Network.Wireb\x06proto3"
+	" FAILURE_CODE_ROOM_AUTHORITY_LOST\x10\r\x12$\n" +
+	" FAILURE_CODE_VISIT_OWNER_OFFLINE\x10\x0eBWZ@github.com/kiroeko/astra-wanderer/server/platform/core/wire;wire\xaa\x02\x12Astra.Network.Wireb\x06proto3"
 
 var (
 	file_astra_v1_network_proto_rawDescOnce sync.Once

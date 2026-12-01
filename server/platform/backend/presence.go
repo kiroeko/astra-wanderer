@@ -8,6 +8,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/realtime/presence"
 )
 
 const maxPresenceFollows = 64
@@ -23,10 +25,7 @@ func (s *Store) Heartbeat(ctx context.Context, user Identity) error {
 }
 
 func heartbeat(ctx context.Context, db liveWriter, user Identity) error {
-	_, err := db.ExecContext(ctx, `INSERT INTO account_presence (session_id, account_id, expires_at)
-		VALUES ($1, $2, statement_timestamp() + INTERVAL '45 second')
-		ON CONFLICT (session_id) DO UPDATE SET expires_at = EXCLUDED.expires_at`, user.SessionID, user.ID)
-	return err
+	return presence.Renew(ctx, db, user.ID, user.SessionID)
 }
 
 func checkPresenceSession(ctx context.Context, db rowQuery, user Identity) error {
@@ -148,12 +147,9 @@ func (s *Store) presenceSnapshots(ctx context.Context, sessions []string) (map[s
 
 func (s *Store) readPresence(ctx context.Context, sessions []string, snapshots map[string][]PresenceStatus) error {
 	query := `SELECT f.session_id, a.id, ` + onlineSQL + `, COALESCE((
-		SELECT st.status_text FROM account_presence p
-		JOIN auth_sessions current_session ON current_session.id = p.session_id
+		SELECT st.status_text FROM online_game_presence p
 		JOIN presence_statuses st ON st.session_id = p.session_id
-		WHERE p.account_id = a.id AND p.expires_at > statement_timestamp()
-		AND current_session.scope = 'game' AND current_session.revoked_at IS NULL
-		AND current_session.access_expires > statement_timestamp()
+		WHERE p.account_id = a.id
 		ORDER BY st.updated_at DESC, st.session_id LIMIT 1), '')
 		FROM presence_follows f
 		JOIN auth_sessions watcher ON watcher.id = f.session_id AND watcher.account_id = f.watcher_id

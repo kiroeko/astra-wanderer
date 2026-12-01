@@ -144,6 +144,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			mode.TemporaryPersonalWorld = mode.PersonalWorld && policy.Lifetime == game.WorldTemporary
 			mode.Options.EndWhenVacant = policy.EndsWhenVacant()
 		}
+		mode.RequireOnlineOwnerForVisitors = mode.PersonalWorld && !declaration.temporary
 		if rule.requestRecovery != nil && rule.requestRecovery(settings) && mode.Parent == "" && !mode.Options.EndWhenVacant {
 			mode.Options.Recovery = &netcode.RoomRecovery{}
 			availableRecovery[rule.recoverySetting] = true

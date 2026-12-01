@@ -436,7 +436,12 @@ public sealed partial class GameClient : IDisposable
         {
             ServerFailure = failure.Code;
             ServerFailureReason = failure.Code == FailureCode.JoinRejected && ValidFailureReason(failure.Reason) ? failure.Reason : null;
-            var message = failure.Code == FailureCode.Kicked ? "The room ended this seat." : $"Server refused the connection ({failure.Code}).";
+            var message = failure.Code switch
+            {
+                FailureCode.Kicked => "The room ended this seat.",
+                FailureCode.VisitOwnerOffline => "The world owner is offline.",
+                _ => $"Server refused the connection ({failure.Code}).",
+            };
             if (failure.Code == FailureCode.RoomAuthorityLost || IsReconnecting && failure.Code == FailureCode.Overloaded)
                 ConnectionLost(message, now, retryable: true);
             else

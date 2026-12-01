@@ -14,6 +14,8 @@ Godot 的「进入我的世界」按存档继续到自己的主地图或永久�
 
 关闭来访时，同一事务保存新档位、作废访客席位和未使用的批准，并登记宿主清理通知。收紧为仅好友申请时，上述作废范围只包含非好友。放宽之后，先前作废的批准须重新申请。房主仍可游玩，尚待审批的请求保留。
 
+开放地图领票和过图要求房主在线。大厅和游玩使用同一份游戏会话在线状态。Godot 每 15 秒续一次在线心跳，短线期间保留最近一次心跳的 45 秒有效期。批准来访也会续期。退出登录立即撤销该会话的在线状态和入房凭据。房主所有会话离线后，房间宿主结束当前访客席位，Godot 提示原因并自动回到访客自己世界的安全位置。
+
 该世界还有访客席位时，房主需要等访客离开才能进入主线。主线参与期间世界暂停来访，登录和换宿主后继续生效。房主可以照常修改保存的 `visit_policy`，任务结束后按该偏好恢复 `visits_open`。任务用的临时世界只允许主人进入。[主线与来访的事务规则](GAMEPLAY_DESIGN.md#主线与来访)
 
 授权访客可移动和战斗，按配置获得自己的掉落或关键奖励。开放地图里的测绘信标由房主操作。服务器核验房间权威、世界、角色、权限、生命状态和交互距离。持久写入在提交时核验权限，宿主也会清理仍留在房间里的撤权席位。
@@ -73,7 +75,7 @@ Godot 的「进入我的世界」按存档继续到自己的主地图或永久�
 | `POST /v1/personal-worlds/{mode}/open` | 提交 `character_id`，打开自己的世界并取票。 |
 | `POST /v1/player-save/continue` | 由服务端按复活、剧情及存档地图标记提供续玩席位。 |
 | `POST /v1/personal-worlds/{world}/visit` | 提交 `character_id`，访问已授权世界并取票。 |
-| `POST /v1/personal-worlds/{world}/recover` | 提交原 `character_id` 及 `room_id`，取得替换票。等待旧权威退出时返回 `409 world_recovering`，客户端按现有重试间隔等待。 |
+| `POST /v1/personal-worlds/{world}/recover` | 提交原 `character_id` 及 `room_id`，取得替换票。等待旧权威退出时返回 `409 world_recovering`。因房主离线结束的访客席位返回 `409 world_owner_offline`，访客由存档返回自己的世界。 |
 | `DELETE /v1/personal-worlds/{world}/presence/{character}` | 本次离开世界，作废恢复资格并释放当前席位。 |
 | `POST /v1/rooms/{room}/world-objects/{object}` | 提交 `character_id` 和请求头 `Idempotency-Key`，请求激活采用此协议的物件。 |
 | `POST /v1/rooms/{room}/collections/{node}/claim` | 提交 `character_id` 和视图给出的 `generation`。世界宝箱归房主，采集奖励归当前世代实际采集者。 |

@@ -76,6 +76,9 @@ func (r *Rooms) RunMaintenance(ctx context.Context, logger *slog.Logger) {
 	jobs := []maintenanceJob{
 		{failure: "Room cleanup delayed", run: r.Reap, level: slog.LevelError},
 	}
+	if r.watchesVisitorOwnerPresence() {
+		jobs = append(jobs, maintenanceJob{failure: "Ending visits after owner logout delayed", run: r.endVisitsWithOfflineOwners, level: slog.LevelWarn})
+	}
 	if r.store != nil {
 		var temporaryModes []string
 		for _, mode := range r.modes {

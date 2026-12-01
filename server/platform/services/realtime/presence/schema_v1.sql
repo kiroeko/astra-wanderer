@@ -8,6 +8,14 @@ CREATE TABLE account_presence (
 CREATE INDEX presence_account_expiry ON account_presence (account_id, expires_at);
 CREATE INDEX presence_expiry ON account_presence (expires_at);
 
+CREATE VIEW online_game_presence AS
+    SELECT p.account_id, p.session_id FROM account_presence p
+    JOIN auth_sessions s ON s.id = p.session_id AND s.account_id = p.account_id
+    JOIN accounts a ON a.id = p.account_id
+    WHERE p.expires_at > statement_timestamp() AND s.scope = 'game'
+        AND s.revoked_at IS NULL AND s.access_expires > statement_timestamp()
+        AND a.deletion_requested_at IS NULL AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp());
+
 CREATE TABLE presence_follows (
     session_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(session_id) = char_length(session_id)),
     watcher_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(watcher_id) = char_length(watcher_id)),

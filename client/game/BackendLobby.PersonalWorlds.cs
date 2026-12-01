@@ -122,8 +122,7 @@ public partial class BackendLobby
             _message.Text = "正在等待玩家存档，请刷新后重试。";
             return;
         }
-        var entry = await _backend!.ContinuePlayerAsync(stop);
-        EnterPersonalWorld(entry.Grant, character, stop);
+        EnterPersonalWorld(await ContinueSavedWorldAsync(stop), character, stop);
     }
 
     internal BackendQuest? StartingQuest(BackendGrant grant) =>
@@ -173,6 +172,12 @@ public partial class BackendLobby
     {
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, stop);
         return await _backend!.WaitForPersonalWorldRecoveryAsync(grant, TimeSpan.FromSeconds(75), cancellation.Token);
+    }
+
+    internal async Task<BackendGrant> ContinueSavedWorldAsync(CancellationToken stop)
+    {
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, stop);
+        return (await _backend!.ContinuePlayerAsync(cancellation.Token)).Grant;
     }
 
     internal Task<BackendWorldObjectReceipt> ActivateWorldObjectAsync(BackendGrant grant, string key, string request) =>

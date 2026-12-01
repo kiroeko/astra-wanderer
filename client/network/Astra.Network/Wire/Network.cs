@@ -124,7 +124,7 @@ namespace Astra.Network.Wire {
             "RVNVTFRfQ09ERV9VTlNQRUNJRklFRBAAEhcKE1JFU1VMVF9DT0RFX0FQUExJ",
             "RUQQARIYChRSRVNVTFRfQ09ERV9SRUpFQ1RFRBACEhcKE1JFU1VMVF9DT0RF",
             "X0VYUElSRUQQAxIhCh1SRVNVTFRfQ09ERV9BTFJFQURZX1BST0NFU1NFRBAE",
-            "EhwKGFJFU1VMVF9DT0RFX09VVF9PRl9PUkRFUhAFKsEDCgtGYWlsdXJlQ29k",
+            "EhwKGFJFU1VMVF9DT0RFX09VVF9PRl9PUkRFUhAFKucDCgtGYWlsdXJlQ29k",
             "ZRIcChhGQUlMVVJFX0NPREVfVU5TUEVDSUZJRUQQABIZChVGQUlMVVJFX0NP",
             "REVfUFJPVE9DT0wQARIfChtGQUlMVVJFX0NPREVfUk9PTV9OT1RfRk9VTkQQ",
             "AhIdChlGQUlMVVJFX0NPREVfVU5BVVRIT1JJWkVEEAMSGgoWRkFJTFVSRV9D",
@@ -134,9 +134,10 @@ namespace Astra.Network.Wire {
             "X1VTRRAIEiIKHkZBSUxVUkVfQ09ERV9SRUNPUkRfVklFV19MSU1JVBAJEh4K",
             "GkZBSUxVUkVfQ09ERV9KT0lOX1JFSkVDVEVEEAoSFwoTRkFJTFVSRV9DT0RF",
             "X0tJQ0tFRBALEhwKGEZBSUxVUkVfQ09ERV9ST09NX0ZBSUxFRBAMEiQKIEZB",
-            "SUxVUkVfQ09ERV9ST09NX0FVVEhPUklUWV9MT1NUEA1CV1pAZ2l0aHViLmNv",
-            "bS9raXJvZWtvL2FzdHJhLXdhbmRlcmVyL3NlcnZlci9wbGF0Zm9ybS9jb3Jl",
-            "L3dpcmU7d2lyZaoCEkFzdHJhLk5ldHdvcmsuV2lyZWIGcHJvdG8z"));
+            "SUxVUkVfQ09ERV9ST09NX0FVVEhPUklUWV9MT1NUEA0SJAogRkFJTFVSRV9D",
+            "T0RFX1ZJU0lUX09XTkVSX09GRkxJTkUQDkJXWkBnaXRodWIuY29tL2tpcm9l",
+            "a28vYXN0cmEtd2FuZGVyZXIvc2VydmVyL3BsYXRmb3JtL2NvcmUvd2lyZTt3",
+            "aXJlqgISQXN0cmEuTmV0d29yay5XaXJlYgZwcm90bzM="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { },
           new pbr::GeneratedClrTypeInfo(new[] {typeof(global::Astra.Network.Wire.InputOriginStream), typeof(global::Astra.Network.Wire.ResultCode), typeof(global::Astra.Network.Wire.FailureCode), }, null, new pbr::GeneratedClrTypeInfo[] {
@@ -204,6 +205,7 @@ namespace Astra.Network.Wire {
     [pbr::OriginalName("FAILURE_CODE_KICKED")] Kicked = 11,
     [pbr::OriginalName("FAILURE_CODE_ROOM_FAILED")] RoomFailed = 12,
     [pbr::OriginalName("FAILURE_CODE_ROOM_AUTHORITY_LOST")] RoomAuthorityLost = 13,
+    [pbr::OriginalName("FAILURE_CODE_VISIT_OWNER_OFFLINE")] VisitOwnerOffline = 14,
   }
 
   #endregion

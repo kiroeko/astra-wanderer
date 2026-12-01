@@ -220,6 +220,9 @@ public partial class ArenaClient
         {
             if (_exiting)
                 return;
+            if (error is BackendException { Code: "world_owner_offline" } &&
+                TryRecoverPersonalWorld(automatic: true, ownerOffline: true))
+                return;
             var text = BackendLobby.Describe(error);
             if (error is BackendException { Code: "portal_reentry_required" } && _client?.State is not ClientState.Active)
             {
