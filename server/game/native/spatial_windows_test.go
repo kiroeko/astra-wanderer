@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/sessions"
 )
 
 func TestPostgresSkywayNativeClient(t *testing.T) {
@@ -51,7 +52,7 @@ func TestPostgresSkywayGodotSceneStreaming(t *testing.T) {
 	defer cancel()
 	admin := backend.AdministratorDefinition{Username: "fixture_" + strings.ToLower(rand.Text()[:16]),
 		DisplayName: "Skyway operator", Password: rand.Text()}
-	host, work := startNativeWorldFixture(t, ctx, []string{"skyway"}, nil, admin)
+	host, work := startNativeWorldFixture(t, ctx, []string{"skyway", "expedition", "forest-chamber"}, nil, admin)
 	var session struct {
 		AccessToken string `json:"access_token"`
 	}
@@ -104,8 +105,15 @@ func TestPostgresGodotFirstPlayerArrival(t *testing.T) {
 	if err != nil || !strings.Contains(string(output), "PLAYER_ARRIVAL_GODOT_PASS") {
 		t.Fatalf("Godot opening camera: %v\n%s", err, output)
 	}
+	var prompt sessions.PasswordLoginResult
+	login := sessions.PasswordLogin{Username: username, Password: password}
+	code, err = nativeRecoveryHTTP(ctx, host+"/v1/sessions", "", login, &prompt)
+	if err != nil || code != http.StatusAccepted || prompt.ConfirmSession == "" || prompt.Session != nil {
+		t.Fatalf("request a confirmed login after the Godot process exits: HTTP %d, %v", code, err)
+	}
+	login.ReplaceSession = prompt.ConfirmSession
 	var session backend.Session
-	code, err = nativeRecoveryHTTP(ctx, host+"/v1/sessions", "", map[string]string{"username": username, "password": password}, &session)
+	code, err = nativeRecoveryHTTP(ctx, host+"/v1/sessions", "", login, &session)
 	if err != nil || code != http.StatusCreated {
 		t.Fatalf("login to the existing save: HTTP %d, %v", code, err)
 	}

@@ -121,7 +121,7 @@ CREATE TABLE hosted_seats (
     room_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(room_id) = char_length(room_id)),
     access_generation BIGINT NOT NULL DEFAULT 0 CHECK (access_generation >= 0),
     access_session_id VARCHAR(64) COLLATE "C",
-    takeover_resume_hash BYTEA CHECK (octet_length(takeover_resume_hash) = 32 AND access_session_id IS NOT NULL),
+    takeover_resume_hash BYTEA CHECK (takeover_resume_hash IS NULL OR (octet_length(takeover_resume_hash) = 32 AND access_session_id IS NOT NULL)),
     FOREIGN KEY (character_id) REFERENCES characters(id),
     FOREIGN KEY (room_id) REFERENCES hosted_rooms(id) ON DELETE CASCADE
 );

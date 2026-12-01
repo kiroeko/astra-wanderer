@@ -22,15 +22,22 @@ func run():
         fail("restart did not retain the correction cache")
         return
     lobby.get_node("%SignIn").pressed.emit()
-    if not await wait_for(func(): return lobby.get_node("%Worlds").visible, "sign in"):
-        return
+    var hud = game.get_node("Interface/HUD")
     if role == "upload":
-        if await wait_for(func(): return cached_reports() == 0, "remove the cache only after upload"):
+        var dialog = lobby.find_child("GameDeviceConfirmation", true, false)
+        if not await wait_for(func(): return dialog.visible, "show account takeover after the previous process exits"):
+            return
+        dialog.get_ok_button().pressed.emit()
+        if not await wait_for(func(): return not lobby.visible and hud.get_node("%ArenaHud").visible, "continue from the saved world"):
+            return
+        hud.get_node("%Leave").pressed.emit()
+        if await wait_for(func(): return lobby.visible and cached_reports() == 0, "return to the lobby and upload the cache"):
             print("SKYWAY_CORRECTION_REPORTED")
             quit(0)
         return
+    if not await wait_for(func(): return lobby.get_node("%Worlds").visible, "sign in"):
+        return
     lobby.get_node("%ActivityMultiplayer").pressed.emit()
-    var hud = game.get_node("Interface/HUD")
     if not await wait_for(func(): return (game.has_node("SpatialExploration/SceneChunks/Camp") and
             hud.get_node("%ArenaHud").visible and not lobby.visible and game.SkywayHeight() > -5000), "join and stream the camp"):
         return

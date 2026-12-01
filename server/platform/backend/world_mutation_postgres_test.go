@@ -76,14 +76,22 @@ func TestPostgresWorldWriteRollsBackAndProjectionConverges(t *testing.T) {
 		NewWorld: func([]byte) (netcode.World, error) { return observedWorldSave{updates: updates}, nil },
 	}}
 	rooms, view, login, character := connectWorldWriter(t, ctx, store, mode)
-	// A second valid login on the owner's account can use the public seat.
-	caller := login.Identity
-	caller.SessionID = rand.Text()
+	// A valid login on the same account cannot write through a session-bound seat.
+	other := login.Identity
+	other.SessionID = rand.Text()
 	if _, err := InTx(ctx, store, func(tx *sql.Tx) (Session, error) {
-		return issueSession(ctx, tx, caller, "")
+		return issueSession(ctx, tx, other, "")
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if err := rooms.UpdatePublicMemberWorld(ctx, view.ID, other, character.ID, mode.Key,
+		func(*sql.Tx, worlds.Snapshot) (json.RawMessage, error) {
+			t.Error("a different session reached the world mutation callback")
+			return nil, nil
+		}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("different login for the same account accessed the bound seat: %v", err)
+	}
+	caller := login.Identity
 	receipt := rand.Text()
 	item := ItemStack{Key: "world-token", Quantity: 1}
 	write := func() error {

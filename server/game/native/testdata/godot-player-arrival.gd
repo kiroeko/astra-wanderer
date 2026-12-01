@@ -21,16 +21,18 @@ func run():
         fail("The opening camera did not return to the player.")
         return
     var spawn = Vector2(-1500 * 82.0 / 1000, -11000 * 82.0 * 0.74 / 1000)
-    if game.get_node("Fighters/Marin").position.distance_to(spawn) > 1.0:
+    var player = game.get_node("Fighters/Marin")
+    if player.position.distance_to(spawn) > 1.0:
         fail("The protagonist did not spawn at the authored starting position.")
         return
 
     var hud = game.get_node("Interface/HUD")
     Input.action_press("arena_down")
-    var finished = await until(func(): return "新手教程已完成" in hud.get_node("%Feedback").text)
+    var reached = await until(func(): return player.position.y >= -9250 * 82.0 * 0.74 / 1000)
     Input.action_release("arena_down")
-    if not finished:
-        fail("The authoritative waypoint did not complete the required quest.")
+    if not reached or not await until(func(): return "新手教程已完成" in hud.get_node("%Feedback").text):
+        fail("The authoritative waypoint did not complete the required quest at %s: %s." %
+            [player.position, hud.get_node("%Feedback").text])
         return
 
     hud.get_node("%Leave").pressed.emit()
