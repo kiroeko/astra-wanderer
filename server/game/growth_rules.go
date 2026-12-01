@@ -41,11 +41,12 @@ type EquipmentUpgradeSpec struct {
 }
 
 type GrowthRules struct {
-	PerLevel            GrowthBonus              `json:"per_level"`
-	PerRefinement       GrowthBonus              `json:"per_refinement"`
-	Equipment           []EquipmentSpec          `json:"equipment"`
-	ExperienceMaterials []ExperienceMaterialSpec `json:"experience_materials,omitempty"`
-	DuplicateOverflow   DuplicateOverflowSpec    `json:"duplicate_overflow"`
+	PerLevel             GrowthBonus              `json:"per_level"`
+	PerRefinement        GrowthBonus              `json:"per_refinement"`
+	Equipment            []EquipmentSpec          `json:"equipment"`
+	ExperienceMaterials  []ExperienceMaterialSpec `json:"experience_materials,omitempty"`
+	DuplicateOverflow    DuplicateOverflowSpec    `json:"duplicate_overflow"`
+	FavorSecondsPerPoint int64                    `json:"favor_seconds_per_point"`
 }
 
 type ExperienceMaterialSpec struct {
@@ -61,8 +62,9 @@ type DuplicateOverflowSpec struct {
 
 func DefaultGrowthRules() GrowthRules {
 	return GrowthRules{PerLevel: GrowthBonus{Health: 5, Damage: 1}, PerRefinement: GrowthBonus{Health: 10, Damage: 2},
-		DuplicateOverflow:   DuplicateOverflowSpec{DrawItem: "character-draw", Currency: "character-exchange", Points: 1},
-		ExperienceMaterials: []ExperienceMaterialSpec{{Key: "forest-supply", Experience: 25}, {Key: "ruins-token", Experience: 40}},
+		FavorSecondsPerPoint: 60,
+		DuplicateOverflow:    DuplicateOverflowSpec{DrawItem: "character-draw", Currency: "character-exchange", Points: 1},
+		ExperienceMaterials:  []ExperienceMaterialSpec{{Key: "forest-supply", Experience: 25}, {Key: "ruins-token", Experience: 40}},
 		Equipment: []EquipmentSpec{
 			{Key: "trail-emblem", Name: "巡林徽章", Slot: "badge", Cost: assets.ItemStack{Key: "forest-supply", Quantity: 1}, Bonus: GrowthBonus{Damage: 5},
 				Upgrade: EquipmentUpgradeSpec{MaxLevel: 20, Cost: assets.ItemStack{Key: "forest-supply", Quantity: 2}, PerLevel: GrowthBonus{Damage: 1}}},
@@ -74,6 +76,9 @@ func DefaultGrowthRules() GrowthRules {
 func (g GrowthRules) Validate() error {
 	if !g.PerLevel.valid() || !g.PerRefinement.valid() {
 		return fmt.Errorf("growth coefficients must be between 0 and 1,000,000")
+	}
+	if g.FavorSecondsPerPoint < 1 {
+		return errors.New("favor_seconds_per_point must be positive")
 	}
 	if overflow := g.DuplicateOverflow; !keys.Valid(overflow.DrawItem, 64) || !assets.ValidCurrency(overflow.Currency) ||
 		overflow.Points < 1 || overflow.Points > assets.MaxWalletBalance {

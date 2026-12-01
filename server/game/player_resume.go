@@ -85,6 +85,9 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 			if err := selectFormation(ctx, tx, profile.AccountID, formation.ID, active); err != nil {
 				return err
 			}
+			if err := saveCharacterBonds(ctx, tx, profile.AccountID, room.ID, actor.ControlledBy, formation.Control); err != nil {
+				return err
+			}
 			for _, character := range slices.Sorted(maps.Keys(formation.Health)) {
 				if err := saveCharacterHealth(ctx, tx, profile.AccountID, character, formation.Health[character]); err != nil {
 					return err

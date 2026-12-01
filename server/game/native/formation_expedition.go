@@ -17,18 +17,20 @@ const firstFormationActor netcode.ActorID = 1 << 30
 
 type formationFighter struct {
 	combat.FormationMember
-	Actor     netcode.ActorID
-	ExitAfter netcode.Tick
-	ParkedAt  netcode.Tick
+	Actor        netcode.ActorID
+	ExitAfter    netcode.Tick
+	ParkedAt     netcode.Tick
+	ControlTicks uint64
 }
 
 type formationSeat struct {
-	ID         string
-	Active     string
-	Slots      []string
-	Fighters   map[string]*formationFighter
-	LastCombat netcode.Tick
-	Activity   *combat.ActivityPolicy
+	ID           string
+	Active       string
+	Slots        []string
+	Fighters     map[string]*formationFighter
+	LastCombat   netcode.Tick
+	Activity     *combat.ActivityPolicy
+	ControlSince netcode.Tick
 }
 
 type formationExpedition struct {
@@ -129,7 +131,7 @@ func (w *formationExpedition) stageSeats(input netcode.TickInput, translated *ne
 			return err
 		}
 		f := profile.Formation
-		form := &formationSeat{ID: f.ID, Active: f.Active, Activity: profile.Activity,
+		form := &formationSeat{ID: f.ID, Active: f.Active, Activity: profile.Activity, ControlSince: input.Tick,
 			Fighters: make(map[string]*formationFighter, len(f.Members))}
 		for _, character := range f.Members {
 			form.Slots = append(form.Slots, character.ID)
@@ -303,8 +305,22 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 		}
 	}
 	frame.SignalResults = results
+	w.sampleControl(input.Players)
 	w.projectFormation(&frame)
 	return frame, nil
+}
+
+func (w *formationExpedition) sampleControl(players []netcode.PlayerInput) {
+	for _, player := range players {
+		form := w.forms[player.Actor]
+		if !player.Observing || form == nil {
+			continue
+		}
+		active := form.Fighters[form.Active]
+		if index := slices.Index(w.players, active.Actor); index >= 0 && w.fighters[index].health > 0 {
+			active.ControlTicks++
+		}
+	}
 }
 
 func (w *formationExpedition) indexRewardSeats() {
@@ -327,6 +343,12 @@ func (w *formationExpedition) projectFormation(frame *netcode.Frame) {
 		progress := combat.FormationProgress{ID: form.ID, Active: form.Active, Slots: form.Slots,
 			Health: make(map[string]int32, len(form.Fighters))}
 		for id, fighter := range form.Fighters {
+			if fighter.ControlTicks != 0 {
+				if progress.Control == nil {
+					progress.Control = &combat.FormationControl{Since: form.ControlSince, Rate: w.rate, Ticks: make(map[string]uint64)}
+				}
+				progress.Control.Ticks[id] = fighter.ControlTicks
+			}
 			if index, found := indices[fighter.Actor]; found {
 				actor := &frame.Actors[index]
 				view := combat.ReadView(*actor)

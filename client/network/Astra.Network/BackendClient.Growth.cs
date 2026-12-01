@@ -13,7 +13,7 @@ public sealed record BackendCharacterAcquisition(string Template, string Name, s
 public sealed record BackendExperienceMaterial(string Key, long Experience, long Quantity);
 public sealed record BackendConstellation(string Material, long Quantity, bool Available);
 public sealed record BackendGrowth(string CharacterId, int Level, long Experience, int Refinement, long CopiesReceived,
-    BackendConstellation? Constellation, string EquipmentPreset, BackendEquipmentPreset[] EquipmentPresets,
+    long Favor, long ControlledSeconds, BackendConstellation? Constellation, string EquipmentPreset, BackendEquipmentPreset[] EquipmentPresets,
     BackendEquippedItem[] Equipment, BackendEquipmentOption[] Options, BackendGrowthStats Stats, bool ChargedBow,
     BackendCharacterAcquisition[] Acquisitions, BackendExperienceMaterial[] ExperienceMaterials);
 public sealed record BackendAcquiredCharacter(string CharacterId, string Template, long CopiesReceived, bool Created,

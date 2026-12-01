@@ -83,6 +83,8 @@ type growthView struct {
 	Level               int                  `json:"level"`
 	Experience          int64                `json:"experience"`
 	Refinement          int                  `json:"refinement"`
+	Favor               int64                `json:"favor"`
+	ControlledSeconds   int64                `json:"controlled_seconds"`
 	CopiesReceived      int64                `json:"copies_received"`
 	Constellation       *growthConstellation `json:"constellation,omitempty"`
 	EquipmentPreset     string               `json:"equipment_preset"`
@@ -210,6 +212,13 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characte
 		ChargedBow:          slices.Contains(template.ProjectileActions, exploration.ChargedArrowAction),
 		Stats: growthStats{MaxHealth: *profile.Attributes.MaxHealth, AttackDamage: *profile.Attributes.Damage,
 			AttackRange: *profile.Attributes.Range, MoveSpeed: *profile.Attributes.MoveSpeed, RangedDamageBonus: profile.RangedDamageBonus}}
+	var controlledMicros int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT control_micros FROM player_character_bonds WHERE character_id=$1),0)`,
+		character.ID).Scan(&controlledMicros); err != nil {
+		return growthView{}, err
+	}
+	view.ControlledSeconds = controlledMicros / microsPerSecond
+	view.Favor = view.ControlledSeconds / s.growth.FavorSecondsPerPoint
 	backpack, err := growthBackpack(ctx, tx, character)
 	if err != nil {
 		return growthView{}, err

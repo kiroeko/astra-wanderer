@@ -52,10 +52,11 @@ func TestExpeditionFormationHandsOffControlWithoutHandingOffCombat(t *testing.T)
 				t.Fatal(err)
 			}
 			history := make(expeditionHistory)
+			observing := true
 			step := func(input netcode.TickInput) netcode.Frame {
 				t.Helper()
 				input.Tick = w.tick + 1
-				input.Players = []netcode.PlayerInput{{Actor: seat, Observing: true}}
+				input.Players = []netcode.PlayerInput{{Actor: seat, Observing: observing}}
 				frame, err := w.Step(input, history)
 				if err != nil {
 					t.Fatal(err)
@@ -112,7 +113,9 @@ func TestExpeditionFormationHandsOffControlWithoutHandingOffCombat(t *testing.T)
 				t.Fatalf("room restored or exported the wrong formation: %s, %v", handoff, err)
 			}
 			hitByAlpha, hitOnAlpha := false, false
-			for range int(cfg.TicksPerSecond) {
+			const disconnectedTicks = 3
+			for index := range int(cfg.TicksPerSecond) {
+				observing = index >= disconnectedTicks
 				for _, event := range step(netcode.TickInput{}).Events {
 					if event.Kind == ArenaHitEvent && event.Value > 0 {
 						hitByAlpha = hitByAlpha || event.Source == alpha.ID && event.Target == ArenaNPC
@@ -129,6 +132,10 @@ func TestExpeditionFormationHandsOffControlWithoutHandingOffCombat(t *testing.T)
 			var progress combat.FormationProgress
 			if err := json.Unmarshal(history[bravo.ID].SeatData, &progress); err != nil || progress.Health["alpha"] >= healthA {
 				t.Fatalf("withdrawn character's own damage was not retained: %+v, %v", progress, err)
+			}
+			if progress.Control == nil || progress.Control.Since != 1 || progress.Control.Rate != cfg.TicksPerSecond ||
+				progress.Control.Ticks["alpha"] != 2 || progress.Control.Ticks["bravo"] != 1+uint64(cfg.TicksPerSecond)-disconnectedTicks {
+				t.Fatalf("only the live controlled body should earn time across switches, disconnect and restore: %+v", progress.Control)
 			}
 		})
 	}

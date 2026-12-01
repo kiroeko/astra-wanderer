@@ -135,7 +135,7 @@ public partial class BackendLobby
         _growth = growth;
         var stats = growth.Stats;
         var charged = growth.ChargedBow ? "　远射蓄力" : "";
-        _growthSummary.Text = $"{characterName}　等级 {growth.Level}　经验 {growth.Experience}　命座 {growth.Refinement}/6\n" +
+        _growthSummary.Text = $"{characterName}　等级 {growth.Level}　经验 {growth.Experience}　命座 {growth.Refinement}/6　好感度 {growth.Favor}\n" +
             $"生命 {stats.MaxHealth}　近战 {stats.AttackDamage}　远程伤害 +{stats.RangedDamageBonus}{charged}";
         var preset = growth.EquipmentPresets.First(item => item.Key == growth.EquipmentPreset);
         var equipped = growth.Equipment.Length == 0 ? "无装备" : string.Join("　",

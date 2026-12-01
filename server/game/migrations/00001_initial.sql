@@ -49,6 +49,15 @@ CREATE TABLE player_character_vitals (
     health INTEGER NOT NULL CHECK (health BETWEEN 0 AND 1000000)
 );
 
+CREATE TABLE player_character_bonds (
+    character_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
+    control_micros BIGINT NOT NULL CHECK (control_micros >= 0),
+    room_id VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
+    seat_actor BIGINT NOT NULL DEFAULT 0 CHECK (seat_actor BETWEEN 0 AND 4294967295),
+    control_start BIGINT NOT NULL DEFAULT 0 CHECK (control_start >= 0),
+    sample_micros BIGINT NOT NULL DEFAULT 0 CHECK (sample_micros BETWEEN 0 AND control_micros)
+);
+
 CREATE TABLE player_revival_unlocks (
     world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_main_worlds(world_id) ON DELETE CASCADE,
     point_key VARCHAR(64) COLLATE "C" NOT NULL,

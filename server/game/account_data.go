@@ -30,6 +30,7 @@ type accountPlayerSaveExport struct {
 	Quests     []questCursor        `json:"quests"`
 	Objectives []objectiveTally     `json:"objectives,omitempty"`
 	Vitals     map[string]int32     `json:"vitals"`
+	BondMicros map[string]int64     `json:"bond_control_micros,omitempty"`
 	Formations []Formation          `json:"formations"`
 }
 
@@ -108,20 +109,28 @@ func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.Ra
 }
 
 func readAccountContinuity(ctx context.Context, tx *sql.Tx, account string, archive *accountPlayerSaveExport) error {
-	rows, err := tx.QueryContext(ctx, `SELECT v.character_id,v.health FROM player_character_vitals v
-		JOIN characters c ON c.id=v.character_id WHERE c.account_id=$1`, account)
+	rows, err := tx.QueryContext(ctx, `SELECT c.id,v.health,b.control_micros FROM characters c
+		LEFT JOIN player_character_vitals v ON c.id=v.character_id LEFT JOIN player_character_bonds b ON c.id=b.character_id
+		WHERE c.account_id=$1 AND (v.health IS NOT NULL OR b.control_micros IS NOT NULL)`, account)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	archive.Vitals = make(map[string]int32)
+	archive.BondMicros = make(map[string]int64)
 	for rows.Next() {
 		var character string
-		var health int32
-		if err := rows.Scan(&character, &health); err != nil {
+		var health sql.NullInt32
+		var bond sql.NullInt64
+		if err := rows.Scan(&character, &health, &bond); err != nil {
 			return err
 		}
-		archive.Vitals[character] = health
+		if health.Valid {
+			archive.Vitals[character] = health.Int32
+		}
+		if bond.Valid {
+			archive.BondMicros[character] = bond.Int64
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return err

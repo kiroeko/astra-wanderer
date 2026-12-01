@@ -57,10 +57,17 @@ type FormationPassage struct {
 }
 
 type FormationProgress struct {
-	ID     string           `json:"id"`
-	Active string           `json:"active"`
-	Slots  []string         `json:"slots"`
-	Health map[string]int32 `json:"health"`
+	ID      string            `json:"id"`
+	Active  string            `json:"active"`
+	Slots   []string          `json:"slots"`
+	Health  map[string]int32  `json:"health"`
+	Control *FormationControl `json:"control,omitempty"`
+}
+
+type FormationControl struct {
+	Since netcode.Tick      `json:"since"`
+	Rate  uint32            `json:"rate"`
+	Ticks map[string]uint64 `json:"ticks"`
 }
 
 func (p FormationProgress) AllDefeated() bool {

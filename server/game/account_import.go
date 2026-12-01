@@ -171,11 +171,16 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 }
 
 func validImportedContinuity(archive accountPlayerSaveExport, sourceCharacters []string) bool {
-	if len(archive.Vitals) > len(sourceCharacters) || len(archive.Objectives) > 100_000 {
+	if len(archive.Vitals) > len(sourceCharacters) || len(archive.BondMicros) > len(sourceCharacters) || len(archive.Objectives) > 100_000 {
 		return false
 	}
 	for character, health := range archive.Vitals {
 		if !slices.Contains(sourceCharacters, character) || health < 0 || health > 1_000_000 {
+			return false
+		}
+	}
+	for character, micros := range archive.BondMicros {
+		if !slices.Contains(sourceCharacters, character) || micros < 0 {
 			return false
 		}
 	}
@@ -212,6 +217,7 @@ func validImportedContinuity(archive accountPlayerSaveExport, sourceCharacters [
 func restoreAccountContinuity(ctx context.Context, tx *sql.Tx, account string, archive accountPlayerSaveExport, mapping map[string]string) error {
 	for _, query := range []string{
 		`DELETE FROM player_character_vitals v USING characters c WHERE v.character_id=c.id AND c.account_id=$1`,
+		`DELETE FROM player_character_bonds b USING characters c WHERE b.character_id=c.id AND c.account_id=$1`,
 		`DELETE FROM player_revival_resume WHERE account_id=$1`,
 		`DELETE FROM player_objective_progress WHERE account_id=$1`,
 	} {
@@ -221,6 +227,12 @@ func restoreAccountContinuity(ctx context.Context, tx *sql.Tx, account string, a
 	}
 	for _, character := range slices.Sorted(maps.Keys(archive.Vitals)) {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO player_character_vitals (character_id,health) VALUES ($1,$2)`, mapping[character], archive.Vitals[character]); err != nil {
+			return err
+		}
+	}
+	for _, character := range slices.Sorted(maps.Keys(archive.BondMicros)) {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO player_character_bonds (character_id,control_micros) VALUES ($1,$2)`,
+			mapping[character], archive.BondMicros[character]); err != nil {
 			return err
 		}
 	}

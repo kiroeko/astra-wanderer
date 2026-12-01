@@ -72,12 +72,15 @@ func (g Settings) victory() backend.Payout {
 }
 
 func (g Settings) templates() (game.TemplateCatalog, game.GrowthRules, error) {
-	growth := game.DefaultGrowthRules()
+	defaults := game.DefaultGrowthRules()
+	growth := defaults
 	if g.Growth != nil {
-		defaultOverflow := growth.DuplicateOverflow
 		growth = *g.Growth
 		if growth.DuplicateOverflow == (game.DuplicateOverflowSpec{}) {
-			growth.DuplicateOverflow = defaultOverflow
+			growth.DuplicateOverflow = defaults.DuplicateOverflow
+		}
+		if growth.FavorSecondsPerPoint == 0 {
+			growth.FavorSecondsPerPoint = defaults.FavorSecondsPerPoint
 		}
 		growth.Equipment = slices.Clone(growth.Equipment)
 		growth.ExperienceMaterials = slices.Clone(growth.ExperienceMaterials)

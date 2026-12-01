@@ -55,6 +55,7 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/game", "TestPostgresExperienceMaterialUsesCampaignBackpack"),
     (f"{SERVER_MODULE}/game", "TestPostgresCharacterCopiesGrantMaterialsThenOverflow"),
     (f"{SERVER_MODULE}/game", "TestPostgresEquipmentPresetsFollowFormationsAndDestroyedInstances"),
+    (f"{SERVER_MODULE}/game", "TestPostgresCharacterBondsUseAuthorityCheckpointsAndSurviveArchive"),
     (f"{SERVER_MODULE}/game", "TestPostgresCriticalEncounterCompletionAndDirectRewards"),
     (f"{SERVER_MODULE}/game/native", "TestBackendHTTPAndManagedUDP"),
     (f"{SERVER_MODULE}/game/native", "TestExpeditionFormationHandsOffControlWithoutHandingOffCombat/switch_allowed"),
