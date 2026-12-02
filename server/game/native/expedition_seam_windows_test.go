@@ -206,6 +206,7 @@ const seamPursuitMap = `{
       "record_grid": {"cell_size": 8000, "radius": 1, "idle_grace_ticks": 60},
       "bounds": {"min": {"x": -10000, "z": -8000}, "max": {"x": 24000, "z": 8000}},
       "camp": {"x": 7400, "z": 0},
+      "blockers": [{"min": {"x": 7150, "z": 240}, "max": {"x": 7580, "z": 310}}],
       "guards": [{"x": 8600, "z": 40}], "detection_range": 1100,
       "ranged_skills": {
         "8": {"key": "ordinary-bow", "speed": 24000, "lifetime_ms": 500, "cooldown_ms": 1000, "charge_ms": 0, "damage": 24},

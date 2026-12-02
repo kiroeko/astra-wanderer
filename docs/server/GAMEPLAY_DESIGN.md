@@ -59,7 +59,7 @@
 
 守卫战果记录地图、稳定出生键、发生时间和贡献角色。任务按该账号当时已进入的节点、地图和出生键计数。无奖励的守卫也可以推进任务。专用任务地图可以配置自己的怪物组。机关目标核对当前世界已经持久化的指定机关，地图回收后依然沿用这些进度。
 
-专用任务地图的每个节点可声明当前启用的守卫出生点。切换节点更新房间策略，区块按需激活附近的本阶段守卫。上阶段停用的守卫由 C++ 收回到休眠状态，保留已有生命值和位置，结束该守卫尚未落地的近战动作。上阶段的迟到战果不能推进新阶段。重进时用持久任务节点确定怪群，房间原地检查点保留当时的阶段和模拟状态。[存档与进度验收](../../server/game/quest_guard_stages_postgres_test.go) · [阶段切换及检查点验收](../../server/game/native/expedition_guard_stage_test.go) · [GNS 联测](../../server/game/native/world_lifecycle_windows_test.go)
+专用任务地图的每个节点可声明当前启用的守卫出生点。切换节点时，任务进度和房间应应用的策略在同一 PostgreSQL 事务提交。结束或退出专用任务地图时，同一事务记录关闭要求。宿主优先立即应用，并在请求断开或暂时超时时补发。新宿主从检查点恢复后重新核对最新策略，旧回执无法覆盖更新的房间状态。正在关闭的任务房会拒绝再次入场。区块按需激活本阶段守卫，停用的守卫保留已有生命值和位置，结束其尚未落地的近战动作。上阶段的迟到战果不能推进新节点。[存档与投影故障验收](../../server/game/quest_guard_stages_postgres_test.go) · [阶段切换及检查点验收](../../server/game/native/expedition_guard_stage_test.go) · [GNS 联测](../../server/game/native/world_lifecycle_windows_test.go)
 
 任务的活动范围和换人限制绑定房间席位。主动或阵亡切换角色时，新的受控角色继续遵循该席的最新任务修订。[切人交错回归](../../server/game/native/formation_expedition_test.go)
 
@@ -68,6 +68,8 @@
 ## 本地拾取与背包确认
 
 Godot 的地面拾取、开箱和采集可在交互时立即显示取得效果，并在背包显示待确认条目。玩家可继续移动、战斗和拾取。同一物品的可用数量以权威库存为准，装备、消耗、交易只能使用已入账的数量。服务端拒绝时取消待确认条目并重读角色视野内的掉落或资源。双 Godot 客户端验收故意阻塞了掉落结算，检查确认前的背包和交易列表，并核对恢复后只入账一次。[掉落交互](../gameplay/WORLDS_AND_MAPS.md#世界如何留下变化) · [双客户端验收](../../server/game/native/expedition_seam_windows_test.go)
+
+同一按键有多个掉落候选时，试玩客户端先检查到掉落点的遮挡，再选择最近可达的一份。近战自动瞄准优先选当前攻击距离内且无遮挡的敌人，命中仍以服务端结算为准。
 
 ### 掉落资格和有效期
 
@@ -138,11 +140,11 @@ Godot 的地面拾取、开箱和采集可在交互时立即显示取得效果�
 
 场内通过 `GET /v1/rooms/{room}/exploration` 的 `dungeon` 查看已提交的通关结果和个人奖励。有资格时靠近奖励点交互，调用 `PUT /v1/rooms/{room}/dungeon-reward` 并提交 `character_id`。服务端核对原席、生命状态、交互范围和遮挡。在同一事务扣除可选的资源、发奖和确认领取。重复请求返回同一份个人回执。Godot 有价兑换先显示消耗，再单独确认。本地立即显示待确认物品，服务端入账后才能使用。[Godot 兑换验收](../../server/game/native/testdata/godot-dungeon-reward.gd)
 
-## 秘境团灭与技能复活
+## 秘境团灭与离场
 
-房间先完成当拍的战斗和技能复活，再检查可操作的角色。编队里还有存活角色时自动切换。已触发的延迟复活结算前，房间处于 `reviving`。主动救援按实际的角色目标结算，施放者随后倒下时，已触发的效果仍会完成。有角色恢复，就在原地继续挑战。所有编队倒下、已触发的复活效果结算完毕、可用入场机会结束后，挑战判定失败。最后一个守卫和队伍同拍倒下时，队伍恢复控制后才可通关。[模拟与检查点回归](../../server/game/native/dungeon_revival_test.go)
+房间完成当拍战斗后检查各席位的编队。还有存活队员的玩家会沿编队顺序自动切人。已无可操控角色的玩家可以观战或离开。全员倒下时，如果还有已分配席位的队友可以入场，挑战等待这些席位。队友入场后从当前进度继续。入场机会结束后仍无可操作角色，本趟挑战失败。最后一个守卫和队伍同拍倒下时，仍由这条规则决定结果。[模拟回归](../../server/game/native/dungeon_combat_test.go)
 
-`GET /v1/rooms/{room}/exploration` 的 `dungeon_run.phase` 返回 `preparing`、`fighting`、`reviving`、`awaiting_entrants`、`failed` 或 `cleared`。倒下的玩家可以等待救援、观战或离开。挑战失败后可安全离场。[Godot 技能复活验收](../../server/game/native/testdata/godot-dungeon-revival.gd)
+`GET /v1/rooms/{room}/exploration` 的 `dungeon_run.phase` 返回 `preparing`、`fighting`、`awaiting_entrants`、`failed` 或 `cleared`。挑战失败后可安全离场，回到主世界后可用该世界的队伍复活入口。[Godot 团灭与离场验收](../../server/game/native/testdata/godot-dungeon-failure.gd)
 
 ## 首轮验收
 

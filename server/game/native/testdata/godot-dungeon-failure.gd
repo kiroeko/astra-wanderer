@@ -8,9 +8,9 @@ func run():
     root.add_child(game)
     var lobby = game.get_node("Interface/BackendLobby")
     var hud = game.get_node("Interface/HUD")
-    lobby.get_node("%Origin").text = OS.get_environment("ASTRA_REVIVAL_ORIGIN")
-    lobby.get_node("%Username").text = OS.get_environment("ASTRA_REVIVAL_USERNAME")
-    lobby.get_node("%Password").text = OS.get_environment("ASTRA_REVIVAL_PASSWORD")
+    lobby.get_node("%Origin").text = OS.get_environment("ASTRA_DUNGEON_ORIGIN")
+    lobby.get_node("%Username").text = OS.get_environment("ASTRA_DUNGEON_USERNAME")
+    lobby.get_node("%Password").text = OS.get_environment("ASTRA_DUNGEON_PASSWORD")
     lobby.show()
     lobby.get_node("%SignIn").pressed.emit()
     var picker = lobby.get_node("%Activities")
@@ -30,20 +30,18 @@ func run():
     var outcome = hud.get_node("%OutcomeLabel")
     var health = hud.get_node("%PlayerHealth")
     var restart = hud.get_node("%Restart")
-    if not await wait_for(func(): return not lobby.visible and outcome.is_visible_in_tree() and "等待复活效果结算" in outcome.text,
-            "pending revival"):
+    var leave = hud.get_node("%Leave")
+    if not await wait_for(func(): return not lobby.visible and health.value == 0 and outcome.is_visible_in_tree() and "挑战失败" in outcome.text,
+            "terminal defeat"):
         return
-    if restart.is_visible_in_tree():
-        fail("The dungeon displayed a manual restart during skill revival.")
-        return
-    if not await wait_for(func(): return health.value > 0, "skill restored the player"):
-        return
-    if not await wait_for(func(): return outcome.is_visible_in_tree() and "挑战失败" in outcome.text, "terminal defeat"):
-        return
-    if restart.is_visible_in_tree() or not hud.get_node("%Leave").is_visible_in_tree():
+    if restart.is_visible_in_tree() or not leave.is_visible_in_tree():
         fail("Defeat should leave an exit from the dungeon.")
         return
-    print("DUNGEON_REVIVAL_GODOT_PASS")
+    leave.pressed.emit()
+    if not await wait_for(func(): return not lobby.visible and restart.is_visible_in_tree() and health.value == 0,
+            "return to the world while defeated"):
+        return
+    print("DUNGEON_FAILURE_GODOT_PASS")
     quit(0)
 
 func wait_for(condition: Callable, phase: String) -> bool:
@@ -52,7 +50,7 @@ func wait_for(condition: Callable, phase: String) -> bool:
         if condition.call():
             return true
         await process_frame
-    fail("Godot dungeon revival timeout while checking " + phase)
+    fail("Godot dungeon failure timeout while checking " + phase)
     return false
 
 func fail(message: String):

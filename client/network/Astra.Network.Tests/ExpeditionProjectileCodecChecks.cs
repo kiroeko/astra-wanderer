@@ -98,6 +98,13 @@ internal static class ExpeditionProjectileCodecChecks
             CombatPreview.TerrainFraction(new(0, 20), new(1_000, 20), wall) == 1 &&
             CombatPreview.TerrainFraction(new(1_000, 0), default, wall) == 0.775,
             "A local combat preview crossed the loaded wall or blocked a clear segment.");
+        const uint firstGuard = 1u << 31;
+        var nearbyBlocked = target with { Id = firstGuard, Position = new(550, 0), Space = attacker.Space };
+        var furtherClear = nearbyBlocked with { Id = firstGuard + 1, Position = new(650, 100) };
+        bool ClearPath(Position from, Position to) => CombatPreview.TerrainFraction(from, to, wall) == 1;
+        Require(CombatPreview.SelectMeleeTarget(attacker, default, [nearbyBlocked, furtherClear], firstGuard, ClearPath)?.Id == furtherClear.Id &&
+            CombatPreview.SelectMeleeTarget(attacker, default, [nearbyBlocked, furtherClear with { Health = 0 }], firstGuard, ClearPath)?.Id == nearbyBlocked.Id,
+            "Automatic melee selection must prefer the reachable guard while allowing a swing at the only visible one.");
         ActorState[] guards = [target with { Health = 50, Position = new(550, 0), Space = 0, Id = 1u << 31 }];
         Require(!CombatPreview.TryProjectileImpact(default, new(1_000, 0), guards, 1u << 31, 0.2, 24, out _) &&
             CombatPreview.TryProjectileImpact(default, new(1_000, 0), guards, 1u << 31, 1, 24, out var bowImpact) &&

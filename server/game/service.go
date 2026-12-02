@@ -2,6 +2,7 @@ package game
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"sync/atomic"
@@ -104,6 +105,7 @@ type Service struct {
 	objectives         objectiveCatalog
 	progression        PlayerProgressRules
 	worldPolicies      map[string]WorldPolicy
+	questHost          string
 	startingWorld      string
 	activities         []Activity
 	SignalRoom         func(context.Context, string, string, []byte) ([]byte, error)
@@ -125,7 +127,7 @@ func NewService(store GameplayPersistence, configs GameplayConfigs, layouts map[
 	growth GrowthRules, templates TemplateCatalog, start PlayerStart) *Service {
 	return &Service{Store: store, Configs: configs, layouts: layouts, growth: growth, templates: templates,
 		quests: start.quests, objectives: start.objectives, progression: start.progression,
-		worldPolicies: start.worldPolicies, startingWorld: start.mode}
+		worldPolicies: start.worldPolicies, startingWorld: start.mode, questHost: rand.Text()}
 }
 
 // BindSettlementSignal publishes the host's result notification to the running effect worker.

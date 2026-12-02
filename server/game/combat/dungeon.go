@@ -9,7 +9,6 @@ type DungeonPhase string
 const (
 	DungeonPreparing        DungeonPhase = "preparing"
 	DungeonFighting         DungeonPhase = "fighting"
-	DungeonReviving         DungeonPhase = "reviving"
 	DungeonAwaitingEntrants DungeonPhase = "awaiting_entrants"
 	DungeonFailed           DungeonPhase = "failed"
 	DungeonCleared          DungeonPhase = "cleared"

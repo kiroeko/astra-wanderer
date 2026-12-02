@@ -12,6 +12,10 @@ public partial class GodotSeamProbe : Node
         ?? throw new InvalidOperationException("The Godot seam probe must observe the scene's live GameClient.");
     private static readonly FieldInfo LocalLootPreview = typeof(ArenaGround).GetField("_lootPreviews", BindingFlags.NonPublic | BindingFlags.Instance)
         ?? throw new InvalidOperationException("The Godot seam probe must observe local-only loot markers.");
+    private static readonly FieldInfo VisibleLoot = typeof(ArenaClient).GetField("_visibleLoot", BindingFlags.NonPublic | BindingFlags.Instance)
+        ?? throw new InvalidOperationException("The Godot seam probe must observe visible loot.");
+    private static readonly MethodInfo NearbyLoot = typeof(ArenaClient).GetMethod("NearbyLoot", BindingFlags.NonPublic | BindingFlags.Instance)
+        ?? throw new InvalidOperationException("The Godot seam probe needs the loot selector.");
     private static readonly FieldInfo BowDisplayField = typeof(ArenaClient).GetField("_bowDisplay", BindingFlags.NonPublic | BindingFlags.Instance)
         ?? throw new InvalidOperationException("The Godot seam probe needs the arrow display.");
     private static readonly MethodInfo Conditions = typeof(GameClient).Assembly.GetType("Astra.Network.NativeTransport")!
@@ -93,6 +97,25 @@ public partial class GodotSeamProbe : Node
     public bool ExpectsLethal() => Find(_actor) is { AttackDamage: > 0 } actor && Find(Guard) is { Health: > 0 } guard &&
         guard.Health <= actor.AttackDamage;
     public int PendingLootMarkers() => LocalLootPreview.GetValue(_scene.GetNode<ArenaGround>("Ground")) is Position[] points ? points.Length : -1;
+    public bool PrefersReachableLoot()
+    {
+        if (_client?.MapCollision is not { } terrain || !_client.TryRenderLocal(out var actor))
+            return false;
+        var origin = actor.State.Position;
+        var blocked = new Position(origin.X, 380);
+        var reachable = new Position(origin.X - 650, origin.Z);
+        if (!terrain.TryReadSegment(origin, blocked, out var blockers) || CombatPreview.TerrainFraction(origin, blocked, blockers) >= 1)
+            return false;
+        var original = VisibleLoot.GetValue(_scene);
+        try
+        {
+            var item = new BackendItem("seam-mark", 1);
+            VisibleLoot.SetValue(_scene, new[] { new BackendLoot("behind-wall", blocked, item), new BackendLoot("reachable", reachable, item) });
+            return NearbyLoot.Invoke(_scene, [origin]) is BackendLoot { Id: "reachable" };
+        }
+        finally { VisibleLoot.SetValue(_scene, original); }
+    }
+
     public bool HasPredictedArrow() => ReadBowDisplay("_previews") is System.Collections.IDictionary previews && previews.Count > 0;
     public bool HasPredictedCharge() => ReadBowDisplay("_charge") is not null;
     public bool CanUseChargedBow() => Find(_actor) is { } actor &&

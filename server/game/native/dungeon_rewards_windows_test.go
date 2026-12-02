@@ -64,7 +64,6 @@ func startDungeonRewardFixture(t *testing.T, ctx context.Context, dsn, dll strin
 		"gameplay": map[string]any{
 			"enabled_modes": []string{"expedition", "trial-direct", "trial-station", "trial-combat"},
 			"character_templates": []map[string]any{{"key": "vanguard", "name": "Dungeon test",
-				"revival": combat.RevivalSkills{OnDefeat: combat.RevivalEffect{DelayMS: 2_500, HealthPercent: 50}},
 				"initial": map[string]any{"level": 1, "attributes": map[string]int{"max_health": 10_000,
 					"move_units_per_tick": 125, "attack_damage": 250, "attack_range": 1_600}}}},
 			"activities": map[string]game.ActivityRule{

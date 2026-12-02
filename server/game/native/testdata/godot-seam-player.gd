@@ -38,6 +38,8 @@ func run():
     if not probe.Watch() or not probe.SeesOnly("west-marker"):
         fail("missing original west AOI or authoritative snapshot")
         return
+    if not await wait_for(func(): return probe.PrefersReachableLoot(), "reachable pickup wins over the nearer blocked pickup"):
+        return
     var charged_bow = hud.get_node("%ChargedBow")
     if not await wait_for(func(): return probe.CanUseChargedBow() == (role == "a") and charged_bow.visible == (role == "a"),
             "charged shot access matches the character template"):

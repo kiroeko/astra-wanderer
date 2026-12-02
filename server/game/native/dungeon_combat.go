@@ -56,7 +56,7 @@ func (state *dungeonCombatState) valid(targets []uint32, seats int, tick netcode
 		if state.ClearedAt != 0 || allDefeated {
 			return false
 		}
-	case combat.DungeonFailed, combat.DungeonReviving, combat.DungeonAwaitingEntrants:
+	case combat.DungeonFailed, combat.DungeonAwaitingEntrants:
 		if state.ClearedAt != 0 {
 			return false
 		}
@@ -126,13 +126,10 @@ func (w *formationExpedition) progressDungeon(tick netcode.Tick, admissionsPendi
 			state.Finisher = event.Source
 		}
 	}
-	if present, alive, revival := w.dungeonRecovery(); present && !alive {
-		switch {
-		case revival:
-			state.Phase = combat.DungeonReviving
-		case admissionsPending && state.Entered < w.dungeonSeats:
+	if !w.hasLivingDungeonFighter() {
+		if admissionsPending && state.Entered < w.dungeonSeats {
 			state.Phase = combat.DungeonAwaitingEntrants
-		default:
+		} else {
 			state.Phase = combat.DungeonFailed
 		}
 		return
@@ -142,6 +139,24 @@ func (w *formationExpedition) progressDungeon(tick netcode.Tick, admissionsPendi
 		state.ClearedAt, state.Phase = tick, combat.DungeonCleared
 		frame.Events = append(frame.Events, netcode.WorldEvent{Kind: combat.DungeonClearedEvent, Source: state.Finisher})
 	}
+}
+
+func (w *formationExpedition) hasLivingDungeonFighter() bool {
+	for index, actor := range w.players {
+		if actor != 0 && w.fighters[index].health > 0 {
+			return true
+		}
+	}
+	// A surviving reserve can take control on the next tick.
+	for _, form := range w.forms {
+		for _, slot := range form.Slots {
+			fighter := form.Fighters[slot]
+			if fighter.Actor == 0 && (fighter.Profile.Health == nil || *fighter.Profile.Health > 0) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (state *dungeonCombatState) frozen() bool {

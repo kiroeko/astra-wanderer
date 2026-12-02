@@ -52,6 +52,7 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/game", "TestPostgresQuestEntryUsesCommittedRoomPosition"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestNodesAndDefeatsSurviveReentry"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestGuardStageFollowsPersistedNodeAndFiltersDefeats"),
+    (f"{SERVER_MODULE}/game", "TestPostgresQuestRoomProjectionRecoversAfterInterruptedDelivery"),
     (f"{SERVER_MODULE}/game", "TestPostgresStableDefeatAndPassiveObjectives"),
     (f"{SERVER_MODULE}/game", "TestPostgresGroundDropsStayInOriginalInstance"),
     (f"{SERVER_MODULE}/game", "TestPostgresWorldLevelUnlockAndAdjustment"),
@@ -107,8 +108,7 @@ if os.name == "nt":
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestDungeonStartsWithReadySeatsWhenEntryGraceEnds"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestActivityRestrictionStaysWithSeatAcrossFighterSwitch"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestActivityRestrictionReachesFighterAdmittedInSameTick"))
-    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestDungeonWaitsForRevivalBeforeFailure"))
-    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestDungeonAllyRevivalSurvivesCasterDefeat"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestDungeonWipeStaysFailed"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresDungeonWaitsForAllocatedTeammate"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresDungeonRewardsUseCompletionRoster/trial-direct"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresDungeonRewardsUseCompletionRoster/trial-station"))
@@ -396,7 +396,7 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, native: Path, 
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresGodotFirstPlayerArrival"))
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresGodotTutorialRevivesInPlace"))
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresGodotConfirmsDungeonExchange"))
-            required.add((f"{SERVER_MODULE}/game/native", "TestPostgresGodotWaitsForSkillBeforeDungeonFailure"))
+            required.add((f"{SERVER_MODULE}/game/native", "TestPostgresGodotReturnsAfterDungeonFailure"))
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresSkywayGodotSceneStreaming"))
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresProductionWorldLifecycles/godot_home_furniture"))
             required.add((f"{SERVER_MODULE}/game/native", "TestPostgresGodotGameDeviceHandoff"))

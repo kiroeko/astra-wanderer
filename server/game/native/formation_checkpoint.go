@@ -72,11 +72,6 @@ func (w *formationExpedition) RestoreReplayState(data []byte) error {
 		return errors.New("dungeon preparation checkpoint contains active guards")
 	}
 	for _, form := range w.forms {
-		for _, fighter := range form.Fighters {
-			if !w.validRevival(fighter) {
-				return errors.New("invalid revival effect in the formation checkpoint")
-			}
-		}
 		if beacon := form.Recovery; beacon != nil {
 			if _, found := w.layout.Revival(beacon.Point); !found || beacon.NextPulse <= w.tick ||
 				beacon.NextPulse-w.tick > netcode.Tick(w.rate) {

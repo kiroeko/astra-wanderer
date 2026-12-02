@@ -37,7 +37,6 @@ func characterAdmission(character characters.Profile, templates TemplateCatalog,
 	profile := growth.profile(saved, preset)
 	spec, _ := templates.lookup(character.Template)
 	profile.ProjectileActions = spec.ProjectileActions
-	profile.Revival = spec.Revival
 	spec.addSkillBonuses(&profile, saved.Growth)
 	if point, found := saved.Positions[mapID]; spawn == nil && mapID != "" && found {
 		spawn = &point

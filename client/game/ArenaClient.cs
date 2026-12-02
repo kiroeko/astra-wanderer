@@ -145,8 +145,6 @@ public partial class ArenaClient : Node2D
             QueueExpeditionProjectile(OrdinaryBowAction, aimAtMouse: true);
         if (gameInput && Input.IsActionJustPressed("expedition_charged_bow"))
             QueueExpeditionProjectile(ChargedBowAction, aimAtMouse: true);
-        if (gameInput && Input.IsActionJustPressed("expedition_revive_ally"))
-            QueueAllyRevival();
         if (gameInput && Input.IsActionJustPressed("arena_restart"))
             RequestRestart();
         UpdateExplorationInteraction(delta);
@@ -1028,7 +1026,6 @@ public partial class ArenaClient : Node2D
         AddKeys("arena_interact", Key.F);
         AddKeys("expedition_bow", Key.E);
         AddKeys("expedition_charged_bow", Key.T);
-        AddKeys("expedition_revive_ally", Key.H);
         AddKeys("formation_1", Key.Key1);
         AddKeys("formation_2", Key.Key2);
         AddKeys("formation_3", Key.Key3);

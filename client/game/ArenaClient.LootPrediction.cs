@@ -77,7 +77,8 @@ public partial class ArenaClient
 
     private GuardLootPreview? NearbyLootPreview(Position position) => _guardLootPreviews.Values
             .Where(preview => !_queuedLootPickups.Contains(preview.Sequence) &&
-                DistanceSquared(preview.Position, position) <= PickupDistance * PickupDistance)
+                DistanceSquared(preview.Position, position) <= PickupDistance * PickupDistance &&
+                CanReachInteraction(position, preview.Position))
             .MinBy(preview => DistanceSquared(preview.Position, position));
 
     private async void QueueProvisionalPickup(BackendGrant grant, GuardLootPreview preview)

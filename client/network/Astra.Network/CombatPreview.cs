@@ -6,6 +6,36 @@ public readonly record struct ProjectileImpactPreview(uint Target, Position Posi
 /// <summary>Local combat estimates for presentation. Actor states remain authoritative.</summary>
 public static class CombatPreview
 {
+    public static ActorState? SelectMeleeTarget(ActorState attacker, Position from, ReadOnlySpan<ActorState> actors,
+        uint firstTarget, Func<Position, Position, bool> clearPath)
+    {
+        ActorState? nearest = null;
+        ActorState? reachable = null;
+        var nearestDistance = double.PositiveInfinity;
+        var reachableDistance = double.PositiveInfinity;
+        foreach (var target in actors)
+        {
+            if (target.Id < firstTarget || target.Health <= 0 || target.Space != attacker.Space)
+                continue;
+            var x = (double)target.Position.X - from.X;
+            var z = (double)target.Position.Z - from.Z;
+            var distance = x * x + z * z;
+            if (distance < nearestDistance)
+            {
+                nearest = target;
+                nearestDistance = distance;
+            }
+            if (distance < reachableDistance && TryMeleeImpact(attacker, from, target, target.Position, out _) &&
+                clearPath(from, target.Position))
+            {
+                reachable = target;
+                reachableDistance = distance;
+            }
+        }
+        // Keep a visible aim when movement during windup can bring it into reach.
+        return reachable ?? nearest;
+    }
+
     public static bool TryMeleeImpact(ActorState attacker, Position from, ActorState target, Position to,
         out HitPreview impact)
     {

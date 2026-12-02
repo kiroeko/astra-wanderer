@@ -82,7 +82,7 @@ func TestPostgresDungeonWaitsForAllocatedTeammate(t *testing.T) {
 	defeatDungeonWarden(t, ctx, guest, connection)
 }
 
-func TestPostgresGodotWaitsForSkillBeforeDungeonFailure(t *testing.T) {
+func TestPostgresGodotReturnsAfterDungeonFailure(t *testing.T) {
 	dsn, dll, godot := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL"), os.Getenv("ASTRA_TEST_GODOT_EXE")
 	if dsn == "" || dll == "" || godot == "" {
 		t.Skip("requires PostgreSQL, GNS and the Godot .NET executable")
@@ -93,16 +93,16 @@ func TestPostgresGodotWaitsForSkillBeforeDungeonFailure(t *testing.T) {
 	pilot := createDungeonPilotWithLowHealth(t, fixture)
 	fixture.call(t, http.MethodDelete, "/v1/sessions/current", pilot.session.AccessToken, nil, nil, http.StatusNoContent)
 	if output, err := exec.CommandContext(ctx, "python", "-B", "../../scripts/prepare_godot_fixture.py", godot, fixture.work).CombinedOutput(); err != nil {
-		t.Fatalf("prepare the Godot dungeon revival: %v\n%s", err, output)
+		t.Fatalf("prepare the Godot dungeon failure fixture: %v\n%s", err, output)
 	}
-	script, err := filepath.Abs("testdata/godot-dungeon-revival.gd")
+	script, err := filepath.Abs("testdata/godot-dungeon-failure.gd")
 	if err != nil {
 		t.Fatal(err)
 	}
 	run := exec.CommandContext(ctx, godot, "--headless", "--path", filepath.Join(fixture.work, "scene"), "--max-fps", "90", "--script", script)
-	run.Env = append(os.Environ(), "ASTRA_REVIVAL_ORIGIN="+fixture.origin, "ASTRA_REVIVAL_USERNAME="+pilot.username, "ASTRA_REVIVAL_PASSWORD="+pilot.password)
+	run.Env = append(os.Environ(), "ASTRA_DUNGEON_ORIGIN="+fixture.origin, "ASTRA_DUNGEON_USERNAME="+pilot.username, "ASTRA_DUNGEON_PASSWORD="+pilot.password)
 	output, err := run.CombinedOutput()
-	if err != nil || !strings.Contains(string(output), "DUNGEON_REVIVAL_GODOT_PASS") {
-		t.Fatalf("Godot did not wait for the skill, then present a terminal failure: %v\n%s", err, output)
+	if err != nil || !strings.Contains(string(output), "DUNGEON_FAILURE_GODOT_PASS") {
+		t.Fatalf("Godot did not present a terminal failure and return to the player's world: %v\n%s", err, output)
 	}
 }

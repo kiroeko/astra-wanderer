@@ -24,7 +24,6 @@ type PlayerProfile struct {
 	Health          *int32            `json:"health,omitempty"`
 	Campaign        bool              `json:"campaign,omitempty"`
 	BeaconPrincipal string            `json:"beacon_principal,omitempty"`
-	Revival         RevivalSkills     `json:"revival,omitzero"`
 	// ProjectileActions comes from the admitted character's authored template.
 	ProjectileActions     []uint32            `json:"projectile_actions,omitempty"`
 	RangedDamageBonus     int32               `json:"ranged_damage_bonus,omitempty"`
@@ -94,9 +93,6 @@ func (a FighterAttributes) Effective() FighterAttributes {
 }
 
 func (p PlayerProfile) Validate() error {
-	if err := p.Revival.Validate(); err != nil {
-		return err
-	}
 	if p.BeaconPrincipal != "" && (!p.Campaign || !keys.Valid(p.BeaconPrincipal, 64)) {
 		return errors.New("invalid beacon visit principal")
 	}

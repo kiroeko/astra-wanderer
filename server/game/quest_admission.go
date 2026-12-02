@@ -41,6 +41,9 @@ func (s *Service) PreparePlayerAdmission(ctx context.Context, room directory.Roo
 	for _, quest := range s.quests {
 		cursor := cursors[quest.Key]
 		if quest.RoomVariant == room.Mode {
+			if err := s.checkQuestRoomAdmission(ctx, room.ID, profile.AccountID); err != nil {
+				return nil, err
+			}
 			records := s.worldPolicies[room.Mode].RecordChanges
 			if cursor.Key == "" || cursor.Completed || room.Personal != records || !room.Unlisted || room.Owner != profile.AccountID ||
 				quest.entryTrigger() == questEnterInteract && !cursor.EntryAuthorized || quest.Kind == "main" && !cursor.Entered ||

@@ -147,7 +147,8 @@ public partial class ArenaClient
     }
 
     private BackendLoot? NearbyLoot(Position position) => _visibleLoot
-        .Where(loot => !_claimingLoot.Contains(loot.Id) && DistanceSquared(loot.Position, position) <= PickupDistance * PickupDistance)
+        .Where(loot => !_claimingLoot.Contains(loot.Id) && DistanceSquared(loot.Position, position) <= PickupDistance * PickupDistance &&
+            CanReachInteraction(position, loot.Position))
         .MinBy(loot => DistanceSquared(loot.Position, position));
 
     private BackendPortal? NearbyPortal(Position position) => _visiblePortals

@@ -429,9 +429,11 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 	workers.Go(func() { api.Matchmaker().Run(matchCtx) })
 	workers.Go(func() { rooms.RunMaintenance(runCtx, logger) })
 	if host.Role.AllowsRooms() {
+		localRooms := func() []roomdirectory.RoomView { return rooms.List("", "", true) }
 		workers.Go(func() {
-			gameService.RunWorldCombatProjection(runCtx, func() []roomdirectory.RoomView { return rooms.List("", "", true) }, logger)
+			gameService.RunWorldCombatProjection(runCtx, localRooms, logger)
 		})
+		workers.Go(func() { gameService.RunQuestRoomProjection(runCtx, localRooms, logger) })
 	}
 	workers.Go(func() {
 		jobs.Periodic(runCtx, time.Minute, time.Second, nil, func(work context.Context) {

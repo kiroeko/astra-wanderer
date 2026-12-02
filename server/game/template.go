@@ -13,15 +13,14 @@ import (
 )
 
 type TemplateSpec struct {
-	Key                   string               `json:"key"`
-	Name                  string               `json:"name"`
-	Initial               json.RawMessage      `json:"initial"`
-	ProjectileActions     []uint32             `json:"projectile_actions,omitempty"`
-	UnlockCost            *assets.ItemStack    `json:"unlock_cost,omitempty"`
-	RequiresAcquisition   bool                 `json:"requires_acquisition,omitempty"`
-	ConstellationMaterial string               `json:"constellation_material,omitempty"`
-	SkillGrowth           []SkillGrowthSpec    `json:"skill_growth,omitempty"`
-	Revival               combat.RevivalSkills `json:"revival,omitzero"`
+	Key                   string            `json:"key"`
+	Name                  string            `json:"name"`
+	Initial               json.RawMessage   `json:"initial"`
+	ProjectileActions     []uint32          `json:"projectile_actions,omitempty"`
+	UnlockCost            *assets.ItemStack `json:"unlock_cost,omitempty"`
+	RequiresAcquisition   bool              `json:"requires_acquisition,omitempty"`
+	ConstellationMaterial string            `json:"constellation_material,omitempty"`
+	SkillGrowth           []SkillGrowthSpec `json:"skill_growth,omitempty"`
 }
 
 // TemplateCatalog owns the validated startup definitions and never exposes its
@@ -59,9 +58,6 @@ func NewTemplateCatalog(specs []TemplateSpec) (TemplateCatalog, error) {
 		}
 		if err := validateSkillGrowth(spec.SkillGrowth); err != nil {
 			return TemplateCatalog{}, fmt.Errorf("[%d].skill_growth: %w", i, err)
-		}
-		if err := spec.Revival.Validate(); err != nil {
-			return TemplateCatalog{}, fmt.Errorf("[%d].revival: %w", i, err)
 		}
 		if spec.UnlockCost != nil && !validGrowthCost(*spec.UnlockCost) {
 			return TemplateCatalog{}, fmt.Errorf("[%d].unlock_cost: invalid material cost", i)

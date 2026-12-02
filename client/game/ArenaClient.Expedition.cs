@@ -31,8 +31,6 @@ public partial class ArenaClient
         _expeditionVisible.Clear();
         _expeditionDeparted.Clear();
         var playerCount = 1;
-        var nearestDistance = double.PositiveInfinity;
-        ActorState? target = null;
         ArenaFighter? spectated = null;
         foreach (var state in client.LatestActors)
         {
@@ -61,15 +59,6 @@ public partial class ArenaClient
                     if (state.Health > 0 && spectated is null)
                         spectated = fighter;
                 }
-                continue;
-            }
-            if (state.Health <= 0)
-                continue;
-            var distance = fighter!.Position.DistanceSquaredTo(_player.Position);
-            if (distance < nearestDistance)
-            {
-                nearestDistance = distance;
-                target = state;
             }
         }
 
@@ -84,6 +73,8 @@ public partial class ArenaClient
             _expeditionFighters.Remove(actor);
         }
 
+        var target = CombatPreview.SelectMeleeTarget(local.State, SampleWorldPosition(local), client.LatestActors,
+            DummyId, CanReachInteraction);
         _expeditionTarget = target?.Id ?? 0;
         _hud.SetExpeditionTarget(target);
         _sessionFinished = local.State.Health <= 0;
@@ -99,7 +90,6 @@ public partial class ArenaClient
             {
                 "preparing" => _managedGrant?.Room.Capacity > 1 ? "等待队友进入…" : "正在准备挑战…",
                 "failed" => "挑战失败 · 可离开秘境",
-                "reviving" => "等待复活效果结算…",
                 "awaiting_entrants" => "等待队友进场…",
                 _ => awaitingSwitch ? "正在切换角色…" : "队伍已倒下 · 观战",
             };

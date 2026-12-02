@@ -21,9 +21,6 @@ type formationFighter struct {
 	ExitAfter    netcode.Tick
 	ParkedAt     netcode.Tick
 	ControlTicks uint64
-	Revival      *pendingRevival `json:",omitempty"`
-	SelfRevived  bool            `json:",omitempty"`
-	NextRevival  netcode.Tick    `json:",omitempty"`
 }
 
 type formationSeat struct {
@@ -169,7 +166,7 @@ func (w *formationExpedition) parkBodies(input *netcode.TickInput) error {
 		form := w.forms[seat]
 		for _, id := range slices.Sorted(maps.Keys(form.Fighters)) {
 			body := form.Fighters[id]
-			if body.Actor == 0 || body.ExitAfter == 0 || input.Tick < body.ExitAfter || body.Revival != nil || w.hasPendingEffects(body.Actor) {
+			if body.Actor == 0 || body.ExitAfter == 0 || input.Tick < body.ExitAfter || w.hasPendingEffects(body.Actor) {
 				continue
 			}
 			if err := w.parkBody(input, body); err != nil {
@@ -303,10 +300,6 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 			if command.ControlledActor != body.Actor {
 				continue
 			}
-			if command.Kind == combat.AllyRevivalAction {
-				applied[i] = w.castAllyRevival(input.Tick, command, body)
-				continue
-			}
 			if command.Kind == combat.SwitchFighterAction {
 				maySwitch := !w.layout.ForbidCharacterSwitch && (form.Activity == nil || !form.Activity.LockCharacterSwitch)
 				if maySwitch && len(command.Payload) == 1 && int(command.Payload[0]) < len(form.Slots) {
@@ -363,9 +356,6 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 	}
 	frame.SignalResults = results
 	if err := w.recoverAtBeacons(input.Players, &frame); err != nil {
-		return netcode.Frame{}, err
-	}
-	if err := w.settleRevival(input.Tick, &frame); err != nil {
 		return netcode.Frame{}, err
 	}
 	w.sampleControl(input.Players)

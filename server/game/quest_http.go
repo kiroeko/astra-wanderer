@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"slices"
 	"time"
@@ -186,14 +185,20 @@ func (s *Service) changeRoomQuest(w http.ResponseWriter, r *http.Request, user i
 	var view QuestView
 	err := s.Exploration.WithMember(r.PathValue("room"), user, input.Character, func(seat ExplorationSeat) error {
 		member := seat.Observation()
-		var policy combat.ActivityPolicy
+		var projection questRoomProjection
 		apply := func(tx *sql.Tx, observed RoomObservation) error {
 			member = observed
 			if !member.HasActor {
 				return errQuestObjective
 			}
+			var policy combat.ActivityPolicy
 			var err error
 			view, policy, err = s.changeRoomQuestTx(ctx, tx, user.ID, r.PathValue("step"), action, member, quest, input.Interaction)
+			if err != nil {
+				return err
+			}
+			retire := quest.RoomVariant == member.Mode && view.Status != "entered"
+			projection, err = saveQuestRoomProjection(ctx, tx, member, user.ID, policy, retire)
 			return err
 		}
 		var err error
@@ -219,26 +224,10 @@ func (s *Service) changeRoomQuest(w http.ResponseWriter, r *http.Request, user i
 		if err != nil {
 			return err
 		}
-		if quest.RoomVariant == member.Mode && view.Status != "entered" && s.CloseQuestRoom != nil {
-			err := s.CloseQuestRoom(ctx, member.ID, user.ID)
-			if errors.Is(err, postgres.ErrNotFound) {
-				return nil
-			}
-			return err
-		}
-		if policy.Revision == 0 || s.SignalRoom == nil {
+		if projection.generation == 0 {
 			return nil
 		}
-		seatID := member.Actor.ControlledBy
-		if seatID == 0 {
-			seatID = member.Actor.ID
-		}
-		payload, err := json.Marshal(combat.ActivityUpdate{Seat: seatID, Policy: policy})
-		if err != nil {
-			return err
-		}
-		_, err = s.SignalRoom(ctx, member.ID, combat.ActivitySignal, payload)
-		return err
+		return s.applyQuestRoomProjection(ctx, projection)
 	})
 	if err == nil && quest.PlayerXP > 0 && action == completeQuestStep && view.Status == "completed" {
 		s.publishWorldCombatRank(ctx, user.ID)
