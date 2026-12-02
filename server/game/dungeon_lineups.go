@@ -219,8 +219,7 @@ func (s *Service) dungeonPartyHoldsLineup(ctx context.Context, tx *sql.Tx, mode,
 	return false, nil
 }
 
-func (s *Service) prepareDungeonFormation(ctx context.Context, activity Activity, account string, profile combat.PlayerProfile) ([]byte, error) {
-	db := s.Store.DB()
+func (s *Service) prepareDungeonFormation(ctx context.Context, db dungeonReader, activity Activity, account string, profile combat.PlayerProfile) ([]byte, error) {
 	if err := s.checkDungeonMember(ctx, db, activity, account, time.Now()); err != nil {
 		return nil, err
 	}

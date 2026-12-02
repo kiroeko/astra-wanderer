@@ -554,7 +554,6 @@ def run_profile(args, report):
                 if args.cpus:
                     env["GOMAXPROCS"] = str(len(args.cpus))
                 stage = "host"
-                subprocess.run([exe, "migrate", "-config", config], cwd=directory, env=env, check=True, timeout=30, stdout=sys.stderr)
                 username, password = "profile-rooms", secrets.token_hex(24)
                 provision_admin(exe, directory, env, username, password, "Room Load Observer")
                 with game_host(exe, args.native, directory, env, "profile-rooms", expose_process=True) as (origin, process), ExitStack() as stack:

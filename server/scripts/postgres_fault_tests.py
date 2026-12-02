@@ -203,7 +203,6 @@ def check_drop_journal(database, directory, native, env, *, start_host):
                          database={"dsn": postgres_application(database.dsn, application)})
     restart = host_config(directory, "drop-restart.json", host=settings,
                           database={"dsn": postgres_application(database.dsn, application + "-restart")})
-    subprocess.run([binary, "migrate", "-config", config], env=env, cwd=directory, check=True, timeout=20)
 
     def blocked_writers(holder):
         return psql(database, f"""

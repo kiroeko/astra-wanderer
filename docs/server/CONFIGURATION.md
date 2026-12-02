@@ -1,6 +1,6 @@
 # 服务端启动配置
 
-在 `server` 目录把示例复制为 `configs/config.local.json`。在这份 JSON 填写 PostgreSQL 连接、需要的服务密钥和初始管理员。Git 忽略 `configs/*.local.json`。首次运行或开发期调整结构后，先建一个空开发库并更新本机配置，再安装当前 v1 表结构。[配置示例](../../server/configs/config.example.json) · [持久化数据协议](DATA.md)
+在 `server` 目录把示例复制为 `configs/config.local.json`。在这份 JSON 填写 PostgreSQL 连接、需要的服务密钥和初始管理员。Git 忽略 `configs/*.local.json`。首次运行或开发期调整结构后，把配置指向空库。`serve` 或 `provision-admin` 首次连接时会直接安装当前 v1 表结构。[配置示例](../../server/configs/config.example.json) · [持久化数据协议](DATA.md)
 
 ```powershell
 if (!(Test-Path ./configs/config.local.json)) {
@@ -8,7 +8,6 @@ if (!(Test-Path ./configs/config.local.json)) {
 }
 # 填好本机文件后执行
 go run ./cmd/astra check-config
-go run ./cmd/astra migrate
 go run ./cmd/astra provision-admin
 go run ./cmd/astra serve
 ```
@@ -17,7 +16,7 @@ go run ./cmd/astra serve
 
 宿主启动后，具有 `hosts.config` 权限的运营人员可以在运营台对照节点的实际生效值。[查看宿主生效配置](HOST_CONFIGURATION.md)
 
-`serve`、`migrate`、`check-config` 和 `provision-admin` 共用 JSON 配置。使用 `-config` 选择文件，省略时依次检查工作目录的 `configs/config.local.json`、可执行文件旁的同名相对路径，以及工作目录的 `server/configs/config.local.json`。只读取首个命中的文件，显式选中的文件必须存在。没有发现本机文件时使用内置默认值。示例文件用于复制。
+`serve`、`check-config`、`provision-admin` 和 `init-db` 共用 JSON 配置。使用 `-config` 选择文件，省略时依次检查工作目录的 `configs/config.local.json`、可执行文件旁的同名相对路径，以及工作目录的 `server/configs/config.local.json`。只读取首个命中的文件，显式选中的文件必须存在。没有发现本机文件时使用内置默认值。示例文件用于复制。
 
 各字段先取内置默认值，再读取选中的 JSON，最后应用显式命令行参数，包括 `-cluster=false`。例如 `go run ./cmd/astra serve -config ./configs/staging.json -node test-2` 只读取 staging 文件，节点名取命令行的值。配置只在进程启动时读取。修改部署中的文件后排空并重启相应宿主。每个集群节点都读取自己的文件。
 
@@ -29,7 +28,7 @@ go run ./cmd/astra serve
 
 `database.ssl_mode` 可设 `disable`、`require`、`verify-ca` 或 `verify-full`。省略时，`localhost` 与 IP 回环地址使用 `disable`，其他地址使用校验服务端证书和主机名的 `verify-full`。
 
-也可设置 `database.dsn`，填写有明确数据库名的 PostgreSQL URL 或连接参数串。需要 `sslrootcert` 等选项时可用这种形式。`dsn` 和独立连接字段二选一，两种形式都可配置 `pool`。初始化和运行使用不同数据库权限时，可分别用 `-config` 选择两份配置。
+也可设置 `database.dsn`，填写有明确数据库名的 PostgreSQL URL 或连接参数串。需要 `sslrootcert` 等选项时可用这种形式。`dsn` 和独立连接字段二选一，两种形式都可配置 `pool`。首次建表需要在 `public` 里创建表和函数的权限。如果宿主使用权限更窄的数据库账号，可以先用建表账号运行 `astra init-db -config ./configs/bootstrap.json`，再用运行配置开服。
 
 ### PostgreSQL 连接池预算
 
@@ -88,7 +87,7 @@ URL 未配置或 Redis 不可用时，宿主每 750 毫秒按需从 PostgreSQL �
 | `matchmaker` | 需要集群。运行匹配调度，通过 HTTP 将房间操作路由到对应宿主。部署只需 Go 程序及共享服务的配置。 |
 | `room` | 需要集群。运行房间并接受 UDP。HTTP 可接收匹配申请和玩家确认，由调度节点处理后续分配。 |
 
-拆分部署时至少启动一个匹配节点和一个房间节点，并为每个节点分配独立的 `host.node`。集群节点共享由当前程序从空库初始化的 v1 PostgreSQL schema，匹配节点与相关房间节点部署一致的玩法目录和规则。首次启动仍使用上文的 `migrate` 和生产初始化入口。可用 `-role` 覆盖角色并用 `check-config` 核对。[调度、迟答与故障恢复](MATCHMAKING.md#集群调度)
+拆分部署时至少启动一个匹配节点和一个房间节点，并为每个节点分配独立的 `host.node`。集群节点共享 PostgreSQL，首个连接空库的宿主安装当前 v1，其他节点等待这笔事务完成。匹配节点与相关房间节点部署一致的玩法目录和规则。可用 `-role` 覆盖角色并用 `check-config` 核对。[调度、迟答与故障恢复](MATCHMAKING.md#集群调度)
 
 ### 两台机器都运行房间
 

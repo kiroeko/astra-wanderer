@@ -76,7 +76,6 @@ def check_release(directory, native, env, database, package):
     if refusal.returncode == 0 or "verify server release native library" not in refusal.stderr:
         raise RuntimeError("The server did not refuse the pinned native artifact mismatch.")
 
-    subprocess.run([server, "migrate", "-config", good], cwd=SERVER, env=env, check=True, timeout=30)
     operator, operator_password = "release-observer", secrets.token_hex(20)
     provision_admin(server, directory, env, operator, operator_password, "Release observer")
     with game_host(server, native, directory, env, "release-authority", config=good) as authority:
@@ -182,7 +181,6 @@ def check_release_matrix(directory, env, database, pairs):
         if refusal.returncode == 0 or "Client release file does not match its manifest: astra_native.dll" not in refusal.stderr:
             raise RuntimeError(f"The exported client {label} did not reject the swapped DLL: {refusal.stdout}{refusal.stderr}")
 
-    subprocess.run([left.server, "migrate", "-config", configs[0]], cwd=directory, env=env, check=True, timeout=30)
     with ExitStack() as hosts:
         authorities = []
         entries = []

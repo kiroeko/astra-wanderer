@@ -122,7 +122,7 @@ var rulesets = []rulesetDeclaration{
 		bind: func(mode *backend.Mode, declaration modeDeclaration, _ *backend.RewardQueue, effects *outbox.Journal) {
 			if declaration.dungeon != nil {
 				mode.Options.CommitEvents = game.DungeonClearCommitter(effects.Submit, mode.Key, declaration.dungeon)
-			} else if declaration.layout.HasWorldLoot() || declaration.layout.OrdinaryGuardRespawnSeconds != 0 || declaration.layout.UsesWorldRank() {
+			} else if declaration.layout.ReportsSpatialGuardDefeats() {
 				bindWorldRewards(mode, declaration, effects)
 			}
 		},

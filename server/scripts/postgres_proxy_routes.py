@@ -127,7 +127,6 @@ def check_proxy_routes(directory, native, env, postgres, traefik):
     work.mkdir()
     binary = work / "astra-proxy.exe"
     subprocess.run(["go", "build", "-o", binary, "./cmd/astra"], cwd=SERVER, env=env, check=True, timeout=60)
-    subprocess.run([binary, "migrate", "-config", directory / "isolated.json"], cwd=work, env=env, check=True, timeout=20)
     username, password = "proxy-" + secrets.token_hex(8), secrets.token_hex(24)
     provision_admin(binary, directory, env, username, password, "Public proxy check")
 

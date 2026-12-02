@@ -179,18 +179,18 @@ func (s *Service) applyRoomFormation(w http.ResponseWriter, r *http.Request, use
 		if !member.HasActor || member.Actor.ControlledBy == 0 {
 			return errFormationInCombat
 		}
-		var err error
-		selected, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (Formation, error) {
+		admission, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (combat.FormationAdmission, error) {
 			if _, err := seat.LockCharacter(ctx, tx); err != nil {
-				return Formation{}, err
+				return combat.FormationAdmission{}, err
 			}
-			return readFormation(ctx, tx, user.ID, input.Formation)
+			var err error
+			selected, err = readFormation(ctx, tx, user.ID, input.Formation)
+			if err != nil {
+				return combat.FormationAdmission{}, err
+			}
+			active := formationLead(selected, combat.ReadView(member.Actor).GetCharacterId())
+			return s.formationAdmission(ctx, tx, user.ID, selected, active)
 		})
-		if err != nil {
-			return err
-		}
-		active := formationLead(selected, combat.ReadView(member.Actor).GetCharacterId())
-		admission, err := s.formationAdmission(ctx, user.ID, selected, active)
 		if err != nil {
 			return err
 		}

@@ -59,6 +59,8 @@
 
 守卫战果记录地图、稳定出生键、发生时间和贡献角色。任务按该账号当时已进入的节点、地图和出生键计数。无奖励的守卫也可以推进任务。专用任务地图可以配置自己的怪物组。机关目标核对当前世界已经持久化的指定机关，地图回收后依然沿用这些进度。
 
+3D 永久世界把命中贡献记到实际参与的席位，并随模拟检查点保存。恢复后另一位玩家完成最后一击时，两人的贡献均可推进相应任务。[3D 检查点回归](../../server/game/native/spatial_expedition_test.go)
+
 专用任务地图的每个节点可声明当前启用的守卫出生点。切换节点时，任务进度和房间应应用的策略在同一 PostgreSQL 事务提交。结束或退出专用任务地图时，同一事务记录关闭要求。宿主优先立即应用，并在请求断开或暂时超时时补发。新宿主从检查点恢复后重新核对最新策略，旧回执无法覆盖更新的房间状态。正在关闭的任务房会拒绝再次入场。区块按需激活本阶段守卫，停用的守卫保留已有生命值和位置，结束其尚未落地的近战动作。上阶段的迟到战果不能推进新节点。[存档与投影故障验收](../../server/game/quest_guard_stages_postgres_test.go) · [阶段切换及检查点验收](../../server/game/native/expedition_guard_stage_test.go) · [GNS 联测](../../server/game/native/world_lifecycle_windows_test.go)
 
 任务的活动范围和换人限制绑定房间席位。主动或阵亡切换角色时，新的受控角色继续遵循该席的最新任务修订。[切人交错回归](../../server/game/native/formation_expedition_test.go)
@@ -189,7 +191,7 @@ $env:ASTRA_TEST_GODOT_EXE = 'C:/public/Godot_v472/Godot_v4.7.2-stable_mono_win64
 python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --native server/out/bridge/Release/astra_native.dll --client -- ./game ./game/native -run '^TestPostgres(QuestNodesAndDefeatsSurviveReentry|ProductionWorldLifecycles|GodotExpeditionPursuitAcrossOneRoomSeam)$' -v
 ```
 
-本轮更新当前 v1 初始表。需要试玩新版本时，按预发布流程为它创建空 PostgreSQL 库并运行 `astra migrate`。[持久化数据规则](DATA.md)
+本轮更新当前 v1 初始表。试玩新版本时，把配置指向空 PostgreSQL 库，宿主启动时直接按当前定义建表。[持久化数据规则](DATA.md)
 
 ## 玩家资料、进度与奖励验收
 

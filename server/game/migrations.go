@@ -6,6 +6,8 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/schema"
 )
 
 //go:embed migrations/*.sql
@@ -14,6 +16,18 @@ var migrations embed.FS
 type SchemaStore interface {
 	GameplayPersistence
 	ApplyMigrations(context.Context, fs.FS, string) error
+}
+
+// InstallSchemaTx adds the current game v1 tables after the platform tables.
+func InstallSchemaTx(ctx context.Context, tx *sql.Tx) error {
+	ddl, err := migrations.ReadFile("migrations/00001_initial.sql")
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, string(ddl)); err != nil {
+		return err
+	}
+	return schema.RecordV1Tx(ctx, tx, "game_schema_version")
 }
 
 // Migrate installs the game-owned tables after the platform schema.
@@ -32,7 +46,7 @@ func Migrate(ctx context.Context, store SchemaStore) error {
 func CheckSchema(ctx context.Context, store GameplayPersistence) error {
 	var version sql.NullInt64
 	if err := store.DB().QueryRowContext(ctx, "SELECT MAX(version_id) FROM game_schema_version WHERE is_applied = TRUE").Scan(&version); err != nil {
-		return fmt.Errorf("check game schema, run the migrate command first: %w", err)
+		return fmt.Errorf("check installed game schema: %w", err)
 	}
 	if !version.Valid || version.Int64 != 1 {
 		return fmt.Errorf("game schema version %v, expected 1", version)

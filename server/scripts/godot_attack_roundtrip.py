@@ -374,8 +374,6 @@ def run(args, report):
         cfg = work / "isolated.json"
         cfg.write_text(json.dumps({"format_version": 1, "database": {"dsn": database.dsn},
                                    "host": {"cluster_key": secrets.token_hex(32)}}), encoding="utf-8")
-        subprocess.run([binary, "migrate", "-config", cfg], cwd=SERVER, env=env, check=True, timeout=30,
-                       creationflags=subprocess.CREATE_NO_WINDOW)
         game = prepare(args.godot, work, SERVER / "game/native/testdata/GodotFixtureAdmission.cs")
         for label in dict.fromkeys(args.case or PROFILES):
             profile = PROFILES[label]

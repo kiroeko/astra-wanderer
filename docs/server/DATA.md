@@ -1,6 +1,6 @@
 # 持久化数据协议 v1
 
-Go 通过 `database/sql` 和 pgx 驱动访问 PostgreSQL。`astra migrate` 先安装选定平台组件，再安装玩法表。平台组件及其 v1 注册记录在同一事务提交，`goose_db_version` 和 `game_schema_version` 保留各自的初始化记录。两组初始化使用同一个 PostgreSQL advisory lock 键。宿主启动时只读校验安装名单与结构。首次上线前只维护当前 v1 建表 SQL。已有开发库沿用预发布的空库重建流程，新建数据库后执行 `astra migrate`，再通过当前入口生成账号、角色和运营数据。[平台组件与空库验收](MODULES.md) · [玩法建表 SQL](../../server/game/migrations/)
+Go 通过 `database/sql` 和 pgx 访问 PostgreSQL。Astra 首次连接空库时，在同一事务安装当前 v1 的平台组件、玩法表和登记信息。不同宿主通过 PostgreSQL advisory lock 串行检查并初始化。对已有表的库，启动只检查当前结构，发现旧结构或缺表即报错。开发期结构有变时，把配置指向空库再启动，账号、角色和运营数据由当前入口重新生成。[平台组件与空库验收](MODULES.md) · [玩法建表 SQL](../../server/game/migrations/)
 
 ## 玩家存档
 

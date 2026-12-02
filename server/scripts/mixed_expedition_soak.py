@@ -240,7 +240,6 @@ def local(args):
         sdk = sdk_build(workspace, native)
         binary, config = prepare(workspace, workspace, {"format_version": 1, "database": {"dsn": pg.dsn}},
                                  args.records, args.interval_ticks, native=native)
-        subprocess.run([binary, "migrate", "-config", config], check=True, timeout=45)
         with game_host(binary, native, workspace, dict(os.environ), "mixed-soak", config=config, cluster=False) as url:
             report = drive(args, url, url, sdk, kind="loopback", node="mixed-soak")
         if report["completed"]:
@@ -333,7 +332,7 @@ def main():
         if args.command == "prepare":
             binary, config = prepare(args.directory.resolve(), args.config.resolve().parent, read_json(args.config),
                                      args.records, args.interval_ticks, native=args.native.resolve() if args.native else None)
-            print(f"{binary} migrate -config {config}\n{binary} serve -config {config}")
+            print(f"{binary} serve -config {config}")
         elif args.command == "run":
             return remote(args)
         elif args.command == "local":

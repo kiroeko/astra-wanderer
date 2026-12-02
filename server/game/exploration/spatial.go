@@ -65,6 +65,10 @@ func (m Layout) UsesSpatialFormation() bool {
 	return m.Spatial != nil && (m.SpatialCampaign || m.Dungeon != nil)
 }
 
+func (m *Layout) ReportsSpatialGuardDefeats() bool {
+	return m.Dungeon == nil && (m.UsesWorldRank() || m.HasWorldLoot() || m.OrdinaryGuardRespawnSeconds != 0)
+}
+
 func (m *Layout) SceneIndex(revision string) (SceneIndex, bool) {
 	if m.Spatial == nil || m.spatialRevision == "" || revision != m.spatialRevision {
 		return SceneIndex{}, false

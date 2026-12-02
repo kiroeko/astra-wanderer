@@ -159,9 +159,6 @@ func startNativeWorldFixture(t *testing.T, ctx context.Context, modes, special [
 		t.Fatal(err)
 	}
 	binary := buildProductionRecoveryHost(t, ctx, work)
-	if output, err := exec.CommandContext(ctx, binary, "migrate", "-config", config).CombinedOutput(); err != nil {
-		t.Fatalf("migrate Skyway fixture: %v\n%s", err, output)
-	}
 	if len(administrators) != 0 {
 		if output, err := exec.CommandContext(ctx, binary, "provision-admin", "-config", config).CombinedOutput(); err != nil {
 			t.Fatalf("provision Skyway operator: %v\n%s", err, output)

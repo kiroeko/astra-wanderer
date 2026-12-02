@@ -1,6 +1,6 @@
 # Docker Compose 部署
 
-首版用一个 `combined` 宿主提供 HTTPS API、匹配和 GNS UDP 房间。Compose 先等 PostgreSQL 17 就绪，再运行一次 `migrate`，迁移成功后启动 Astra。`postgres_data` 卷保存数据库，`astra_state` 卷保存该宿主的待提交事件日志。Redis 可选，PostgreSQL 和 Redis 的端口仅在 Compose 网络内使用。[服务端部署与备份](BACKEND.md)
+首版用一个 `combined` 宿主提供 HTTPS API、匹配和 GNS UDP 房间。Compose 等 PostgreSQL 17 就绪后启动 Astra，Astra 首次连接空库时建立当前 v1 表结构。`postgres_data` 卷保存数据库，`astra_state` 卷保存该宿主的待提交事件日志。Redis 可选，PostgreSQL 和 Redis 的端口仅在 Compose 网络内使用。[服务端部署与备份](BACKEND.md)
 
 ## 生成部署压缩包
 
@@ -18,7 +18,7 @@ python server/scripts/package_deploy.py --ref HEAD --package server --package ad
 | `server` | 所选架构的 Ubuntu 服务端 Compose 构建文件和部署文档 |
 | `admin` | 可单独更新的运营台 `admin/dist` |
 
-可以重复指定 `--package` 和 `--arch`。服务端架构默认为 `amd64`。指定 `--arch arm64` 时可以在 x64 开发机直接生成候选源码包，包内的 Compose 会将游戏宿主和迁移任务指向 `linux/arm64` 的同一个镜像。把包交给 Ubuntu ARM64 服务器原生构建并验收。运营台静态文件对 CPU 架构通用，一个命令中的所有相关包共用同一次网页构建。
+可以重复指定 `--package` 和 `--arch`。服务端架构默认为 `amd64`。指定 `--arch arm64` 时可以在 x64 开发机直接生成候选源码包，包内的 Compose 会指定游戏宿主使用 `linux/arm64` 镜像。把包交给 Ubuntu ARM64 服务器原生构建并验收。运营台静态文件对 CPU 架构通用，一个命令中的所有相关包共用同一次网页构建。
 
 部署地址和凭据由目标服务器在部署时填写。脚本从 Git 读取部署所需的文件，并排除本机配置、证书、数据库卷和旧构建产物。
 
@@ -48,7 +48,7 @@ wsl.exe -d Ubuntu-24.04 --exec docker compose up -d --build --wait
 - Astra 启动参数集中在 `server/configs/compose.local/config.json`，包含数据库、玩法和管理员设置。初始化时生成应用数据库角色与 PostgreSQL 管理角色的独立密码。数据库只在空卷初始化时读取密码文件，修改文件后也要在 PostgreSQL 内轮换对应角色密码。初始化脚本保留已有配置和证书。该目录及凭据由 Git 忽略，Docker 通过只读文件挂载提供给需要它们的服务。[启动 JSON 指南](CONFIGURATION.md)
 - 修改启动配置后，执行 `docker compose up -d --wait --no-deps --force-recreate astra`。设置 `administrators` 后，可用 `docker compose run --rm --no-deps astra provision-admin -config /run/secrets/astra_config` 创建管理员。[运营台部署](../admin/README.md)
 - 如需 Redis，先运行 `docker compose --profile redis up -d redis`，再在 JSON 中设 `redis.url` 为 `redis://redis:6379/0` 并重建 Astra 容器。[Redis 配置](CONFIGURATION.md#redis-跨宿主通知)
-- `docker compose logs migrate astra` 用于检查迁移和开服。用 `docker compose stop` 停服时，Astra 会先排空房间。调整 `host.drain` 时也要确认 Compose 的 `stop_grace_period` 有足够时间完成停机。正常停止或 `docker compose down` 保留命名卷，`down -v` 会删除项目的数据卷。
+- `docker compose logs astra` 用于检查建表和开服。用 `docker compose stop` 停服时，Astra 会先排空房间。调整 `host.drain` 时也要确认 Compose 的 `stop_grace_period` 有足够时间完成停机。正常停止或 `docker compose down` 保留命名卷，`down -v` 会删除项目的数据卷。
 - 本地配置使用自签名 HTTPS 和 GNS 直连方式，适用于可信网络。公网部署使用可信 HTTPS 证书和 GNS 双向认证，通过 `ports.yaml` 发布实际端口，同时将客户端可达的 HTTPS 和 UDP 端点写入 JSON。[公网认证与多宿主配置](CONFIGURATION.md)
 
 ## 公网单机部署与运营台

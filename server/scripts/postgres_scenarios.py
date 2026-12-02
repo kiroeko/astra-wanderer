@@ -118,7 +118,6 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
                              {"after_seconds": 8, "preferred_players": 0}]}
     config = host_config(directory, "configs/config.local.json", database=explicit_database,
                          matchmaking_string_properties=properties, matchmaking_wait_stages=wait_stages)
-    subprocess.run([exe, "migrate"], cwd=directory, env=env, check=True, timeout=10, creationflags=hidden)
     operator_username = "cluster-check"
     operator_password = secrets.token_hex(24)
     provision_admin(exe, directory, env, operator_username, operator_password, "Cluster check")
@@ -350,7 +349,6 @@ def check_expedition_soak(directory: Path, native: Path, env: dict[str, str], se
     config = host_config(directory, "soak.json", gameplay={"character_templates": [{"key": "vanguard", "name": "Soak vanguard", "initial": {
             "level": 1, "attributes": {"max_health": 8000, "move_units_per_tick": 80,
                                        "attack_damage": 1, "attack_range": 1000}}}]})
-    subprocess.run([exe, "migrate", "-config", config], env=env, check=True, timeout=20)
     username = "soak-operator"
     password = secrets.token_hex(24)
     provision_admin(exe, directory, env, username, password, "Soak observer")
@@ -518,7 +516,6 @@ def check_lease_failover(directory: Path, native: Path, env: dict[str, str], pos
     if binary is None:
         binary = directory / "lease-failover.exe"
         subprocess.run(["go", "build", "-o", binary, "./cmd/astra"], cwd=SERVER, env=env, check=True, timeout=60)
-        subprocess.run([binary, "migrate", "-config", directory / "isolated.json"], env=env, check=True, timeout=20)
     from postgres_host_failover import check_host_failover
     check_host_failover(binary, native, directory, env, postgres,
                         start_host=game_host, request=request, create_player=create_player)

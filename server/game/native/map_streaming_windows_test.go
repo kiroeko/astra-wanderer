@@ -62,9 +62,6 @@ func TestPostgresExpeditionStreamsDenseMapAcrossHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	binary := buildProductionRecoveryHost(t, ctx, work)
-	if output, err := exec.CommandContext(ctx, binary, "migrate", "-config", config).CombinedOutput(); err != nil {
-		t.Fatalf("temporary database migration: %v\n%s", err, output)
-	}
 	entry, _ := startProductionRecoveryHost(t, ctx, binary, config, work, rand.Text())
 	worker, _ := startProductionRecoveryHost(t, ctx, binary, config, work, rand.Text())
 	store, err := backend.OpenStore(ctx, dsn)

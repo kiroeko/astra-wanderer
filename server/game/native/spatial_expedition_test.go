@@ -78,6 +78,62 @@ func TestSpatialWorldUsesLockedLootRankAndRefreshesOnDemand(t *testing.T) {
 	}
 }
 
+func TestSpatialQuestGuardCreditsBothPlayersAcrossCheckpoint(t *testing.T) {
+	lib := expeditionLibrary(t)
+	layouts, err := exploration.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout := layouts[slices.IndexFunc(layouts, func(layout exploration.Layout) bool { return layout.Key == "skyway" })]
+	scaling := exploration.DefaultEncounterScaling()
+	layout.EncounterScaling = &scaling
+	open := func() *spatialExpedition {
+		t.Helper()
+		world, err := lib.NewSpatialExpedition(&layout, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = world.Close() })
+		return world.(*spatialExpedition)
+	}
+	point := &netcode.SpatialPosition{X: -400, Y: 4000}
+	players := []netcode.PlayerInput{{Actor: 1, Observing: true, Position: point}, {Actor: 2, Observing: true, Position: point}}
+	strike := netcode.Command{Actor: 1, Kind: 1, Payload: []byte{1}}
+	first := open()
+	_, err = first.Step(netcode.TickInput{Tick: 1,
+		Seats:   []netcode.SeatChange{{Actor: 1, Join: true}, {Actor: 2, Join: true}},
+		Players: players, Commands: []netcode.Command{strike}}, nil)
+	if err != nil || first.health(1) == 0 {
+		t.Fatalf("the first hit must leave the task guard alive: %v", err)
+	}
+	checkpoint, err := first.SaveReplayState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := open()
+	if err := restored.RestoreReplayState(checkpoint); err != nil {
+		t.Fatal(err)
+	}
+	strike.Actor = 2
+	for tick := netcode.Tick(100); tick <= 1000; tick += 100 {
+		frame, err := restored.Step(netcode.TickInput{Tick: tick, Players: players, Commands: []netcode.Command{strike}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if restored.health(1) != 0 {
+			continue
+		}
+		result, err := layout.ResolveGuardRewards(netcode.RoomEvents{Room: "bridge-quest", Epoch: 1, Tick: tick, OccurredAt: time.Now(),
+			Members: []netcode.RoomMember{{Actor: 1, Principal: "first"}, {Actor: 2, Principal: "second"}}, Events: frame.Events}, ArenaDefeatedEvent)
+		if err != nil || len(result.Drops) != 0 || len(result.Defeats) != 1 ||
+			!slices.Equal(result.Defeats[0].Contributors, []string{"first", "second"}) {
+			t.Fatalf("a task-only guard lost the defeat or its first contributor: %+v (%v)", result, err)
+		}
+		return
+	}
+	t.Fatal("the second player never defeated the task guard")
+}
+
 func TestSpatialExpeditionFlightCombatAndResidency(t *testing.T) {
 	lib := expeditionLibrary(t)
 	layouts, err := exploration.Load("")

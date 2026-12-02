@@ -53,13 +53,14 @@ type spatialState struct {
 	Dungeon     *dungeonCombatState `json:",omitempty"`
 	// Unchanged guards use the authored health. Defeated guards stay defeated
 	// after their chunk dormancy and after a room checkpoint is restored.
-	GuardHealth     map[uint32]int32
-	WorldRank       exploration.WorldRank
-	GuardEncounters map[uint32]spatialGuardEncounter `json:",omitempty"`
-	GuardCooldowns  map[uint32]netcode.Tick          `json:",omitempty"`
-	GuardUntil      map[uint32]netcode.Tick
-	GuardReady      map[uint32]netcode.Tick `json:",omitempty"`
-	Resident        map[uint32]spatialResident
+	GuardHealth       map[uint32]int32
+	WorldRank         exploration.WorldRank
+	GuardEncounters   map[uint32]spatialGuardEncounter `json:",omitempty"`
+	GuardContributors map[uint32][]netcode.ActorID     `json:",omitempty"`
+	GuardCooldowns    map[uint32]netcode.Tick          `json:",omitempty"`
+	GuardUntil        map[uint32]netcode.Tick
+	GuardReady        map[uint32]netcode.Tick `json:",omitempty"`
+	Resident          map[uint32]spatialResident
 }
 
 type spatialGuardEncounter struct {
@@ -293,6 +294,7 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 			}
 		} else {
 			delete(w.state.Seats, change.Actor)
+			w.removeGuardContributor(change.Actor)
 		}
 	}
 	if w.layout.UsesSpatialFormation() {
@@ -429,6 +431,7 @@ func (w *spatialExpedition) attack(command netcode.Command, seat *spatialSeat, e
 	// Preserve the action event before any resulting defeat notifications.
 	actionEvent := len(*events)
 	*events = append(*events, netcode.WorldEvent{})
+	reportDefeats := w.layout.ReportsSpatialGuardDefeats()
 	var hit map[uint32]struct{}
 	if len(attack.Boxes) > 1 {
 		hit = make(map[uint32]struct{})
@@ -453,9 +456,14 @@ func (w *spatialExpedition) attack(command netcode.Command, seat *spatialSeat, e
 				hit[target] = struct{}{}
 			}
 			w.damageGuard(target, attack.Damage)
+			if reportDefeats {
+				w.addGuardContributor(target, command.Actor)
+			}
 			if w.health(target) == 0 {
 				w.state.Dungeon.recordDefeat(w.layout.Dungeon, target+1, fighter.Actor)
-				w.recordSpatialGuardDefeat(target, command.Actor, fighter.Actor, events)
+				if reportDefeats {
+					w.recordSpatialGuardDefeat(target, command.Actor, fighter.Actor, events)
+				}
 			}
 		}
 	}
@@ -478,10 +486,34 @@ func (w *spatialExpedition) lockSpatialGuardEncounter(id uint32) {
 	w.state.GuardHealth[id] = maximum
 }
 
-func (w *spatialExpedition) recordSpatialGuardDefeat(id uint32, seat, fighter netcode.ActorID, events *[]netcode.WorldEvent) {
-	if w.state.Dungeon != nil || !w.layout.HasWorldLoot() && w.layout.OrdinaryGuardRespawnSeconds == 0 {
+func (w *spatialExpedition) addGuardContributor(guard uint32, seat netcode.ActorID) {
+	seats := w.state.GuardContributors[guard]
+	if slices.Contains(seats, seat) {
 		return
 	}
+	if w.state.GuardContributors == nil {
+		w.state.GuardContributors = make(map[uint32][]netcode.ActorID)
+	}
+	w.state.GuardContributors[guard] = append(seats, seat)
+}
+
+func (w *spatialExpedition) removeGuardContributor(seat netcode.ActorID) {
+	for guard, seats := range w.state.GuardContributors {
+		if index := slices.Index(seats, seat); index >= 0 {
+			seats = slices.Delete(seats, index, index+1)
+			if len(seats) == 0 {
+				delete(w.state.GuardContributors, guard)
+			} else {
+				w.state.GuardContributors[guard] = seats
+			}
+		}
+	}
+}
+
+func (w *spatialExpedition) recordSpatialGuardDefeat(id uint32, seat, fighter netcode.ActorID, events *[]netcode.WorldEvent) {
+	contributors := w.state.GuardContributors[id]
+	delete(w.state.GuardContributors, id)
+	slices.Sort(contributors)
 	level := w.state.WorldRank.Level
 	if encounter := w.state.GuardEncounters[id]; encounter.Level != 0 {
 		level = encounter.Level
@@ -489,7 +521,7 @@ func (w *spatialExpedition) recordSpatialGuardDefeat(id uint32, seat, fighter ne
 	position := w.guards[id].Position
 	*events = append(*events, exploration.GuardDefeatAt(netcode.WorldEvent{Kind: ArenaDefeatedEvent, Source: fighter,
 		Target: spatialGuardBase + netcode.ActorID(id)}, netcode.SpatialPosition{X: position.X, Y: position.Y, Z: position.Z},
-		w.regionSpaces[w.guardRegion[id]], seat, []netcode.ActorID{seat}, level))
+		w.regionSpaces[w.guardRegion[id]], seat, contributors, level))
 	if seconds := w.layout.OrdinaryGuardRespawnSeconds; seconds != 0 {
 		w.startGuardCooldown(id, netcode.Tick(seconds)*netcode.Tick(w.config.TicksPerSecond))
 	}
@@ -597,6 +629,16 @@ func (w *spatialExpedition) RestoreReplayState(data []byte) error {
 		if int(id) >= len(w.guards) || !exploration.ValidWorldLevel(encounter.Level) ||
 			encounter.MaxHealth < w.guards[id].Health || encounter.MaxHealth > 1_000_000 {
 			return fmt.Errorf("invalid spatial guard encounter %d", id)
+		}
+	}
+	for id, contributors := range state.GuardContributors {
+		if !w.layout.ReportsSpatialGuardDefeats() || int(id) >= len(w.guards) || state.GuardHealth[id] <= 0 || len(contributors) == 0 {
+			return fmt.Errorf("invalid spatial guard contributions %d", id)
+		}
+		for i, seat := range contributors {
+			if state.Seats[seat] == nil || slices.Contains(contributors[:i], seat) {
+				return fmt.Errorf("invalid contributor %d for spatial guard %d", seat, id)
+			}
 		}
 	}
 	for id, due := range state.GuardCooldowns {

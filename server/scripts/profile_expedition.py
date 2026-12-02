@@ -146,7 +146,6 @@ def measure(args, directory, exe, sdk, native, env, database):
     if args.cpus:
         env = dict(env, GOMAXPROCS=str(len(args.cpus)))
     username, password = "profile-operator", secrets.token_hex(20)
-    subprocess.run([exe, "migrate", "-config", directory / "isolated.json"], env=env, cwd=directory, check=True)
     provision_admin(exe, directory, env, username, password, "Profiler")
     with game_host(exe, native, directory, env, "profile", cluster=True, expose_process=True) as (origin, process), ExitStack() as stack:
         host = psutil.Process(process.pid)

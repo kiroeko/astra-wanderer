@@ -55,7 +55,7 @@ Go 回归覆盖宿主租约唯一性、过期回收，以及跨宿主竞争同�
 
 ## 备份与恢复
 
-避开数据库结构迁移安排备份。脚本使用 PostgreSQL 的 `pg_dump` 导出一致快照，生成 PostgreSQL 自定义格式归档和配套 SHA-256 校验文件。准备 Python 3.11 或以上版本，将 `pg_dump`、`pg_restore` 和 `psql` 加入 PATH，或使用 `--pg-bin` 指定工具目录。示例使用 libpq 服务条目，可用 `--service-file` 指定服务文件。也可提供受当前运维账号保护的 `--passfile`，搭配 `--host` 和 `--user`，需要时指定 `--port`。[备份脚本](../../server/scripts/postgresql_backup.py)
+脚本使用 PostgreSQL 的 `pg_dump` 导出一致快照，生成 PostgreSQL 自定义格式归档和配套 SHA-256 校验文件。准备 Python 3.11 或以上版本，将 `pg_dump`、`pg_restore` 和 `psql` 加入 PATH，或使用 `--pg-bin` 指定工具目录。示例使用 libpq 服务条目，可用 `--service-file` 指定服务文件。也可提供受当前运维账号保护的 `--passfile`，搭配 `--host` 和 `--user`，需要时指定 `--port`。[备份脚本](../../server/scripts/postgresql_backup.py)
 
 ```powershell
 python ./server/scripts/postgresql_backup.py --service astra-backup backup astra D:/backups/astra.dump
@@ -68,12 +68,11 @@ python ./server/scripts/postgresql_backup.py --service astra-restore restore ast
 
 ## 运行持久化后端
 
-单机容器部署可由 Compose 统一启动 PostgreSQL、迁移任务和 Astra 宿主。[Docker Compose 部署](DOCKER.md)
+单机容器部署可由 Compose 统一启动 PostgreSQL 和 Astra 宿主。[Docker Compose 部署](DOCKER.md)
 
-创建专用 PostgreSQL 数据库，在 `server/configs/config.local.json` 的 `database` 中填写连接地址、端口、数据库名、账号和密码，也可填单独的 `database.dsn`。先用有迁移权限的账号初始化，再用可读写游戏表及所需序列的账号启动服务。以下命令在 `server` 目录执行。[启动配置](CONFIGURATION.md)
+创建专用 PostgreSQL 数据库，在 `server/configs/config.local.json` 的 `database` 中填写连接地址、端口、数据库名、账号和密码，也可填单独的 `database.dsn`。首次启动使用可以建表的账号，或由建表账号先执行 `astra init-db` 后用低权限账号运行。以下命令在 `server` 目录执行。[启动配置](CONFIGURATION.md)
 
 ```powershell
-go run ./cmd/astra migrate
 go run ./cmd/astra serve
 ```
 
@@ -81,7 +80,6 @@ Linux 在构建后从 `server` 目录执行以下命令。宿主自动加载同�
 
 ```sh
 astra="./out/linux-$(go env GOHOSTARCH)/astra"
-"$astra" migrate -config configs/config.local.json
 "$astra" serve -config configs/config.local.json
 ```
 
@@ -95,7 +93,6 @@ astra="./out/linux-$(go env GOHOSTARCH)/astra"
 go build -o out/release/astra.exe ./cmd/astra
 Copy-Item out/bridge/Release/astra_native.dll out/release/
 ./out/release/astra.exe udp-keygen -out C:/astra/secrets/forest-1.pem
-./out/release/astra.exe migrate
 ./out/release/astra.exe serve -node forest-1 -cluster `
   -http 0.0.0.0:7443 -udp 0.0.0.0:7000 `
   -public-api https://forest-1.example.com:7443 -public-udp 203.0.113.10:7000 `

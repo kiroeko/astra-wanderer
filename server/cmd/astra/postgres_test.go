@@ -46,8 +46,8 @@ func TestPostgresCommandProvisioning(t *testing.T) {
 	var output bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&output, nil))
 	for range 2 {
-		if err := run([]string{"migrate", "-config", path}, logger); err != nil {
-			t.Fatalf("migrate command: %v", err)
+		if err := run([]string{"init-db", "-config", path}, logger); err != nil {
+			t.Fatalf("init-db command: %v", err)
 		}
 	}
 	settings, err := loadServeSettings([]string{"-config", path})

@@ -61,7 +61,7 @@ Windows 本机可先启动临时 PostgreSQL，跑完并自动核对全部结果�
 python -B -u server/scripts/mixed_expedition_soak.py local --wsl-distro Ubuntu-24.04 --seconds 30 --workers 2 --output "$env:TEMP/astra-mixed-local.json"
 ```
 
-两机验收在宿主机使用专用测试数据库和 JSON 启动配置。按正常部署设置 TLS、公告 HTTPS 地址、客户端可达 UDP 地址、节点 ID 和原生库路径。在宿主机用 Python 3.11 或以上运行准备与核验。准备脚本复制配置，生成地图、宿主和夹具记录，并打印 `migrate` 与 `serve` 命令。测试结束后在有 PostgreSQL 访问权的机器核对从客户端复制回来的报告。数据库连接使用现有 libpq 配置或 PostgreSQL 服务名。
+两机验收在宿主机使用专用测试数据库和 JSON 启动配置。按正常部署设置 TLS、公告 HTTPS 地址、客户端可达 UDP 地址、节点 ID 和原生库路径。在宿主机用 Python 3.11 或以上运行准备与核验。准备脚本复制配置，生成地图、宿主和夹具记录，并打印 `serve` 命令。测试结束后在有 PostgreSQL 访问权的机器核对从客户端复制回来的报告。数据库连接使用现有 libpq 配置或 PostgreSQL 服务名。
 
 ```text
 python -B server/scripts/mixed_expedition_soak.py prepare --config staging.local.json --directory mixed-fixture

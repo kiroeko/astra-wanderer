@@ -16,7 +16,6 @@ from postgres_scenarios import SERVER, create_player, expect_http, game_host, ho
 def check_match_roles(directory: Path, native: Path, env: dict[str, str], postgres) -> None:
     binary = directory / "match-roles.exe"
     subprocess.run(["go", "build", "-o", binary, "./cmd/astra"], cwd=SERVER, env=env, check=True, timeout=60)
-    subprocess.run([binary, "migrate", "-config", directory / "isolated.json"], cwd=directory, env=env, check=True, timeout=20)
     username = f"match-roles-{secrets.token_hex(8)}"
     password = secrets.token_hex(24)
     provision_admin(binary, directory, env, username, password, "Match role check")

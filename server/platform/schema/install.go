@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+
+	"github.com/pressly/goose/v3/database"
 )
 
 const Version = 1
@@ -75,6 +77,22 @@ func InstallTx(ctx context.Context, tx *sql.Tx, components ...Component) error {
 		}
 	}
 	return nil
+}
+
+// RecordV1Tx writes the version metadata read by the schema checks. The
+// caller commits this together with the current v1 table definitions.
+func RecordV1Tx(ctx context.Context, tx *sql.Tx, name string) error {
+	versions, err := database.NewStore(database.DialectPostgres, name)
+	if err != nil {
+		return err
+	}
+	if err := versions.CreateVersionTable(ctx, tx); err != nil {
+		return err
+	}
+	if err := versions.Insert(ctx, tx, database.InsertRequest{Version: 0}); err != nil {
+		return err
+	}
+	return versions.Insert(ctx, tx, database.InsertRequest{Version: Version})
 }
 
 func readVersions(ctx context.Context, db interface {

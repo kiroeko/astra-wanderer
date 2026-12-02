@@ -64,14 +64,14 @@ func run(args []string, logger *slog.Logger) error {
 			return errors.New("udp-keygen requires -out with a new key path")
 		}
 		return backend.GenerateUDPAuthority(*output)
-	case "migrate":
+	case "init-db":
 		flags := flag.NewFlagSet(command, flag.ContinueOnError)
 		configPath := configPathFlag(flags)
 		if err := flags.Parse(args); err != nil {
 			return flagResult(err)
 		}
 		if flags.NArg() != 0 {
-			return errors.New("unexpected positional argument for migrate")
+			return errors.New("unexpected positional argument for init-db")
 		}
 		settings, err := loadConfigFile(*configPath)
 		if err != nil {
@@ -84,13 +84,10 @@ func run(args []string, logger *slog.Logger) error {
 			return err
 		}
 		defer store.Close()
-		if err := store.Migrate(ctx); err != nil {
+		if err := prepareDatabaseSchema(ctx, store); err != nil {
 			return err
 		}
-		if err := game.Migrate(ctx, store); err != nil {
-			return err
-		}
-		logger.Info("PostgreSQL migrations applied")
+		logger.Info("PostgreSQL v1 schema ready")
 		return nil
 	case "provision-admin":
 		flags := flag.NewFlagSet(command, flag.ContinueOnError)
@@ -115,7 +112,7 @@ func run(args []string, logger *slog.Logger) error {
 			return err
 		}
 		defer store.Close()
-		if err := store.CheckSchema(ctx); err != nil {
+		if err := prepareDatabaseSchema(ctx, store); err != nil {
 			return err
 		}
 		accounts, err := store.ProvisionAdministrators(ctx, settings.Administrators)
@@ -129,7 +126,7 @@ func run(args []string, logger *slog.Logger) error {
 		defer cancel()
 		return serve(stop, args, logger, hostlifecycle.Hooks{})
 	default:
-		return fmt.Errorf("unknown command %q, use serve, check-config, migrate, provision-admin, udp-keygen or replay", command)
+		return fmt.Errorf("unknown command %q, use serve, check-config, provision-admin, init-db, udp-keygen or replay", command)
 	}
 }
 
@@ -243,10 +240,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		return result
 	}
 	defer func() { serveErr = errors.Join(serveErr, closeResources()) }()
-	if err := store.CheckSchema(startup); err != nil {
-		return err
-	}
-	if err := game.CheckSchema(startup, store); err != nil {
+	if err := prepareDatabaseSchema(startup, store); err != nil {
 		return err
 	}
 	if err := store.Configs.RegisterSegments(startup, game.AccountSegments()); err != nil {

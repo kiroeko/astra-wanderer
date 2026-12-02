@@ -2,6 +2,7 @@ package game
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"slices"
 
@@ -12,10 +13,10 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
-func (s *Service) formationAdmission(ctx context.Context, account string, selected Formation, active string) (combat.FormationAdmission, error) {
+func (s *Service) formationAdmission(ctx context.Context, db worldStateReader, account string, selected Formation, active string) (combat.FormationAdmission, error) {
 	formation := combat.FormationAdmission{ID: selected.ID, Active: active, Members: make([]combat.FormationMember, 0, len(selected.Characters))}
 	for _, id := range selected.Characters {
-		member, err := s.ownedFormationMember(ctx, s.Store.DB(), account, id, selected.EquipmentOverrides[id])
+		member, err := s.ownedFormationMember(ctx, db, account, id, selected.EquipmentOverrides[id])
 		if err != nil {
 			return combat.FormationAdmission{}, err
 		}
@@ -67,8 +68,14 @@ func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.
 	if !s.hasCampaignVitals(room) {
 		return raw, nil
 	}
-	db := s.Store.DB()
-	save, err := readPlayerSave(ctx, db, anchor.AccountID)
+	// The formation's equipment references and character saves must come
+	// from the same snapshot, including when a slot is being cleared.
+	tx, err := s.Store.DB().BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	save, err := readPlayerSave(ctx, tx, anchor.AccountID)
 	if err != nil {
 		return nil, err
 	}
@@ -80,9 +87,9 @@ func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.
 		return nil, err
 	}
 	if activity, found := s.activity(room.Mode); found && activity.Dungeon != nil {
-		return s.prepareDungeonFormation(ctx, activity, anchor.AccountID, profile)
+		return s.prepareDungeonFormation(ctx, tx, activity, anchor.AccountID, profile)
 	}
-	selected, err := readFormation(ctx, db, anchor.AccountID, "")
+	selected, err := readFormation(ctx, tx, anchor.AccountID, "")
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +104,7 @@ func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.
 	if locked && slices.Contains(selected.Characters, anchor.ID) {
 		active = anchor.ID
 	}
-	formation, err := s.formationAdmission(ctx, anchor.AccountID, selected, active)
+	formation, err := s.formationAdmission(ctx, tx, anchor.AccountID, selected, active)
 	if err != nil {
 		return nil, err
 	}

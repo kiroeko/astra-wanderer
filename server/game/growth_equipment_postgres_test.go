@@ -124,7 +124,7 @@ func TestPostgresEquipmentSlotsFollowFormationsAndDestroyedInstances(t *testing.
 	}
 	assertDungeonDamage := func(want int32) {
 		t.Helper()
-		data, err := s.prepareDungeonFormation(ctx, dungeon, owner.AccountID, combat.PlayerProfile{})
+		data, err := s.prepareDungeonFormation(ctx, store.DB(), dungeon, owner.AccountID, combat.PlayerProfile{})
 		var profile combat.PlayerProfile
 		if err != nil || json.Unmarshal(data, &profile) != nil || profile.Formation == nil || len(profile.Formation.Members) != 1 ||
 			profile.Formation.Members[0].Profile.Attributes.Damage == nil || *profile.Formation.Members[0].Profile.Attributes.Damage != want {

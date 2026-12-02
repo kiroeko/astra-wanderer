@@ -15,6 +15,14 @@ import (
 
 const schemaVersion int64 = schema.Version
 
+// InstallSchemaTx installs the full platform v1 schema on an empty database.
+func InstallSchemaTx(ctx context.Context, tx *sql.Tx) error {
+	if err := schema.InstallTx(ctx, tx, platformComponents()...); err != nil {
+		return err
+	}
+	return schema.RecordV1Tx(ctx, tx, "goose_db_version")
+}
+
 func (s *Store) Migrate(ctx context.Context) error {
 	initial := goose.NewGoMigration(schemaVersion, &goose.GoFunc{RunTx: func(ctx context.Context, tx *sql.Tx) error {
 		return schema.InstallTx(ctx, tx, platformComponents()...)
@@ -43,12 +51,12 @@ func (s *Store) ApplyMigrations(ctx context.Context, files fs.FS, versionTable s
 }
 
 // CheckSchema is read-only so the running game can use a PostgreSQL role with no
-// DDL permissions. Run migrations with a separate provisioning credential.
+// DDL permissions after the database has been initialized.
 func (s *Store) CheckSchema(ctx context.Context) error {
 	var applied sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `SELECT MAX(version_id) FROM goose_db_version WHERE is_applied = TRUE`).Scan(&applied)
 	if err != nil {
-		return fmt.Errorf("check installed schema, run the migrate command first: %w", err)
+		return fmt.Errorf("check installed platform schema: %w", err)
 	}
 	if !applied.Valid || applied.Int64 != schemaVersion {
 		return fmt.Errorf("database schema is %d, server requires %d", applied.Int64, schemaVersion)

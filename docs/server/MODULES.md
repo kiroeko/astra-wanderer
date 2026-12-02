@@ -109,7 +109,7 @@ go -C server/examples run ./cmd/duelhost serve -config ../configs/duel.local.jso
 
 ## 验收
 
-在同一个候选提交的仓库根目录运行以下命令。脚本为完整 `astra migrate` 和各组独立装配分别创建空库。正式验收要求各指定用例实际报告 `PASS`，包括依赖边界、三种节点启停、各组选装、事务失败回滚，以及真实 GNS 对战。日常 Go 测试允许缺少集成环境的用例跳过。[联合验收脚本](../../server/scripts/test_postgresql.py) · [完整空库回归](../../server/cmd/astra/schema_postgres_test.go)
+在同一个候选提交的仓库根目录运行以下命令。脚本为完整版宿主直接启动和各组独立装配分别创建空库。正式验收要求各指定用例实际报告 `PASS`，包括依赖边界、两节点并发空库启动、三种节点启停、各组选装、事务失败回滚，以及真实 GNS 对战。日常 Go 测试允许缺少集成环境的用例跳过。[联合验收脚本](../../server/scripts/test_postgresql.py) · [完整空库回归](../../server/cmd/astra/schema_postgres_test.go)
 
 ```powershell
 python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --native server/out/bridge/Release/astra_native.dll

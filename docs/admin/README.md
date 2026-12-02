@@ -7,7 +7,6 @@
 首次启动前，在 `server/configs/config.local.json` 配置空的 PostgreSQL 数据库和 `administrators` 名单。每名管理员填写 `username`、`display_name` 和 `password`，可选填 `email`。在仓库的 `server/` 目录执行下面两条命令，然后用用户名和密码登录运营台。此流程可以在 SMTP 关闭时完成。[数据库和启动配置](../server/CONFIGURATION.md#初始管理员)
 
 ```powershell
-go run ./cmd/astra migrate
 go run ./cmd/astra provision-admin
 ```
 

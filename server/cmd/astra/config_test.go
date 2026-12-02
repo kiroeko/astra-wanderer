@@ -317,7 +317,7 @@ func TestCommandPostgreSQLJSONOnly(t *testing.T) {
 		t.Fatalf("unexpected JSON-only configuration summary: %+v (%v)", summary, err)
 	}
 	if dsn := os.Getenv("ASTRA_TEST_POSTGRES_DSN"); dsn != "" {
-		runWithPoisonedEnvironment("migrate", dsn)
+		runWithPoisonedEnvironment("init-db", dsn)
 	}
 }
 
