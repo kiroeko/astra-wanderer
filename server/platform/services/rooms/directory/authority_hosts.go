@@ -59,7 +59,7 @@ func removeHostsTx(ctx context.Context, tx *sql.Tx, filter string, args ...any) 
 		UPDATE personal_world_memberships m
 		SET recover_until = LEAST(h.lease_until, statement_timestamp()) + `+personalVisitRecoveryGrace+`
 		FROM removed h WHERE m.host_id=h.id AND m.host_incarnation=h.incarnation
-		AND m.room_id<>'' AND m.token<>'' AND (m.visit_approved_until IS NOT NULL OR m.visit_map<>'')
+		AND m.room_id<>'' AND m.token<>'' AND m.temporary_visit
 	) SELECT count(*) FROM removed`, args...).Scan(&removed)
 	return removed, err
 }

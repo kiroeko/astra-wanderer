@@ -65,25 +65,11 @@ func (r *Rooms) personalMap(ctx context.Context, worldID, mapKey string) (Person
 	return world, nil
 }
 
-// VisitPersonalMap checks the map's policy and issues a seat on its own scope.
-func (r *Rooms) VisitPersonalMap(ctx context.Context, user Identity, characterKey, worldID, mapKey string) (admission.Grant, error) {
-	world, err := r.personalMap(ctx, worldID, mapKey)
-	if err != nil {
-		return admission.Grant{}, err
-	}
-	character, err := r.store.Character(ctx, user.ID, characterKey)
-	if err != nil {
-		return admission.Grant{}, err
-	}
-	character.roomAccess = roomAccessFor(user)
-	return r.joinPersonalWorld(ctx, world, user, character, "", mapKey)
-}
-
-func (r *Rooms) EndInterruptedLocalMapVisits(ctx context.Context) error {
+func (r *Rooms) EndInterruptedLocalVisits(ctx context.Context) error {
 	if r.directory != nil || !r.node.Role.AllowsRooms() {
 		return nil
 	}
-	return directory.New(r.store.db).EndInterruptedLocalMapVisits(ctx, r.node.ID)
+	return directory.New(r.store.db).EndInterruptedLocalVisits(ctx, r.node.ID)
 }
 
 type mapVisitSettings struct {

@@ -54,7 +54,7 @@ func TestPostgresChatAndRelationshipsFromEmptyDatabase(t *testing.T) {
 	if err := chathttp.RegisterOperator(app.operator, moderation); err != nil {
 		t.Fatal(err)
 	}
-	if err := relationshiphttp.RegisterPlayer(app.player, social, relationshiphttp.PlayerOperations{}); err != nil {
+	if err := relationshiphttp.RegisterPlayer(app.player, social, relationshiphttp.PlayerOperations{}, true); err != nil {
 		t.Fatal(err)
 	}
 	client := newClient(t, ctx, app.mux)

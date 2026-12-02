@@ -117,3 +117,65 @@ func TestPostgresWorldVisitApprovalIsConsumedByOneAdmission(t *testing.T) {
 		t.Fatalf("the old visit could recover after its deadline: %v", err)
 	}
 }
+
+func TestPostgresDirectVisitExpiresAndRevokesWithFriendship(t *testing.T) {
+	store := testPostgresStore(t)
+	ctx := t.Context()
+	owner, _ := roomTestPlayer(t, ctx, store)
+	guest, character := roomTestPlayer(t, ctx, store)
+	if err := store.RequestFriend(ctx, owner.ID, guest.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AcceptFriend(ctx, guest.ID, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	world, err := InTx(ctx, store, func(tx *sql.Tx) (worlds.Snapshot, error) {
+		world, err := worlds.OpenTx(ctx, tx, owner.ID, "direct-friend", true, []byte(`{}`))
+		if err != nil {
+			return worlds.Snapshot{}, err
+		}
+		_, err = admission.SetVisitPolicyTx(ctx, tx, world.ID, owner.ID, worlds.FriendsMayVisit)
+		return world, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.beginPersonalVisit(ctx, world.ID, guest.Identity, character.ID, "")
+	if err != nil || first.Token == "" {
+		t.Fatalf("friend could not obtain a direct visit without approval: %+v (%v)", first, err)
+	}
+	const room = "lost-friend-room"
+	db := store.DB()
+	if _, err := db.ExecContext(ctx, `UPDATE personal_world_memberships SET room_id=$2,host_id='retired',host_incarnation='previous',
+		recover_until=statement_timestamp()+interval '10 seconds' WHERE character_id=$1`, character.ID, room); err != nil {
+		t.Fatal(err)
+	}
+	if visit, err := store.recoverPersonalVisit(ctx, world.ID, guest.Identity, character.ID, room); err != nil || visit.Token != first.Token {
+		t.Fatalf("direct visit could not resume within the host recovery window: %+v (%v)", visit, err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE personal_world_memberships SET recover_until=statement_timestamp()-interval '1 second'
+		WHERE character_id=$1`, character.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.recoverPersonalVisit(ctx, world.ID, guest.Identity, character.ID, room); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("direct visit recovered after the retired host's deadline: %v", err)
+	}
+	if err := roomdirectory.New(db).EndExpiredVisits(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := store.beginPersonalVisit(ctx, world.ID, guest.Identity, character.ID, "")
+	if err != nil || fresh.Token == "" || fresh.Token == first.Token {
+		t.Fatalf("a new direct visit could not replace the expired visit: %+v (%v)", fresh, err)
+	}
+	if err := store.RemoveFriends(ctx, owner.ID, []string{guest.ID}); err != nil {
+		t.Fatal(err)
+	}
+	var token string
+	if err := db.QueryRowContext(ctx, `SELECT token FROM personal_world_memberships WHERE character_id=$1`, character.ID).
+		Scan(&token); err != nil || token != "" {
+		t.Fatalf("friend removal left an unused direct reservation: %q (%v)", token, err)
+	}
+	if _, err := store.beginPersonalVisit(ctx, world.ID, guest.Identity, character.ID, ""); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("a former friend could still create a direct visit: %v", err)
+	}
+}

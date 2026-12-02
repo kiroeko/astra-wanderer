@@ -24,11 +24,15 @@ const (
 )
 
 func (p VisitPolicy) Valid() bool {
-	return p == AnyoneMayRequest || p == FriendsMayRequest || p == VisitsClosed
+	return p == AnyoneMayRequest || p.ValidForMap()
 }
 
 func (p VisitPolicy) ValidForMap() bool {
-	return p == FriendsMayVisit || p == FriendsMayRequest || p == VisitsClosed
+	return p.RequiresFriendship() || p == VisitsClosed
+}
+
+func (p VisitPolicy) RequiresFriendship() bool {
+	return p == FriendsMayVisit || p == FriendsMayRequest
 }
 
 func ReadMapEditPermission(ctx context.Context, db rowReader, world, account, mapKey string) (bool, error) {

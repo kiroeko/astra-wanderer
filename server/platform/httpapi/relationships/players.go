@@ -65,16 +65,17 @@ type PlayerOperations struct {
 }
 
 type endpoints struct {
-	player httpapi.Player
-	store  *relationshipapp.Social
-	ops    PlayerOperations
+	player        httpapi.Player
+	store         *relationshipapp.Social
+	ops           PlayerOperations
+	allowBlocking bool
 }
 
-func RegisterPlayer(player httpapi.Player, store *relationshipapp.Social, ops PlayerOperations) error {
+func RegisterPlayer(player httpapi.Player, store *relationshipapp.Social, ops PlayerOperations, allowBlocking bool) error {
 	if player == nil || store == nil {
 		return errors.New("relationships require player authentication and social use cases")
 	}
-	host := endpoints{player: player, store: store, ops: ops}
+	host := endpoints{player: player, store: store, ops: ops, allowBlocking: allowBlocking}
 	host.registerSocialRoutes()
 	return nil
 }
@@ -150,6 +151,12 @@ func (a endpoints) registerSocialRoutes() {
 		func(ctx context.Context, actor, target string) error {
 			return a.store.RemoveFriend(ctx, actor, target, false)
 		}))
+	if a.allowBlocking {
+		a.registerBlockingRoutes()
+	}
+}
+
+func (a endpoints) registerBlockingRoutes() {
 	a.player("GET /v1/social/blocks", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
 		blocks, err := a.ops.Blocks.Invoke(r.Context(), user, EmptyOperationInput{},
 			func(ctx context.Context, _ EmptyOperationInput) ([]PublicAccount, error) {
@@ -159,6 +166,7 @@ func (a endpoints) registerSocialRoutes() {
 	})
 	a.player("POST /v1/social/blocks/{account}", a.socialTargetREST(a.ops.Block, a.store.BlockAccount))
 	a.player("DELETE /v1/social/blocks/{account}", a.socialTargetREST(a.ops.Unblock, a.store.UnblockAccount))
+	a.player("POST /v1/social/blocks", a.socialBatchEndpoint(a.ops.BlockBatch, a.store.BlockAccounts))
 }
 
 func (a endpoints) registerSocialBatchRoutes() {
@@ -175,7 +183,6 @@ func (a endpoints) registerSocialBatchRoutes() {
 	})
 	a.player("POST /v1/social/friends/requests", a.socialBatchEndpoint(a.ops.RequestBatch, a.store.RequestFriends))
 	a.player("DELETE /v1/social/friends", a.socialBatchEndpoint(a.ops.RemoveBatch, a.store.RemoveFriends))
-	a.player("POST /v1/social/blocks", a.socialBatchEndpoint(a.ops.BlockBatch, a.store.BlockAccounts))
 }
 
 func (a endpoints) socialBatchEndpoint(run httpapi.GameChange[SocialBatchInput], change func(context.Context, string, []string) error) httpapi.AccountEndpoint {
@@ -204,6 +211,9 @@ func (a endpoints) listSocialRelations(w http.ResponseWriter, r *http.Request, v
 	input := SocialRelationHookInput{PageHookInput: PageHookInput{Cursor: query.Get("after"), Limit: limit}, State: query.Get("state")}
 	page, err := a.ops.Relations.Invoke(r.Context(), viewer, input,
 		func(ctx context.Context, projected SocialRelationHookInput) (SocialRelationPage, error) {
+			if !a.allowBlocking && projected.State == "blocked" {
+				return SocialRelationPage{}, httpjson.ErrInvalid
+			}
 			return a.store.SocialRelations(ctx, viewer.ID, projected.State, projected.Cursor, projected.Limit)
 		})
 	return httpjson.OK(w, page, err)

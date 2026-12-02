@@ -119,7 +119,7 @@ type Service struct {
 	CloseQuestRoom     func(context.Context, string, string) error
 	OpenOwnedWorld     func(context.Context, identity.Identity, string, string) (admission.Grant, error)
 	OpenOwnedWorldMap  func(context.Context, identity.Identity, string, string) (admission.Grant, error)
-	VisitPersonalMap   func(context.Context, identity.Identity, string, string, string) (admission.Grant, error)
+	VisitSavedWorld    func(context.Context, identity.Identity, string, string, string) (admission.Grant, error)
 	OpenActivityRoom   func(context.Context, identity.Identity, string, string) (admission.Grant, error)
 	MatchActivity      func(context.Context, identity.Identity, matchmaking.Request) (matchmaking.Status, error)
 	settlementSignal   atomic.Pointer[settlementSignal]

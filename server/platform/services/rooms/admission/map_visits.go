@@ -18,13 +18,7 @@ func SetMapVisitPolicyTx(ctx context.Context, tx *sql.Tx, world, owner, mapKey s
 	if previous != worlds.FriendsMayVisit || policy != worlds.FriendsMayRequest {
 		return nil, nil
 	}
-	rows, err := tx.QueryContext(ctx, `UPDATE personal_world_memberships m SET token='',updated_at=statement_timestamp()
-		FROM characters c WHERE m.world_id=$1 AND m.visit_map=$2 AND c.id=m.character_id AND c.account_id<>$3
-		AND m.visit_approved_until IS NULL AND m.token<>'' RETURNING m.room_id,m.character_id,c.account_id`, world, mapKey, owner)
-	if err != nil {
-		return nil, err
-	}
-	return publishVisitDepartures(ctx, tx, rows)
+	return cancelDirectVisitsTx(ctx, tx, world, owner, mapKey)
 }
 
 // SetMapEditorTx grants editing independently of the map's admission policy.
@@ -47,15 +41,16 @@ func SetMapEditorTx(ctx context.Context, tx *sql.Tx, world, owner, mapKey, accou
 	return err
 }
 
-// RevokeMapFriendVisitsTx is called in the transaction ending the friendship.
-func RevokeMapFriendVisitsTx(ctx context.Context, tx *sql.Tx, left, right string) error {
+// RevokeFriendVisitsTx removes access that depended on an ended friendship.
+func RevokeFriendVisitsTx(ctx context.Context, tx *sql.Tx, left, right string) error {
 	// Order with admission and policy changes for both owners.
 	if _, err := tx.ExecContext(ctx, `SELECT id FROM world_states WHERE owner_id IN ($1,$2) AND personal AND NOT temporary
 		AND retired_at IS NULL ORDER BY id FOR UPDATE`, left, right); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM personal_world_visit_requests g USING world_states w
-		WHERE g.world_id=w.id AND g.map_key<>'' AND (w.owner_id,g.account_id) IN (($1,$2),($2,$1))`, left, right); err != nil {
+		WHERE g.world_id=w.id AND (g.map_key<>'' OR w.visit_policy IN ('friends_open','friends_request'))
+		AND (w.owner_id,g.account_id) IN (($1,$2),($2,$1))`, left, right); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM personal_world_map_editors e USING world_states w
@@ -63,7 +58,8 @@ func RevokeMapFriendVisitsTx(ctx context.Context, tx *sql.Tx, left, right string
 		return err
 	}
 	rows, err := tx.QueryContext(ctx, `UPDATE personal_world_memberships m SET token='',updated_at=statement_timestamp()
-		FROM characters c, world_states w WHERE m.world_id=w.id AND m.character_id=c.id AND m.visit_map<>''
+		FROM characters c, world_states w WHERE m.world_id=w.id AND m.character_id=c.id
+		AND (m.visit_map<>'' OR m.direct_visit OR w.visit_policy IN ('friends_open','friends_request'))
 		AND m.token<>'' AND (w.owner_id,c.account_id) IN (($1,$2),($2,$1))
 		RETURNING m.room_id,m.character_id,c.account_id`, left, right)
 	if err != nil {

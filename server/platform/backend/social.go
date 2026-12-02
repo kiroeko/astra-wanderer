@@ -49,7 +49,7 @@ func relationshipError(err error) error { return relationshipapp.DomainError(err
 
 func publishFriendRemoval(ctx context.Context, tx *sql.Tx, pair relationship, removed bool) error {
 	if removed {
-		if err := admission.RevokeMapFriendVisitsTx(ctx, tx, pair.first, pair.second); err != nil {
+		if err := admission.RevokeFriendVisitsTx(ctx, tx, pair.first, pair.second); err != nil {
 			return err
 		}
 		channel := chatChannel{scope: "direct", key: pair.directChatKey()}

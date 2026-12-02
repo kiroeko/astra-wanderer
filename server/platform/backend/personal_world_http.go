@@ -115,6 +115,27 @@ func (a *API) recoverPersonalWorld(w http.ResponseWriter, r *http.Request, user 
 	return a.joinPersonalWorld(w, r, user, true)
 }
 
+// VisitSavedWorld uses a gameplay-resolved world and the usual admission rules.
+// A nonempty map key selects its independent visit scope.
+func (r *Rooms) VisitSavedWorld(ctx context.Context, user Identity, characterKey, worldID, mapKey string) (admission.Grant, error) {
+	var world PersonalWorld
+	var err error
+	if mapKey == "" {
+		world, err = r.store.readPersonalWorld(ctx, worldID)
+	} else {
+		world, err = r.personalMap(ctx, worldID, mapKey)
+	}
+	if err != nil {
+		return admission.Grant{}, err
+	}
+	character, err := r.store.Character(ctx, user.ID, characterKey)
+	if err != nil {
+		return admission.Grant{}, err
+	}
+	character.roomAccess = roomAccessFor(user)
+	return r.joinPersonalWorld(ctx, world, user, character, "", mapKey)
+}
+
 func (a *API) joinPersonalWorld(w http.ResponseWriter, r *http.Request, user Identity, recover bool) error {
 	worldID := r.PathValue("world")
 	if !ValidKey(worldID, 64) {

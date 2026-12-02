@@ -353,7 +353,8 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		InitializePlayer:        settings.catalog.PlayerStart().Initialize,
 		UpdatePlayerDisplayName: gameService.RenamePlayerTx,
 		DisableAccountSaveSlots: true, DisableGuestAccounts: true, DisablePersistentWorldGrants: true, GameDeviceTakeover: true,
-		Rewards: room.rewards, EffectStats: effectStats, PasswordReset: services.resetSender, UDPAuthority: room.authority, Platforms: services.platforms,
+		DisablePlayerBlocking: true,
+		Rewards:               room.rewards, EffectStats: effectStats, PasswordReset: services.resetSender, UDPAuthority: room.authority, Platforms: services.platforms,
 		VerifyEmail:    services.verifyEmailSender,
 		ExportGameData: game.ExportAccountData, ImportGameData: settings.catalog.PlayerStart().PrepareAccountImportData, PurgeGameData: game.PurgeAccountData,
 		AssetEvidence:      game.CheckAssetReconciliation,
@@ -390,7 +391,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	gameService.HasWorldGuests = rooms.HasWorldGuestsTx
 	gameService.OpenOwnedWorld = rooms.OpenOwnedWorld
 	gameService.OpenOwnedWorldMap = rooms.OpenOwnedWorldMap
-	gameService.VisitPersonalMap = rooms.VisitPersonalMap
+	gameService.VisitSavedWorld = rooms.VisitSavedWorld
 	gameService.OpenActivityRoom = rooms.OpenUnlistedRoom
 	gameService.MatchActivity = api.Matchmaker().Submit
 	gameService.CloseQuestRoom = func(ctx context.Context, room, account string) error {
@@ -405,7 +406,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	if err != nil {
 		return fmt.Errorf("prepare service persistence: %w", err)
 	}
-	if err := rooms.EndInterruptedLocalMapVisits(startup); err != nil {
+	if err := rooms.EndInterruptedLocalVisits(startup); err != nil {
 		return fmt.Errorf("release interrupted standalone visits: %w", err)
 	}
 	server.Handler = api

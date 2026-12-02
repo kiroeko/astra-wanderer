@@ -5,14 +5,14 @@ namespace Astra.Game;
 
 public partial class BackendLobby
 {
-    private enum FriendView { Friends, Suggestions, Outgoing, Blocked, Search }
+    private enum FriendView { Friends, Suggestions, Outgoing, Search }
 
     private const int FriendPageSize = 20;
     private const int FriendBatchLimit = 64;
     private LineEdit _friendSearch = null!;
     private OptionButton _friendView = null!, _friendRequests = null!;
     private ItemList _friendDirectory = null!;
-    private Button _requestFriends = null!, _removeFriends = null!, _blockFriends = null!, _unblockFriend = null!;
+    private Button _requestFriends = null!, _removeFriends = null!, _joinFriendWorld = null!;
     private Button _chatWithFriend = null!, _moreFriends = null!, _moreFriendRequests = null!;
     private string _friendQuery = "";
     private BackendPublicAccount[] _directoryAccounts = [];
@@ -32,7 +32,7 @@ public partial class BackendLobby
         var browse = AddRow(tab);
         _friendView = AddPicker(browse, "FriendDirectoryView");
         _buttons = [.. _buttons, _friendView];
-        SetOptions(_friendView, ["我的好友", "好友推荐", "已发申请", "屏蔽名单", "搜索结果"], 0, "");
+        SetOptions(_friendView, ["我的好友", "好友推荐", "已发申请", "搜索结果"], 0, "");
         _friendView.ItemSelected += _ => Run(async stop =>
         {
             PresentFriendDirectory([], null, false);
@@ -49,14 +49,12 @@ public partial class BackendLobby
         tab.AddChild(_friendDirectory);
         var actions = AddRow(tab);
         _chatWithFriend = AddControlButton(actions, "私聊", () => Run(ChatWithFriendAsync), "ChatWithFriend");
+        _joinFriendWorld = AddControlButton(actions, "加入世界", () => Run(JoinSelectedFriendWorldAsync), "JoinFriendWorld");
         _requestFriends = AddControlButton(actions, "申请好友", () => Run(stop => ChangeSelectedFriendsAsync(
             _backend!.RequestFriendsAsync, "已发送好友申请。", stop)), "RequestFriend");
         _removeFriends = AddControlButton(actions, "移除好友", () => Run(stop => ChangeSelectedFriendsAsync(
             _backend!.RemoveFriendsAsync, CurrentFriendView == FriendView.Outgoing ? "已撤回选中的申请。" : "已移除选中的好友。",
             stop)), "RemoveFriends");
-        _blockFriends = AddControlButton(actions, "屏蔽选中玩家", () => Run(stop => ChangeSelectedFriendsAsync(
-            _backend!.BlockAccountsAsync, "已屏蔽选中的玩家。", stop)), "BlockFriends");
-        _unblockFriend = AddControlButton(actions, "解除屏蔽", () => Run(UnblockFriendAsync), "UnblockFriend");
         _moreFriends = AddControlButton(actions, "加载更多", () => Run(stop => LoadFriendDirectoryAsync(true, stop)), "MoreFriends");
 
         var requests = AddRow(tab);
@@ -117,7 +115,7 @@ public partial class BackendLobby
                 next = suggestions.NextCursor;
                 break;
             default:
-                var state = CurrentFriendView switch { FriendView.Outgoing => "outgoing", FriendView.Blocked => "blocked", _ => "friend" };
+                var state = CurrentFriendView == FriendView.Outgoing ? "outgoing" : "friend";
                 var relations = await backend.SocialRelationsAsync(state, after, FriendPageSize, stop);
                 accounts = relations.Relations.Select(relation => relation.Account).ToArray();
                 next = relations.NextCursor;
@@ -149,18 +147,16 @@ public partial class BackendLobby
             {
                 FriendView.Suggestions => "暂无好友推荐",
                 FriendView.Outgoing => "暂无已发申请",
-                FriendView.Blocked => "暂无屏蔽账号",
                 FriendView.Search => _friendQuery.Length == 0 ? "输入昵称搜索玩家" : "没有匹配的玩家",
                 _ => "暂无好友",
             };
             _friendDirectory.SetItemSelectable(_friendDirectory.AddItem(empty), false);
         }
         _chatWithFriend.Visible = view == FriendView.Friends;
+        _joinFriendWorld.Visible = view == FriendView.Friends && _roomCommunity is null;
         _requestFriends.Visible = view is FriendView.Suggestions or FriendView.Search;
         _removeFriends.Visible = view is FriendView.Friends or FriendView.Outgoing;
         _removeFriends.Text = view == FriendView.Outgoing ? "撤回选中申请" : "移除选中好友";
-        _blockFriends.Visible = view != FriendView.Blocked;
-        _unblockFriend.Visible = view == FriendView.Blocked;
         _moreFriends.Visible = cursor is not null;
     }
 
@@ -227,15 +223,23 @@ public partial class BackendLobby
         await OpenChatAsync(stop, account);
     }
 
-    private async Task UnblockFriendAsync(CancellationToken stop)
+    private async Task JoinSelectedFriendWorldAsync(CancellationToken stop)
     {
         if (SelectedFriendAccounts() is not [var account])
         {
-            _message.Text = "请选择一名玩家解除屏蔽。";
+            _message.Text = "请选择一名好友。";
             return;
         }
-        await _backend!.UnblockAsync(account, stop);
-        await RefreshFriendsAsync(stop);
-        _message.Text = "已解除屏蔽。";
+        if (_roomCommunity is not null || CampaignSeatCharacter is not { } character)
+            return;
+        try
+        {
+            var grant = await _backend!.EnterFriendWorldAsync(account, stop);
+            EnterPersonalWorld(grant, character, stop);
+        }
+        catch (BackendException error) when (error.Code == "forbidden")
+        {
+            _message.Text = "当前无法直接加入。若房主允许申请，可在「世界来访」发起申请。";
+        }
     }
 }

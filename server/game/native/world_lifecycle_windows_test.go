@@ -412,6 +412,11 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		t.Helper()
 		request(http.MethodPut, path, token, body, status)
 	}
+	befriend := func(first, second backend.Session) {
+		t.Helper()
+		request(http.MethodPost, "/v1/social/friends/"+second.ID+"/request", first.AccessToken, "", http.StatusNoContent)
+		request(http.MethodPost, "/v1/social/friends/"+first.ID+"/accept", second.AccessToken, "", http.StatusNoContent)
+	}
 	put("/v1/player-save/formations/"+selected.ID+"/active", a.AccessToken, "", http.StatusOK)
 	var continued struct{ Grant admission.Grant }
 	call("/v1/player-save/continue", a.AccessToken, struct{}{}, &continued, http.StatusOK)
@@ -433,7 +438,13 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	t.Run("world visits", func(t *testing.T) {
 		worldPath := "/v1/personal-worlds/" + aSave.WorldID
 		requestPath := "/v1/player-save/world-visits/" + a.ID
+		enterDirect := requestPath + "/enter"
 		joinB := map[string]string{"character_id": bSave.ProtagonistID}
+		request(http.MethodGet, "/v1/social/blocks", a.AccessToken, "", http.StatusNotFound)
+		request(http.MethodPost, "/v1/social/blocks/"+b.ID, a.AccessToken, "", http.StatusNotFound)
+		request(http.MethodPost, "/v1/social/blocks", a.AccessToken, `{"account_ids":["`+b.ID+`"]}`, http.StatusNotFound)
+		request(http.MethodDelete, "/v1/social/blocks/"+b.ID, a.AccessToken, "", http.StatusNotFound)
+		request(http.MethodGet, "/v1/social/relations?state=blocked", a.AccessToken, "", http.StatusBadRequest)
 		put(worldPath+"/visitors/"+b.ID, a.AccessToken, `{"can_edit":true}`, http.StatusNotFound)
 		call("/v1/personal-worlds/"+aSave.WorldMode+"/party/share", a.AccessToken, map[string]string{"party_id": "outside"}, nil, http.StatusNotFound)
 		call(worldPath+"/visit", b.AccessToken, joinB, nil, http.StatusNotFound)
@@ -476,12 +487,11 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		joinC := map[string]string{"character_id": cSave.ProtagonistID}
 		var unused admission.Grant
 		call(worldPath+"/visit", c.AccessToken, joinC, &unused, http.StatusOK)
-		request(http.MethodPost, "/v1/social/friends/"+b.ID+"/request", a.AccessToken, "", http.StatusNoContent)
-		request(http.MethodPost, "/v1/social/friends/"+a.ID+"/accept", b.AccessToken, "", http.StatusNoContent)
+		befriend(a, b)
 		put(worldPath+"/visit-policy", b.AccessToken, `{"policy":"friends_request"}`, http.StatusNotFound)
-		put(worldPath+"/visit-policy", a.AccessToken, `{"policy":"friends_open"}`, http.StatusBadRequest)
-		put(worldPath+"/visit-policy", a.AccessToken, `{"policy":"friends_request"}`, http.StatusOK)
+		put(worldPath+"/visit-policy", a.AccessToken, `{"policy":"friends_open"}`, http.StatusOK)
 		call(requestPath, c.AccessToken, struct{}{}, nil, http.StatusForbidden)
+		call(enterDirect, c.AccessToken, struct{}{}, nil, http.StatusForbidden)
 		old, _, refused := connect(unused, nil)
 		old.Close()
 		if refused.GetFailure() == nil {
@@ -493,10 +503,37 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 			return retained.Connected == 2 && retained.Reserved == 0 && retained.Reconnecting == 0
 		})
 		request(http.MethodDelete, worldPath+"/presence/"+bSave.ProtagonistID, b.AccessToken, "", http.StatusNoContent)
-		call(requestPath, b.AccessToken, struct{}{}, nil, http.StatusNoContent)
-		put(approval+b.ID, a.AccessToken, `{"allow":true}`, http.StatusNoContent)
+		var direct, replay admission.Grant
+		call(enterDirect, b.AccessToken, struct{}{}, &direct, http.StatusOK)
+		call(enterDirect, b.AccessToken, struct{}{}, &replay, http.StatusOK)
+		if direct.Room.ID != retained.ID || direct.Ticket == "" || direct.Ticket != replay.Ticket {
+			t.Fatalf("the friend did not receive one reusable reservation for the existing room: %+v / %+v", direct, replay)
+		}
+		directLink, _, reply := connect(direct, nil)
+		defer directLink.Close()
+		if reply.GetWelcome() == nil {
+			t.Fatalf("direct visitor did not obtain a live seat: %v", reply)
+		}
+		call("/v1/personal-worlds", b.AccessToken, nil, &listed, http.StatusOK)
+		if !slices.ContainsFunc(listed, func(world backend.PersonalWorld) bool { return world.ID == aSave.WorldID && !world.CanEdit }) {
+			t.Fatal("direct admission did not expose the authorized read-only world")
+		}
+		put(worldPath+"/visit-policy", a.AccessToken, `{"policy":"friends_request"}`, http.StatusOK)
+		call(enterDirect, b.AccessToken, struct{}{}, nil, http.StatusForbidden)
+		put(worldPath+"/visit-policy", a.AccessToken, `{"policy":"friends_open"}`, http.StatusOK)
+		call(enterDirect, b.AccessToken, struct{}{}, &direct, http.StatusOK)
+		unfriended, _, reply := connect(direct, nil)
+		defer unfriended.Close()
+		if reply.GetWelcome() == nil {
+			t.Fatalf("opening direct admission did not admit a fresh friend visit: %v", reply)
+		}
 		request(http.MethodDelete, "/v1/social/friends/"+b.ID, a.AccessToken, "", http.StatusNoContent)
-		call(worldPath+"/visit", b.AccessToken, joinB, nil, http.StatusForbidden)
+		call(enterDirect, b.AccessToken, struct{}{}, nil, http.StatusForbidden)
+		call(worldPath+"/visit", b.AccessToken, joinB, nil, http.StatusNotFound)
+		awaitRecovery(t, ctx, func() bool {
+			call("/v1/rooms/"+retained.ID, a.AccessToken, nil, &retained, http.StatusOK)
+			return retained.Connected == 1 && retained.Reserved == 0 && retained.Reconnecting == 0
+		})
 		put(worldPath+"/visit-policy", a.AccessToken, `{"policy":"closed"}`, http.StatusOK)
 		call(worldPath+"/visit", b.AccessToken, joinB, nil, http.StatusNotFound)
 		call(worldPath+"/recover", b.AccessToken, map[string]string{"character_id": bSave.ProtagonistID, "room_id": guest.Room.ID}, nil, http.StatusNotFound)
@@ -520,8 +557,16 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		}
 	})
 	actorA := welcome.Baseline.ControlledActorId
+	// The visit checks can outlive the action acceptance window for the welcome tick.
+	nonce := welcome.Baseline.Tick + 1
+	sendUDP(t, homeLink, homeConnection, &wire.Packet{Body: &wire.Packet_Ping{Ping: &wire.Ping{
+		Epoch: welcome.Baseline.Epoch, Nonce: nonce,
+	}}})
+	clock := waitForUDP(t, ctx, homeLink, func(event netcode.TransportEvent) bool {
+		return event.Kind == netcode.Message
+	}, func(p *wire.Packet) bool { return p.GetPong().GetNonce() == nonce }).GetPong()
 	sendUDP(t, homeLink, homeConnection, &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
-		Epoch: welcome.Baseline.Epoch, Sequence: 1, Kind: combat.SwitchFighterAction, IssuedTick: welcome.Baseline.Tick + 1,
+		Epoch: clock.Epoch, Sequence: 1, Kind: combat.SwitchFighterAction, IssuedTick: clock.ServerTick + 1,
 		ControlledActorId: actorA, Payload: []byte{1},
 	}}})
 	snapshot := waitForUDP(t, ctx, homeLink, func(event netcode.TransportEvent) bool {
@@ -588,13 +633,13 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	bWorld := "/v1/personal-worlds/" + bSave.WorldID
 	bVisits := "/v1/player-save/world-visits/" + b.ID
 	joinC := map[string]string{"character_id": cSave.ProtagonistID}
-	call(bVisits, c.AccessToken, struct{}{}, nil, http.StatusNoContent)
-	put(bWorld+"/visit-requests/"+c.ID, b.AccessToken, `{"allow":true}`, http.StatusNoContent)
+	befriend(b, c)
+	put(bWorld+"/visit-policy", b.AccessToken, `{"policy":"friends_open"}`, http.StatusOK)
 	var cGrant admission.Grant
-	call(bWorld+"/visit", c.AccessToken, joinC, &cGrant, http.StatusOK)
+	call(bVisits+"/enter", c.AccessToken, struct{}{}, &cGrant, http.StatusOK)
 	cLink, _, cJoined := connect(cGrant, nil)
 	if cJoined.GetWelcome() == nil || cGrant.Room.ID != bEntry.Grant.Room.ID {
-		t.Fatalf("the approved visitor did not join the main-world room: %v", cJoined)
+		t.Fatalf("the direct visitor did not join the main-world room: %v", cJoined)
 	}
 	bCharacter := `{"character_id":"` + bSave.ProtagonistID + `"}`
 	entry := "/v1/rooms/" + bEntry.Grant.Room.ID + "/quests/stone-story/participation"
@@ -604,7 +649,9 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	request(http.MethodDelete, bWorld+"/presence/"+cSave.ProtagonistID, c.AccessToken, "", http.StatusNoContent)
 	cLink.Close()
 	put(entry, b.AccessToken, interaction, http.StatusOK)
-	put(bWorld+"/visit-policy", b.AccessToken, `{"policy":"anyone_request"}`, http.StatusOK)
+	if code := request(http.MethodPost, bVisits+"/enter", c.AccessToken, "", http.StatusConflict); code != "world_visits_closed" {
+		t.Fatalf("an active main quest did not pause friends' direct entry: %s", code)
+	}
 	call(bWorld+"/visit", c.AccessToken, joinC, nil, http.StatusNotFound)
 	call("/v1/activities/arena/enter", b.AccessToken, map[string]string{"play": "solo"}, nil, http.StatusForbidden)
 	request(http.MethodDelete, bWorld+"/presence/"+bSave.ProtagonistID, b.AccessToken, "", http.StatusNoContent)
@@ -660,9 +707,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		WHERE account_id=$1`, b.ID); err != nil {
 		t.Fatal(err)
 	}
-	call(bVisits, c.AccessToken, struct{}{}, nil, http.StatusNoContent)
-	put(bWorld+"/visit-requests/"+c.ID, b.AccessToken, `{"allow":true}`, http.StatusNoContent)
-	call(bWorld+"/visit", c.AccessToken, joinC, &cGrant, http.StatusOK)
+	call(bVisits+"/enter", c.AccessToken, struct{}{}, &cGrant, http.StatusOK)
 	put("/v1/player-save/world-level", b.AccessToken, `{"level":2}`, http.StatusConflict)
 	request(http.MethodDelete, bWorld+"/presence/"+cSave.ProtagonistID, c.AccessToken, "", http.StatusNoContent)
 	put("/v1/player-save/world-level", b.AccessToken, `{"level":2}`, http.StatusOK)
@@ -739,14 +784,15 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	t.Run("owner presence expires", func(t *testing.T) {
 		owner, ownerSave := player()
 		visitor, visitorSave := player()
-		waiting, waitingSave := player()
+		waiting, _ := player()
 		world := "/v1/personal-worlds/" + ownerSave.WorldID
+		enter := "/v1/player-save/world-visits/" + owner.ID + "/enter"
 		for _, guest := range []backend.Session{visitor, waiting} {
-			call("/v1/player-save/world-visits/"+owner.ID, guest.AccessToken, struct{}{}, nil, http.StatusNoContent)
-			put(world+"/visit-requests/"+guest.ID, owner.AccessToken, `{"allow":true}`, http.StatusNoContent)
+			befriend(owner, guest)
 		}
+		put(world+"/visit-policy", owner.AccessToken, `{"policy":"friends_open"}`, http.StatusOK)
 		var visit admission.Grant
-		call(world+"/visit", visitor.AccessToken, map[string]string{"character_id": visitorSave.ProtagonistID}, &visit, http.StatusOK)
+		call(enter, visitor.AccessToken, struct{}{}, &visit, http.StatusOK)
 		link, _, welcome := connect(visit, nil)
 		if welcome.GetWelcome() == nil {
 			t.Fatalf("the guest did not enter the owner's world: %v", welcome)
@@ -767,9 +813,8 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 			WHERE account_id=$1`, owner.ID); err != nil {
 			t.Fatal(err)
 		}
-		waitingRequest := `{"character_id":"` + waitingSave.ProtagonistID + `"}`
-		if code := request(http.MethodPost, world+"/visit", waiting.AccessToken, waitingRequest, http.StatusConflict); code != "world_owner_offline" {
-			t.Fatalf("an unused approval should wait for the owner to be online: %s", code)
+		if code := request(http.MethodPost, enter, waiting.AccessToken, "", http.StatusConflict); code != "world_owner_offline" {
+			t.Fatalf("direct entry should wait for the owner to be online: %s", code)
 		}
 		awaitRecovery(t, wait, func() bool {
 			var ended bool

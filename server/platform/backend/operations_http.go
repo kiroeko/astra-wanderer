@@ -34,8 +34,8 @@ type operationDescription struct {
 	status             int
 }
 
-func (a *API) registerOperations(custom []Operation, hooks []OperationHook) error {
-	builtin := append(a.builtinOperations(), restOperations()...)
+func (a *API) registerOperations(custom []Operation, hooks []OperationHook, allowBlocking bool) error {
+	builtin := append(a.builtinOperations(), restOperations(allowBlocking)...)
 	registry, err := makeOperationRegistry(append(builtin, custom...), hooks)
 	if err != nil {
 		return err

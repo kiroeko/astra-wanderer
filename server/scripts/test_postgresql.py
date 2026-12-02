@@ -89,6 +89,7 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresChatLiveRoomUsesCurrentTransportLink"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresSchemaComponentDependencies"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresWorldVisitApprovalIsConsumedByOneAdmission"),
+    (f"{SERVER_MODULE}/platform/backend", "TestPostgresDirectVisitExpiresAndRevokesWithFriendship"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresAdministratorOpensPlayableUsernameAccount"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresPasswordRecoveryConsumesCodeAndRevokesSessions"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresClientAnalyticsBatches"),

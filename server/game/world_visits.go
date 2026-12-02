@@ -8,6 +8,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/relationships"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
@@ -19,8 +20,9 @@ func (s *Service) registerWorldVisits(routes PlayerRoutes) {
 		return httpjson.OK(w, requests, err)
 	})
 	routes.Protect("POST "+base+"/{owner}", s.requestPlayerWorld)
+	routes.Protect("POST "+base+"/{owner}/enter", s.enterPlayerWorld)
 	routes.Protect("POST "+base+"/{owner}/maps/{map}", s.requestPlayerWorld)
-	routes.Protect("POST "+base+"/{owner}/maps/{map}/enter", s.enterPlayerMap)
+	routes.Protect("POST "+base+"/{owner}/maps/{map}/enter", s.enterPlayerWorld)
 }
 
 func (s *Service) requestPlayerWorld(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
@@ -41,22 +43,32 @@ func (s *Service) requestPlayerWorld(w http.ResponseWriter, r *http.Request, use
 	return httpjson.NoContent(w, err)
 }
 
-func (s *Service) enterPlayerMap(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
+func (s *Service) enterPlayerWorld(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
 	owner, mapKey, ctx := r.PathValue("owner"), r.PathValue("map"), r.Context()
-	if !keys.Valid(owner, 64) || !keys.Valid(mapKey, 64) || r.URL.RawQuery != "" {
+	if !keys.Valid(owner, 64) || mapKey != "" && !keys.Valid(mapKey, 64) || mapKey == "" && owner == user.ID || r.URL.RawQuery != "" {
 		return postgres.ErrInvalid
 	}
-	if s.VisitPersonalMap == nil {
+	if s.VisitSavedWorld == nil {
 		return postgres.ErrNotFound
 	}
-	world, character, err := s.visitDestination(ctx, s.Store.DB(), owner, user.ID, mapKey)
+	db := s.Store.DB()
+	if mapKey == "" {
+		friend, err := relationships.IsFriend(ctx, db, user.ID, owner)
+		if err != nil {
+			return err
+		}
+		if !friend {
+			return identity.ErrForbidden
+		}
+	}
+	world, character, err := s.visitDestination(ctx, db, owner, user.ID, mapKey)
 	if postgres.IsMissing(err) {
 		return postgres.ErrNotFound
 	}
 	if err != nil {
 		return err
 	}
-	grant, err := s.VisitPersonalMap(ctx, user, character, world, mapKey)
+	grant, err := s.VisitSavedWorld(ctx, user, character, world, mapKey)
 	return httpjson.OK(w, grant, err)
 }
 

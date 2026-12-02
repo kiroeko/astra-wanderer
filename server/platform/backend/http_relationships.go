@@ -2,7 +2,7 @@ package backend
 
 import relationshiphttp "github.com/kiroeko/astra-wanderer/server/platform/httpapi/relationships"
 
-func (a *API) registerSocialRoutes() error {
+func (a *API) registerSocialRoutes(allowBlocking bool) error {
 	if err := relationshiphttp.RegisterPlayer(a.Protect, a.store.Social, relationshiphttp.PlayerOperations{
 		Lookup:       bindGameOperation[SocialBatchInput, []PublicAccount](a, "social.accounts.lookup"),
 		Search:       bindGameOperation[SocialSearchHookInput, []PublicAccount](a, "social.accounts.search"),
@@ -21,7 +21,7 @@ func (a *API) registerSocialRoutes() error {
 		Block:        bindGameChange[SocialTargetHookInput](a, "social.blocks.add"),
 		Unblock:      bindGameChange[SocialTargetHookInput](a, "social.blocks.remove"),
 		Metadata:     bindGameChange[FriendMetadataHookInput](a, "social.friends.metadata"),
-	}); err != nil {
+	}, allowBlocking); err != nil {
 		return err
 	}
 	return relationshiphttp.RegisterCharacterProfiles(a.Protect, a.store.FriendCharacters,

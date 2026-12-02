@@ -20,7 +20,7 @@ func TestPostgresStandaloneRelationships(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	player, _ := standalonePolicies(t, db, mux)
-	if err := relationshiphttp.RegisterPlayer(player, social, relationshiphttp.PlayerOperations{}); err != nil {
+	if err := relationshiphttp.RegisterPlayer(player, social, relationshiphttp.PlayerOperations{}, true); err != nil {
 		t.Fatal(err)
 	}
 	host := httptest.NewServer(mux)

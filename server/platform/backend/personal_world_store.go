@@ -111,9 +111,8 @@ const personalWorldsFor = `SELECT w.id,w.owner_id,w.mode_key,o.display_name,(w.o
 	WHERE w.personal AND w.retired_at IS NULL AND o.deletion_requested_at IS NULL AND
 	(w.owner_id=$1 OR v.account_id IS NOT NULL OR EXISTS (SELECT 1 FROM personal_world_visit_requests g
 		WHERE g.world_id=w.id AND g.account_id=$1 AND g.map_key='' AND g.approved_until>statement_timestamp()) OR EXISTS (
-		SELECT 1 FROM personal_world_memberships m JOIN characters c ON c.id=m.character_id
-		WHERE m.world_id=w.id AND c.account_id=$1 AND m.visit_map='' AND m.token<>'' AND m.visit_approved_until IS NOT NULL
-		AND (m.room_id<>'' OR m.visit_approved_until>statement_timestamp())))`
+		SELECT 1 FROM authorized_personal_world_memberships m JOIN characters c ON c.id=m.character_id
+		WHERE m.world_id=w.id AND c.account_id=$1 AND m.visit_map='' AND m.temporary_visit))`
 
 func (s *Store) personalWorld(ctx context.Context, world, account string) (PersonalWorld, error) {
 	return scanPersonalWorld(s.db.QueryRowContext(ctx, personalWorldsFor+` AND w.id=$2`, account, world))

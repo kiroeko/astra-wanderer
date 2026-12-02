@@ -21,7 +21,7 @@ func restOperation[I, O any](id string) Operation {
 	return operation
 }
 
-func restOperations() []Operation {
+func restOperations(allowBlocking bool) []Operation {
 	operations := []Operation{
 		restOperation[DisplayNameHookInput, AccountHookView]("accounts.create"),
 		restOperation[EmptyOperationInput, AccountHookView]("accounts.get"),
@@ -37,7 +37,7 @@ func restOperations() []Operation {
 		restOperation[PlatformHookInput, EmptyOperationInput]("accounts.platform_unlink"),
 		restOperation[PlatformPurchaseHookInput, PlatformPurchaseHookView]("purchases.redeem"),
 	}
-	operations = append(operations, socialRESTOperations()...)
+	operations = append(operations, socialRESTOperations(allowBlocking)...)
 	operations = append(operations, guildRESTOperations()...)
 	operations = append(operations, storageRESTOperations()...)
 	operations = append(operations,

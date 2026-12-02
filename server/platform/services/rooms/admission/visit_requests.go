@@ -118,7 +118,7 @@ func ResolveVisitTx(ctx context.Context, tx *sql.Tx, world, owner, applicant, ma
 
 // RequireEligibleVisitor is shared by requesting, approving and redeeming a visit.
 func RequireEligibleVisitor(ctx context.Context, tx *sql.Tx, owner, applicant string, policy worlds.VisitPolicy) error {
-	if owner == applicant || policy == worlds.VisitsClosed || !policy.Valid() && !policy.ValidForMap() {
+	if owner == applicant || policy == worlds.VisitsClosed || !policy.Valid() {
 		return ErrForbidden
 	}
 	var allowed bool
@@ -132,7 +132,7 @@ func RequireEligibleVisitor(ctx context.Context, tx *sql.Tx, owner, applicant st
 	if !allowed {
 		return ErrForbidden
 	}
-	if policy == worlds.FriendsMayRequest || policy == worlds.FriendsMayVisit {
+	if policy.RequiresFriendship() {
 		friend, err := relationships.IsFriend(ctx, tx, owner, applicant)
 		if err != nil {
 			return err
@@ -153,10 +153,35 @@ func CancelVisitRequest(ctx context.Context, db *sql.DB, world, account, mapKey 
 // removes their unused authorizations in the same transaction.
 func SetVisitPolicyTx(ctx context.Context, tx *sql.Tx, world, owner string, policy worlds.VisitPolicy) ([]VisitDeparture, error) {
 	previous, err := worlds.SetVisitPolicyTx(ctx, tx, world, owner, policy)
-	if err != nil || previous == policy || policy == worlds.AnyoneMayRequest {
+	if err != nil || previous == policy {
 		return nil, err
 	}
-	return cancelGuestVisitsTx(ctx, tx, world, owner, "", policy == worlds.FriendsMayRequest)
+	if policy == worlds.VisitsClosed {
+		return cancelGuestVisitsTx(ctx, tx, world, owner, "", false)
+	}
+	if previous == worlds.FriendsMayVisit {
+		return cancelDirectVisitsTx(ctx, tx, world, owner, "")
+	}
+	if policy == worlds.FriendsMayVisit {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM personal_world_visit_requests
+			WHERE world_id=$1 AND map_key='' AND approved_until IS NULL`, world); err != nil {
+			return nil, err
+		}
+	}
+	if policy.RequiresFriendship() {
+		return cancelGuestVisitsTx(ctx, tx, world, owner, "", true)
+	}
+	return nil, nil
+}
+
+func cancelDirectVisitsTx(ctx context.Context, tx *sql.Tx, world, owner, mapKey string) ([]VisitDeparture, error) {
+	rows, err := tx.QueryContext(ctx, `UPDATE personal_world_memberships m SET token='',updated_at=statement_timestamp()
+		FROM characters c WHERE m.world_id=$1 AND m.visit_map=$2 AND c.id=m.character_id AND c.account_id<>$3
+		AND m.direct_visit AND m.token<>'' RETURNING m.room_id,m.character_id,c.account_id`, world, mapKey, owner)
+	if err != nil {
+		return nil, err
+	}
+	return publishVisitDepartures(ctx, tx, rows)
 }
 
 // SetVisitsSuspendedTx applies a gameplay hold and invalidates any unconsumed

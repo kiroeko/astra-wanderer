@@ -982,7 +982,7 @@ func (r *Rooms) releaseSeat(ctx context.Context, roomID, character string) error
 		}
 	} else if placed.personalWorld != "" {
 		if _, err := r.store.db.ExecContext(ctx, `UPDATE personal_world_memberships SET token='',updated_at=statement_timestamp()
-			WHERE character_id=$1 AND room_id=$2 AND (visit_approved_until IS NOT NULL OR visit_map<>'')`, character, roomID); err != nil {
+			WHERE character_id=$1 AND room_id=$2 AND temporary_visit`, character, roomID); err != nil {
 			return err
 		}
 	}

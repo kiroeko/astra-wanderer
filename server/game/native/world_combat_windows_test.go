@@ -165,16 +165,20 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 	second, _ := startProductionRecoveryHost(t, ctx, executable, config, work, rand.Text())
 	visitor, visitorCharacter := createPlayer(second)
 	worldPath := "/v1/personal-worlds/" + room.WorldID
-	call(second, "/v1/player-save/world-visits/"+player.ID, visitor.AccessToken, struct{}{}, nil, http.StatusNoContent)
-	change(second, http.MethodPut, worldPath+"/visit-requests/"+visitor.ID, player.AccessToken, `{"allow":true}`, http.StatusNoContent)
+	enter := "/v1/player-save/world-visits/" + player.ID + "/enter"
+	change(second, http.MethodPost, "/v1/social/friends/"+visitor.ID+"/request", player.AccessToken, "", http.StatusNoContent)
+	change(second, http.MethodPost, "/v1/social/friends/"+player.ID+"/accept", visitor.AccessToken, "", http.StatusNoContent)
+	change(second, http.MethodPut, worldPath+"/visit-policy", player.AccessToken, `{"policy":"friends_open"}`, http.StatusOK)
 	var guestGrant admission.Grant
-	call(second, worldPath+"/visit", visitor.AccessToken, map[string]string{"character_id": visitorCharacter}, &guestGrant, http.StatusOK)
+	call(second, enter, visitor.AccessToken, struct{}{}, &guestGrant, http.StatusOK)
 	if guestGrant.Room.ID != room.ID {
 		t.Fatal("the guest entered a different world room")
 	}
 	guest := join(guestGrant)
 	assertStrength(guest.welcome.Baseline, ArenaNPC, 50, 8, 0)
 	roomPath := "/v1/rooms/" + room.ID
+	call(origin, roomPath+"/collections/rank-cache/claim", visitor.AccessToken,
+		map[string]any{"character_id": visitorCharacter, "generation": 1}, nil, http.StatusForbidden)
 	call(origin, roomPath+"/collections/rank-cache/claim", player.AccessToken,
 		map[string]any{"character_id": protagonist, "generation": 1}, nil, http.StatusOK)
 	gate := "/quests/" + progression.BreakthroughQuests[10]
@@ -291,9 +295,7 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 	if stamina.Balance != 260 {
 		t.Fatalf("boss reward did not charge stamina exactly once: %+v", stamina)
 	}
-	call(second, "/v1/player-save/world-visits/"+player.ID, visitor.AccessToken, struct{}{}, nil, http.StatusNoContent)
-	change(second, http.MethodPut, worldPath+"/visit-requests/"+visitor.ID, player.AccessToken, `{"allow":true}`, http.StatusNoContent)
-	call(second, worldPath+"/visit", visitor.AccessToken, map[string]string{"character_id": visitorCharacter}, &guestGrant, http.StatusOK)
+	call(second, enter, visitor.AccessToken, struct{}{}, &guestGrant, http.StatusOK)
 	join(guestGrant)
 	guestBody := `{"character_id":"` + visitorCharacter + `"}`
 	change(origin, http.MethodPut, rewardPath, visitor.AccessToken, guestBody, http.StatusNotFound)

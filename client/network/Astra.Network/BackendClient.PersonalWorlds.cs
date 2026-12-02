@@ -21,6 +21,9 @@ public sealed partial class BackendClient
     public Task RequestWorldVisitAsync(string owner, CancellationToken stop = default) =>
         AuthorizedAsync<object?>(HttpMethod.Post, $"v1/player-save/world-visits/{Uri.EscapeDataString(owner)}", null, stop);
 
+    public Task<BackendGrant> EnterFriendWorldAsync(string owner, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendGrant>(HttpMethod.Post, $"v1/player-save/world-visits/{Uri.EscapeDataString(owner)}/enter", null, stop);
+
     public Task RequestWorldMapVisitAsync(string owner, string map, CancellationToken stop = default) =>
         AuthorizedAsync<object?>(HttpMethod.Post, WorldMapAdmissionPath(owner, map), null, stop);
 

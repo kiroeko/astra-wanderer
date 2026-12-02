@@ -144,10 +144,11 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 	}
 	joinCampaignFixture(t, ctx, client, root, nil)
 	world := "/v1/personal-worlds/" + ownerSave.WorldID
-	request(http.MethodPost, "/v1/player-save/world-visits/"+owner.ID, guest.AccessToken, "", struct{}{}, nil, http.StatusNoContent)
-	request(http.MethodPut, world+"/visit-requests/"+guest.ID, owner.AccessToken, "", map[string]bool{"allow": true}, nil, http.StatusNoContent)
+	request(http.MethodPost, "/v1/social/friends/"+guest.ID+"/request", owner.AccessToken, "", nil, nil, http.StatusNoContent)
+	request(http.MethodPost, "/v1/social/friends/"+owner.ID+"/accept", guest.AccessToken, "", nil, nil, http.StatusNoContent)
+	request(http.MethodPut, world+"/visit-policy", owner.AccessToken, "", map[string]string{"policy": "friends_open"}, nil, http.StatusOK)
 	var guestRoot admission.Grant
-	request(http.MethodPost, world+"/visit", guest.AccessToken, "", guestInput, &guestRoot, http.StatusOK)
+	request(http.MethodPost, "/v1/player-save/world-visits/"+owner.ID+"/enter", guest.AccessToken, "", nil, &guestRoot, http.StatusOK)
 	joinCampaignFixture(t, ctx, client, guestRoot, nil)
 	portal := "/v1/rooms/" + root.Room.ID + "/portals/to-hall"
 	var hall, guestHall admission.Grant

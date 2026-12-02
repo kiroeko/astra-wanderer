@@ -41,7 +41,7 @@
 
 主线和支线进入、退出及节点完成共用玩家存档行锁。主线参加期间，支线视图显示 `paused` 并保留节点和计数。支线的延迟战斗结果以宿主记录的事件发生时间判断当时是否暂停。当前参与的主线随下线保存，继续游玩时先选主线当前节点的地图，再恢复已开始的对话。[任务事务回归](../../server/game/player_progression_postgres_test.go) · [真实宿主的主线与来访](../../server/game/native/world_lifecycle_windows_test.go)
 
-永久世界的开放地图可以设为所有人可申请、好友可申请或禁止来访。Astra 的来访以逐次批准为准。目录在同一事务把当次批准转换为绑定登录和角色的来访凭据。准备席位期间同一会话可重试，主动离席和席位结束时凭据随访客席位清除。关闭来访作废还未使用的批准和已经签发的访客凭据，改为仅好友可申请时保留好友已获的权限。[单次批准竞争验收](../../server/platform/backend/personal_world_visits_postgres_test.go) · [真实来访档位验收](../../server/game/native/world_lifecycle_windows_test.go)
+永久世界的开放地图可设为所有人可申请、好友可申请、好友可直接加入或禁止来访。目录在签发事务内确认访客资格，将当次批准或好友直入绑定到登录和角色。两种来访使用相同的预约、入席、续接和退出流程。切回审批会撤销直入凭据，解除好友会撤销依赖该关系的凭据，并在同一事务登记宿主清理。直入访客也参与世界等级的在场检查和主线隔离，战斗、掉落及秘境回程按普通访客规则执行。[来访授权与恢复验收](../../server/platform/backend/personal_world_visits_postgres_test.go) · [真实来访档位验收](../../server/game/native/world_lifecycle_windows_test.go)
 
 开放地图的房主在线要求由游戏的地图定义开启。宿主按现有在线租期检查有客席的房间，在同一事务作废离线房主的访客凭据并发布席位变更。仍连接的访客收到 GNS 离场原因，已断线的访客重进时读取同一原因。客户端再从自己的存档继续，服务端根据存档选择安全落点。[Godot 自动返回验收](../../server/game/native/visitor_offline_windows_test.go)
 

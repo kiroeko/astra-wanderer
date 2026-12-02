@@ -6,7 +6,7 @@ CREATE TABLE world_states (
     revision NUMERIC(20, 0) NOT NULL DEFAULT 1 CHECK (revision BETWEEN 0 AND 18446744073709551615),
     state_data JSONB NOT NULL,
     personal BOOLEAN NOT NULL DEFAULT FALSE,
-    visit_policy TEXT NOT NULL DEFAULT 'anyone_request' CHECK (visit_policy IN ('anyone_request','friends_request','closed')),
+    visit_policy TEXT NOT NULL DEFAULT 'anyone_request' CHECK (visit_policy IN ('anyone_request','friends_request','friends_open','closed')),
     visits_suspended BOOLEAN NOT NULL DEFAULT FALSE,
     visits_open BOOLEAN GENERATED ALWAYS AS (personal AND NOT temporary AND visit_policy <> 'closed' AND NOT visits_suspended) STORED NOT NULL,
     temporary BOOLEAN NOT NULL DEFAULT FALSE,
@@ -70,17 +70,20 @@ CREATE TABLE personal_world_memberships (
     visit_handle VARCHAR(64) COLLATE "C" GENERATED ALWAYS AS
         (CASE WHEN visit_map <> '' THEN NULLIF(token,'') END) STORED UNIQUE,
     visit_approved_until TIMESTAMPTZ(6),
+    direct_visit BOOLEAN NOT NULL DEFAULT FALSE,
+    temporary_visit BOOLEAN GENERATED ALWAYS AS (direct_visit OR visit_approved_until IS NOT NULL OR visit_map <> '') STORED NOT NULL,
     room_id VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
     previous_room_id VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
     host_id VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
     host_incarnation VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
     recover_until TIMESTAMPTZ(6),
     ended_by_owner_offline BOOLEAN NOT NULL DEFAULT FALSE,
-    updated_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp()
+    updated_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    CHECK (NOT direct_visit OR visit_approved_until IS NULL)
 );
 CREATE INDEX personal_world_memberships_world ON personal_world_memberships (world_id, character_id);
 CREATE INDEX personal_world_visit_hosts ON personal_world_memberships (host_id, host_incarnation)
-    WHERE token <> '' AND (visit_approved_until IS NOT NULL OR visit_map <> '');
+    WHERE token <> '' AND temporary_visit;
 
 CREATE VIEW authorized_personal_world_memberships AS
     SELECT m.* FROM personal_world_memberships m
@@ -90,7 +93,7 @@ CREATE VIEW authorized_personal_world_memberships AS
     LEFT JOIN personal_world_visit_policies p ON p.world_id=m.world_id AND p.map_key=m.visit_map
     WHERE m.token<>'' AND w.personal AND w.retired_at IS NULL AND o.deletion_requested_at IS NULL AND
         (c.account_id=w.owner_id OR p.visits_open AND (
-            p.visit_policy='friends_open'
+            m.direct_visit AND p.visit_policy='friends_open'
             OR m.visit_approved_until IS NOT NULL AND (m.room_id<>'' OR m.visit_approved_until>statement_timestamp())
             OR m.visit_map='' AND EXISTS (SELECT 1 FROM personal_world_visitors v
                 WHERE v.world_id=m.world_id AND v.account_id=c.account_id)

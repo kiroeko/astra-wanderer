@@ -46,6 +46,7 @@ type APIOptions struct {
 	UpdatePlayerDisplayName PlayerDisplayNameUpdater
 	DisableAccountSaveSlots bool
 	DisableGuestAccounts    bool
+	DisablePlayerBlocking   bool
 	GameDeviceTakeover      bool
 	Rewards                 *RewardQueue
 	EffectStats             func() outbox.Stats
@@ -208,7 +209,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		template.Initial = slices.Clone(template.Initial)
 		api.templates[template.Key] = template
 	}
-	if err := api.registerOperations(options.Operations, options.OperationHooks); err != nil {
+	if err := api.registerOperations(options.Operations, options.OperationHooks, !options.DisablePlayerBlocking); err != nil {
 		return nil, err
 	}
 	collections, err := storage.DefineCollections(options.Collections)
@@ -253,7 +254,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	if err := api.registerOperationsEconomyRoutes(); err != nil {
 		return nil, err
 	}
-	if err := api.registerSocialRoutes(); err != nil {
+	if err := api.registerSocialRoutes(!options.DisablePlayerBlocking); err != nil {
 		return nil, err
 	}
 	if err := api.registerChatRoutes(); err != nil {

@@ -19,6 +19,7 @@ public partial class BackendLobby
     [
         ("anyone_request", "允许所有人申请"),
         ("friends_request", "允许好友申请"),
+        ("friends_open", "好友可直接加入"),
         ("closed", "禁止来访"),
     ];
 
@@ -38,10 +39,12 @@ public partial class BackendLobby
             var policy = WorldVisitPolicies[_worldVisitPolicy.Selected].Key;
             if (policy == world.VisitPolicy)
                 return;
-            if (policy == "closed" || policy == "friends_request" && world.VisitPolicy == "anyone_request")
+            if (policy == "closed" || world.VisitPolicy == "friends_open" ||
+                (policy is "friends_request" or "friends_open") && world.VisitPolicy == "anyone_request")
             {
                 _visitPolicyChange = (world, policy);
-                _confirmVisitPolicy.DialogText = policy == "closed" ? "当前访客将离开。" : "当前来访的非好友将离开。";
+                _confirmVisitPolicy.DialogText = policy == "closed" ? "当前访客将离开。" : world.VisitPolicy == "friends_open"
+                    ? "通过好友直入进入的访客将离开。" : "当前来访的非好友将离开。";
                 _confirmVisitPolicy.PopupCentered();
             }
             else
@@ -111,7 +114,9 @@ public partial class BackendLobby
         await _backend!.RequestWorldVisitAsync(owner, stop);
         _visitOwner.Clear();
         await RefreshPersonalWorldsAsync(stop);
-        _message.Text = "已申请来访。世界主人同意后，可从世界列表进入。";
+        _message.Text = _outgoingVisits.Any(request => request.OwnerId == owner && request.MapKey is null)
+            ? "已申请来访。世界主人同意后，可从世界列表进入。"
+            : "已有来访资格时，可从世界列表或好友页进入。";
     }
 
     private async Task ResolveWorldVisitAsync(bool allow, CancellationToken stop)

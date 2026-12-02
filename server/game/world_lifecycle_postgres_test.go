@@ -168,6 +168,9 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 		if _, err := admission.SetMapVisitPolicyTx(ctx, tx, unlocked.ID, account, islandHome, worlds.FriendsMayVisit); err != nil {
 			return err
 		}
+		if _, err := admission.SetVisitPolicyTx(ctx, tx, unlocked.ID, account, worlds.FriendsMayVisit); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO personal_world_memberships
 			(character_id,world_id,session_id,token,visit_map,room_id,host_id,host_incarnation,recover_until)
 			VALUES ($1,$2,'fixture-session',$3,$4,'departed-room','departed-host','one',statement_timestamp()+interval '30 seconds')`,
@@ -205,6 +208,11 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 			loaded, roots, collections, cooldowns, err, countErr)
 	}
 	mode, err := worlds.ReadMapVisitPolicy(ctx, store.DB(), loaded.WorldID, islandHome)
+	var worldPolicy worlds.VisitPolicy
+	if err := store.DB().QueryRowContext(ctx, `SELECT visit_policy FROM world_states WHERE id=$1`, loaded.WorldID).
+		Scan(&worldPolicy); err != nil || worldPolicy != worlds.FriendsMayVisit {
+		t.Fatalf("restored world lost its direct friend policy: %v (%v)", worldPolicy, err)
+	}
 	var furniture int
 	copiedErr := store.DB().QueryRowContext(ctx, `SELECT count(*) FROM home_furniture WHERE world_id=$1 AND map_key=$2
 		AND id='house-chair' AND item_key='chair' AND (x,z,heading)=(500,600,45) AND visit_handle IS NULL`,
@@ -224,7 +232,7 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 			t.Fatalf("furniture guest handle = %+v, want %+v (%v)", got, want, err)
 		}
 	}
-	if err := repository.EndExpiredMapVisits(ctx); err != nil {
+	if err := repository.EndExpiredVisits(ctx); err != nil {
 		t.Fatal(err)
 	}
 	holder(sql.NullString{String: visit, Valid: true})
@@ -232,7 +240,7 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 		WHERE character_id=$1`, copyHero.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := repository.EndExpiredMapVisits(ctx); err != nil {
+	if err := repository.EndExpiredVisits(ctx); err != nil {
 		t.Fatal(err)
 	}
 	holder(sql.NullString{})

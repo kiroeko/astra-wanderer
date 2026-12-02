@@ -215,7 +215,7 @@ func (r *Rooms) refreshDirectory(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := d.projection().EndExpiredMapVisits(ctx); err != nil {
+	if err := d.projection().EndExpiredVisits(ctx); err != nil {
 		return err
 	}
 	if len(d.recoveryModes) != 0 {
