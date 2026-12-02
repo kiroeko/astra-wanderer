@@ -227,7 +227,7 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		{"game config contracts", `SELECT config_key, definition_hash, schema_data, default_data FROM config_contracts LIMIT 0`},
 		{"game config releases", `SELECT is_reset, notice_pending, segment_id FROM config_releases LIMIT 0`},
 		{"account segments", `SELECT id, description, rule_hash FROM account_segments LIMIT 0`},
-		{"match confirmation", `SELECT t.confirm_until, m.confirmed_at FROM match_tickets t
+		{"match confirmation", `SELECT t.confirm_until, m.confirmed_at, m.confirmed_admission FROM match_tickets t
 			LEFT JOIN match_ticket_members m ON m.ticket_id = t.id LIMIT 0`},
 		{"match queue positions", `SELECT mode_key, next_created_at, next_ticket_id FROM match_queue_positions LIMIT 0`},
 		{"tournament lifecycle", `SELECT t.open_event_queued, t.canceled_at, t.settlement_retry_at, t.payout_completed_at, l.listener_key, l.registered_at,

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 type DungeonParty struct {
@@ -62,18 +64,41 @@ type dungeonPartyReader interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-func readDungeonParty(ctx context.Context, db dungeonPartyReader, party, account string, lock bool) (DungeonParty, error) {
-	query := `SELECT ` + dungeonPartyDetails + ` FROM dungeon_parties p JOIN dungeon_party_members viewer
-		ON viewer.party_id=p.id AND viewer.account_id=$2 WHERE p.id=$1`
-	if lock {
-		query += " FOR UPDATE OF p"
+func readDungeonParty(ctx context.Context, db dungeonPartyReader, party, account string) (DungeonParty, error) {
+	return scanDungeonParty(db.QueryRowContext(ctx, `SELECT `+dungeonPartyDetails+` FROM dungeon_parties p JOIN dungeon_party_members viewer
+		ON viewer.party_id=p.id AND viewer.account_id=$2 WHERE p.id=$1`, party, account))
+}
+
+func lockDungeonParty(ctx context.Context, tx *sql.Tx, party, account string) (DungeonParty, error) {
+	var id string
+	err := tx.QueryRowContext(ctx, `SELECT p.id FROM dungeon_parties p JOIN dungeon_party_members viewer
+		ON viewer.party_id=p.id AND viewer.account_id=$2 WHERE p.id=$1 FOR UPDATE OF p`, party, account).Scan(&id)
+	if postgres.IsMissing(err) {
+		return DungeonParty{}, postgres.ErrNotFound
 	}
-	return scanDungeonParty(db.QueryRowContext(ctx, query, party, account))
+	if err != nil {
+		return DungeonParty{}, err
+	}
+	// A member can change readiness while this transaction waits for the party
+	// lock. Read the roster after acquiring the lock to see the committed vote.
+	return readDungeonParty(ctx, tx, id, account)
 }
 
 func readDungeonPartyForRoom(ctx context.Context, db dungeonPartyReader, room, account string) (DungeonParty, error) {
 	return scanDungeonParty(db.QueryRowContext(ctx, `SELECT `+dungeonPartyDetails+` FROM dungeon_parties p
 		JOIN dungeon_party_members viewer ON viewer.party_id=p.id AND viewer.account_id=$2 WHERE p.activity_room=$1`, room, account))
+}
+
+func dungeonPartyFormation(ctx context.Context, tx *sql.Tx, room directory.RoomView, anchor characters.Profile) (json.RawMessage, error) {
+	var formation json.RawMessage
+	err := tx.QueryRowContext(ctx, `SELECT m.ready_formation FROM dungeon_parties p
+		JOIN dungeon_party_members m ON m.party_id=p.id
+		WHERE p.activity_room=$1 AND p.source_room=$2 AND p.activity_key=$3 AND p.ended_at IS NULL
+		AND m.account_id=$4 AND m.character_id=$5`, room.ID, room.ParentRoom, room.Mode, anchor.AccountID, anchor.ID).Scan(&formation)
+	if postgres.IsMissing(err) {
+		return nil, postgres.ErrConflict
+	}
+	return formation, err
 }
 
 func listDungeonParties(ctx context.Context, db *sql.DB, account string) ([]DungeonParty, error) {
@@ -130,14 +155,13 @@ func insertDungeonParty(ctx context.Context, tx *sql.Tx, p DungeonParty, request
 		return DungeonParty{}, err
 	}
 	for _, member := range p.Members {
-		result, err := tx.ExecContext(ctx, `INSERT INTO dungeon_party_members(party_id,account_id,character_id)
-			SELECT $1,a.id,NULLIF($3,'') FROM accounts a WHERE a.id=$2 AND a.deletion_requested_at IS NULL`,
-			id, member.Account, member.Character)
+		result, err := tx.ExecContext(ctx, `INSERT INTO dungeon_party_members(party_id,account_id)
+			SELECT $1,a.id FROM accounts a WHERE a.id=$2 AND a.deletion_requested_at IS NULL`, id, member.Account)
 		if err := postgres.ChangedRevision(result, err); err != nil {
 			return DungeonParty{}, err
 		}
 	}
-	return readDungeonParty(ctx, tx, id, p.Owner, false)
+	return readDungeonParty(ctx, tx, id, p.Owner)
 }
 
 func assignDungeonPartyRoom(ctx context.Context, db *sql.DB, party, room string) error {

@@ -11,6 +11,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 func (s *Service) formationAdmission(ctx context.Context, db worldStateReader, account string, selected Formation, active string) (combat.FormationAdmission, error) {
@@ -26,6 +27,15 @@ func (s *Service) formationAdmission(ctx context.Context, db worldStateReader, a
 }
 
 func (s *Service) ownedFormationMember(ctx context.Context, db worldStateReader, account, id string, overrides map[string]string) (combat.FormationMember, error) {
+	member, err := s.ownedFormationProfile(ctx, db, account, id, overrides)
+	if err != nil {
+		return combat.FormationMember{}, err
+	}
+	member.Profile.Health, err = readFormationHealth(ctx, db, account, id)
+	return member, err
+}
+
+func (s *Service) ownedFormationProfile(ctx context.Context, db worldStateReader, account, id string, overrides map[string]string) (combat.FormationMember, error) {
 	character, err := characters.ReadOwned(ctx, db, account, id)
 	if err != nil {
 		return combat.FormationMember{}, err
@@ -39,14 +49,17 @@ func (s *Service) ownedFormationMember(ctx context.Context, db worldStateReader,
 		return combat.FormationMember{}, err
 	}
 	member.Profile.Campaign = true
-	var health int32
-	err = db.QueryRowContext(ctx, `SELECT health FROM player_character_vitals WHERE character_id=$1`, id).Scan(&health)
-	if err == nil {
-		member.Profile.Health = &health
-	} else if !postgres.IsMissing(err) {
-		return combat.FormationMember{}, err
-	}
 	return member, nil
+}
+
+func readFormationHealth(ctx context.Context, db worldStateReader, account, id string) (*int32, error) {
+	var health *int32
+	err := db.QueryRowContext(ctx, `SELECT v.health FROM characters c
+		LEFT JOIN player_character_vitals v ON v.character_id=c.id WHERE c.account_id=$1 AND c.id=$2`, account, id).Scan(&health)
+	if postgres.IsMissing(err) {
+		return nil, postgres.ErrNotFound
+	}
+	return health, err
 }
 
 func chooseLivingFighter(formation *combat.FormationAdmission) {
@@ -64,7 +77,7 @@ func chooseLivingFighter(formation *combat.FormationAdmission) {
 
 // Campaign rooms reserve the protagonist as the stable principal. Character
 // control is represented inside the simulation and survives a change of body.
-func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.RoomView, anchor characters.Profile, raw []byte) ([]byte, error) {
+func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.RoomView, anchor characters.Profile, raw []byte, matchBatch string) ([]byte, error) {
 	if !s.hasCampaignVitals(room) {
 		return raw, nil
 	}
@@ -87,7 +100,20 @@ func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.
 		return nil, err
 	}
 	if activity, found := s.activity(room.Mode); found && activity.Dungeon != nil {
-		return s.prepareDungeonFormation(ctx, tx, activity, anchor.AccountID, profile)
+		var prepared json.RawMessage
+		switch {
+		case room.ParentRoom != "":
+			prepared, err = dungeonPartyFormation(ctx, tx, room, anchor)
+		case matchBatch != "":
+			prepared, err = matchmaking.ConfirmedAdmissionTx(ctx, tx, matchBatch, room.Mode, anchor.AccountID)
+			if err == matchmaking.ErrConflict {
+				err = postgres.ErrConflict
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+		return s.prepareDungeonFormation(ctx, tx, activity, anchor.AccountID, profile, prepared)
 	}
 	selected, err := readFormation(ctx, tx, anchor.AccountID, "")
 	if err != nil {

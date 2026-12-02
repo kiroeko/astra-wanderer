@@ -267,14 +267,15 @@ func buildProductionRecoveryHost(t *testing.T, ctx context.Context, work string)
 	return bin
 }
 
-func startProductionRecoveryHost(t *testing.T, ctx context.Context, binary, config, work, key string) (string, *exec.Cmd) {
+func startProductionRecoveryHost(t *testing.T, ctx context.Context, binary, config, work, key string, flags ...string) (string, *exec.Cmd) {
 	t.Helper()
 	log := filepath.Join(work, key+".log")
 	file, err := os.Create(log)
 	if err != nil {
 		t.Fatal(err)
 	}
-	process := exec.CommandContext(ctx, binary, "serve", "-config", config, "-node", key)
+	args := append([]string{"serve", "-config", config, "-node", key}, flags...)
+	process := exec.CommandContext(ctx, binary, args...)
 	process.Stdout, process.Stderr = file, file
 	if err := process.Start(); err != nil {
 		file.Close()

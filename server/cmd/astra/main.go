@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -289,19 +290,21 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		modeKey := modes[i].Key
 		if gameService.IsDungeonMode(modeKey) {
 			modes[i].OnVoluntaryLeave = gameService.LeaveDungeonSeat
+			if modes[i].Matchmaking.ConfirmationTimeout != 0 {
+				modes[i].ConfirmMatchMember = func(ctx context.Context, tx *sql.Tx, account string) (json.RawMessage, error) {
+					return gameService.CaptureDungeonMatchLineupTx(ctx, tx, modeKey, account)
+				}
+			}
 		}
 		modes[i].ValidateMatchMember = func(ctx context.Context, character backend.Character) error {
 			return gameService.ValidateDungeonMatchMember(ctx, modeKey, character.Profile)
 		}
-		modes[i].ConfirmMatchMember = func(ctx context.Context, tx *sql.Tx, account string) error {
-			return gameService.ConfirmDungeonLineupTx(ctx, tx, modeKey, account)
-		}
-		modes[i].PrepareAdmission = func(ctx context.Context, room roomdirectory.RoomView, character backend.Character, data []byte) ([]byte, error) {
+		modes[i].PrepareAdmission = func(ctx context.Context, room roomdirectory.RoomView, character backend.Character, data []byte, matchBatch string) ([]byte, error) {
 			prepared, err := gameService.PreparePlayerAdmission(ctx, room, character.Profile, data)
 			if err != nil {
 				return nil, err
 			}
-			return gameService.PrepareFormationAdmission(ctx, room, character.Profile, prepared)
+			return gameService.PrepareFormationAdmission(ctx, room, character.Profile, prepared, matchBatch)
 		}
 		modes[i].SaveActor = func(ctx context.Context, tx *sql.Tx, room roomdirectory.RoomView, character backend.Character, actor netcode.ActorState, departing bool) error {
 			return gameService.SavePlayerActor(ctx, tx, room, character.Profile, actor, departing)

@@ -770,6 +770,9 @@ func (m *Matchmaker) assign(ctx context.Context, tickets []*matchmaking.Ticket, 
 				return m.assignmentFailed(ctx, tickets, roomdirectory.RoomView{}, ErrConflict)
 			}
 			fresh[slot].roomAccess = member.RoomAccess
+			if mode.ConfirmMatchMember != nil {
+				fresh[slot].matchBatch = first.Batch
+			}
 		}
 		characters = append(characters, fresh...)
 	}

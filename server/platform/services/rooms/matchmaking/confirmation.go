@@ -3,21 +3,25 @@ package matchmaking
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 )
 
-func (r Repository) AgreeConfirmation(ctx context.Context, account string, ticket *Ticket, check func(*sql.Tx) error) (bool, error) {
+func (r Repository) AgreeConfirmation(ctx context.Context, account string, ticket *Ticket, prepare func(*sql.Tx) (json.RawMessage, error)) (bool, error) {
 	return inTx(ctx, r, func(tx *sql.Tx) (bool, error) {
-		if check != nil {
-			if err := check(tx); err != nil {
+		var admission json.RawMessage
+		if prepare != nil {
+			var err error
+			admission, err = prepare(tx)
+			if err != nil {
 				return false, err
 			}
 		}
-		updated, err := tx.ExecContext(ctx, `UPDATE match_ticket_members m SET confirmed_at = clock_timestamp()
+		updated, err := tx.ExecContext(ctx, `UPDATE match_ticket_members m SET confirmed_at = clock_timestamp(), confirmed_admission = $4::jsonb
 			FROM match_tickets t WHERE t.id = m.ticket_id
 			AND m.account_id = $1 AND m.ticket_id = $2 AND m.confirmed_at IS NULL AND t.batch_id = $3
-			AND t.match_state = 'confirming' AND t.confirm_until > clock_timestamp()`, account, ticket.ID, ticket.Batch)
+			AND t.match_state = 'confirming' AND t.confirm_until > clock_timestamp()`, account, ticket.ID, ticket.Batch, admission)
 		if err := expectMatchChanges(updated, err, 1); err != nil {
 			if errors.Is(err, ErrConflict) {
 				return false, ErrConfirmationExpired
@@ -41,9 +45,22 @@ func (r Repository) AgreeConfirmation(ctx context.Context, account string, ticke
 	})
 }
 
+// ConfirmedAdmissionTx reads a member's prepared actor data for this allocation.
+func ConfirmedAdmissionTx(ctx context.Context, tx *sql.Tx, batch, mode, account string) (json.RawMessage, error) {
+	var admission json.RawMessage
+	err := tx.QueryRowContext(ctx, `SELECT m.confirmed_admission FROM match_ticket_members m
+		JOIN match_tickets t ON t.id=m.ticket_id WHERE t.batch_id=$1 AND t.mode_key=$2 AND m.account_id=$3
+		AND t.match_state='allocating' AND t.expires_at>statement_timestamp() AND m.confirmed_admission IS NOT NULL`,
+		batch, mode, account).Scan(&admission)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrConflict
+	}
+	return admission, err
+}
+
 func (r Repository) WithdrawConfirmation(ctx context.Context, account string, ticket *Ticket) error {
 	_, err := inTx(ctx, r, func(tx *sql.Tx) (struct{}, error) {
-		updated, err := tx.ExecContext(ctx, `UPDATE match_ticket_members m SET confirmed_at=NULL
+		updated, err := tx.ExecContext(ctx, `UPDATE match_ticket_members m SET confirmed_at=NULL, confirmed_admission=NULL
 			FROM match_tickets t WHERE t.id=m.ticket_id AND m.account_id=$1 AND t.id=$2
 			AND t.batch_id=$3 AND t.match_state='confirming' AND t.confirm_until>clock_timestamp()`, account, ticket.ID, ticket.Batch)
 		if err := expectMatchChanges(updated, err, 1); err != nil {
@@ -137,7 +154,7 @@ func (r Repository) ResolveConfirmation(ctx context.Context, batch, decliningTic
 // requeueBatchTx resets votes before detaching peer tickets from a proposal.
 // A withdrawing ticket is excluded from the requeue and removed by its caller.
 func requeueBatchTx(ctx context.Context, tx *sql.Tx, batch, state, withdrawing string, clearFields []string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE match_ticket_members m SET confirmed_at = NULL
+	_, err := tx.ExecContext(ctx, `UPDATE match_ticket_members m SET confirmed_at = NULL, confirmed_admission = NULL
         FROM match_tickets t WHERE t.id = m.ticket_id AND t.batch_id = $1
         AND t.match_state = $2 AND m.confirmed_at IS NOT NULL`, batch, state)
 	if err != nil {

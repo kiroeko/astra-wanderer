@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
@@ -20,6 +21,8 @@ import (
 
 var errDungeonLineupLocked = &httpapi.HTTPError{Status: http.StatusConflict, Code: "dungeon_lineup_locked",
 	Message: "cancel readiness before editing the dungeon lineup"}
+
+const dungeonTrialIDPrefix = "trial."
 
 type DungeonSelection struct {
 	Slots              []DungeonSlot                `json:"slots"`
@@ -113,27 +116,44 @@ func storeDungeonSelection(ctx context.Context, tx *sql.Tx, activity Activity, a
 	return err
 }
 
-// ConfirmDungeonLineupTx takes the same save lock as lineup edits. The queue
-// records readiness in this transaction, so a concurrent edit sees the lock.
-func (s *Service) ConfirmDungeonLineupTx(ctx context.Context, tx *sql.Tx, mode, account string) error {
+// CaptureDungeonMatchLineupTx resolves the lineup while equipment and lineup
+// edits are excluded. Matchmaking saves it with the confirmation.
+func (s *Service) CaptureDungeonMatchLineupTx(ctx context.Context, tx *sql.Tx, mode, account string) (json.RawMessage, error) {
 	activity, found := s.activity(mode)
 	if !found || activity.Dungeon == nil {
-		return nil
+		return nil, postgres.ErrNotFound
 	}
+	if err := identity.LockAccounts(ctx, tx, account); err != nil {
+		if postgres.IsMissing(err) {
+			return nil, identity.ErrForbidden
+		}
+		return nil, err
+	}
+	return s.captureDungeonFormation(ctx, tx, activity, account)
+}
+
+// The caller holds the account lock before taking the save lock.
+func (s *Service) captureDungeonFormation(ctx context.Context, tx *sql.Tx, activity Activity, account string) (json.RawMessage, error) {
 	if err := lockFormationSave(ctx, tx, account); err != nil {
-		return err
+		return nil, err
+	}
+	if err := s.checkDungeonMember(ctx, tx, activity, account, time.Now()); err != nil {
+		return nil, err
 	}
 	selection, err := s.dungeonSelection(ctx, tx, activity, account)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := s.validateDungeonSelection(ctx, tx, activity.Dungeon.Lineup, account, selection); err != nil {
-		return err
+	formation, err := s.resolveDungeonFormation(ctx, tx, activity, account, selection)
+	if err != nil {
+		return nil, err
 	}
 	if !activity.Dungeon.Lineup.fixed() {
-		return storeDungeonSelection(ctx, tx, activity, account, selection)
+		if err := storeDungeonSelection(ctx, tx, activity, account, selection); err != nil {
+			return nil, err
+		}
 	}
-	return nil
+	return json.Marshal(formation)
 }
 
 func (s *Service) getDungeonLineup(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
@@ -219,16 +239,9 @@ func (s *Service) dungeonPartyHoldsLineup(ctx context.Context, tx *sql.Tx, mode,
 	return false, nil
 }
 
-func (s *Service) prepareDungeonFormation(ctx context.Context, db dungeonReader, activity Activity, account string, profile combat.PlayerProfile) ([]byte, error) {
-	if err := s.checkDungeonMember(ctx, db, activity, account, time.Now()); err != nil {
-		return nil, err
-	}
-	selection, err := s.dungeonSelection(ctx, db, activity, account)
-	if err != nil {
-		return nil, err
-	}
+func (s *Service) resolveDungeonFormation(ctx context.Context, db worldStateReader, activity Activity, account string, selection DungeonSelection) (combat.FormationAdmission, error) {
 	if err := s.validateDungeonSelection(ctx, db, activity.Dungeon.Lineup, account, selection); err != nil {
-		return nil, err
+		return combat.FormationAdmission{}, err
 	}
 	formation := combat.FormationAdmission{ID: activity.Key}
 	for _, slot := range selection.Slots {
@@ -236,20 +249,52 @@ func (s *Service) prepareDungeonFormation(ctx context.Context, db dungeonReader,
 			trial, _ := activity.Dungeon.Lineup.trial(slot.Trial)
 			trialProfile, err := trial.profile()
 			if err != nil {
-				return nil, err
+				return combat.FormationAdmission{}, err
 			}
 			formation.Members = append(formation.Members, combat.FormationMember{
-				ID: "trial." + trial.Key, Template: trial.Template, Profile: trialProfile,
+				ID: dungeonTrialIDPrefix + trial.Key, Template: trial.Template, Profile: trialProfile,
 			})
 			continue
 		}
-		member, err := s.ownedFormationMember(ctx, db, account, slot.Character, selection.EquipmentOverrides[slot.Character])
+		member, err := s.ownedFormationProfile(ctx, db, account, slot.Character, selection.EquipmentOverrides[slot.Character])
 		if err != nil {
-			return nil, err
+			return combat.FormationAdmission{}, err
 		}
 		formation.Members = append(formation.Members, member)
 	}
 	formation.Active = formation.Members[selection.Active].ID
+	return formation, formation.Validate()
+}
+
+func (s *Service) prepareDungeonFormation(ctx context.Context, db dungeonReader, activity Activity, account string,
+	profile combat.PlayerProfile, prepared json.RawMessage) ([]byte, error) {
+	if err := s.checkDungeonMember(ctx, db, activity, account, time.Now()); err != nil {
+		return nil, err
+	}
+	var formation combat.FormationAdmission
+	if prepared == nil {
+		selection, err := s.dungeonSelection(ctx, db, activity, account)
+		if err != nil {
+			return nil, err
+		}
+		formation, err = s.resolveDungeonFormation(ctx, db, activity, account, selection)
+		if err != nil {
+			return nil, err
+		}
+	} else if err := json.Unmarshal(prepared, &formation); err != nil || formation.ID != activity.Key || formation.Validate() != nil {
+		return nil, postgres.ErrConflict
+	}
+	for i := range formation.Members {
+		member := &formation.Members[i]
+		if strings.HasPrefix(member.ID, dungeonTrialIDPrefix) {
+			continue
+		}
+		health, err := readFormationHealth(ctx, db, account, member.ID)
+		if err != nil {
+			return nil, err
+		}
+		member.Profile.Health = health
+	}
 	chooseLivingFighter(&formation)
 	camp := s.layouts[activity.Key].DungeonSpawn()
 	profile.Spawn, profile.SpawnY = &combat.SpawnPosition{X: camp.X, Z: camp.Z}, camp.Y

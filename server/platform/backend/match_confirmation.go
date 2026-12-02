@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -71,11 +72,11 @@ func (m *Matchmaker) DecideConfirmation(ctx context.Context, account, id, batch 
 				return err
 			}
 		} else {
-			var check func(*sql.Tx) error
+			var prepare func(*sql.Tx) (json.RawMessage, error)
 			if confirm := mode.ConfirmMatchMember; confirm != nil {
-				check = func(tx *sql.Tx) error { return confirm(ctx, tx, account) }
+				prepare = func(tx *sql.Tx) (json.RawMessage, error) { return confirm(ctx, tx, account) }
 			}
-			ready, err := m.queue().AgreeConfirmation(ctx, account, ticket, check)
+			ready, err := m.queue().AgreeConfirmation(ctx, account, ticket, prepare)
 			if errors.Is(err, matchmaking.ErrConfirmationExpired) {
 				return m.rejectExpiredConfirmation(ctx, batch)
 			}

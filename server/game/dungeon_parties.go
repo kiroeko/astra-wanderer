@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -134,26 +135,30 @@ func (s *Service) readyDungeonParty(w http.ResponseWriter, r *http.Request, user
 		if current.Started {
 			return postgres.ErrConflict
 		}
-		at := time.Now()
-		if !activity.Dungeon.Schedule.Allows(at) {
+		if !activity.Dungeon.Schedule.Allows(time.Now()) {
 			return errDungeonClosed
 		}
-		character := input.Character
+		var character string
+		var formation json.RawMessage
 		if *input.Ready {
-			if err := s.checkDungeonMember(ctx, tx, activity, user.ID, at); err != nil {
+			character = input.Character
+			if ready := current.member(user.ID).Character; ready != "" {
+				if ready != character {
+					return postgres.ErrConflict
+				}
+				updated = current
+				return nil
+			}
+			formation, err = s.captureDungeonFormation(ctx, tx, activity, user.ID)
+			if err != nil {
 				return err
 			}
-			if err := s.ConfirmDungeonLineupTx(ctx, tx, activity.Key, user.ID); err != nil {
-				return err
-			}
-		} else {
-			character = ""
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE dungeon_party_members SET character_id=NULLIF($3,'')
-			WHERE party_id=$1 AND account_id=$2`, party.ID, user.ID, character); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE dungeon_party_members SET character_id=NULLIF($3,''),ready_formation=$4::jsonb
+			WHERE party_id=$1 AND account_id=$2`, party.ID, user.ID, character, formation); err != nil {
 			return err
 		}
-		updated, err = readDungeonParty(ctx, tx, party.ID, user.ID, false)
+		updated, err = readDungeonParty(ctx, tx, party.ID, user.ID)
 		return err
 	})
 	return httpjson.OK(w, updated, err)
@@ -185,7 +190,7 @@ func (s *Service) removeDungeonPartyMember(w http.ResponseWriter, r *http.Reques
 		if _, err = tx.ExecContext(ctx, `DELETE FROM dungeon_party_members WHERE party_id=$1 AND account_id=$2`, party.ID, guest); err != nil {
 			return err
 		}
-		updated, err = readDungeonParty(ctx, tx, party.ID, user.ID, false)
+		updated, err = readDungeonParty(ctx, tx, party.ID, user.ID)
 		return err
 	})
 	return httpjson.OK(w, updated, err)
@@ -242,7 +247,7 @@ func (s *Service) startDungeonParty(w http.ResponseWriter, r *http.Request, user
 			ready_until=$2,check_after=$2 WHERE id=$1`, current.ID, deadline); err != nil {
 			return err
 		}
-		party, err = readDungeonParty(ctx, tx, current.ID, user.ID, false)
+		party, err = readDungeonParty(ctx, tx, current.ID, user.ID)
 		return err
 	})
 	if err != nil {
@@ -265,7 +270,7 @@ func (s *Service) dungeonPartyEntry(ctx context.Context, id, room, account strin
 	if s.ActivityRooms == nil || !keys.Valid(id, 64) {
 		return DungeonParty{}, Activity{}, DungeonEntrance{}, postgres.ErrNotFound
 	}
-	party, err := readDungeonParty(ctx, s.Store.DB(), id, account, false)
+	party, err := readDungeonParty(ctx, s.Store.DB(), id, account)
 	if err != nil {
 		return DungeonParty{}, Activity{}, DungeonEntrance{}, err
 	}
@@ -289,7 +294,7 @@ func lockEntranceParty(ctx context.Context, tx *sql.Tx, party DungeonParty, seat
 		epochKey(seat.AuthorityEpoch()) != party.SourceEpoch {
 		return DungeonParty{}, identity.ErrForbidden
 	}
-	current, err := readDungeonParty(ctx, tx, party.ID, account, true)
+	current, err := lockDungeonParty(ctx, tx, party.ID, account)
 	if err != nil {
 		return DungeonParty{}, err
 	}

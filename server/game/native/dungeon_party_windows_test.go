@@ -156,6 +156,33 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 	joinCampaignFixture(t, ctx, client, hall, nil)
 	joinCampaignFixture(t, ctx, client, guestHall, nil)
 
+	var badge string
+	if !lateEntry && !ownerLeaves {
+		bag, err := assets.NewRepository(store.DB(), assets.GoldCurrency)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := bag.CreditReward(ctx, guestSave.ProtagonistID, "test", "prepare-badge", nil,
+			assets.ItemStack{Key: "forest-supply", Quantity: 1}); err != nil {
+			t.Fatal(err)
+		}
+		var growth struct {
+			Equipment []struct {
+				Instance string `json:"instance_id"`
+			}
+		}
+		request(http.MethodPost, "/v1/characters/"+guestSave.ProtagonistID+"/growth/equipment", guest.AccessToken, "craft-badge",
+			map[string]string{"slot": "badge", "item": "trail-emblem"}, &growth, http.StatusOK)
+		if len(growth.Equipment) != 1 || growth.Equipment[0].Instance == "" {
+			t.Fatalf("missing crafted badge: %+v", growth)
+		}
+		badge = growth.Equipment[0].Instance
+		request(http.MethodPut, "/v1/activities/trial/lineup", guest.AccessToken, "", game.DungeonSelection{
+			Slots:              []game.DungeonSlot{{Character: guestSave.ProtagonistID}},
+			EquipmentOverrides: map[string]map[string]string{guestSave.ProtagonistID: {"badge": badge}},
+		}, nil, http.StatusOK)
+	}
+
 	parties := "/v1/rooms/" + hall.Room.ID + "/dungeon-parties"
 	invite := map[string]any{"activity": "trial", "entrance": "stone-arch", "guests": []string{guest.ID}, "character_id": ownerSave.ProtagonistID}
 	var cancelled game.DungeonParty
@@ -181,8 +208,13 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 		request(http.MethodPost, partyPath+"/start", owner.AccessToken, "", ownerInput, nil, http.StatusConflict)
 		request(http.MethodPut, partyPath+"/ready", outsider.AccessToken, "", map[string]any{
 			"ready": true, "character_id": outsiderSave.ProtagonistID}, nil, http.StatusNotFound)
-		request(http.MethodPut, partyPath+"/ready", guest.AccessToken, "", map[string]any{
-			"ready": true, "character_id": guestSave.ProtagonistID}, nil, http.StatusOK)
+		guestReady := map[string]any{"ready": true, "character_id": guestSave.ProtagonistID}
+		request(http.MethodPut, partyPath+"/ready", guest.AccessToken, "", guestReady, nil, http.StatusOK)
+		if badge != "" && key == "first-visit-trial" {
+			request(http.MethodPost, "/v1/characters/"+guestSave.ProtagonistID+"/growth/equipment/"+badge+"/destroy",
+				guest.AccessToken, "destroy-before-start", nil, nil, http.StatusOK)
+			request(http.MethodPut, partyPath+"/ready", guest.AccessToken, "", guestReady, nil, http.StatusOK)
+		}
 		request(http.MethodPut, partyPath+"/ready", owner.AccessToken, "", map[string]any{
 			"ready": true, "character_id": ownerSave.ProtagonistID}, nil, http.StatusOK)
 		lineup := game.DungeonSelection{Slots: []game.DungeonSlot{{Character: ownerSave.ProtagonistID}}}
@@ -292,6 +324,9 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 		if actor.GetX() != -1600 || view.GetHealth() != 137 {
 			t.Fatalf("the guest's health and dungeon spawn did not transfer: %+v", actor)
 		}
+		if view.GetAttackDamage() != 15 {
+			t.Fatalf("destroying the badge changed the guest's prepared lineup: %v", view)
+		}
 		return view.GetHealth()
 	}
 	check()
@@ -329,7 +364,10 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 		return err == nil && disposed
 	})
 	party, _, b = start("second-visit-trial")
-	joinCampaignFixture(t, ctx, client, b, nil)
+	_, _, later := joinCampaignFixture(t, ctx, client, b, nil)
+	if view := combat.ReadView(netcode.ActorState{Data: controlledFixtureActor(later.Baseline).GetData()}); view.GetAttackDamage() != 10 {
+		t.Fatalf("a new party kept equipment from the previous run: %v", view)
+	}
 	request(http.MethodDelete, "/v1/sessions/current", owner.AccessToken, "", nil, nil, http.StatusNoContent)
 	exit = "/v1/rooms/" + party.ActivityRoom + "/activity-exit"
 	var safe admission.Grant

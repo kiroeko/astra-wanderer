@@ -30,8 +30,10 @@ CREATE TABLE match_ticket_members (
     ticket_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(ticket_id) = char_length(ticket_id)),
     slot SMALLINT NOT NULL CHECK (slot BETWEEN 0 AND 255),
     confirmed_at TIMESTAMPTZ(6) NULL,
+    confirmed_admission JSONB,
     CONSTRAINT match_ticket_slot UNIQUE (ticket_id, slot),
     FOREIGN KEY (ticket_id) REFERENCES match_tickets(id) ON DELETE CASCADE,
     FOREIGN KEY (account_id) REFERENCES accounts(id),
-    CHECK (slot < 64)
+    CHECK (slot < 64),
+    CHECK (confirmed_admission IS NULL OR (confirmed_at IS NOT NULL AND jsonb_typeof(confirmed_admission) = 'object'))
 );

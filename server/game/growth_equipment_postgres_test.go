@@ -124,7 +124,7 @@ func TestPostgresEquipmentSlotsFollowFormationsAndDestroyedInstances(t *testing.
 	}
 	assertDungeonDamage := func(want int32) {
 		t.Helper()
-		data, err := s.prepareDungeonFormation(ctx, store.DB(), dungeon, owner.AccountID, combat.PlayerProfile{})
+		data, err := s.prepareDungeonFormation(ctx, store.DB(), dungeon, owner.AccountID, combat.PlayerProfile{}, nil)
 		var profile combat.PlayerProfile
 		if err != nil || json.Unmarshal(data, &profile) != nil || profile.Formation == nil || len(profile.Formation.Members) != 1 ||
 			profile.Formation.Members[0].Profile.Attributes.Damage == nil || *profile.Formation.Members[0].Profile.Attributes.Damage != want {
@@ -134,7 +134,7 @@ func TestPostgresEquipmentSlotsFollowFormationsAndDestroyedInstances(t *testing.
 	assertAdmission := func(player characters.Profile, want int32) {
 		t.Helper()
 		room := directory.RoomView{CreateRoom: directory.CreateRoom{Mode: save.WorldMode, Personal: true}}
-		data, err := s.PrepareFormationAdmission(ctx, room, player, []byte(`{}`))
+		data, err := s.PrepareFormationAdmission(ctx, room, player, []byte(`{}`), "")
 		var profile combat.PlayerProfile
 		if err != nil || json.Unmarshal(data, &profile) != nil || profile.Formation == nil || len(profile.Formation.Members) != 1 ||
 			profile.Formation.Members[0].Profile.Attributes.Damage == nil || *profile.Formation.Members[0].Profile.Attributes.Damage != want {

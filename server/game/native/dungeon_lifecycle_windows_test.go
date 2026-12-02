@@ -12,6 +12,8 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
@@ -23,7 +25,7 @@ func TestPostgresDungeonMatchCanWithdrawReady(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	fixture := startDungeonRewardFixture(t, ctx, dsn, dll)
+	fixture := startDungeonRewardFixture(t, ctx, dsn, dll, dungeonRewardSetup{splitHosts: true})
 	first, second := fixture.createPilot(t), fixture.createPilot(t)
 	for _, pilot := range []dungeonRewardPilot{first, second} {
 		fixture.call(t, http.MethodPost, "/v1/activities/trial-free/enter", pilot.session.AccessToken,
@@ -50,16 +52,41 @@ func TestPostgresDungeonMatchCanWithdrawReady(t *testing.T) {
 		}
 	}
 	edit(http.StatusOK)
-	fixture.readyMatch(t, second)
+	bag, err := assets.NewRepository(fixture.store.DB(), assets.GoldCurrency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bag.CreditReward(ctx, first.character, "test", "ready-badge", nil, assets.ItemStack{Key: "forest-supply", Quantity: 1}); err != nil {
+		t.Fatal(err)
+	}
+	equipment := "/v1/characters/" + first.character + "/growth/equipment"
+	fixture.call(t, http.MethodPost, equipment, first.session.AccessToken,
+		map[string]string{"slot": "badge", "item": "trail-emblem"}, nil, http.StatusOK, "equip-ready-badge")
+	fixture.readyMatch(t, first)
+	fixture.call(t, http.MethodPost, equipment, first.session.AccessToken,
+		map[string]string{"slot": "badge", "item": ""}, nil, http.StatusOK, "unequip-ready-badge")
+	if _, err := fixture.store.DB().ExecContext(ctx, `INSERT INTO player_character_vitals(character_id,health) VALUES($1,137)
+		ON CONFLICT (character_id) DO UPDATE SET health=EXCLUDED.health`, first.character); err != nil {
+		t.Fatal(err)
+	}
+	fixture.call(t, http.MethodPost, decision, first.session.AccessToken, map[string]bool{"accept": true}, nil, http.StatusOK)
 	fixture.call(t, http.MethodGet, "/v1/matchmaking/current", first.session.AccessToken, nil, &match, http.StatusOK)
 	if match.State != "confirming" || match.Confirmation.Accepted != 1 || match.Grant != nil {
-		t.Fatalf("the group launched before the first player re-confirmed: %+v", match)
+		t.Fatalf("the group launched before the second player confirmed: %+v", match)
 	}
-	fixture.readyMatch(t, first)
+	fixture.readyMatch(t, second)
 	awaitRecovery(t, ctx, func() bool {
 		fixture.call(t, http.MethodGet, "/v1/matchmaking/current", first.session.AccessToken, nil, &match, http.StatusOK)
 		return match.Grant != nil && match.Grant.Room.Capacity == 2
 	})
+	if match.Grant.Room.Node.API == fixture.origin {
+		t.Fatal("the dungeon was not allocated on a separate room host")
+	}
+	_, _, welcome := joinCampaignFixture(t, ctx, testSockets(t), *match.Grant, nil)
+	actor := controlledFixtureActor(welcome.Baseline)
+	if view := combat.ReadView(netcode.ActorState{Data: actor.GetData()}); view.GetAttackDamage() != 255 || view.GetHealth() != 137 {
+		t.Fatalf("the room did not use the confirmed equipment and current health: %v", view)
+	}
 }
 
 func TestPostgresDungeonReturnResumesWhenWorldReopens(t *testing.T) {

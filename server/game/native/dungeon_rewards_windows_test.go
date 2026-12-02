@@ -42,8 +42,17 @@ type dungeonRewardFixture struct {
 	host   *exec.Cmd
 }
 
-func startDungeonRewardFixture(t *testing.T, ctx context.Context, dsn, dll string, schedules ...*game.DungeonSchedule) dungeonRewardFixture {
+type dungeonRewardSetup struct {
+	schedule   *game.DungeonSchedule
+	splitHosts bool
+}
+
+func startDungeonRewardFixture(t *testing.T, ctx context.Context, dsn, dll string, options ...dungeonRewardSetup) dungeonRewardFixture {
 	t.Helper()
+	var setup dungeonRewardSetup
+	if len(options) != 0 {
+		setup = options[0]
+	}
 	store, work, bin, config := preparePersonalRecoveryHost(t, ctx, dsn, dll, 0, false)
 	mapFile := filepath.Join(work, "dungeon-reward-maps.json")
 	if err := os.WriteFile(mapFile, []byte(dungeonRewardFixtureMaps), 0o600); err != nil {
@@ -64,9 +73,8 @@ func startDungeonRewardFixture(t *testing.T, ctx context.Context, dsn, dll strin
 		Cost:     &game.DungeonAssets{Item: assets.ItemStack{Key: "trial-token", Quantity: 1}},
 	}
 	entrances := []game.DungeonEntrance{{Key: "camp", Map: "expedition", Radius: 1_000}}
-	var schedule *game.DungeonSchedule
-	if len(schedules) != 0 {
-		schedule = schedules[0]
+	schedule := setup.schedule
+	if schedule != nil {
 		schedule.OpensAt = time.Now().Add(-time.Minute)
 		schedule.EndsAt = time.Now().Add(8 * time.Second)
 		schedule.GraceSeconds = 5
@@ -105,7 +113,12 @@ func startDungeonRewardFixture(t *testing.T, ctx context.Context, dsn, dll strin
 	if err := os.WriteFile(config, settings, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	origin, host := startProductionRecoveryHost(t, ctx, bin, config, work, rand.Text())
+	var flags []string
+	if setup.splitHosts {
+		startProductionRecoveryHost(t, ctx, bin, config, work, rand.Text(), "-role", "room")
+		flags = []string{"-role", "matchmaker"}
+	}
+	origin, host := startProductionRecoveryHost(t, ctx, bin, config, work, rand.Text(), flags...)
 	return dungeonRewardFixture{ctx: ctx, origin: origin, work: work, store: store, binary: bin, config: config, host: host}
 }
 
@@ -188,7 +201,7 @@ func TestPostgresDungeonActivityCutoffKeepsIssuedEntry(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	var schedule game.DungeonSchedule
-	fixture := startDungeonRewardFixture(t, ctx, dsn, dll, &schedule)
+	fixture := startDungeonRewardFixture(t, ctx, dsn, dll, dungeonRewardSetup{schedule: &schedule})
 	pilot, queued := fixture.createPilot(t), fixture.createPilot(t)
 	entry := "/v1/activities/trial-free/enter"
 	var opening struct{ Grant admission.Grant }

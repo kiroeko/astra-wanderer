@@ -48,6 +48,7 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/game", "TestPostgresWorldBeaconsUseAuthoritativeVisitOrder"),
     (f"{SERVER_MODULE}/game", "TestPostgresDungeonClaimsAreAtomicAndIdempotent"),
     (f"{SERVER_MODULE}/game", "TestPostgresDungeonClaimClockHonorsActivityCutoff"),
+    (f"{SERVER_MODULE}/game", "TestPostgresDungeonPartyReadsReadinessAfterLock"),
     (f"{SERVER_MODULE}/game", "TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration"),
     (f"{SERVER_MODULE}/game", "TestPostgresOrdinaryGuardRefreshCommitsWithDrops"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestEntryUsesCommittedRoomPosition"),

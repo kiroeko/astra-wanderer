@@ -196,7 +196,9 @@ CREATE TABLE dungeon_party_members (
     party_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES dungeon_parties(id) ON DELETE CASCADE,
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     character_id VARCHAR(64) COLLATE "C" REFERENCES characters(id) ON DELETE CASCADE,
-    PRIMARY KEY (party_id, account_id)
+    ready_formation JSONB CHECK (jsonb_typeof(ready_formation) = 'object'),
+    PRIMARY KEY (party_id, account_id),
+    CHECK ((character_id IS NULL) = (ready_formation IS NULL))
 );
 
 CREATE INDEX dungeon_party_account ON dungeon_party_members (account_id, party_id);

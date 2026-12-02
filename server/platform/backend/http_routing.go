@@ -123,6 +123,7 @@ type remotePartyAdmission struct {
 	Mode            string               `json:"mode"`
 	ModeFingerprint string               `json:"mode_fingerprint,omitempty"`
 	Members         []admission.Member   `json:"members"`
+	MatchBatch      string               `json:"match_batch,omitempty"`
 	Filter          *JoinRoomFilter      `json:"filter,omitempty"`
 	Personal        *personalReservation `json:"personal,omitempty"`
 }
@@ -229,8 +230,9 @@ func (a *API) registerHostRoutes() {
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		if input.Mode != view.Mode || len(input.Members) < 1 ||
-			len(input.Members) > a.rooms.modes[view.Mode].Options.Config.MaxPlayers {
+		mode := a.rooms.modes[view.Mode]
+		if input.Mode != view.Mode || len(input.Members) < 1 || len(input.Members) > mode.Options.Config.MaxPlayers ||
+			input.MatchBatch != "" && (!ValidKey(input.MatchBatch, 64) || input.Filter != nil || input.Personal != nil || mode.ConfirmMatchMember == nil) {
 			return ErrInvalid
 		}
 		if a.rooms.roomModeFingerprint(view.Mode) != input.ModeFingerprint {
@@ -243,6 +245,7 @@ func (a *API) registerHostRoutes() {
 				return err
 			}
 			member.roomAccess = ref.RoomAccess
+			member.matchBatch = input.MatchBatch
 			members = append(members, member)
 		}
 		grants, err := a.rooms.reservePersonal(r.Context(), view.ID, members, input.Filter, input.Personal)
@@ -381,8 +384,13 @@ func (r *Rooms) reserveHostedPersonal(ctx context.Context, room roomdirectory.Ro
 	for _, character := range characters {
 		members = append(members, admissionMember(character))
 	}
+	var matchBatch string
+	if len(characters) > 0 {
+		matchBatch = characters[0].matchBatch
+	}
 	grants, err := hostCall[[]admission.Grant](ctx, d, room.Node, http.MethodPost, "/internal/v1/rooms/"+room.ID+"/reservations",
-		remotePartyAdmission{Mode: room.Mode, ModeFingerprint: r.roomModeFingerprint(room.Mode), Members: members, Filter: filter, Personal: personal})
+		remotePartyAdmission{Mode: room.Mode, ModeFingerprint: r.roomModeFingerprint(room.Mode), Members: members,
+			MatchBatch: matchBatch, Filter: filter, Personal: personal})
 	if err != nil {
 		return nil, err
 	}
