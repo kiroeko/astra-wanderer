@@ -5,6 +5,7 @@ Astra Wanderer 是一个开发中的 3D 开放世界多人角色扮演游戏。W
 ## 从这里开始
 
 - **玩法需求**　查看按模块整理的已确认规则，包括世界、任务、秘境、背包和游戏内邮件。[需求索引](docs/requirements/README.md)
+- **共享背包**　配置物品与容量，查看库存、奖励及附件接口。[背包与邮件服务端指南](docs/server/INVENTORY.md)
 - **本地试玩**　准备 Godot .NET、构建原生库、启动两个窗口或导出 Windows 试玩包。[构建环境](docs/server/README.md#windows-x64-构建) · [试玩与导出](docs/client/README.md)
 - **配置服务器**　在 `server/configs/config.local.json` 选择数据库、启用的玩法、创角模板、奖励与房间频率。运行 `go -C server run ./cmd/astra check-config` 可在开服前查看实际设置。[启动 JSON 指南](docs/server/CONFIGURATION.md) · [可复制的配置模板](server/configs/config.example.json)
 - **框架与玩法**　通用 Go 模块、项目玩法和启动程序各有独立入口。[目录分层与部署设计](docs/server/ARCHITECTURE.md) · [联机实现范围](docs/server/ARCHITECTURE.md#联机实现范围) · [分层与同步调度](docs/server/SCHEDULING.md) · [能力对照与验收](docs/server/parity/README.md#当前进度估计)

@@ -202,7 +202,7 @@ function AssetReceipt({ entry, expanded, toggle }) {
       onClick={() => toggle(expanded ? '' : entry.id)}>{t(expanded ? 'ledger.note.close' : 'ledger.note.open')}</button></>;
 }
 
-function AssetGrantForm({ character, path, action, setError }) {
+function AssetGrantForm({ character, path, action, setError, shared }) {
   const { t, number } = useLocale();
   const [rows, setRows] = useState([0]);
   const nextRow = useRef(1);
@@ -233,6 +233,7 @@ function AssetGrantForm({ character, path, action, setError }) {
     const quantity = Number(fields.get('quantity'));
     const reason = String(fields.get('reason')).trim();
     const requestKey = String(fields.get('request')).trim();
+    const byMail = fields.has('by_mail');
     if (!Number.isInteger(quantity) || quantity < 0 || quantity > maxGrantAmount ||
         (key ? !assetKey.test(key) || quantity === 0 : quantity > 0)) {
       setError({ key: 'grant.invalidItem' });
@@ -254,12 +255,13 @@ function AssetGrantForm({ character, path, action, setError }) {
     if (quantity) assets.push(t('economy.quantity', { key, count: number(quantity) }));
     action({
       title: { key: 'grant.title' },
-      target: { key: 'grant.reviewTarget', values: { name: character.name, assets: assets.join(', '), reason } },
+      target: { key: byMail ? 'grant.reviewMailTarget' : 'grant.reviewTarget', values: { name: character.name, assets: assets.join(', '), reason } },
       path: path + '/grants',
       method: 'POST',
-      body: { currencies: Object.fromEntries(currencies), item: { key, quantity }, reason },
+      body: { currencies: Object.fromEntries(currencies), item: { key, quantity }, reason, ...(byMail ? { by_mail: true } : {}) },
       requestKey,
-      onSuccess: (receipt) => ({ key: 'grant.saved', values: { id: receipt.id } }),
+      onSuccess: (receipt) => ({ key: receipt.delivery?.mail_id ? 'grant.savedMail' : 'grant.saved',
+        values: { id: receipt.id, mail: receipt.delivery?.mail_id } }),
     });
   }
 
@@ -279,6 +281,7 @@ function AssetGrantForm({ character, path, action, setError }) {
       <label>{t('economy.itemKey')}<input name="item" pattern={assetKeyPattern} maxLength={64} /></label>
       <label>{t('grant.itemCount')}<input name="quantity" type="number" min="0" max={maxGrantAmount} step="1" defaultValue="0" required /></label>
       <label>{t('grant.reason')}<input name="reason" maxLength={512} required /></label>
+      {shared && <label><input type="checkbox" name="by_mail" />{t('grant.byMail')}</label>}
       <button className="primary">{t('grant.review')}</button>
     </div>
   </form></section>;
@@ -358,6 +361,6 @@ export function CharacterAssets({ id, api, canGrant, canReconcile, canAnnotate, 
       <Table headers={['ledger.time', 'tournament.mode', 'economy.receipt', 'economy.gold', 'economy.item'].map((key) => t(key))} rows={rewards.map((reward) =>
         <tr key={reward.result_id}><td>{time(reward.at, true)}</td><td>{reward.mode}</td>
           <td className="mono identifier">{reward.result_id}</td><td>{number(exactAmount(reward.gold))}</td><td>{itemAmount(t, number, reward.item)}</td></tr>)} /></details>
-    {canGrant && <AssetGrantForm character={character} path={path} action={action} setError={setError} />}
+    {canGrant && <AssetGrantForm character={character} path={path} action={action} setError={setError} shared={inventory.shared} />}
   </div>;
 }

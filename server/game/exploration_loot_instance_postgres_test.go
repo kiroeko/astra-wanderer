@@ -12,6 +12,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
@@ -90,6 +91,22 @@ func TestPostgresGroundDropsStayInOriginalInstance(t *testing.T) {
 		t.Fatalf("a rejected pickup changed the inventory: %+v (%v)", empty, err)
 	}
 	actor.X = point.X
+	stock, err := assets.NewRepository(store.DB(), assets.GoldCurrency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := assets.ItemStack{Key: guestDrop.Item.Key, Quantity: assets.StackLimit}
+	if err := stock.CreditReward(ctx, guest.ID, "fixture", "fill-pickup", nil, full); err != nil {
+		t.Fatal(err)
+	}
+	claim(place, guest, guestDrop.ID, assets.ErrInventoryLimit)
+	visible(place, guest, 1)
+	if mail, err := assets.ReadMail(ctx, store.DB(), guest.ID, 0); err != nil || len(mail) != 0 {
+		t.Fatalf("ground pickup produced mail: %+v (%v)", mail, err)
+	}
+	if spent, err := stock.Spend(ctx, guest.ID, "fixture", "clear-pickup", nil, full); err != nil || !spent {
+		t.Fatalf("could not free ground pickup space: %t (%v)", spent, err)
+	}
 	// While the first instance is still open, each recipient may rejoin it.
 	first := claim(place, guest, guestDrop.ID, nil)
 	if repeat := claim(place, guest, guestDrop.ID, nil); repeat != first {

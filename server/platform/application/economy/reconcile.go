@@ -66,7 +66,8 @@ func (s *Administration) InspectAccount(ctx context.Context, actor identity.Iden
 	if !exists {
 		return nil, postgres.ErrNotFound
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM characters WHERE account_id = $1 ORDER BY id`, account)
+	rows, err := tx.QueryContext(ctx, `SELECT c.id FROM characters c LEFT JOIN asset_backpacks b USING (account_id)
+		WHERE c.account_id=$1 AND (b.character_id IS NULL OR b.character_id=c.id) ORDER BY c.id`, account)
 	if err != nil {
 		return nil, err
 	}

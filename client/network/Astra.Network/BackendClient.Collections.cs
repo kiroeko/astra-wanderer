@@ -4,7 +4,7 @@ public sealed record BackendCollectionNode(string Key, string Name, string Kind,
     long Generation, bool Ready, DateTimeOffset? AvailableAt, bool Locked = false, BackendItem? PreviewItem = null, int Height = 0);
 
 public sealed record BackendCollectionReceipt(string Id, string Node, long Generation, BackendItem Item,
-    BackendProgress Progress, DateTimeOffset? AvailableAt);
+    BackendProgress Progress, DateTimeOffset? AvailableAt, BackendDelivery? Delivery = null);
 
 public sealed partial class BackendClient
 {

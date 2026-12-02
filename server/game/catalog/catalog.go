@@ -89,6 +89,10 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	if err != nil {
 		return nil, fmt.Errorf("gameplay.profiles: %w", err)
 	}
+	start, err = start.WithInventory(settings.Inventory, growth)
+	if err != nil {
+		return nil, fmt.Errorf("gameplay.inventory: %w", err)
+	}
 	knownModes := make(map[string]bool, len(declarations))
 	for _, declaration := range declarations {
 		knownModes[declaration.key] = true
@@ -130,6 +134,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	if err := scaling.Validate(); err != nil {
 		return nil, fmt.Errorf("gameplay.world_combat: %w", err)
 	}
+	inventoryRules := start.Definition().Inventory
 	for i := range declarations {
 		declaration := &declarations[i]
 		if layout := declaration.layout; layout != nil && layout.Spatial != nil {
@@ -208,6 +213,9 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 				questLayouts[layout.Key] = &compiled
 			} else if layout.EncounterScaling != nil {
 				return nil, fmt.Errorf("map %q cannot use world combat scaling outside a permanent exploration map with guards", layout.Key)
+			}
+			if err := validateGroundInventory(declaration.layout, inventoryRules); err != nil {
+				return nil, err
 			}
 			if len(layout.RevivalPoints) != 0 && (!defined || policy.Lifetime != game.WorldPermanent || layout.Spatial != nil) {
 				return nil, fmt.Errorf("map %q requires a permanent exploration world for revival points", layout.Key)

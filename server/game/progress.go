@@ -30,6 +30,10 @@ func characterAdmission(character characters.Profile, templates TemplateCatalog,
 	if err != nil {
 		return nil, errors.Join(postgres.ErrInvalid, err)
 	}
+	return encodeCharacterAdmission(character, templates, growth, saved, mapID, overrides, spawn)
+}
+
+func encodeCharacterAdmission(character characters.Profile, templates TemplateCatalog, growth GrowthRules, saved growthSave, mapID string, overrides map[string]string, spawn *netcode.SpatialPosition) ([]byte, error) {
 	preset, err := growth.teamEquipment(saved.Growth, overrides)
 	if err != nil {
 		return nil, err

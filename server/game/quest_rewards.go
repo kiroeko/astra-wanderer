@@ -6,11 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"net/http"
 	"slices"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
@@ -34,30 +32,21 @@ func (r *QuestReward) clone() *QuestReward {
 
 // QuestRewardReceipt is the committed asset change shown by the client.
 type QuestRewardReceipt struct {
-	QuestReward
+	assets.Delivery
 	GrantedAt time.Time `json:"granted_at"`
 }
-
-var errQuestRewardCapacity = &httpapi.HTTPError{Status: http.StatusConflict, Code: "quest_reward_capacity",
-	Message: "free inventory or wallet space to finish the quest"}
 
 func grantQuestReward(ctx context.Context, tx *sql.Tx, writer assets.Writer, account string,
 	quest QuestDefinition, attempt int64) (*QuestRewardReceipt, error) {
 	if quest.Reward == nil {
 		return nil, nil
 	}
-	receipt := fmt.Sprintf("%s/%d/", quest.Key, attempt)
-	if len(quest.Reward.Currencies) != 0 {
-		if err := writer.CreditReward(ctx, assets.GoldCurrency, "quest", receipt+"wallet", quest.Reward.Currencies, assets.ItemStack{}); err != nil {
-			return nil, err
-		}
+	receipt := fmt.Sprintf("%s/%d", quest.Key, attempt)
+	delivery, err := writer.DeliverReward(ctx, assets.GoldCurrency, "quest", receipt, quest.Reward.Currencies, quest.Reward.Items)
+	if err != nil {
+		return nil, err
 	}
-	for _, item := range quest.Reward.Items {
-		if err := writer.CreditReward(ctx, assets.GoldCurrency, "quest", receipt+"item/"+item.Key, nil, item); err != nil {
-			return nil, err
-		}
-	}
-	granted := &QuestRewardReceipt{QuestReward: *quest.Reward, GrantedAt: time.Now().UTC()}
+	granted := &QuestRewardReceipt{Delivery: delivery, GrantedAt: time.Now().UTC()}
 	raw, err := json.Marshal(granted)
 	if err != nil {
 		return nil, err

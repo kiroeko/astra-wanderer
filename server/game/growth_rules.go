@@ -129,7 +129,7 @@ type equipmentPreset struct {
 type characterGrowth struct {
 	Refinement            int                          `json:"refinement,omitempty"`
 	DuplicateAcquisitions int64                        `json:"duplicate_acquisitions,omitempty"`
-	Owned                 map[string]equipmentInstance `json:"owned_equipment,omitempty"` // Keyed by equipment instance ID.
+	Owned                 map[string]equipmentInstance `json:"-"` // Read from the account backpack when evaluating equipment.
 	Presets               map[string]equipmentPreset   `json:"equipment_presets,omitempty"`
 	SkillLevels           map[string]int               `json:"skill_levels,omitempty"`
 }

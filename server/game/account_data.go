@@ -12,6 +12,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
@@ -37,6 +38,7 @@ type accountPlayerSaveExport struct {
 	Vitals             map[string]int32            `json:"vitals"`
 	BondMicros         map[string]int64            `json:"bond_control_micros,omitempty"`
 	Formations         []Formation                 `json:"formations"`
+	Backpack           assets.BackpackArchive      `json:"backpack"`
 }
 
 type accountFarmExport struct {
@@ -72,6 +74,10 @@ func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.Ra
 		}
 		player.Health = nil // The archive preserves vitals for the entire roster below.
 		archive.PlayerSave = &accountPlayerSaveExport{PlayerSave: player, Worlds: savedWorlds, Quests: quests}
+		archive.PlayerSave.Backpack, err = assets.ExportBackpack(ctx, tx, player.ProtagonistID)
+		if err != nil {
+			return nil, fmt.Errorf("export backpack: %w", err)
+		}
 		archive.PlayerSave.Stamina, _, err = readStamina(ctx, tx, account, false)
 		if err != nil {
 			return nil, fmt.Errorf("export player stamina: %w", err)

@@ -21,6 +21,7 @@ type Grant struct {
 	Currencies WalletAmounts `json:"currencies"`
 	Item       ItemStack     `json:"item"`
 	Reason     string        `json:"reason"`
+	ByMail     bool          `json:"by_mail,omitempty"`
 }
 
 type GrantReceipt struct {
@@ -29,7 +30,8 @@ type GrantReceipt struct {
 	OperatorID  string `json:"operator_id"`
 	RequestKey  string `json:"request_key"`
 	Grant
-	At time.Time `json:"at"`
+	At       time.Time `json:"at"`
+	Delivery *Delivery `json:"delivery,omitempty"`
 }
 
 // Normalize validates the values of a grant before authorization and posting.
@@ -52,15 +54,18 @@ func (grant Grant) Normalize() (Grant, error) {
 	return grant, nil
 }
 
-const grantColumns = "id, character_id, operator_id, request_key, currency_deltas, item_key, quantity, reason, created_at"
+const grantColumns = "id, character_id, operator_id, request_key, currency_deltas, item_key, quantity, reason, created_at,by_mail,delivery"
 
 func scanGrant(row interface{ Scan(...any) error }) (GrantReceipt, error) {
 	var result GrantReceipt
-	var currencies []byte
+	var currencies, delivery []byte
 	err := row.Scan(&result.ID, &result.CharacterID, &result.OperatorID, &result.RequestKey,
-		&currencies, &result.Item.Key, &result.Item.Quantity, &result.Reason, &result.At)
+		&currencies, &result.Item.Key, &result.Item.Quantity, &result.Reason, &result.At, &result.ByMail, &delivery)
 	if err == nil {
 		err = json.Unmarshal(currencies, &result.Currencies)
+	}
+	if err == nil && delivery != nil {
+		err = json.Unmarshal(delivery, &result.Delivery)
 	}
 	return result, err
 }
@@ -80,7 +85,7 @@ func (w Writer) PostGrant(ctx context.Context, primaryCurrency, operator, reques
 	previous, err := scanGrant(w.tx.QueryRowContext(ctx, `SELECT `+grantColumns+` FROM operator_grants
 		WHERE character_id = $1 AND request_key = $2`, w.character, request))
 	if err == nil {
-		if previous.Item != input.Item || previous.Reason != input.Reason || !maps.Equal(previous.Currencies, input.Currencies) {
+		if previous.Item != input.Item || previous.Reason != input.Reason || previous.ByMail != input.ByMail || !maps.Equal(previous.Currencies, input.Currencies) {
 			return GrantReceipt{}, false, ErrReceiptConflict
 		}
 		return previous, false, nil
@@ -93,12 +98,32 @@ func (w Writer) PostGrant(ctx context.Context, primaryCurrency, operator, reques
 	if err != nil {
 		return GrantReceipt{}, false, err
 	}
-	if err := w.CreditReward(ctx, primaryCurrency, "grant", id, input.Currencies, input.Item); err != nil {
+	var deliveryJSON []byte
+	if w.shared {
+		var items []ItemStack
+		if input.Item.Quantity > 0 {
+			items = append(items, input.Item)
+		}
+		reward, err := authoredReward(input.Currencies, items)
+		if err != nil {
+			return GrantReceipt{}, false, err
+		}
+		delivery, err := w.deliver(ctx, primaryCurrency, "grant", id, reward, input.ByMail)
+		if err != nil {
+			return GrantReceipt{}, false, err
+		}
+		deliveryJSON, err = json.Marshal(delivery)
+		if err != nil {
+			return GrantReceipt{}, false, err
+		}
+	} else if input.ByMail {
+		return GrantReceipt{}, false, ErrInvalid
+	} else if err := w.CreditReward(ctx, primaryCurrency, "grant", id, input.Currencies, input.Item); err != nil {
 		return GrantReceipt{}, false, err
 	}
 	receipt, err := scanGrant(w.tx.QueryRowContext(ctx, `INSERT INTO operator_grants
-		(id, character_id, operator_id, request_key, currency_deltas, item_key, quantity, reason)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+grantColumns,
-		id, w.character, operator, request, currencies, input.Item.Key, input.Item.Quantity, input.Reason))
+		(id, character_id, operator_id, request_key, currency_deltas, item_key, quantity, reason,by_mail,delivery)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8,$9,$10::jsonb) RETURNING `+grantColumns,
+		id, w.character, operator, request, currencies, input.Item.Key, input.Item.Quantity, input.Reason, input.ByMail, deliveryJSON))
 	return receipt, err == nil, err
 }

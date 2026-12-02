@@ -43,6 +43,7 @@ public partial class BackendLobby
         tab.AddChild(_walletBalances);
         _pendingInventory = new Label { Name = "PendingInventory", Visible = false, AutowrapMode = TextServer.AutowrapMode.WordSmart };
         tab.AddChild(_pendingInventory);
+        BuildInventoryTools(tab);
         var recipient = AddRow(tab);
         _tradeFriend = AddPicker(recipient, "TradeFriend");
         _tradeBuyer = AddPicker(recipient, "TradeBuyer");
@@ -83,6 +84,8 @@ public partial class BackendLobby
         SetAccounts(_tradeFriend, _tradeFriends, friend, "报价对象（好友）");
         await RefreshTradeBuyersAsync(stop);
         await RefreshItemsAsync(stop);
+        if (CommunityCharacter() is not null)
+            await LoadBackpackMailAsync(false, stop);
     }
 
     private async Task RefreshTradeBuyersAsync(CancellationToken stop)
@@ -108,23 +111,25 @@ public partial class BackendLobby
             _walletBalances.Clear();
             _items = [];
             _tradeOffers = [];
+            ShowBackpack(null);
         }
         else
         {
-            var bag = await _backend!.InventoryAsync(character.Id, stop);
+            var bag = await _backend!.BackpackAsync(stop);
             var offers = await _backend.TradesAsync(character.Id, stop);
             stop.ThrowIfCancellationRequested();
-            _wallet.Text = $"{character.Name} 的钱包";
+            _wallet.Text = "共享背包";
             _walletBalances.Clear();
-            _walletBalances.AddItem($"{bag.CurrencyBalance("gold")} 金币", selectable: false);
+            _walletBalances.AddItem($"{bag.Currencies.GetValueOrDefault("gold")} 金币", selectable: false);
             foreach (var (key, balance) in bag.Currencies.OrderBy(currency => currency.Key, StringComparer.Ordinal))
             {
                 if (key != "gold")
                     _walletBalances.AddItem($"{key} · {balance}", selectable: false);
             }
             _walletBalances.Show();
-            _items = bag.Items;
+            _items = bag.Items.Select(item => new BackendItem(item.Key, item.Quantity)).ToArray();
             _tradeOffers = offers;
+            ShowBackpack(bag);
         }
         SetOptions(_itemPicker, _items.Select(stack => $"{stack.Key} × {stack.Quantity}"),
             Array.FindIndex(_items, stack => stack.Key == item), "背包为空");

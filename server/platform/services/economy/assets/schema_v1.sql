@@ -1,7 +1,18 @@
+CREATE TABLE asset_backpacks (
+    account_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    character_id VARCHAR(64) COLLATE "C" NOT NULL UNIQUE REFERENCES characters(id) ON DELETE CASCADE
+);
+
+CREATE TABLE asset_inventory_settings (
+    singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+    limits JSONB NOT NULL,
+    items JSONB NOT NULL
+);
+
 CREATE TABLE wallets (
     character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id),
     currency_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (currency_key ~ '^[A-Za-z0-9_.-]{1,64}$'),
-    balance BIGINT NOT NULL CHECK (balance BETWEEN 1 AND 1000000000000),
+    balance NUMERIC(20,0) NOT NULL CHECK (balance BETWEEN 1 AND 18446744073709551615),
     PRIMARY KEY (character_id, currency_key)
 );
 
@@ -9,9 +20,52 @@ CREATE TABLE item_stacks (
     character_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(character_id) = char_length(character_id)),
     item_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(item_key) = char_length(item_key)),
     quantity BIGINT NOT NULL,
+    category VARCHAR(12) COLLATE "C" NOT NULL DEFAULT 'material' CHECK (category IN ('material','food','important')),
     PRIMARY KEY (character_id, item_key),
     FOREIGN KEY (character_id) REFERENCES characters(id),
-    CHECK (quantity BETWEEN 0 AND 1000000000000)
+    CHECK (quantity BETWEEN 0 AND 1000000000000),
+    CHECK (category <> 'important' OR quantity <= 1)
+);
+CREATE INDEX item_stacks_category ON item_stacks (character_id, category) WHERE quantity > 0;
+
+CREATE TABLE asset_equipment (
+    character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    id VARCHAR(64) COLLATE "C" NOT NULL,
+    item_key VARCHAR(64) COLLATE "C" NOT NULL,
+    category VARCHAR(12) COLLATE "C" NOT NULL CHECK (category IN ('light_cone','relic')),
+    level INTEGER NOT NULL DEFAULT 1 CHECK (level BETWEEN 1 AND 10000),
+    PRIMARY KEY (character_id, id)
+);
+CREATE INDEX asset_equipment_category ON asset_equipment (character_id, category);
+CREATE INDEX asset_equipment_item ON asset_equipment (character_id, item_key, id);
+
+CREATE TABLE asset_mail (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    source VARCHAR(16) COLLATE "C" NOT NULL,
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp()
+);
+CREATE INDEX asset_mail_inbox ON asset_mail (character_id, id DESC);
+
+CREATE TABLE asset_mail_lines (
+    mail_id BIGINT NOT NULL REFERENCES asset_mail(id) ON DELETE CASCADE,
+    category VARCHAR(12) COLLATE "C" NOT NULL CHECK (category IN ('currency','material','food','important','light_cone','relic')),
+    asset_key VARCHAR(64) COLLATE "C" NOT NULL,
+    quantity NUMERIC(20,0) NOT NULL CHECK (quantity BETWEEN 1 AND 18446744073709551615),
+    expires_at TIMESTAMPTZ(6),
+    PRIMARY KEY (mail_id, category, asset_key),
+    CHECK ((expires_at IS NULL) = (category IN ('currency','important'))),
+    CHECK (category <> 'important' OR quantity = 1)
+);
+CREATE INDEX asset_mail_lines_expiry ON asset_mail_lines (expires_at,mail_id) WHERE expires_at IS NOT NULL;
+
+CREATE TABLE asset_deliveries (
+    character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    source VARCHAR(16) COLLATE "C" NOT NULL,
+    receipt_id VARCHAR(160) COLLATE "C" NOT NULL,
+    request_data JSONB NOT NULL,
+    result JSONB NOT NULL,
+    PRIMARY KEY (character_id, source, receipt_id)
 );
 
 CREATE TABLE operator_grants (
@@ -23,6 +77,8 @@ CREATE TABLE operator_grants (
     item_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(item_key) = char_length(item_key)),
     quantity BIGINT NOT NULL,
     reason VARCHAR(512) NOT NULL,
+    by_mail BOOLEAN NOT NULL DEFAULT FALSE,
+    delivery JSONB,
     created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     CONSTRAINT operator_grants_request UNIQUE (character_id, request_key),
     FOREIGN KEY (character_id) REFERENCES characters(id)
@@ -48,7 +104,7 @@ CREATE INDEX asset_ledger_character_time ON asset_ledger (character_id, created_
 CREATE TABLE asset_ledger_wallet_deltas (
     ledger_id BIGINT NOT NULL REFERENCES asset_ledger(id) ON DELETE CASCADE,
     currency_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (currency_key ~ '^[A-Za-z0-9_.-]{1,64}$'),
-    delta BIGINT NOT NULL CHECK (delta <> 0 AND delta BETWEEN -1000000000000 AND 1000000000000),
+    delta BIGINT NOT NULL CHECK (delta <> 0),
     PRIMARY KEY (ledger_id, currency_key)
 );
 

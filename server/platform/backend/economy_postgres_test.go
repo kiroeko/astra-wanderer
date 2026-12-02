@@ -311,7 +311,7 @@ func TestPostgresAssetGrantAndNotificationRollback(t *testing.T) {
 	if _, err := peer.assetAdmin.Grant(ctx, operator.Identity, access, character.ID, request, altered); !errors.Is(err, ErrConflict) {
 		t.Fatalf("grant key admitted a different payout: %v", err)
 	}
-	if got, err := first.Inventory(ctx, account.ID, character.ID); err != nil || !maps.Equal(got.Currencies, input.Currencies) ||
+	if got, err := first.Inventory(ctx, account.ID, character.ID); err != nil || !maps.Equal(got.Currencies, positiveBalances(input.Currencies)) ||
 		len(got.Items) != 1 || got.Items[0] != input.Item {
 		t.Fatalf("grant inventory: %+v, %v", got, err)
 	}

@@ -424,6 +424,10 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 省略整个对象时使用表中的默认值。提供对象时，省略的单项取 `0`。例如默认规则下，二档双人的生命上限为基础值的 155%，伤害为 115%，每份掉落为 150%。[玩法时机](../requirements/PROGRESSION.md#世界等级与多人战斗)
 
+### 背包与货币
+
+在 `gameplay.inventory.limits` 中设置背包的分类格数，在 `gameplay.inventory.items` 中按物品键声明类别和重要物品的销毁保护。未填写时使用首发默认上限。各节点使用相同内容。地图的普通地面掉落和采集物配置为材料。[完整配置与接口](INVENTORY.md#配置)
+
 ### 永久地图的奖励
 
 地图的 `world_loot` 可在地图范围内声明八档掉落表，档位键为 `"1"` 至 `"8"`。各档可以是空数组。配置 `world_loot` 时，地图默认奖励由它提供。`guard_loot` 各项用 `guard` 和 `ranks` 为指定守卫覆盖默认表。`guard` 从 1 开始，平面地图按 `guards` 顺序，3D 地图按模拟区域及其中守卫的顺序。每档物品键唯一，`probability` 取 0 至 10000，10000 必出。`min_quantity` 和 `max_quantity` 都包含在抽取范围中，取 1 至 10000。`direct: true` 的条目在战果入账时直接放进背包。

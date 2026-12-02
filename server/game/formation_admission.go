@@ -40,7 +40,11 @@ func (s *Service) ownedFormationProfile(ctx context.Context, db worldStateReader
 	if err != nil {
 		return combat.FormationMember{}, err
 	}
-	raw, err := characterAdmission(character, s.templates, s.growth, "", overrides, nil)
+	saved, err := readGrowthEquipment(ctx, db, character, false, overrides)
+	if err != nil {
+		return combat.FormationMember{}, err
+	}
+	raw, err := encodeCharacterAdmission(character, s.templates, s.growth, saved, "", overrides, nil)
 	if err != nil {
 		return combat.FormationMember{}, err
 	}

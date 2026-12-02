@@ -220,8 +220,8 @@ func (s *Service) applyPlayerExperience(ctx context.Context, tx *sql.Tx, writer 
 		extra := experience - cap + remainder
 		credits := extra / overflow.ExperiencePerCredit
 		if credits > 0 {
-			if err := writer.CreditReward(ctx, assets.GoldCurrency, "player-xp", receipt,
-				assets.WalletAmounts{overflow.Currency: credits}, assets.ItemStack{}); err != nil {
+			if _, err := writer.DeliverReward(ctx, assets.GoldCurrency, "player-xp", receipt,
+				assets.WalletAmounts{overflow.Currency: credits}, nil); err != nil {
 				return err
 			}
 		}

@@ -19,6 +19,7 @@ type acquisitionReceipt struct {
 	Item           *assets.ItemStack `json:"item,omitempty"`
 	Currency       string            `json:"currency,omitempty"`
 	Points         int64             `json:"points,omitempty"`
+	Delivery       *assets.Delivery  `json:"delivery,omitempty"`
 }
 
 func (s *Service) acquireGrowth(ctx context.Context, tx *sql.Tx, source characters.Profile, request, template string) (acquisitionReceipt, error) {
@@ -65,16 +66,21 @@ func (s *Service) acquireGrowth(ctx context.Context, tx *sql.Tx, source characte
 	if saved.Growth.DuplicateAcquisitions > maxRefinement {
 		overflow := s.growth.DuplicateOverflow
 		item.Key = overflow.DrawItem
-		receipt.Currency, receipt.Points = overflow.Currency, overflow.Points
+		receipt.Currency = overflow.Currency
 		points = assets.WalletAmounts{overflow.Currency: overflow.Points}
 	}
-	if err := backpack.CreditReward(ctx, assets.GoldCurrency, "character-copy", request, points, item); err != nil {
+	delivery, err := backpack.DeliverReward(ctx, assets.GoldCurrency, "character-copy", request, points, []assets.ItemStack{item})
+	if err != nil {
 		return acquisitionReceipt{}, err
 	}
 	if _, err := writeGrowthSave(ctx, tx, target, saved.Growth); err != nil {
 		return acquisitionReceipt{}, err
 	}
-	receipt.Item = &item
+	receipt.Delivery = &delivery
+	if len(delivery.Items) > 0 {
+		receipt.Item = &delivery.Items[0]
+	}
+	receipt.Points = int64(delivery.Currencies[receipt.Currency])
 	return receipt, nil
 }
 

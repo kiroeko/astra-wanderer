@@ -16,6 +16,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/application/accountrestore"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
@@ -53,7 +54,7 @@ func prepareAccountImportData(raw json.RawMessage, sourceCharacters []string, st
 	if player != nil {
 		if !keys.Valid(player.WorldID, 64) || !keys.Valid(player.WorldMode, 64) || !keys.Valid(player.ResumeMap, 64) ||
 			!slices.Contains(sourceCharacters, player.ProtagonistID) || !slices.Contains(sourceCharacters, player.ResumeCharacterID) ||
-			!validArchivedPlayerRank(player.WorldProgress) || !player.Stamina.valid() || player.Health != nil ||
+			!validArchivedPlayerRank(player.WorldProgress) || !player.Stamina.valid() || !player.Backpack.Valid() || player.Health != nil ||
 			player.OverflowExperience < 0 || player.OverflowExperience >= maxPlayerExperience ||
 			player.OverflowExperience > 0 && player.UnlockedWorldLevel != maxWorldLevel ||
 			!player.Profile.valid(sourceCharacters) || !validArchivedDungeonLineups(player.DungeonLineups, sourceCharacters) ||
@@ -123,6 +124,16 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 	save.WorldID = active
 	if err := writePlayerSave(ctx, tx, account, save); err != nil {
 		return err
+	}
+	if err := assets.BindBackpackTx(ctx, tx, account, save.ProtagonistID); err != nil {
+		return err
+	}
+	writer, err := assets.LockCharacterTx(ctx, tx, save.ProtagonistID)
+	if err != nil {
+		return err
+	}
+	if err := writer.RestoreBackpack(ctx, archive.Backpack); err != nil {
+		return inventoryError(err)
 	}
 	if err := writeStamina(ctx, tx, account, archive.Stamina); err != nil {
 		return err
@@ -307,7 +318,7 @@ func validImportedQuests(catalog questCatalog, cursors []questCursor) bool {
 			quest.Required && !cursor.Entered && !cursor.Completed {
 			return false
 		}
-		if receipt := cursor.RewardReceipt; receipt != nil && (!cursor.Completed || !receipt.QuestReward.valid() || receipt.GrantedAt.IsZero()) {
+		if receipt := cursor.RewardReceipt; receipt != nil && (!cursor.Completed || !receipt.Delivery.Valid() || receipt.GrantedAt.IsZero()) {
 			return false
 		}
 		entered = entered || cursor.Entered && quest.Kind != "main" && quest.restrictsActivity()

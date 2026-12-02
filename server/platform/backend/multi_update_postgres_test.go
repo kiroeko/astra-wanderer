@@ -87,7 +87,7 @@ func TestPostgresMultiUpdateRollsBackAndReplays(t *testing.T) {
 	checkWallet := func(character Character, wallet WalletAmounts, entries int) {
 		t.Helper()
 		bag, err := store.Inventory(ctx, account.ID, character.ID)
-		if err != nil || !maps.Equal(bag.Currencies, wallet) {
+		if err != nil || !maps.Equal(bag.Currencies, positiveBalances(wallet)) {
 			t.Fatalf("wallet %s: %+v, %v", character.ID, bag, err)
 		}
 		ledger, err := economyapp.ReadLedger(ctx, store.db, character.ID, 0)

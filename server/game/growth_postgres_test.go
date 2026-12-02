@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -176,14 +175,13 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 		if err != nil {
 			t.Fatal(err)
 		}
-		admit := PersonalPositionAdmission(service.templates, rules)
-		data, err := admit(current.Profile, nil)
-		var profile combat.PlayerProfile
-		if err != nil || json.Unmarshal(data, &profile) != nil || profile.Validate() != nil || profile.Attributes.Damage == nil ||
+		member, err := service.ownedFormationProfile(ctx, store.DB(), account, id, nil)
+		profile := member.Profile
+		if err != nil || profile.Validate() != nil || profile.Attributes.Damage == nil ||
 			*profile.Attributes.Damage != expectedDamage || profile.RangedDamageBonus != expectedRanged ||
 			slices.Contains(profile.ProjectileActions, exploration.ChargedArrowAction) != hasCharged ||
 			!strings.Contains(string(current.Save.Data), `"kept"`) {
-			t.Fatalf("wrong effective combat admission: %s, %v", data, err)
+			t.Fatalf("wrong effective combat admission: %+v, %v", profile, err)
 		}
 	}
 	assertProfile(character.ID, 16, 6, false)
@@ -262,7 +260,7 @@ func TestPostgresCharacterCopiesGrantMaterialsThenOverflow(t *testing.T) {
 			t.Fatalf("incorrect reward on copy %d: %+v", copy, receipt)
 		}
 	}
-	assertInventory := func(want map[string]int64, points int64) {
+	assertInventory := func(want map[string]int64, points uint64) {
 		t.Helper()
 		stacks, err := assets.ReadItems(ctx, store.DB(), protagonist.ID)
 		if err != nil || len(stacks) != len(want) {

@@ -132,7 +132,7 @@ func TestPostgresTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T
 	for _, expected := range []struct {
 		instance  tournaments.Instance
 		character Character
-		gold      int64
+		gold      uint64
 	}{{one, winner, 85}, {two, challenger, 75}} {
 		instance := tournamentSeriesTestInstance(t, ctx, first, series, expected.instance.StartsAt)
 		assets, err := second.Inventory(ctx, expected.character.AccountID, expected.character.ID)

@@ -21,7 +21,7 @@ func (w Writer) CreditReward(ctx context.Context, primaryCurrency, source, recei
 		return err
 	}
 	if item.Quantity != 0 {
-		if err := addItem(ctx, w.tx, w.character, item); err != nil {
+		if err := w.addWholeItem(ctx, item); err != nil {
 			return err
 		}
 	}

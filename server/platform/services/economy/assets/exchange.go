@@ -30,7 +30,7 @@ func (seller Writer) ExchangeWith(ctx context.Context, buyer Writer, currency, r
 	if err != nil || !debited {
 		return false, err
 	}
-	if err := addItem(ctx, buyer.tx, buyer.character, item); err != nil {
+	if err := buyer.addWholeItem(ctx, item); err != nil {
 		return false, err
 	}
 	sold := ItemStack{Key: item.Key, Quantity: -item.Quantity}

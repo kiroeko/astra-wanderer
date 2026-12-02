@@ -81,26 +81,17 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	full := assets.ItemStack{Key: "boss-relic", Quantity: assets.MaxWalletBalance}
+	full := assets.ItemStack{Key: "boss-relic", Quantity: assets.StackLimit}
 	if err := bag.CreditReward(ctx, owner.ID, "test", "fill-bag", nil, full); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := claim(place, owner.AccountID); !errors.Is(err, assets.ErrInventoryLimit) {
-		t.Fatalf("a partial reward did not roll back: %v", err)
-	}
-	var material, balance int64
-	err = store.DB().QueryRowContext(ctx, `SELECT COALESCE((SELECT quantity FROM item_stacks WHERE character_id=$1 AND item_key='boss-material'),0),
-		(SELECT balance FROM player_stamina WHERE account_id=$2)`, owner.ID, owner.AccountID).Scan(&material, &balance)
-	if err != nil || material != 0 || balance != 300 {
-		t.Fatalf("partial reward left material or stamina changes: %d %d (%v)", material, balance, err)
-	}
-	if spent, err := bag.Spend(ctx, owner.ID, "test", "clear-bag", nil, full); err != nil || !spent {
-		t.Fatalf("could not free space: %t (%v)", spent, err)
 	}
 	first, err := claim(place, owner.AccountID)
 	second, retry := claim(place, owner.AccountID)
 	if err != nil || retry != nil || first.ClaimedAt == nil || second.ClaimedAt == nil || !first.ClaimedAt.Equal(*second.ClaimedAt) ||
-		!first.ExpiresAt.Equal(kill.Add(3*time.Minute)) {
+		!first.ExpiresAt.Equal(kill.Add(3*time.Minute)) || first.Delivery == nil || second.Delivery == nil ||
+		first.Delivery.MailID == 0 || first.Delivery.MailID != second.Delivery.MailID ||
+		len(first.Delivery.Items) != 1 || first.Delivery.Items[0].Key != "boss-material" ||
+		len(first.Delivery.Mailed) != 1 || first.Delivery.Mailed[0].Key != full.Key {
 		t.Fatalf("receipt timing or replay failed: %+v (%v), %+v (%v)", first, err, second, retry)
 	}
 	if stamina, _, err := readStamina(ctx, store.DB(), owner.AccountID, false); err != nil || stamina.Balance != 260 {

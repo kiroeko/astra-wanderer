@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
@@ -50,6 +51,7 @@ type CollectionReceipt struct {
 	Item        assets.ItemStack    `json:"item"`
 	Progress    ExplorationProgress `json:"progress"`
 	AvailableAt *time.Time          `json:"available_at,omitempty"`
+	Delivery    *assets.Delivery    `json:"delivery,omitempty"`
 }
 
 func (s *Service) nearbyCollections(ctx context.Context, place lootLocation, profile characters.Profile) ([]CollectionNodeView, error) {
@@ -197,11 +199,15 @@ func (s *Service) claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootL
 	args := []any{place.worldID, place.mapKey, character, node.Key}
 	receipt := CollectionReceipt{Node: node.Key, Generation: generation}
 	var available sql.NullTime
-	err := tx.QueryRowContext(ctx, `SELECT id, item_key, quantity, level_after, experience_after, available_at
+	var deliveryJSON []byte
+	err := tx.QueryRowContext(ctx, `SELECT id, item_key, quantity, level_after, experience_after, available_at,delivery
 		FROM exploration_collection_receipts`+nodeReceipt+` AND generation = $5`, append(args, generation)...).
-		Scan(&receipt.ID, &receipt.Item.Key, &receipt.Item.Quantity, &receipt.Progress.Level, &receipt.Progress.Experience, &available)
+		Scan(&receipt.ID, &receipt.Item.Key, &receipt.Item.Quantity, &receipt.Progress.Level, &receipt.Progress.Experience, &available, &deliveryJSON)
 	if !postgres.IsMissing(err) {
 		receipt.AvailableAt = collectionTime(available)
+		if err == nil && deliveryJSON != nil {
+			err = json.Unmarshal(deliveryJSON, &receipt.Delivery)
+		}
 		return receipt, err
 	}
 	if node.RequiresMechanism != "" && !opened[node.RequiresMechanism] {
@@ -238,13 +244,27 @@ func (s *Service) claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootL
 	digest := sha256.Sum256([]byte(key))
 	receipt.ID = hex.EncodeToString(digest[:])
 	receipt.Item = assets.ItemStack{Key: node.Reward.Item, Quantity: node.Reward.Quantity}
-	if err := awardExplorationItem(ctx, tx, profile.ID, "collection", receipt.ID, receipt.Item); err != nil {
+	if node.Kind == exploration.CollectionChest {
+		writer, err := assets.LockCharacterTx(ctx, tx, profile.ID)
+		if err != nil {
+			return CollectionReceipt{}, err
+		}
+		delivery, err := writer.DeliverReward(ctx, assets.GoldCurrency, "collection", receipt.ID, nil, []assets.ItemStack{receipt.Item})
+		if err != nil {
+			return CollectionReceipt{}, err
+		}
+		receipt.Delivery = &delivery
+		deliveryJSON, err = json.Marshal(delivery)
+		if err != nil {
+			return CollectionReceipt{}, err
+		}
+	} else if err := awardExplorationItem(ctx, tx, profile.ID, "collection", receipt.ID, receipt.Item); err != nil {
 		return CollectionReceipt{}, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO exploration_collection_receipts
-		(world_id, map_key, character_id, node_key, generation, id, item_key, quantity, level_after, experience_after, claimed_at, available_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, place.worldID, place.mapKey, character, node.Key, generation, receipt.ID,
-		receipt.Item.Key, receipt.Item.Quantity, receipt.Progress.Level, receipt.Progress.Experience, claimedAt, available)
+		(world_id, map_key, character_id, node_key, generation, id, item_key, quantity, level_after, experience_after, claimed_at, available_at,delivery)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb)`, place.worldID, place.mapKey, character, node.Key, generation, receipt.ID,
+		receipt.Item.Key, receipt.Item.Quantity, receipt.Progress.Level, receipt.Progress.Experience, claimedAt, available, deliveryJSON)
 	receipt.AvailableAt = collectionTime(available)
 	if err != nil {
 		return CollectionReceipt{}, err

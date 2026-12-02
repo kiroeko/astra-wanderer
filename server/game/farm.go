@@ -99,9 +99,13 @@ func (s *Service) farmAction(ctx context.Context, room string, caller identity.I
 func previousFarmAction(ctx context.Context, tx *sql.Tx, world, character, request string) (FarmReceipt, error) {
 	var receipt FarmReceipt
 	var reward assets.ItemStack
-	err := tx.QueryRowContext(ctx, `SELECT f.id, f.operation, f.plot, f.revision, COALESCE(l.item_key, ''), COALESCE(l.item_delta, 0)
-		FROM farm_actions f LEFT JOIN asset_ledger l ON l.character_id = f.character_id AND l.source = 'farm' AND l.receipt_id = f.id
-		WHERE f.world_id = $1 AND f.character_id = $2 AND f.request_id = $3`, world, character, request).
+	owner, _, err := assets.InventoryOwner(ctx, tx, character)
+	if err != nil {
+		return FarmReceipt{}, err
+	}
+	err = tx.QueryRowContext(ctx, `SELECT f.id, f.operation, f.plot, f.revision, COALESCE(l.item_key, ''), COALESCE(l.item_delta, 0)
+		FROM farm_actions f LEFT JOIN asset_ledger l ON l.character_id = $4 AND l.source = 'farm' AND l.receipt_id = f.id
+		WHERE f.world_id = $1 AND f.character_id = $2 AND f.request_id = $3`, world, character, request, owner).
 		Scan(&receipt.ID, &receipt.Operation, &receipt.Plot, &receipt.Revision, &reward.Key, &reward.Quantity)
 	if postgres.IsMissing(err) {
 		return FarmReceipt{}, nil

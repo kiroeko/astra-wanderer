@@ -19,6 +19,14 @@ func goldWalletDelta(amount int64) WalletAmounts {
 	return WalletAmounts{GoldCurrency: amount}
 }
 
+func positiveBalances(amounts WalletAmounts) assets.WalletBalances {
+	result := make(assets.WalletBalances, len(amounts))
+	for key, amount := range amounts {
+		result[key] = uint64(amount)
+	}
+	return result
+}
+
 func applyWalletAndRecord(ctx context.Context, tx *sql.Tx, character, source, receipt string, deltas WalletAmounts) ([]WalletChange, error) {
 	writer, err := assets.LockCharacterTx(ctx, tx, character)
 	if err != nil {
@@ -50,7 +58,7 @@ func TestPostgresWalletCapacityAndLedgerAtomicity(t *testing.T) {
 		})
 		return err
 	}
-	read := func(store *Store) WalletAmounts {
+	read := func(store *Store) assets.WalletBalances {
 		t.Helper()
 		got, err := store.Inventory(ctx, character.AccountID, character.ID)
 		if err != nil {
@@ -75,7 +83,7 @@ func TestPostgresWalletCapacityAndLedgerAtomicity(t *testing.T) {
 	if err := apply(first, "swap", WalletAmounts{"credit-00": -7, "replacement": 5}); err != nil {
 		t.Fatal(err)
 	}
-	expected := maps.Clone(seed)
+	expected := positiveBalances(seed)
 	delete(expected, "credit-00")
 	expected[GoldCurrency], expected["replacement"] = 100, 5
 	if got := read(second); !maps.Equal(got, expected) {

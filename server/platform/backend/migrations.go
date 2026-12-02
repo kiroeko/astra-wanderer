@@ -175,7 +175,11 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 			LEFT JOIN asset_ledger_wallet_deltas d ON d.ledger_id = l.id LIMIT 0`},
 		{"asset ledger annotations", `SELECT ledger_id, author_kind, author_key, request_key, metadata, reason, created_at
 			FROM asset_ledger_annotations LIMIT 0`},
-		{"wallet grants", `SELECT currency_deltas FROM operator_grants LIMIT 0`},
+		{"wallet grants", `SELECT currency_deltas,by_mail,delivery FROM operator_grants LIMIT 0`},
+		{"shared inventory and mail", `SELECT b.account_id,b.character_id,s.limits,s.items,e.id,e.category,e.level,
+			m.source,m.created_at,l.asset_key,l.quantity,l.expires_at,d.request_data,d.result,stock.category
+			FROM asset_backpacks b CROSS JOIN asset_inventory_settings s CROSS JOIN asset_equipment e
+			CROSS JOIN asset_mail m CROSS JOIN asset_mail_lines l CROSS JOIN asset_deliveries d CROSS JOIN item_stacks stock LIMIT 0`},
 		{"platform purchase receipts", `SELECT provider_key, order_id, account_id, character_id, product_key,
 			gold, item_key, quantity, amount, currency, external_owner_hash, recorded_at FROM platform_purchases LIMIT 0`},
 		{"platform purchase reversals", `SELECT provider_key, order_id, kind, status, confirmed_at, recovered_at

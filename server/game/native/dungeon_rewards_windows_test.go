@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -27,6 +29,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
@@ -395,24 +398,18 @@ func TestPostgresDungeonRewardsUseCompletionRoster(t *testing.T) {
 			if status != http.StatusConflict || err == nil || !strings.Contains(err.Error(), "dungeon_reward_cost_missing") {
 				t.Fatalf("expected the request to require confirmed resources, got %d (%v)", status, err)
 			}
-			if err := bag.CreditReward(ctx, one.character, "fixture", rand.Text(), assets.WalletAmounts{"gold": assets.MaxWalletBalance},
+			if err := bag.CreditReward(ctx, one.character, "fixture", rand.Text(), nil,
 				assets.ItemStack{Key: "trial-token", Quantity: 1}); err != nil {
 				t.Fatal(err)
 			}
-			status, err = fixture.request(http.MethodPut, base+"/dungeon-reward", one.session.AccessToken,
-				map[string]string{"character_id": one.character}, nil)
-			if status != http.StatusConflict || err == nil || !strings.Contains(err.Error(), "dungeon_reward_capacity") {
-				t.Fatalf("the reward should fail at a full wallet: HTTP %d (%v)", status, err)
-			}
-			var afterFailure game.ExplorationStatus
-			fixture.call(t, http.MethodGet, observe(one), one.session.AccessToken, nil, &afterFailure, http.StatusOK)
-			failedBag, err := fixture.store.Inventory(ctx, one.session.ID, one.character)
-			if err != nil || itemQuantity(failedBag.Items, "trial-token") != 1 || itemQuantity(failedBag.Items, "chosen-trophy") != 0 ||
-				afterFailure.Dungeon.Reward.Receipt != nil {
-				t.Fatalf("a failed credit used a cost or completed a receipt: %+v (%v)", failedBag, err)
-			}
-			if spent, err := bag.Spend(ctx, one.character, "fixture", rand.Text(), assets.WalletAmounts{"gold": 10}, assets.ItemStack{}); err != nil || !spent {
-				t.Fatalf("free space in the wallet: %t %v", spent, err)
+			if _, err := postgres.InTx(ctx, fixture.store.DB(), func(tx *sql.Tx) (assets.Delivery, error) {
+				writer, err := assets.LockOwnedActiveCharacterTx(ctx, tx, one.session.ID, one.character)
+				if err != nil {
+					return assets.Delivery{}, err
+				}
+				return writer.Deliver(ctx, assets.GoldCurrency, "fixture", rand.Text(), assets.RewardBundle{Currencies: assets.WalletBalances{"gold": math.MaxUint64}})
+			}); err != nil {
+				t.Fatal(err)
 			}
 			type result struct {
 				receipt game.DungeonRewardReceipt
@@ -430,12 +427,13 @@ func TestPostgresDungeonRewardsUseCompletionRoster(t *testing.T) {
 			}
 			first, second := <-replies, <-replies
 			if first.status != http.StatusOK || second.status != http.StatusOK || first.err != nil || second.err != nil ||
-				first.receipt.ID == "" || !reflect.DeepEqual(first.receipt, second.receipt) {
+				first.receipt.ID == "" || !reflect.DeepEqual(first.receipt, second.receipt) || first.receipt.Delivery.MailID == 0 ||
+				len(first.receipt.Delivery.Mailed) != 1 || first.receipt.Delivery.Mailed[0].Quantity != 3 {
 				t.Fatalf("concurrent station claims did not return the same receipt: %+v / %+v", first, second)
 			}
 			finalBag, err := fixture.store.Inventory(ctx, one.session.ID, one.character)
 			if err != nil || itemQuantity(finalBag.Items, "trial-token") != 0 || itemQuantity(finalBag.Items, "chosen-trophy") != 2 ||
-				finalBag.Currencies["gold"] != assets.MaxWalletBalance-7 {
+				finalBag.Currencies["gold"] != math.MaxUint64 {
 				t.Fatalf("the claimant was debited or credited more than once: %+v (%v)", finalBag, err)
 			}
 			if err := bag.CreditReward(ctx, two.character, "fixture", rand.Text(), nil, assets.ItemStack{Key: "trial-token", Quantity: 1}); err != nil {

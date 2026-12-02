@@ -107,7 +107,7 @@ func writeFormation(ctx context.Context, tx *sql.Tx, account string, f Formation
 		if err != nil {
 			return Formation{}, err
 		}
-		saved, err := readGrowthSave(character)
+		saved, err := readGrowthEquipment(ctx, tx, character, false, slots)
 		if err != nil {
 			return Formation{}, err
 		}

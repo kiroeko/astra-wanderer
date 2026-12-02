@@ -128,6 +128,7 @@ public partial class BackendLobby
         _notices.Clear();
         ShowNotice(-1);
         _wallet.Text = "";
+        ResetBackpack();
         _ranks.Clear();
         _emailVerificationCode.Clear();
         foreach (var picker in new[] { _chatPeer, _tradeFriend, _tradeBuyer, _itemPicker, _tradePicker })
@@ -388,7 +389,7 @@ public partial class BackendLobby
         "party_invite" => "收到组队邀请",
         "direct_message" => "收到私聊消息",
         "battle_reward" => "战斗奖励已到账",
-        "asset_grant" => "补发资产已到账",
+        "asset_grant" => "资产补发通知",
         "guild_invite" => "收到公会邀请",
         "guild_joined" => "已加入公会",
         "guild_application" => "收到公会入会申请",

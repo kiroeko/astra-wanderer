@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -27,7 +28,16 @@ func TestPostgresDungeonClaimsAreAtomicAndIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	token := assets.ItemStack{Key: "trial-token", Quantity: 1}
-	if err := bag.CreditReward(ctx, player.ID, "fixture", rand.Text(), assets.WalletAmounts{"gold": assets.MaxWalletBalance}, token); err != nil {
+	if err := bag.CreditReward(ctx, player.ID, "fixture", rand.Text(), nil, token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (assets.Delivery, error) {
+		writer, err := lockPlayerBackpack(ctx, tx, player.AccountID)
+		if err != nil {
+			return assets.Delivery{}, err
+		}
+		return writer.Deliver(ctx, assets.GoldCurrency, "fixture", "fill-dungeon-wallet", assets.RewardBundle{Currencies: assets.WalletBalances{"gold": math.MaxUint64}})
+	}); err != nil {
 		t.Fatal(err)
 	}
 	activity := Activity{Key: "trial-test", ActivityRule: ActivityRule{Dungeon: &DungeonRule{
@@ -74,8 +84,16 @@ func TestPostgresDungeonClaimsAreAtomicAndIdempotent(t *testing.T) {
 	if _, err := claim(ghost, batch.Room); !errors.Is(err, identity.ErrForbidden) {
 		t.Fatalf("a ghost was eligible: %v", err)
 	}
-	if _, err := claim(player, batch.Room); !errors.Is(err, assets.ErrBalanceLimit) {
-		t.Fatalf("expected a full-wallet rollback, got %v", err)
+	// Reject the mail write after the exchange has spent both costs.
+	if _, err := store.DB().ExecContext(ctx, `ALTER TABLE asset_mail ADD CONSTRAINT reject_dungeon_fixture_mail CHECK (source <> 'dungeon-reward') NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	_, failed := claim(player, batch.Room)
+	if _, err := store.DB().ExecContext(ctx, `ALTER TABLE asset_mail DROP CONSTRAINT reject_dungeon_fixture_mail`); err != nil {
+		t.Fatal(err)
+	}
+	if failed == nil {
+		t.Fatal("claim committed after the overflow mail insert failed")
 	}
 	var usage int
 	if err := store.DB().QueryRowContext(ctx, "SELECT count(*) FROM dungeon_reward_usage WHERE account_id=$1", player.AccountID).Scan(&usage); err != nil || usage != 0 {
@@ -84,12 +102,11 @@ func TestPostgresDungeonClaimsAreAtomicAndIdempotent(t *testing.T) {
 	if balance, _, err := readStamina(ctx, store.DB(), player.AccountID, false); err != nil || balance.Balance != 300 {
 		t.Fatalf("a rejected claim spent stamina: %+v (%v)", balance, err)
 	}
-	if spent, err := bag.Spend(ctx, player.ID, "fixture", rand.Text(), assets.WalletAmounts{"gold": 3}, assets.ItemStack{}); err != nil || !spent {
-		t.Fatalf("free wallet space: %t (%v)", spent, err)
-	}
 	first, err := claim(player, batch.Room)
 	second, again := claim(player, batch.Room)
-	if err != nil || again != nil || first.ID == "" || second.ID != first.ID || !first.ClaimedAt.Equal(second.ClaimedAt) {
+	if err != nil || again != nil || first.ID == "" || second.ID != first.ID || !first.ClaimedAt.Equal(second.ClaimedAt) ||
+		first.Delivery.MailID == 0 || second.Delivery.MailID != first.Delivery.MailID || len(first.Delivery.Mailed) != 1 ||
+		first.Delivery.Mailed[0].Quantity != 3 || first.Delivery.Mailed[0].ExpiresAt != nil {
 		t.Fatalf("claim retry changed the receipt: %+v (%v) / %+v (%v)", first, err, second, again)
 	}
 	if balance, _, err := readStamina(ctx, store.DB(), player.AccountID, false); err != nil || balance.Balance != 260 || first.StaminaCost != 40 {

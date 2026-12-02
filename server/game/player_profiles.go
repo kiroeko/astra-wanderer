@@ -380,12 +380,12 @@ func (s *Service) showcasedCharacter(ctx context.Context, account, id string) (c
 	if err != nil {
 		return characterDetails{}, err
 	}
-	saved, err := readGrowthSave(character)
-	if err != nil {
-		return characterDetails{}, err
-	}
 	formation, err := readFormation(ctx, tx, account, "")
 	if err != nil && !postgres.IsMissing(err) {
+		return characterDetails{}, err
+	}
+	saved, err := readGrowthEquipment(ctx, tx, character, false, formation.EquipmentOverrides[id])
+	if err != nil {
 		return characterDetails{}, err
 	}
 	preset, err := s.growth.teamEquipment(saved.Growth, formation.EquipmentOverrides[id])

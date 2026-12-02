@@ -110,9 +110,7 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 		!maps.Equal(exported.Wallets[sourceMatch.ID], WalletAmounts{GoldCurrency: 70, "shard": 4}) {
 		t.Fatalf("named balances were not portable: %s", archive.Wallets)
 	}
-	var history struct {
-		CurrencyDeltas WalletAmounts `json:"currency_deltas"`
-	}
+	var history AssetChange
 	if len(archive.AssetLedger) != 1 || json.Unmarshal(archive.AssetLedger[0], &history) != nil ||
 		!maps.Equal(history.CurrencyDeltas, exported.Wallets[sourceMatch.ID]) {
 		t.Fatalf("export omitted historical currency amounts: %s", archive.AssetLedger)
@@ -192,7 +190,7 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 		t.Fatalf("new save slot did not carry the exported array: %+v (%v)", addedSlot, err)
 	}
 	inventory, err := store.Inventory(ctx, target, match.ID)
-	if err != nil || !maps.Equal(inventory.Currencies, plan.Wallets[sourceMatch.ID]) || len(inventory.Items) != 2 {
+	if err != nil || !maps.Equal(inventory.Currencies, positiveBalances(plan.Wallets[sourceMatch.ID])) || len(inventory.Items) != 2 {
 		t.Fatalf("incorrect absolute asset balances: %+v, %v", inventory, err)
 	}
 	ledger, err := economyapp.ReadLedger(ctx, store.db, match.ID, 0)
@@ -204,7 +202,7 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 	for _, change := range ledger {
 		if change.Source == accountrestore.LedgerSource {
 			if len(change.CurrencyDeltas) != 0 {
-				walletDeltas = change.CurrencyDeltas
+				walletDeltas = WalletAmounts(change.CurrencyDeltas)
 			} else {
 				itemDeltas[change.Item.Key] = change.Item.Quantity
 			}
@@ -236,7 +234,7 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 		t.Fatalf("failed import changed owned save slot: %+v (%v)", stillSaved, err)
 	}
 	inventory, err = store.Inventory(ctx, target, match.ID)
-	if err != nil || !maps.Equal(inventory.Currencies, WalletAmounts{GoldCurrency: 20, "shard": 9, "new-token": 5}) {
+	if err != nil || !maps.Equal(inventory.Currencies, positiveBalances(WalletAmounts{GoldCurrency: 20, "shard": 9, "new-token": 5})) {
 		t.Fatalf("failed import changed wallet: %+v, %v", inventory, err)
 	}
 	if _, err := apply(accountImportPlan{}, rand.Text()); err != nil {
@@ -269,7 +267,7 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	balances, err := assets.ReadWallet(ctx, store.db, match.ID)
-	if err != nil || !maps.Equal(balances, newWallet) {
+	if err != nil || !maps.Equal(balances, positiveBalances(newWallet)) {
 		t.Fatalf("complete wallet replacement lost new balances or retained old balances: %v (%v)", balances, err)
 	}
 	ledger, err = economyapp.ReadLedger(ctx, store.db, match.ID, 0)

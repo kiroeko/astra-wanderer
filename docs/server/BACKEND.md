@@ -289,7 +289,7 @@ Go 世界在首次可处理的权威 tick 从 `TickInput.Termination` 读取 `ro
 
 截止时间之外不会开始计划中的新 tick。已进入事件提交的工作共享同一截止时间，提交结果按原事务规则处理。传输已停、权威租约失效或宽限为零时可立即结束。世界步和资源清理仍须遵守原调用契约。计划通知在仿真关闭前发生，房间插件原有的关闭前后回调用于最终资源回收。 [双宿主回归](../../server/platform/backend/room_termination_postgres_test.go) · [回放和故障回归](../../server/platform/core/netcode/room_termination_test.go)
 
-运营权限可以从账号详情查看角色存档、各币种余额、背包、最近的战斗奖励收据和分页资产流水。管理员可通过 `POST /v1/admin/characters/{character}/grants` 补发，提交 `currencies`、可选道具和原因。每个币种或道具的发放上限为 1,000,000。请求携带 `Idempotency-Key`，同一角色的同一工单和内容返回原收据，修改内容会产生冲突。补发收据、余额、流水、成功审计和收件箱通知在同一事务提交。通知写入失败时，另一个宿主可以用原工单重试。[补发服务](../../server/platform/services/economy/assets/grants.go) · [双宿主回归](../../server/platform/backend/economy_postgres_test.go) · [钱包数据规则](DATA.md#钱包与资产流水)
+运营权限可以从账号详情查看角色存档、各币种余额、背包、最近的战斗奖励收据和分页资产流水。管理员可通过 `POST /v1/admin/characters/{character}/grants` 补发，提交 `currencies`、可选道具和原因。对 Astra 玩家可用 `by_mail: true` 直接寄给其账号，省略时按容量先入包再寄溢出部分。每个币种或道具的单次发放上限为 1,000,000。请求携带 `Idempotency-Key`，同一资产归属的同一工单和内容返回原收据，修改内容会产生冲突。余额、流水、附件、补发收据、成功审计和通知在同一事务提交。通知写入失败时，另一个宿主可以用原工单重试。[补发服务](../../server/platform/services/economy/assets/grants.go) · [双宿主回归](../../server/platform/backend/economy_postgres_test.go) · [钱包数据规则](DATA.md#钱包与资产流水)
 
 ### 角色资产对账
 

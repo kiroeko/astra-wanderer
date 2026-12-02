@@ -44,10 +44,6 @@ func (s *Administration) AppendTrustedAnnotation(ctx context.Context, character 
 func (s *Administration) LedgerAnnotations(ctx context.Context, actor identity.Identity, character string, ledgerID uint64, after string,
 	limit int,
 ) (assets.LedgerAnnotationPage, error) {
-	selection, err := assets.PrepareLedgerAnnotations(character, ledgerID, after, limit)
-	if err != nil {
-		return assets.LedgerAnnotationPage{}, AssetError(err)
-	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return assets.LedgerAnnotationPage{}, err
@@ -57,6 +53,17 @@ func (s *Administration) LedgerAnnotations(ctx context.Context, actor identity.I
 		if err := staff.RequireTx(ctx, tx, actor, "characters.read"); err != nil {
 			return assets.LedgerAnnotationPage{}, err
 		}
+	}
+	if !assets.ValidAnnotationTarget(character, ledgerID) {
+		return assets.LedgerAnnotationPage{}, postgres.ErrInvalid
+	}
+	assetOwner, _, err := assets.InventoryOwner(ctx, tx, character)
+	if err != nil {
+		return assets.LedgerAnnotationPage{}, err
+	}
+	selection, err := assets.PrepareLedgerAnnotations(assetOwner, ledgerID, after, limit)
+	if err != nil {
+		return assets.LedgerAnnotationPage{}, AssetError(err)
 	}
 	if _, err := ledgerAnnotationOwner(ctx, tx, character, ledgerID); err != nil {
 		return assets.LedgerAnnotationPage{}, err
@@ -69,10 +76,14 @@ func (s *Administration) LedgerAnnotations(ctx context.Context, actor identity.I
 }
 
 func ledgerAnnotationOwner(ctx context.Context, tx *sql.Tx, character string, ledgerID uint64) (string, error) {
+	assetOwner, _, err := assets.InventoryOwner(ctx, tx, character)
+	if err != nil {
+		return "", err
+	}
 	var owner string
-	err := tx.QueryRowContext(ctx, `SELECT a.id FROM asset_ledger l
+	err = tx.QueryRowContext(ctx, `SELECT a.id FROM asset_ledger l
 		JOIN characters c ON c.id = l.character_id JOIN accounts a ON a.id = c.account_id
-		WHERE l.id = $1 AND l.character_id = $2 AND a.deletion_requested_at IS NULL`, int64(ledgerID), character).Scan(&owner)
+		WHERE l.id = $1 AND l.character_id = $2 AND a.deletion_requested_at IS NULL`, int64(ledgerID), assetOwner).Scan(&owner)
 	if postgres.IsMissing(err) {
 		return "", postgres.ErrNotFound
 	}

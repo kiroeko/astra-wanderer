@@ -16,6 +16,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/native"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
 // Keep the public configuration names independent of the replay's Go field names.
@@ -56,6 +57,7 @@ type Settings struct {
 	PlayerProgression   *game.PlayerProgressRules     `json:"player_progression,omitempty"`
 	Stamina             *game.StaminaRules            `json:"stamina,omitempty"`
 	Profiles            *game.ProfileRules            `json:"profiles,omitempty"`
+	Inventory           *assets.InventoryRules        `json:"inventory,omitempty"`
 	WorldCombat         *exploration.EncounterScaling `json:"world_combat,omitempty"`
 	Worlds              map[string]game.WorldPolicy   `json:"worlds,omitempty"`
 	Growth              *game.GrowthRules             `json:"growth,omitempty"`

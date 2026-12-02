@@ -91,7 +91,11 @@ func (s *Market) OfferTrade(ctx context.Context, account, seller, buyer, request
 		if err := identity.RequireActiveTx(ctx, tx, []string{account, buyerAccount}); err != nil {
 			return TradeOffer{}, err
 		}
-		quantity, err := assets.ReadItemQuantity(ctx, tx, seller, item.Key)
+		owner, _, err := assets.InventoryOwner(ctx, tx, seller)
+		if err != nil {
+			return TradeOffer{}, err
+		}
+		quantity, err := assets.ReadItemQuantity(ctx, tx, owner, item.Key)
 		if err != nil {
 			return TradeOffer{}, err
 		}

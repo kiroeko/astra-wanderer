@@ -13,6 +13,7 @@ import (
 type Writer struct {
 	tx        *sql.Tx
 	character string
+	shared    bool
 }
 
 type LockedCharacters struct{ writers map[string]Writer }
@@ -22,15 +23,34 @@ func (locked LockedCharacters) For(character string) Writer { return locked.writ
 // LockCharactersTx locks character rows in ID order. A use case with its own
 // authority, such as room settlement, must first acquire its enclosing locks.
 func LockCharactersTx(ctx context.Context, tx *sql.Tx, ids []string) (LockedCharacters, error) {
-	ordered := slices.Clone(ids)
-	slices.Sort(ordered)
-	writers := make(map[string]Writer, len(ordered))
-	for _, id := range slices.Compact(ordered) {
-		writer, err := LockCharacterTx(ctx, tx, id)
+	if tx == nil {
+		return LockedCharacters{}, ErrInvalid
+	}
+	writers := make(map[string]Writer, len(ids))
+	ordered := make([]string, 0, 2*len(ids))
+	for _, id := range ids {
+		if id == "" {
+			return LockedCharacters{}, ErrInvalid
+		}
+		if _, found := writers[id]; found {
+			continue
+		}
+		owner, shared, err := InventoryOwner(ctx, tx, id)
 		if err != nil {
 			return LockedCharacters{}, err
 		}
-		writers[id] = writer
+		ordered = append(ordered, id, owner)
+		writers[id] = Writer{tx: tx, character: owner, shared: shared}
+	}
+	slices.Sort(ordered)
+	for _, id := range slices.Compact(ordered) {
+		var locked string
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM characters WHERE id=$1 FOR UPDATE`, id).Scan(&locked); err != nil {
+			if postgres.IsMissing(err) {
+				err = postgres.ErrNotFound
+			}
+			return LockedCharacters{}, err
+		}
 	}
 	return LockedCharacters{writers}, nil
 }
@@ -38,18 +58,8 @@ func LockCharactersTx(ctx context.Context, tx *sql.Tx, ids []string) (LockedChar
 // LockCharacterTx only locks the character row. The caller owns authorization
 // and any account, room or result locks required for its operation.
 func LockCharacterTx(ctx context.Context, tx *sql.Tx, character string) (Writer, error) {
-	if tx == nil || character == "" {
-		return Writer{}, ErrInvalid
-	}
-	var locked string
-	err := tx.QueryRowContext(ctx, `SELECT id FROM characters WHERE id = $1 FOR UPDATE`, character).Scan(&locked)
-	if postgres.IsMissing(err) {
-		return Writer{}, postgres.ErrNotFound
-	}
-	if err != nil {
-		return Writer{}, err
-	}
-	return Writer{tx: tx, character: locked}, nil
+	locked, err := LockCharactersTx(ctx, tx, []string{character})
+	return locked.For(character), err
 }
 
 // Repository runs standalone asset commands for active characters. Caller

@@ -222,7 +222,7 @@ func TestPostgresPurchaseLedgerErrorRollsBackDelivery(t *testing.T) {
 		for _, item := range bag.Items {
 			itemCount += item.Quantity
 		}
-		if err != nil || bag.Currencies[currency] != wantGold || itemCount != wantItems {
+		if err != nil || bag.Currencies[currency] != uint64(wantGold) || itemCount != wantItems {
 			t.Fatalf("unexpected balance or inventory after delivery: %+v, %v", bag, err)
 		}
 	}

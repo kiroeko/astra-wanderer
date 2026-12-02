@@ -254,8 +254,8 @@ func deliverDirectGuardLoot(ctx context.Context, tx *sql.Tx, rewards exploration
 	}
 	for _, drop := range rewards.Drops {
 		if drop.Direct && eligible[drop.Character] {
-			if err := writers.For(drop.Character).CreditReward(ctx, assets.GoldCurrency, "guard-reward", drop.ID,
-				nil, assets.ItemStack{Key: drop.Reward.Item, Quantity: drop.Reward.Quantity}); err != nil {
+			if _, err := writers.For(drop.Character).DeliverReward(ctx, assets.GoldCurrency, "guard-reward", drop.ID,
+				nil, []assets.ItemStack{{Key: drop.Reward.Item, Quantity: drop.Reward.Quantity}}); err != nil {
 				return err
 			}
 		}

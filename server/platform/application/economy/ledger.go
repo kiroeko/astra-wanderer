@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"math"
+	"strconv"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
@@ -12,19 +13,46 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
+type LedgerDeltas map[string]int64
+
+func (deltas LedgerDeltas) MarshalJSON() ([]byte, error) {
+	result := make(map[string]string, len(deltas))
+	for key, delta := range deltas {
+		result[key] = strconv.FormatInt(delta, 10)
+	}
+	return json.Marshal(result)
+}
+
+func (deltas *LedgerDeltas) UnmarshalJSON(raw []byte) error {
+	var values map[string]string
+	if err := json.Unmarshal(raw, &values); err != nil {
+		return err
+	}
+	result := make(LedgerDeltas, len(values))
+	for key, encoded := range values {
+		delta, err := strconv.ParseInt(encoded, 10, 64)
+		if err != nil {
+			return err
+		}
+		result[key] = delta
+	}
+	*deltas = result
+	return nil
+}
+
 type AssetChange struct {
-	ID             uint64               `json:"id,string"`
-	Source         string               `json:"source"`
-	ReceiptID      string               `json:"receipt_id"`
-	CurrencyDeltas assets.WalletAmounts `json:"currency_deltas"`
-	Item           assets.ItemStack     `json:"item"`
-	RequestKey     string               `json:"request_key,omitempty"`
-	Reason         string               `json:"reason,omitempty"`
-	At             time.Time            `json:"at"`
+	ID             uint64           `json:"id,string"`
+	Source         string           `json:"source"`
+	ReceiptID      string           `json:"receipt_id"`
+	CurrencyDeltas LedgerDeltas     `json:"currency_deltas"`
+	Item           assets.ItemStack `json:"item"`
+	RequestKey     string           `json:"request_key,omitempty"`
+	Reason         string           `json:"reason,omitempty"`
+	At             time.Time        `json:"at"`
 }
 
 const assetChangeProjection = `l.id, l.source, l.receipt_id,
-	COALESCE((SELECT jsonb_object_agg(d.currency_key, d.delta) FROM asset_ledger_wallet_deltas d WHERE d.ledger_id = l.id), '{}'::jsonb),
+	COALESCE((SELECT jsonb_object_agg(d.currency_key, d.delta::text) FROM asset_ledger_wallet_deltas d WHERE d.ledger_id = l.id), '{}'::jsonb),
 	l.item_key, l.item_delta, COALESCE(g.request_key, ''), COALESCE(g.reason, ''), l.created_at`
 
 func scanAssetChange(row interface{ Scan(...any) error }, change *AssetChange, prefix ...any) error {
@@ -68,12 +96,16 @@ func activeCharacterOwner(ctx context.Context, query Reader, character string) (
 }
 
 func ReadLedger(ctx context.Context, query Reader, character string, before uint64) ([]AssetChange, error) {
+	owner, _, err := assets.InventoryOwner(ctx, query, character)
+	if err != nil {
+		return nil, err
+	}
 	if before > math.MaxInt64 {
 		before = 0
 	}
 	rows, err := query.QueryContext(ctx, `SELECT `+assetChangeProjection+`
 		FROM asset_ledger l LEFT JOIN operator_grants g ON l.source = 'grant' AND g.id = l.receipt_id
-		WHERE l.character_id = $1 AND ($2::bigint = 0 OR l.id < $2) ORDER BY l.id DESC LIMIT 50`, character, before)
+		WHERE l.character_id = $1 AND ($2::bigint = 0 OR l.id < $2) ORDER BY l.id DESC LIMIT 50`, owner, before)
 	if err != nil {
 		return nil, err
 	}

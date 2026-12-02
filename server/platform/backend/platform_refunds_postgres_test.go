@@ -113,7 +113,7 @@ func TestPostgresSteamOrderReconciliationAcrossHosts(t *testing.T) {
 		}
 		return receipt
 	}
-	assertInventory := func(character Character, gold, ore int64) {
+	assertInventory := func(character Character, gold uint64, ore int64) {
 		t.Helper()
 		got, err := peer.Inventory(ctx, player.ID, character.ID)
 		var quantity int64

@@ -244,6 +244,9 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	if err := prepareDatabaseSchema(startup, store); err != nil {
 		return err
 	}
+	if err := settings.catalog.PlayerStart().PrepareInventory(startup, store.DB()); err != nil {
+		return fmt.Errorf("prepare inventory rules: %w", err)
+	}
 	if err := store.Configs.RegisterSegments(startup, game.AccountSegments()); err != nil {
 		return fmt.Errorf("register account segments: %w", err)
 	}
@@ -449,7 +452,7 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 	}
 	workers.Go(func() {
 		jobs.Periodic(runCtx, time.Minute, time.Second, nil, func(work context.Context) {
-			if err := errors.Join(gameService.PruneExpiredLoot(work), gameService.PruneDungeonParties(work),
+			if err := errors.Join(gameService.PruneExpiredLoot(work), gameService.PruneInventoryMail(work), gameService.PruneDungeonParties(work),
 				gameService.PruneDungeonReturns(work)); err != nil && runCtx.Err() == nil {
 				logger.Warn("Temporary gameplay records could not be cleaned up", "error", err)
 			}

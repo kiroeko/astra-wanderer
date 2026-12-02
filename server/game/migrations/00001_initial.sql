@@ -125,7 +125,9 @@ CREATE TABLE dungeon_reward_claims (
     room_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES dungeon_completions(room_id) ON DELETE CASCADE,
     character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
     claimed_at TIMESTAMPTZ(6),
-    PRIMARY KEY (room_id, character_id)
+    delivery JSONB,
+    PRIMARY KEY (room_id, character_id),
+    CHECK ((claimed_at IS NULL) = (delivery IS NULL))
 );
 
 CREATE INDEX dungeon_reward_character ON dungeon_reward_claims (character_id, room_id);
@@ -347,7 +349,9 @@ CREATE TABLE world_boss_reward_claims (
     reward_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_boss_rewards(id) ON DELETE CASCADE,
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,
     claimed_at TIMESTAMPTZ(6),
-    PRIMARY KEY (reward_id,account_id)
+    delivery JSONB,
+    PRIMARY KEY (reward_id,account_id),
+    CHECK ((claimed_at IS NULL) = (delivery IS NULL))
 );
 CREATE INDEX world_boss_reward_claims_account ON world_boss_reward_claims(account_id);
 
@@ -364,6 +368,7 @@ CREATE TABLE exploration_collection_receipts (
     experience_after BIGINT NOT NULL CHECK (experience_after >= 0),
     claimed_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     available_at TIMESTAMPTZ(6),
+    delivery JSONB,
     PRIMARY KEY (world_id, map_key, node_key, generation),
     CHECK (available_at IS NULL OR available_at > claimed_at)
 );
@@ -407,6 +412,7 @@ CREATE TABLE exploration_encounter_awards (
     character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
     item_key VARCHAR(64) COLLATE "C" NOT NULL,
     quantity BIGINT NOT NULL CHECK (quantity > 0),
+    delivery JSONB NOT NULL CHECK (jsonb_typeof(delivery)='object'),
     FOREIGN KEY (world_id,map_key,encounter_key) REFERENCES exploration_encounter_completions(world_id,map_key,encounter_key) ON DELETE CASCADE,
     UNIQUE (world_id,map_key,encounter_key,character_id,item_key)
 );

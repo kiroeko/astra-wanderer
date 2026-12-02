@@ -11,7 +11,7 @@ public sealed record BackendDungeonAssets(Dictionary<string, long>? Currencies, 
 public sealed record BackendDungeonRewardRule(string Delivery, BackendDungeonAssets Grant, BackendDungeonAssets? Cost,
     BackendDungeonRewardPoint? Point, long StaminaCost = 0);
 public sealed record BackendDungeonRewardReceipt(string Id, BackendDungeonAssets Grant, BackendDungeonAssets? Cost,
-    DateTimeOffset ClaimedAt, long StaminaCost = 0);
+    DateTimeOffset ClaimedAt, BackendDelivery Delivery, long StaminaCost = 0);
 public sealed record BackendDungeonReward(BackendDungeonRewardRule Rule, BackendDungeonRewardReceipt? Receipt);
 public sealed record BackendDungeonCompletion(DateTimeOffset ClearedAt, BackendDungeonReward? Reward, DateTimeOffset ClaimUntil);
 public sealed record BackendDungeonRun(string Phase, ulong DeadlineTick = 0, string? Objective = null, bool Ghost = false,

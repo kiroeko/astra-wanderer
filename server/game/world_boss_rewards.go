@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net/http"
 	"time"
 
@@ -22,8 +20,6 @@ import (
 
 var errBossRewardExpired = &httpapi.HTTPError{Status: http.StatusGone, Code: "boss_reward_expired",
 	Message: "the time to exchange this boss reward has expired"}
-var errBossRewardCapacity = &httpapi.HTTPError{Status: http.StatusConflict, Code: "boss_reward_capacity",
-	Message: "the backpack cannot hold this boss reward"}
 
 type BossRewardStation struct {
 	ID        string                     `json:"id"`
@@ -32,6 +28,7 @@ type BossRewardStation struct {
 	ExpiresAt time.Time                  `json:"expires_at"`
 	Reward    exploration.BossRewardRule `json:"reward"`
 	ClaimedAt *time.Time                 `json:"claimed_at,omitempty"`
+	Delivery  *assets.Delivery           `json:"delivery,omitempty"`
 }
 
 func stageBossRewards(ctx context.Context, tx *sql.Tx, rewards exploration.GuardRewards) error {
@@ -65,9 +62,9 @@ func stageBossRewards(ctx context.Context, tx *sql.Tx, rewards exploration.Guard
 
 func scanBossStation(scanner interface{ Scan(...any) error }) (BossRewardStation, error) {
 	var station BossRewardStation
-	var rule []byte
+	var rule, delivery []byte
 	err := scanner.Scan(&station.ID, &station.Position.X, &station.Position.Y, &station.Position.Z, &station.Space,
-		&station.ExpiresAt, &rule, &station.ClaimedAt)
+		&station.ExpiresAt, &rule, &station.ClaimedAt, &delivery)
 	if err != nil {
 		return BossRewardStation{}, err
 	}
@@ -77,10 +74,15 @@ func scanBossStation(scanner interface{ Scan(...any) error }) (BossRewardStation
 	if !station.Reward.Valid() {
 		return BossRewardStation{}, postgres.ErrInvalid
 	}
+	if delivery != nil {
+		if err := json.Unmarshal(delivery, &station.Delivery); err != nil {
+			return BossRewardStation{}, err
+		}
+	}
 	return station, nil
 }
 
-const bossStationQuery = `SELECT b.id,b.x,b.y,b.z,b.space_id,b.expires_at,b.reward,c.claimed_at
+const bossStationQuery = `SELECT b.id,b.x,b.y,b.z,b.space_id,b.expires_at,b.reward,c.claimed_at,c.delivery
 	FROM world_boss_rewards b JOIN world_boss_reward_claims c ON c.reward_id=b.id
 	WHERE b.room_id=$1 AND b.world_id=$2 AND b.map_key=$3 AND b.room_epoch=$4 AND c.account_id=$5`
 
@@ -117,10 +119,7 @@ func (s *Service) registerBossRewards(routes RoomRoutes) {
 			return postgres.ErrInvalid
 		}
 		station, err := s.claimBossReward(r.Context(), r.PathValue("room"), user, input.Character, reward)
-		if errors.Is(err, assets.ErrBalanceLimit) || errors.Is(err, assets.ErrInventoryLimit) {
-			return errBossRewardCapacity
-		}
-		return httpjson.OK(w, station, err)
+		return httpjson.OK(w, station, inventoryError(err))
 	})
 }
 
@@ -193,15 +192,21 @@ func (s *Service) claimBossRewardTx(ctx context.Context, tx *sql.Tx, writer asse
 	if err := s.stamina.spend(ctx, tx, account, station.Reward.StaminaCost); err != nil {
 		return BossRewardStation{}, err
 	}
+	items := make([]assets.ItemStack, 0, len(station.Reward.Items))
 	for _, item := range station.Reward.Items {
-		err := writer.CreditReward(ctx, assets.GoldCurrency, "boss-reward", fmt.Sprintf("%s/%s", id, item.Item), nil,
-			assets.ItemStack{Key: item.Item, Quantity: item.Quantity})
-		if err != nil {
-			return BossRewardStation{}, err
-		}
+		items = append(items, assets.ItemStack{Key: item.Item, Quantity: item.Quantity})
 	}
-	err = tx.QueryRowContext(ctx, `UPDATE world_boss_reward_claims SET claimed_at=clock_timestamp()
-		WHERE reward_id=$1 AND account_id=$2 RETURNING claimed_at`, id, account).Scan(&station.ClaimedAt)
+	delivery, err := writer.DeliverReward(ctx, assets.GoldCurrency, "boss-reward", id, nil, items)
+	if err != nil {
+		return BossRewardStation{}, err
+	}
+	station.Delivery = &delivery
+	raw, err := json.Marshal(delivery)
+	if err != nil {
+		return BossRewardStation{}, err
+	}
+	err = tx.QueryRowContext(ctx, `UPDATE world_boss_reward_claims SET claimed_at=clock_timestamp(),delivery=$3::jsonb
+		WHERE reward_id=$1 AND account_id=$2 RETURNING claimed_at`, id, account, raw).Scan(&station.ClaimedAt)
 	return station, err
 }
 

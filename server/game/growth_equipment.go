@@ -14,6 +14,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
@@ -51,24 +52,47 @@ func validEquipmentPresetName(name string) bool {
 }
 
 func (g characterGrowth) validateEquipment() error {
-	templates := make(map[string]bool, len(g.Owned))
-	for id, owned := range g.Owned {
-		if !keys.Valid(id, 64) || !keys.Valid(owned.Item, 64) || templates[owned.Item] || owned.Level < 1 || owned.Level > 10_000 {
-			return errors.New("invalid owned equipment")
-		}
-		templates[owned.Item] = true
-	}
 	for id, preset := range g.Presets {
 		if !keys.Valid(id, 64) || !validEquipmentPresetName(preset.Name) {
 			return errors.New("invalid equipment preset")
 		}
 		for slot, id := range preset.Slots {
-			if !keys.Valid(slot, 32) || g.Owned[id].Item == "" {
+			if !keys.Valid(slot, 32) || !keys.Valid(id, 64) {
 				return errors.New("equipment preset references an invalid slot or instance")
 			}
 		}
 	}
 	return nil
+}
+
+func readGrowthEquipment(ctx context.Context, db worldStateReader, character characters.Profile, all bool, extra map[string]string) (growthSave, error) {
+	saved, err := readGrowthSave(character)
+	if err != nil {
+		return growthSave{}, err
+	}
+	var ids []string
+	if !all {
+		for _, preset := range saved.Growth.Presets {
+			ids = append(ids, slices.Collect(maps.Values(preset.Slots))...)
+		}
+		ids = append(ids, slices.Collect(maps.Values(extra))...)
+		if len(ids) == 0 {
+			return saved, nil
+		}
+	}
+	owner, _, err := assets.InventoryOwner(ctx, db, character.ID)
+	if err != nil {
+		return growthSave{}, err
+	}
+	items, err := assets.ReadEquipment(ctx, db, owner, ids)
+	if err != nil {
+		return growthSave{}, err
+	}
+	saved.Growth.Owned = make(map[string]equipmentInstance, len(items))
+	for _, item := range items {
+		saved.Growth.Owned[item.ID] = equipmentInstance{Item: item.Item, Level: item.Level}
+	}
+	return saved, nil
 }
 
 func resolveEquipmentPreset(growth characterGrowth, id string) (string, equipmentPreset, error) {
@@ -118,7 +142,7 @@ func (s *Service) validateTeamEquipment(ctx context.Context, db worldStateReader
 		if err != nil {
 			return err
 		}
-		save, err := readGrowthSave(character)
+		save, err := readGrowthEquipment(ctx, db, character, false, slots)
 		if err != nil {
 			return err
 		}
@@ -159,8 +183,14 @@ func (g GrowthRules) equippedItems(growth characterGrowth, preset equipmentPrese
 
 func (g GrowthRules) projectEquipmentOptions(view *growthView, growth characterGrowth, materials map[string]int64) {
 	byTemplate := make(map[string]string, len(growth.Owned))
-	for id, owned := range growth.Owned {
-		byTemplate[owned.Item] = id
+	for _, id := range slices.Sorted(maps.Keys(growth.Owned)) {
+		owned := growth.Owned[id]
+		if byTemplate[owned.Item] == "" {
+			byTemplate[owned.Item] = id
+		}
+	}
+	for _, id := range view.Equipment {
+		byTemplate[id.Item] = id.InstanceID
 	}
 	for _, spec := range g.Equipment {
 		id := byTemplate[spec.Key]
@@ -177,7 +207,7 @@ func (g GrowthRules) projectEquipmentOptions(view *growthView, growth characterG
 }
 
 func (s *Service) equipGrowth(ctx context.Context, tx *sql.Tx, character characters.Profile, receipt string, request growthRequest) (growthView, error) {
-	saved, err := readGrowthSave(character)
+	saved, err := readGrowthEquipment(ctx, tx, character, true, nil)
 	if err != nil {
 		return growthView{}, err
 	}
@@ -192,26 +222,36 @@ func (s *Service) equipGrowth(ctx context.Context, tx *sql.Tx, character charact
 		}
 		delete(preset.Slots, request.Slot)
 	} else {
-		spec, found := s.growth.equipment(request.Item)
+		instance := ""
+		key := request.Item
+		if owned, found := growth.Owned[request.Item]; found {
+			key, instance = owned.Item, request.Item
+		}
+		spec, found := s.growth.equipment(key)
 		if !found || spec.Slot != request.Slot {
 			return growthView{}, postgres.ErrInvalid
 		}
-		var instance string
-		for id, owned := range growth.Owned {
-			if owned.Item == spec.Key {
-				instance = id
-				break
+		if current := preset.Slots[request.Slot]; instance == "" && growth.Owned[current].Item == key {
+			instance = current
+		}
+		if instance == "" {
+			for _, id := range slices.Sorted(maps.Keys(growth.Owned)) {
+				if growth.Owned[id].Item == key {
+					instance = id
+					break
+				}
 			}
 		}
 		if instance == "" {
-			if _, err := spendGrowthMaterial(ctx, tx, character, receipt, spec.Cost); err != nil {
+			writer, err := spendGrowthMaterial(ctx, tx, character, receipt, spec.Cost)
+			if err != nil {
 				return growthView{}, err
 			}
-			instance = rand.Text()
-			if growth.Owned == nil {
-				growth.Owned = make(map[string]equipmentInstance)
+			item, err := writer.CraftEquipment(ctx, spec.Key, receipt)
+			if err != nil {
+				return growthView{}, inventoryError(err)
 			}
-			growth.Owned[instance] = equipmentInstance{Item: spec.Key, Level: 1}
+			instance = item.ID
 		}
 		if preset.Slots == nil {
 			preset.Slots = make(map[string]string)
@@ -243,28 +283,23 @@ func (s *Service) createEquipmentPreset(ctx context.Context, tx *sql.Tx, charact
 }
 
 func (s *Service) changeOwnedEquipment(ctx context.Context, tx *sql.Tx, character characters.Profile, receipt string, request growthRequest) (growthView, error) {
-	saved, err := readGrowthSave(character)
+	writer, err := assets.LockCharacterTx(ctx, tx, character.ID)
 	if err != nil {
 		return growthView{}, err
 	}
-	growth := saved.Growth
-	owned, found := growth.Owned[request.Item]
-	if !found {
-		return growthView{}, postgres.ErrNotFound
-	}
 	if request.Operation == "equipment-destroy" {
-		if err := clearTeamEquipment(ctx, tx, character, request.Item); err != nil {
+		if err := s.destroyEquipmentInstance(ctx, tx, writer, character.AccountID, request.Item, "growth/"+receipt); err != nil {
 			return growthView{}, err
 		}
-		delete(growth.Owned, request.Item)
-		for _, preset := range growth.Presets {
-			for slot, instance := range preset.Slots {
-				if instance == request.Item {
-					delete(preset.Slots, slot)
-				}
-			}
+		character, err = characters.ReadOwned(ctx, tx, character.AccountID, character.ID)
+		if err != nil {
+			return growthView{}, err
 		}
 	} else {
+		owned, err := writer.Equipment(ctx, request.Item)
+		if err != nil {
+			return growthView{}, err
+		}
 		spec, found := s.growth.equipment(owned.Item)
 		if !found || owned.Level >= spec.Upgrade.MaxLevel {
 			return growthView{}, errEquipmentLevel
@@ -272,10 +307,50 @@ func (s *Service) changeOwnedEquipment(ctx context.Context, tx *sql.Tx, characte
 		if _, err := spendGrowthMaterial(ctx, tx, character, receipt, spec.Upgrade.Cost); err != nil {
 			return growthView{}, err
 		}
-		owned.Level++
-		growth.Owned[request.Item] = owned
+		if err := writer.UpgradeEquipment(ctx, request.Item, spec.Upgrade.MaxLevel); err != nil {
+			return growthView{}, err
+		}
 	}
-	return s.saveEquipmentGrowth(ctx, tx, character, growth, request.Preset)
+	return s.growthView(ctx, tx, character, request.Preset)
+}
+
+func (s *Service) destroyEquipmentInstance(ctx context.Context, tx *sql.Tx, writer assets.Writer, account, instance, receipt string) error {
+	destroyed, err := writer.DestroyEquipment(ctx, instance, receipt)
+	if err != nil || !destroyed {
+		return err
+	}
+	ids, err := characters.LockOwnedIDs(ctx, tx, account)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		character, err := characters.ReadOwned(ctx, tx, account, id)
+		if err != nil {
+			return err
+		}
+		if err := clearTeamEquipment(ctx, tx, character, instance); err != nil {
+			return err
+		}
+		saved, err := readGrowthSave(character)
+		if err != nil {
+			return err
+		}
+		changed := false
+		for _, preset := range saved.Growth.Presets {
+			for slot, id := range preset.Slots {
+				if id == instance {
+					delete(preset.Slots, slot)
+					changed = true
+				}
+			}
+		}
+		if changed {
+			if _, err := writeGrowthSave(ctx, tx, character, saved.Growth); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Service) saveEquipmentGrowth(ctx context.Context, tx *sql.Tx, character characters.Profile, growth characterGrowth, preset string) (growthView, error) {

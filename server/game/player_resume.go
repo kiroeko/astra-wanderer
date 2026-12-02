@@ -131,7 +131,27 @@ func saveCharacterHealth(ctx context.Context, tx *sql.Tx, account, character str
 
 func (s *Service) restorePlayerActor(ctx context.Context, room directory.RoomView, profile characters.Profile, raw []byte) ([]byte, error) {
 	if !s.hasCampaignVitals(room) {
-		return raw, nil
+		if len(raw) == 0 {
+			return raw, nil
+		}
+		saved, err := readGrowthEquipment(ctx, s.Store.DB(), profile, false, nil)
+		if err != nil {
+			return nil, err
+		}
+		preset, _ := saved.Growth.equipmentPreset(defaultEquipmentPreset)
+		if len(preset.Slots) == 0 {
+			return raw, nil
+		}
+		var current combat.PlayerProfile
+		if err := json.Unmarshal(raw, &current); err != nil {
+			return nil, err
+		}
+		withEquipment := s.growth.profile(saved, preset)
+		template, _ := s.templates.lookup(profile.Template)
+		template.addSkillBonuses(&withEquipment, saved.Growth)
+		current.Attributes = withEquipment.Attributes
+		current.RangedDamageBonus = withEquipment.RangedDamageBonus
+		return json.Marshal(current)
 	}
 	var restore combat.PlayerProfile
 	if err := json.Unmarshal(raw, &restore); err != nil {

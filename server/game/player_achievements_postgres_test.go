@@ -122,12 +122,9 @@ func TestPostgresAchievementClaimsAreAtomicAndReplayable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	full := assets.ItemStack{Key: reward[1].Key, Quantity: assets.MaxWalletBalance}
+	full := assets.ItemStack{Key: reward[1].Key, Quantity: assets.StackLimit}
 	if err := bag.CreditReward(ctx, player.ID, "fixture", "full", nil, full); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := claim(user, "patrol"); !errors.Is(err, errAchievementCapacity) {
-		t.Fatalf("expected a failure crediting the second reward: %v", err)
 	}
 	assertInventory := func(want int64, ledger int) {
 		t.Helper()
@@ -145,9 +142,6 @@ func TestPostgresAchievementClaimsAreAtomicAndReplayable(t *testing.T) {
 	}
 	assertInventory(0, 0)
 	assertProgress(user.ID, "patrol", achievementClaimable, 1)
-	if spent, err := bag.Spend(ctx, player.ID, "fixture", "make-room", nil, reward[1]); err != nil || !spent {
-		t.Fatalf("make room for achievement: %t (%v)", spent, err)
-	}
 	startClaims := make(chan struct{})
 	var group sync.WaitGroup
 	var receipts [6]AchievementClaimReceipt
@@ -162,7 +156,8 @@ func TestPostgresAchievementClaimsAreAtomicAndReplayable(t *testing.T) {
 	group.Wait()
 	checkReceipt := func(got AchievementClaimReceipt, err error) {
 		t.Helper()
-		if err != nil || got.Key != "patrol" || !slices.Equal(got.Reward, reward) ||
+		if err != nil || got.Key != "patrol" || !slices.Equal(got.Reward, reward[:1]) ||
+			got.MailID == 0 || got.MailID != receipts[0].MailID || len(got.Mailed) != 1 || got.Mailed[0].Key != full.Key ||
 			got.ClaimedAt.IsZero() || !got.ClaimedAt.Equal(receipts[0].ClaimedAt) {
 			t.Fatalf("claim changed the original receipt: %+v (%v)", got, err)
 		}
@@ -170,7 +165,7 @@ func TestPostgresAchievementClaimsAreAtomicAndReplayable(t *testing.T) {
 	for i, got := range receipts {
 		checkReceipt(got, failures[i])
 	}
-	assertInventory(2, 2)
+	assertInventory(2, 1)
 	assertProgress(user.ID, "patrol", achievementClaimed, 1)
 	changed := cloneObjectives(s.objectives)
 	index := slices.IndexFunc(changed, func(rule ObjectiveDefinition) bool { return rule.Key == "patrol" })
@@ -207,5 +202,5 @@ func TestPostgresAchievementClaimsAreAtomicAndReplayable(t *testing.T) {
 	record(defeat)
 	assertProgress(user.ID, "patrol-repeat", achievementInProgress, 1)
 	checkReceipt(claim(user, "patrol"))
-	assertInventory(2, 2)
+	assertInventory(2, 1)
 }

@@ -42,7 +42,8 @@ public partial class ArenaClient
             {
                 _visibleCollections = Array.FindAll(_visibleCollections, node => (node.Key, node.Generation) != key);
                 _hud.UpdateExplorationProgress(receipt.Progress);
-                _hud.ShowFeedback($"已获得 {receipt.Item.Key} × {receipt.Item.Quantity}");
+                _hud.ShowFeedback(receipt.Delivery is { } delivery ? BackendLobby.DescribeDelivery(delivery) :
+                    $"已获得 {receipt.Item.Key} × {receipt.Item.Quantity}");
             }
         }
         catch (Exception error) when (BackendLobby.IsBackendError(error))

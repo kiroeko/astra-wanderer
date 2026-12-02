@@ -3,9 +3,9 @@ using System.Text.Json.Serialization;
 namespace Astra.Network;
 
 public sealed record BackendItem(string Key, long Quantity);
-public sealed record BackendInventory([property: JsonRequired] IReadOnlyDictionary<string, long> Currencies, BackendItem[] Items)
+public sealed record BackendInventory([property: JsonRequired] IReadOnlyDictionary<string, ulong> Currencies, BackendItem[] Items)
 {
-    public long CurrencyBalance(string key) => Currencies.GetValueOrDefault(key);
+    public ulong CurrencyBalance(string key) => Currencies.GetValueOrDefault(key);
 }
 public sealed record BackendReward(string ResultId, string Mode, long Gold, BackendItem Item, DateTimeOffset At);
 public sealed record BackendTrade(string Id, string SellerId, string BuyerId, BackendItem Item, long Price,

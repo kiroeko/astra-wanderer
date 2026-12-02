@@ -77,6 +77,16 @@
     }
   },
   "gameplay": {
+    "inventory": {
+      "limits": {
+        "light_cone": 3000,
+        "relic": 5000,
+        "important": 1000,
+        "material": 5000,
+        "food": 2000
+      },
+      "items": {}
+    },
     "enabled_modes": ["arena", "farm", "expedition", "forest-chamber", "forest-home", "forest-trial", "skyway"],
     "starting_character": "vanguard",
     "starting_world": "expedition",

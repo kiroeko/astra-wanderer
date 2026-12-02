@@ -320,7 +320,7 @@ func TestPostgresReconciliationChecksMultiUpdateEvidence(t *testing.T) {
 		t.Fatalf("bad MultiUpdate evidence should be reported without changing correct balances: %+v", badReceipt)
 	}
 	exec(`UPDATE multi_update_receipts
-		SET response_data = jsonb_set(response_data, '{result,wallets,0,current}', '2'::jsonb)
+		SET response_data = jsonb_set(response_data, '{result,wallets,0,current}', '"2"'::jsonb)
 		WHERE request_key = $1`, seed)
 	exec(`DELETE FROM asset_ledger_wallet_deltas d USING asset_ledger l
 		WHERE d.ledger_id = l.id AND d.currency_key = 'shard' AND l.character_id = $1 AND l.receipt_id = $2`, character.ID, seed)

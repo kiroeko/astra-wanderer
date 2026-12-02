@@ -16,6 +16,11 @@ func (s *Store) CharacterAssetLedger(ctx context.Context, character string, befo
 }
 
 func notifyAssetGrant(ctx context.Context, tx *sql.Tx, recipient string, receipt assets.GrantReceipt) error {
+	if receipt.Delivery != nil {
+		return inbox.NotifyTx(ctx, tx, recipient, "grant/"+receipt.ID, "asset_grant", map[string]any{
+			"character_id": receipt.CharacterID, "receipt_id": receipt.ID, "delivery": receipt.Delivery, "reason": receipt.Reason,
+		})
+	}
 	return inbox.NotifyTx(ctx, tx, recipient, "grant/"+receipt.ID, "asset_grant", map[string]any{
 		"character_id": receipt.CharacterID, "receipt_id": receipt.ID, "currencies": receipt.Currencies, "item": receipt.Item, "reason": receipt.Reason,
 	})

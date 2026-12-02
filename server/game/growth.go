@@ -205,7 +205,7 @@ func (s *Service) characterGrowth(ctx context.Context, account, id, preset strin
 }
 
 func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characters.Profile, selected string) (growthView, error) {
-	saved, err := readGrowthSave(character)
+	saved, err := readGrowthEquipment(ctx, tx, character, true, nil)
 	if err != nil {
 		return growthView{}, err
 	}
@@ -359,9 +359,7 @@ func (s *Service) mutateGrowth(ctx context.Context, account, key string, request
 // Campaigns have a stable backpack attached to the protagonist's principal.
 // The platform's standalone characters continue to own their item stacks.
 func playerBackpack(ctx context.Context, tx *sql.Tx, character characters.Profile) (string, error) {
-	var backpack string
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT protagonist_id FROM player_saves WHERE account_id=$1),$2::varchar)`,
-		character.AccountID, character.ID).Scan(&backpack)
+	backpack, _, err := assets.InventoryOwner(ctx, tx, character.ID)
 	return backpack, err
 }
 

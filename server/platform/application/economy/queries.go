@@ -25,8 +25,9 @@ type WalletAmounts = assets.WalletAmounts
 type ItemStack = assets.ItemStack
 
 type Inventory struct {
-	Currencies WalletAmounts `json:"currencies"`
-	Items      []ItemStack   `json:"items"`
+	Currencies assets.WalletBalances `json:"currencies"`
+	Items      []ItemStack           `json:"items"`
+	Shared     bool                  `json:"shared,omitempty"`
 }
 
 type Reader interface {
@@ -66,15 +67,19 @@ func (s *Queries) Inventory(ctx context.Context, account, character string) (Inv
 }
 
 func ReadInventory(ctx context.Context, query Reader, character string) (Inventory, error) {
-	currencies, err := assets.ReadWallet(ctx, query, character)
+	owner, shared, err := assets.InventoryOwner(ctx, query, character)
 	if err != nil {
 		return Inventory{}, err
 	}
-	items, err := assets.ReadItems(ctx, query, character)
+	currencies, err := assets.ReadWallet(ctx, query, owner)
 	if err != nil {
 		return Inventory{}, err
 	}
-	return Inventory{Currencies: currencies, Items: items}, nil
+	items, err := assets.ReadItems(ctx, query, owner)
+	if err != nil {
+		return Inventory{}, err
+	}
+	return Inventory{Currencies: currencies, Items: items, Shared: shared}, nil
 }
 
 func (s *Queries) RewardReceipts(ctx context.Context, account, character string) ([]RewardReceipt, error) {

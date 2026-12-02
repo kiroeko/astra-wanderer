@@ -192,11 +192,13 @@ func (export *AccountExport) sections() []accountExportSection {
 		{"worlds", &export.Worlds, exportRows(`SELECT id, mode_key AS mode, format_version, revision::text AS revision, updated_at
 			FROM world_states WHERE owner_id = $1 ORDER BY mode_key, id`)},
 		{"wallets", &export.Wallets, exportRows(`SELECT w.character_id, w.currency_key AS currency, w.balance FROM wallets w
-			JOIN characters c ON c.id = w.character_id WHERE c.account_id = $1 ORDER BY w.character_id, w.currency_key`)},
+			JOIN characters c ON c.id = w.character_id WHERE c.account_id = $1
+			AND NOT EXISTS (SELECT 1 FROM asset_backpacks b WHERE b.account_id=$1) ORDER BY w.character_id, w.currency_key`)},
 		{"items", &export.Items, exportRows(`SELECT i.character_id, i.item_key, i.quantity FROM item_stacks i
-			JOIN characters c ON c.id = i.character_id WHERE c.account_id = $1 ORDER BY i.character_id, i.item_key`)},
+			JOIN characters c ON c.id = i.character_id WHERE c.account_id = $1
+			AND NOT EXISTS (SELECT 1 FROM asset_backpacks b WHERE b.account_id=$1) ORDER BY i.character_id, i.item_key`)},
 		{"asset_ledger", &export.AssetLedger, exportRows(`SELECT l.id::text AS id, l.character_id, l.source, l.receipt_id,
-			COALESCE((SELECT jsonb_object_agg(d.currency_key, d.delta) FROM asset_ledger_wallet_deltas d
+			COALESCE((SELECT jsonb_object_agg(d.currency_key, d.delta::text) FROM asset_ledger_wallet_deltas d
 				WHERE d.ledger_id = l.id), '{}'::jsonb) AS currency_deltas,
 			l.item_key, l.item_delta, l.created_at FROM asset_ledger l
 			JOIN characters c ON c.id = l.character_id WHERE c.account_id = $1 ORDER BY l.id`)},

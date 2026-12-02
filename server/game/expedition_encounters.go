@@ -239,13 +239,18 @@ func commitCriticalEncounters(ctx context.Context, tx *sql.Tx, saved worlds.Snap
 }
 
 func awardCriticalEncounter(ctx context.Context, tx *sql.Tx, writer assets.Writer, world, mapKey, encounter string, reward exploration.PersonalDrop) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO exploration_encounter_awards (id,world_id,map_key,encounter_key,character_id,item_key,quantity)
-		VALUES($1,$2,$3,$4,$5,$6,$7)`, reward.ID, world, mapKey, encounter, reward.Character, reward.Reward.Item, reward.Reward.Quantity)
+	item := assets.ItemStack{Key: reward.Reward.Item, Quantity: reward.Reward.Quantity}
+	delivery, err := writer.DeliverReward(ctx, assets.GoldCurrency, "encounter", reward.ID, nil, []assets.ItemStack{item})
 	if err != nil {
 		return err
 	}
-	item := assets.ItemStack{Key: reward.Reward.Item, Quantity: reward.Reward.Quantity}
-	return writer.CreditReward(ctx, assets.GoldCurrency, "encounter", reward.ID, nil, item)
+	raw, err := json.Marshal(delivery)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO exploration_encounter_awards (id,world_id,map_key,encounter_key,character_id,item_key,quantity,delivery)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb)`, reward.ID, world, mapKey, encounter, reward.Character, item.Key, item.Quantity, raw)
+	return err
 }
 
 func insertPersonalEncounterDrops(ctx context.Context, tx *sql.Tx, drops []pendingDrop) error {

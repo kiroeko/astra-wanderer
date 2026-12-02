@@ -14,6 +14,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
@@ -35,6 +36,11 @@ func TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration(t *testing.T) {
 		}
 		character, err := store.CreateCharacter(ctx, account.ID, name, "vanguard", []byte(`{"level":1}`))
 		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
+			return struct{}{}, assets.BindBackpackTx(ctx, tx, account.ID, character.ID)
+		}); err != nil {
 			t.Fatal(err)
 		}
 		return character
@@ -110,6 +116,23 @@ func TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration(t *testing.T) {
 	}
 	if receipt := claimOK(secondWorld, visitor, chest, 1, true); receipt.ID == one.receipt.ID {
 		t.Fatal("independent worlds returned the same chest receipt")
+	}
+	stock, err := assets.NewRepository(store.DB(), assets.GoldCurrency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := assets.ItemStack{Key: mint.Reward.Item, Quantity: assets.StackLimit}
+	if err := stock.CreditReward(ctx, owner.ID, "fixture", "fill-gather", nil, full); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := claim(firstWorld, owner, mint, 1, true); !errors.Is(err, assets.ErrInventoryLimit) {
+		t.Fatalf("full backpack consumed a gathering opportunity: %v", err)
+	}
+	if view, err := service.nearbyCollections(ctx, firstWorld, owner.Profile); err != nil || len(view) != 1 || !view[0].Ready || view[0].Generation != 1 {
+		t.Fatalf("full backpack advanced gathering state: %+v (%v)", view, err)
+	}
+	if spent, err := stock.Spend(ctx, owner.ID, "fixture", "clear-gather", nil, full); err != nil || !spent {
+		t.Fatalf("could not free gathering space: %t (%v)", spent, err)
 	}
 	type gathering struct {
 		character backend.Character

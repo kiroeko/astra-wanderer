@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net/http"
 	"slices"
 	"time"
@@ -27,14 +25,14 @@ const (
 var (
 	errAchievementLocked = &httpapi.HTTPError{Status: http.StatusConflict, Code: "achievement_not_unlocked",
 		Message: "complete the achievement before claiming its reward"}
-	errAchievementCapacity = &httpapi.HTTPError{Status: http.StatusConflict, Code: "achievement_inventory_full",
-		Message: "make room for the achievement reward in the backpack"}
 )
 
 type AchievementClaimReceipt struct {
-	Key       string             `json:"key"`
-	Reward    []assets.ItemStack `json:"reward"`
-	ClaimedAt time.Time          `json:"claimed_at"`
+	Key       string              `json:"key"`
+	Reward    []assets.ItemStack  `json:"reward"`
+	ClaimedAt time.Time           `json:"claimed_at"`
+	MailID    int64               `json:"mail_id,string,omitempty"`
+	Mailed    []assets.Attachment `json:"mailed,omitempty"`
 }
 
 func validRewardItems(reward []assets.ItemStack) bool {
@@ -142,10 +140,7 @@ func (s *Service) claimAchievement(w http.ResponseWriter, r *http.Request, user 
 	receipt, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (AchievementClaimReceipt, error) {
 		return s.claimAchievementTx(ctx, tx, user, key)
 	})
-	if errors.Is(err, assets.ErrInventoryLimit) {
-		return errAchievementCapacity
-	}
-	return httpjson.OK(w, receipt, err)
+	return httpjson.OK(w, receipt, inventoryError(err))
 }
 
 func (s *Service) claimAchievementTx(ctx context.Context, tx *sql.Tx, user identity.Identity, key string) (AchievementClaimReceipt, error) {
@@ -177,23 +172,24 @@ func (s *Service) claimAchievementTx(ctx context.Context, tx *sql.Tx, user ident
 	if err != nil {
 		return AchievementClaimReceipt{}, err
 	}
-	for _, item := range rule.Reward {
-		ledgerKey := fmt.Sprintf("%s/%s", rule.Key, item.Key)
-		if err := backpack.CreditReward(ctx, assets.GoldCurrency, "achievement", ledgerKey, nil, item); err != nil {
-			return AchievementClaimReceipt{}, err
-		}
+	delivery, err := backpack.DeliverReward(ctx, assets.GoldCurrency, "achievement", rule.Key, nil, rule.Reward)
+	if err != nil {
+		return AchievementClaimReceipt{}, err
 	}
-	reward, err := json.Marshal(rule.Reward)
+	if delivery.Items == nil {
+		delivery.Items = []assets.ItemStack{}
+	}
+	claim, err := json.Marshal(AchievementClaimReceipt{Key: key, Reward: delivery.Items, MailID: delivery.MailID, Mailed: delivery.Mailed})
 	if err != nil {
 		return AchievementClaimReceipt{}, err
 	}
 	var encoded []byte
 	err = tx.QueryRowContext(ctx, `INSERT INTO player_objective_progress AS p (account_id,objective_key,progress,completed_at,claim_receipt)
-		SELECT $1,$2::varchar,$3,claimed_at,jsonb_build_object('key',$2::varchar,'reward',$4::jsonb,'claimed_at',claimed_at)
+		SELECT $1,$2::varchar,$3,claimed_at,$4::jsonb || jsonb_build_object('claimed_at',claimed_at)
 		FROM (SELECT statement_timestamp() AS claimed_at) AS claim
 		ON CONFLICT (account_id,objective_key) DO UPDATE SET progress=EXCLUDED.progress,
 		completed_at=COALESCE(p.completed_at,EXCLUDED.completed_at),claim_receipt=EXCLUDED.claim_receipt
-		WHERE p.claim_receipt IS NULL RETURNING claim_receipt`, user.ID, rule.Key, rule.Target, reward).Scan(&encoded)
+		WHERE p.claim_receipt IS NULL RETURNING claim_receipt`, user.ID, rule.Key, rule.Target, claim).Scan(&encoded)
 	if err != nil {
 		return AchievementClaimReceipt{}, err
 	}

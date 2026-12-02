@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"slices"
 	"time"
@@ -277,10 +276,7 @@ func (s *Service) changeRoomQuest(w http.ResponseWriter, r *http.Request, user i
 		action == completeQuestStep && view.Status == "completed" {
 		s.publishWorldCombatRank(ctx, user.ID)
 	}
-	if errors.Is(err, assets.ErrInventoryLimit) || errors.Is(err, assets.ErrBalanceLimit) {
-		return errQuestRewardCapacity
-	}
-	return httpjson.OK(w, view, err)
+	return httpjson.OK(w, view, inventoryError(err))
 }
 
 func (s *Service) changeRoomQuestTx(ctx context.Context, tx *sql.Tx, account, step string, action questAction,

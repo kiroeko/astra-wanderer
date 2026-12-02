@@ -85,7 +85,7 @@ public partial class ArenaClient
             if (IsCurrentExploration(grant, generation) && _dungeonCompletion is { } completion)
             {
                 _dungeonCompletion = completion with { Reward = reward with { Receipt = receipt } };
-                _hud.ShowFeedback($"已获得 {RewardContents(receipt.Grant)}");
+                _hud.ShowFeedback(BackendLobby.DescribeDelivery(receipt.Delivery));
             }
         }
         catch (Exception error) when (BackendLobby.IsBackendError(error))

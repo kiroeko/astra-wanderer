@@ -96,9 +96,9 @@ PostgreSQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订�
 
 ### 钱包与资产流水
 
-角色钱包按币种键保存非零整数余额。键区分大小写，使用最多 64 个 ASCII 字母、数字、下划线、连字符或点。每种余额的范围是 0 到 10¹²。每个角色最多持有 63 种自定义货币，另有一个保留的 `gold` 键。余额为零时移除该行。玩家可从自己的 `GET /v1/characters/{character}/inventory` 读取 `currencies` 和 `items`。例如 `{"currencies":{"gold":25,"festival-credit":4},"items":[]}`。C# 的 `CurrencyBalance(key)` 对缺失键返回 0。
+钱包按币种键保存非零整数余额。键区分大小写，使用最多 64 个 ASCII 字母、数字、下划线、连字符或点。Astra 用 `asset_backpacks` 将账号的所有角色关联到同一资产归属，每个币种最高为 `uint64` 最大值。平台单独装配的角色钱包采用 10¹² 的余额上限和 64 个币种格。余额为零时移除该行。`GET /v1/characters/{character}/inventory` 返回十进制字符串格式的余额，例如 `{"currencies":{"gold":"25","festival-credit":"4"},"items":[]}`。C# 的 `CurrencyBalance(key)` 对缺失键返回 0。[账号背包和邮件接口](INVENTORY.md#玩家接口)
 
-资产变动、收据和流水在同一 PostgreSQL 事务提交。`asset_ledger` 保存角色、来源、收据、道具增量和币种明细数量。子表 `asset_ledger_wallet_deltas` 保存每种币的有符号增量。交易双方各有一条流水，现有交易价格和演练奖励继续使用 `gold`。运营端分页读取 `currency_deltas` 对象，流水 ID 以十进制字符串传输。对账用类型和键区分货币与道具，即使两者同名也分别合计。[运营对账](BACKEND.md#角色资产对账)
+资产变动、收据和流水在同一 PostgreSQL 事务提交。`asset_ledger` 保存资产归属、来源、收据、道具增量和币种明细数量。子表 `asset_ledger_wallet_deltas` 保存每种币的有符号增量，大额变动可以在同一事务拆成多条。交易双方各留流水，交易价格和演练奖励使用 `gold`。运营端的流水 ID 和 `currency_deltas` 金额均以十进制字符串传输。对账用类型和键区分货币与道具，即使两者同名也分别合计。[运营对账](BACKEND.md#角色资产对账)
 
 探索地图配置以 `layouts.json` 的 v1 结构为准。边界、障碍、守卫、营地与传送门都使用整数逻辑坐标，每格 1000 单位。地图边界和障碍矩形包含最小及最大坐标。每张地图最多配置 12 名守卫和 32 个障碍矩形。地图的 `capacity` 提供默认席位数，部署可按地图覆盖。传送门的 `arrival` 位于目标地图，入口与落点须可通行。子地图声明 `parent`，回程门指向该父地图。[内置地图](../../server/game/exploration/layouts.json) · [启动容量设置](CONFIGURATION.md#房间频率和容量)
 

@@ -73,10 +73,7 @@ public partial class ArenaClient
                     var feedback = "新手教程已完成，可以自由探索";
                     if (quest.RewardReceipt is { } reward)
                     {
-                        var items = reward.Items?.Select(item => $"{item.Key} × {item.Quantity}") ?? [];
-                        var currencies = reward.Currencies?.OrderBy(entry => entry.Key)
-                            .Select(entry => $"{entry.Key} × {entry.Value}") ?? [];
-                        feedback += $" · 获得 {string.Join("、", items.Concat(currencies))}";
+                        feedback += $" · {BackendLobby.DescribeDelivery(new(reward.Items, reward.Currencies, reward.Mailed, reward.MailId))}";
                     }
                     _hud.ShowFeedback(feedback);
                 }

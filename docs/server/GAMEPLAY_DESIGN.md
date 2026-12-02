@@ -67,7 +67,7 @@
 
 任务秘境复用普通秘境的权威通关判定与失败时限。可以在当前节点进入该账号的单席房间，沿用出战编队和配装。每场从满血开始，场内的生命值独立于主世界。通关事件先写房间宿主持久效果队列，再由有权结算该房间的战果事务核对账号、任务实例和当前节点。任务完成、配置解锁、背包、到账回执与房间退役要求一起提交。失败后的退场保留任务节点，旧房间交还席位后即可重新挑战。下一场拥有新的临时世界 ID，上一场迟到的事件无法完成这一场。[3D 私人秘境与发奖联测](../../server/game/native/spatial_dungeon_windows_test.go)
 
-当前任务交付和资产发放使用同一个 PostgreSQL 事务。背包或钱包容量不足时保留当前节点，交互交付可重试，秘境通关结果由持久队列重试。成功后 `reward_receipt` 返回实际到账的道具、货币和时间。客户端可用任务键与 `attempt` 去重，并显示到账提示。重连或异步通关后通过 `GET /v1/quests` 查询同一回执。[发奖事务回归](../../server/game/quest_rules_postgres_test.go) · [直接发放与溢出需求](../requirements/INVENTORY.md#物品发放与现场获取)
+任务交付和资产发放使用同一个 PostgreSQL 事务。装得下的奖励直接入包，其余寄往游戏内邮件。成功后 `reward_receipt` 返回实际到账的道具、货币、寄送附件和时间。客户端可用任务键与 `attempt` 去重。重连或异步通关后通过 `GET /v1/quests` 查询同一回执。[发奖事务回归](../../server/game/quest_rules_postgres_test.go) · [直接发放与溢出](INVENTORY.md#发放与恢复)
 
 | 操作 | 服务端合同 |
 | --- | --- |
@@ -92,13 +92,11 @@
 | `POST /v1/player-save/achievements/{achievement}/claim` | 成就键从路径取得。成功返回 `key`、实际发放的 `reward` 和 `claimed_at`。同一账号重试同一成就会收到已提交的回执。 |
 | `GET /v1/player-save/objectives` | 同时读成就和通行证目标。 |
 
-领取在事务里锁定账号、会话和共享背包。库存、资产流水和成就回执一起提交。未达标返回 `409 achievement_not_unlocked`。容量不足返回 `409 achievement_inventory_full`，仍可重试。已领取的成就保留发放时的奖励内容，账号导出和导入保留该回执及累计统计。[并发领取、回滚与档案验收](../../server/game/player_achievements_postgres_test.go)
+领取在事务里锁定账号、会话和共享背包。库存、资产流水、溢出邮件和成就回执一起提交。未达标返回 `409 achievement_not_unlocked`。已领取的成就保留实际到账及寄送内容，账号导出和导入保留该回执及累计统计。[并发领取与档案验收](../../server/game/player_achievements_postgres_test.go)
 
-## 背包与邮件的当前实现
+## 背包与邮件
 
-现有库存与钱包基于平台资产服务。钱包余额使用 PostgreSQL `BIGINT`，每个币种当前上限为 `1,000,000,000,000`。容量检查失败时，现有资产事务回滚。游戏内通知目前提供公告与业务通知投递。[资产表定义](../../server/platform/services/economy/assets/schema_v1.sql) · [通知接口](BACKEND.md#运营公告与玩家通知)
-
-分类格数、按物品计的堆叠与唯一性、完整 `uint64` 余额、溢出附件及领取规则属于已确认的待接入需求。[背包](../requirements/INVENTORY.md) · [游戏内邮件](../requirements/MAIL.md)
+玩家以账号查看共享库存、装备实例和钱包。Godot 试玩的背包页支持主动销毁、查看邮件、领取附件和删除已清空的邮件。任务、宝箱及秘境的反馈使用到账回执显示实际到账和寄送内容。[配置、接口和验收](INVENTORY.md)
 
 ## 地面拾取与背包确认
 

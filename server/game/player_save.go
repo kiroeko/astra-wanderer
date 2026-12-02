@@ -59,6 +59,7 @@ type PlayerStart struct {
 	progression   PlayerProgressRules
 	stamina       StaminaRules
 	profiles      ProfileRules
+	inventory     assets.InventoryRules
 	worldPolicies map[string]WorldPolicy
 	homeParents   map[string]string
 }
@@ -72,13 +73,14 @@ type PlayerStartDefinition struct {
 	Progression   PlayerProgressRules     `json:"player_progression"`
 	Stamina       StaminaRules            `json:"stamina"`
 	Profiles      ProfileRules            `json:"profiles"`
+	Inventory     assets.InventoryRules   `json:"inventory"`
 	WorldPolicies map[string]WorldPolicy  `json:"world_policies"`
 }
 
 func (start PlayerStart) Definition() PlayerStartDefinition {
 	return PlayerStartDefinition{Template: start.template.Key, World: start.mode, Position: start.position,
 		Quests: cloneQuests(start.quests), Objectives: cloneObjectives(start.objectives), Progression: start.progression.clone(),
-		Stamina: start.stamina.clone(), Profiles: start.profiles.clone(), WorldPolicies: maps.Clone(start.worldPolicies)}
+		Stamina: start.stamina.clone(), Profiles: start.profiles.clone(), Inventory: start.inventoryRules(), WorldPolicies: maps.Clone(start.worldPolicies)}
 }
 
 func NewPlayerStart(templates TemplateCatalog, templateKey string, layout exploration.Layout) (PlayerStart, error) {
@@ -110,6 +112,9 @@ func (start PlayerStart) Initialize(ctx context.Context, tx *sql.Tx, account ide
 	}
 	if err := writePlayerSave(ctx, tx, account.ID, PlayerSave{ProtagonistID: character.ID, WorldID: world.ID, ResumeMap: start.mode,
 		ResumeCharacterID: character.ID}); err != nil {
+		return characters.Profile{}, err
+	}
+	if err := assets.BindBackpackTx(ctx, tx, account.ID, character.ID); err != nil {
 		return characters.Profile{}, err
 	}
 	if err := start.stamina.initialize(ctx, tx, account.ID); err != nil {
@@ -161,8 +166,8 @@ func writePlayerSave(ctx context.Context, tx *sql.Tx, account string, save Playe
 }
 
 func lockPlayerBackpack(ctx context.Context, tx *sql.Tx, account string) (assets.Writer, error) {
-	var backpack string
-	if err := tx.QueryRowContext(ctx, "SELECT protagonist_id FROM player_saves WHERE account_id=$1", account).Scan(&backpack); err != nil {
+	backpack, err := assets.AccountBackpack(ctx, tx, account)
+	if err != nil {
 		return assets.Writer{}, err
 	}
 	return assets.LockCharacterTx(ctx, tx, backpack)

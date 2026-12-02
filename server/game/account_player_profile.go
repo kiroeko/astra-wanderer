@@ -159,7 +159,7 @@ func restorePlayerPresentation(ctx context.Context, tx *sql.Tx, account string,
 			if err != nil {
 				return err
 			}
-			save, err := readGrowthSave(target)
+			save, err := readGrowthEquipment(ctx, tx, target, false, slots)
 			if err != nil {
 				return err
 			}

@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -24,8 +23,6 @@ var errDungeonRewardPending = &httpapi.HTTPError{Status: http.StatusConflict, Co
 var errDungeonRewardCost = &httpapi.HTTPError{Status: http.StatusConflict, Code: "dungeon_reward_cost_missing",
 	Message: "the character lacks the required dungeon reward resources"}
 
-var errDungeonRewardCapacity = &httpapi.HTTPError{Status: http.StatusConflict, Code: "dungeon_reward_capacity",
-	Message: "the backpack cannot hold this dungeon reward"}
 var errDungeonRewardExpired = &httpapi.HTTPError{Status: http.StatusGone, Code: "dungeon_reward_expired",
 	Message: "the time to claim this dungeon reward has expired"}
 
@@ -41,11 +38,12 @@ type DungeonRewardView struct {
 }
 
 type DungeonRewardReceipt struct {
-	ID          string         `json:"id"`
-	Grant       DungeonAssets  `json:"grant"`
-	Cost        *DungeonAssets `json:"cost,omitempty"`
-	StaminaCost int64          `json:"stamina_cost,omitempty"`
-	ClaimedAt   time.Time      `json:"claimed_at"`
+	ID          string          `json:"id"`
+	Grant       DungeonAssets   `json:"grant"`
+	Cost        *DungeonAssets  `json:"cost,omitempty"`
+	StaminaCost int64           `json:"stamina_cost,omitempty"`
+	ClaimedAt   time.Time       `json:"claimed_at"`
+	Delivery    assets.Delivery `json:"delivery"`
 }
 
 func dungeonRewardReceipt(room string, epoch uint64, character string, rule DungeonReward, at time.Time) DungeonRewardReceipt {
@@ -57,13 +55,13 @@ func dungeonRewardReceipt(room string, epoch uint64, character string, rule Dung
 func readDungeonCompletion(ctx context.Context, db worldStateReader, room, mode string, epoch uint64,
 	character string) (*DungeonCompletionView, error) {
 	var view DungeonCompletionView
-	var ruleJSON []byte
+	var ruleJSON, deliveryJSON []byte
 	var eligible bool
 	var claimed sql.NullTime
-	err := db.QueryRowContext(ctx, `SELECT c.cleared_at,c.claim_until,c.reward_policy,r.character_id IS NOT NULL,r.claimed_at
+	err := db.QueryRowContext(ctx, `SELECT c.cleared_at,c.claim_until,c.reward_policy,r.character_id IS NOT NULL,r.claimed_at,r.delivery
 		FROM dungeon_completions c LEFT JOIN dungeon_reward_claims r ON r.room_id=c.room_id AND r.character_id=$4
 		WHERE c.room_id=$1 AND c.mode_key=$2 AND c.room_epoch=$3`, room, mode, epochKey(epoch), character).
-		Scan(&view.ClearedAt, &view.ClaimUntil, &ruleJSON, &eligible, &claimed)
+		Scan(&view.ClearedAt, &view.ClaimUntil, &ruleJSON, &eligible, &claimed, &deliveryJSON)
 	if postgres.IsMissing(err) {
 		return nil, nil
 	}
@@ -81,6 +79,9 @@ func readDungeonCompletion(ctx context.Context, db worldStateReader, room, mode 
 		view.Reward = &DungeonRewardView{Rule: rule}
 		if claimed.Valid {
 			receipt := dungeonRewardReceipt(room, epoch, character, rule, claimed.Time)
+			if err := json.Unmarshal(deliveryJSON, &receipt.Delivery); err != nil {
+				return nil, err
+			}
 			view.Reward.Receipt = &receipt
 		}
 	}
@@ -94,10 +95,7 @@ func (s *Service) registerDungeonRewards(routes RoomRoutes) {
 			return postgres.ErrInvalid
 		}
 		receipt, err := s.claimDungeonReward(r.Context(), r.PathValue("room"), user, input.Character)
-		if errors.Is(err, assets.ErrBalanceLimit) || errors.Is(err, assets.ErrInventoryLimit) {
-			return errDungeonRewardCapacity
-		}
-		return httpjson.OK(w, receipt, err)
+		return httpjson.OK(w, receipt, inventoryError(err))
 	})
 }
 
@@ -178,11 +176,20 @@ func (s *Service) claimDungeonRewardTx(ctx context.Context, tx *sql.Tx, writer a
 			return DungeonRewardReceipt{}, errDungeonRewardCost
 		}
 	}
-	if err := writer.CreditReward(ctx, assets.GoldCurrency, "dungeon-reward", receipt.ID, rule.Grant.Currencies, rule.Grant.Item); err != nil {
+	var items []assets.ItemStack
+	if rule.Grant.Item.Quantity != 0 {
+		items = append(items, rule.Grant.Item)
+	}
+	receipt.Delivery, err = writer.DeliverReward(ctx, assets.GoldCurrency, "dungeon-reward", receipt.ID, rule.Grant.Currencies, items)
+	if err != nil {
 		return DungeonRewardReceipt{}, err
 	}
-	err = tx.QueryRowContext(ctx, `UPDATE dungeon_reward_claims SET claimed_at=statement_timestamp()
-		WHERE room_id=$1 AND character_id=$2 AND claimed_at IS NULL RETURNING claimed_at`, room, character).Scan(&receipt.ClaimedAt)
+	delivery, err := json.Marshal(receipt.Delivery)
+	if err != nil {
+		return DungeonRewardReceipt{}, err
+	}
+	err = tx.QueryRowContext(ctx, `UPDATE dungeon_reward_claims SET claimed_at=statement_timestamp(),delivery=$3::jsonb
+		WHERE room_id=$1 AND character_id=$2 AND claimed_at IS NULL RETURNING claimed_at`, room, character, delivery).Scan(&receipt.ClaimedAt)
 	if err == nil {
 		receipt.ClaimedAt = receipt.ClaimedAt.UTC()
 	}
