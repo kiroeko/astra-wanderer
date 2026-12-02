@@ -52,6 +52,8 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/game", "TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration"),
     (f"{SERVER_MODULE}/game", "TestPostgresOrdinaryGuardRefreshCommitsWithDrops"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestEntryUsesCommittedRoomPosition"),
+    (f"{SERVER_MODULE}/game", "TestPostgresQuestMainExplicitRestart"),
+    (f"{SERVER_MODULE}/game", "TestPostgresQuestRequirementsAndDirectReward"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestNodesAndDefeatsSurviveReentry"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestGuardStageFollowsPersistedNodeAndFiltersDefeats"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestRoomProjectionRecoversAfterInterruptedDelivery"),
@@ -117,6 +119,7 @@ if os.name == "nt":
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresDungeonRewardClockStartsWhenRewardOpens"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresSpatialDungeonEntryAndClear/linked_combat"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresSpatialDungeonEntryAndClear/mechanism_state"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresSpatialDungeonEntryAndClear/quest_clear_reward"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestSpatialDungeonOutgoingFighterStillTakesItsHit"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresLinkedDungeonWaitsForEligibleLateTeammate"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresDungeonStoryUnlockTrialAndQuota"))

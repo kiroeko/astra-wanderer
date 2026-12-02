@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -71,7 +72,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	}
 	quests := []game.QuestDefinition{
 		{Key: "first-steps", Name: "Tutorial", Kind: "main", AutoAccept: true, Required: true,
-			Area: &game.QuestArea{Mode: "expedition", Bounds: exploration.Rect{
+			Area: &game.QuestArea{Mode: "expedition", Bounds: combat.ActivityBounds{
 				Min: exploration.Point{X: -2000, Z: -11000}, Max: exploration.Point{X: -1000, Z: -10000}}},
 			Steps: []game.QuestStep{{Key: "waypoint", Text: "Arrive", Mode: "expedition", Scene: "arrival", Dialogue: "greeting"}}},
 		{Key: "stone-story", Name: "Stone story", Kind: "main", PlayerXP: 2,
@@ -661,6 +662,9 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		Grant    admission.Grant
 		Dialogue *game.QuestDialogue
 	}
+	var storySave game.PlayerSave
+	call("/v1/player-save", b.AccessToken, nil, &storySave, http.StatusOK)
+	bCharacter = fmt.Sprintf(`{"character_id":%q,"attempt":%d}`, bSave.ProtagonistID, storySave.MainQuest.Attempt)
 	code, err := nativeRecoveryHTTP(ctx, secondEntry+"/v1/player-save/continue", b.AccessToken, struct{}{}, &story)
 	otherMap := story.Grant.Room
 	if err != nil || code != http.StatusOK || story.Dialogue != nil || otherMap.Mode != "forest-chamber" ||
@@ -754,8 +758,15 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		stagePlayer, stageSave := player()
 		questPath := "/v1/quests/" + stageQuest
 		put(questPath, stagePlayer.AccessToken, "", http.StatusOK)
+		var questList []game.QuestView
+		call("/v1/quests", stagePlayer.AccessToken, nil, &questList, http.StatusOK)
+		index := slices.IndexFunc(questList, func(quest game.QuestView) bool { return quest.Key == stageQuest })
+		if index < 0 {
+			t.Fatal("stage quest missing from its owner's list")
+		}
+		attempt := questList[index].Attempt
 		var stageGrant admission.Grant
-		call(questPath+"/enter-world", stagePlayer.AccessToken, map[string]string{"character_id": stageSave.ProtagonistID}, &stageGrant, http.StatusOK)
+		call(questPath+"/enter-world", stagePlayer.AccessToken, map[string]any{"character_id": stageSave.ProtagonistID, "attempt": attempt}, &stageGrant, http.StatusOK)
 		stageLink, _, joined := connect(stageGrant, nil)
 		defer stageLink.Close()
 		exactGuard := func(actors []*wire.Actor, id netcode.ActorID) bool {
@@ -771,7 +782,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 			t.Fatalf("first quest stage admitted the wrong guard set: %v", joined)
 		}
 		actions := "/v1/rooms/" + stageGrant.Room.ID + "/quests/" + stageQuest + "/steps/"
-		character := `{"character_id":"` + stageSave.ProtagonistID + `"}`
+		character := fmt.Sprintf(`{"character_id":%q,"attempt":%d}`, stageSave.ProtagonistID, attempt)
 		put(actions+"before/dialogue", stagePlayer.AccessToken, character, http.StatusOK)
 		put(actions+"before/complete", stagePlayer.AccessToken, character, http.StatusOK)
 		waitForUDP(t, ctx, stageLink, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message }, func(packet *wire.Packet) bool {

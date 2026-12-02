@@ -204,6 +204,9 @@ func (g Settings) roomConfigs(declarations []modeDeclaration, defaults RoomSetti
 				return nil, fmt.Errorf("mode %s: %w", key, err)
 			}
 		}
+		if mode.layout != nil && mode.layout.Dungeon != nil && mode.dungeon == nil {
+			cfg.MaxPlayers = 1
+		}
 		if cfg.MaxPlayers < 1 || cfg.MaxPlayers > limit.maxPlayers {
 			return nil, fmt.Errorf("modes.%s.max_players must be in [1, %d]", key, limit.maxPlayers)
 		}

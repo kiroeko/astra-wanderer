@@ -134,7 +134,14 @@ func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.
 	if err != nil {
 		return nil, err
 	}
-	if !locked {
+	if _, questDungeon := s.questDungeon(room.Mode); questDungeon {
+		camp := s.layouts[room.Mode].DungeonSpawn()
+		profile.Spawn, profile.SpawnY = &combat.SpawnPosition{X: camp.X, Z: camp.Z}, camp.Y
+		profile.Health = nil
+		for i := range formation.Members {
+			formation.Members[i].Profile.Health = nil
+		}
+	} else if !locked {
 		chooseLivingFighter(&formation)
 	}
 	profile.Formation = &formation

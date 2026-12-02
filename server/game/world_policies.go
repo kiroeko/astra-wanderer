@@ -41,11 +41,14 @@ func (start PlayerStart) WithWorldPolicies(policies map[string]WorldPolicy, layo
 		start.worldPolicies[start.mode] = WorldPolicy{RecordChanges: true, Lifetime: WorldPermanent}
 	}
 	questWorlds := make(map[string]bool)
+	savedQuestWorlds := make(map[string]bool)
 	for _, quest := range start.quests {
 		if quest.RoomVariant != "" {
 			questWorlds[quest.RoomVariant] = true
+			saved := quest.Kind == "main" || quest.Dungeon != nil
+			savedQuestWorlds[quest.RoomVariant] = saved
 			if _, exists := start.worldPolicies[quest.RoomVariant]; !exists {
-				start.worldPolicies[quest.RoomVariant] = WorldPolicy{Lifetime: WorldTemporary}
+				start.worldPolicies[quest.RoomVariant] = WorldPolicy{Lifetime: WorldTemporary, RecordChanges: saved}
 			}
 		}
 	}
@@ -60,10 +63,8 @@ func (start PlayerStart) WithWorldPolicies(policies map[string]WorldPolicy, layo
 		if policy.UsesSavedWorld() && layout == nil {
 			return PlayerStart{}, fmt.Errorf("world %q requires a map with personal world support", mode)
 		}
-		if policy.RecordChanges && policy.Lifetime == WorldTemporary && layout != nil && layout.Spatial != nil {
-			return PlayerStart{}, fmt.Errorf("saved spatial map %q requires a permanent world", mode)
-		}
 		if mode == start.mode && policy.Lifetime != WorldPermanent || questWorlds[mode] && policy.Lifetime != WorldTemporary ||
+			savedQuestWorlds[mode] && !policy.RecordChanges ||
 			policy.RecordChanges && policy.Lifetime == WorldTemporary && !questWorlds[mode] {
 			return PlayerStart{}, fmt.Errorf("world %q has an incompatible lifetime for its gameplay", mode)
 		}
@@ -81,6 +82,26 @@ func (start PlayerStart) WithWorldPolicies(policies map[string]WorldPolicy, layo
 	}
 	if err := start.validateQuestWorldUnlocks(layouts); err != nil {
 		return PlayerStart{}, err
+	}
+	for _, quest := range start.quests {
+		if quest.Kind != "main" || quest.Required {
+			continue
+		}
+		rootOf := func(mode string) string {
+			if parent := layouts[mode].Parent; parent != "" {
+				return parent
+			}
+			return mode
+		}
+		root := rootOf(quest.Entry.Location.Mode)
+		if start.worldPolicies[root].Lifetime != WorldPermanent {
+			return PlayerStart{}, fmt.Errorf("main quest %q must enter in a permanent world", quest.Key)
+		}
+		for _, step := range quest.Steps {
+			if step.Mode != quest.RoomVariant && rootOf(step.Mode) != root {
+				return PlayerStart{}, fmt.Errorf("main quest %q step %q must use the same permanent world or its quest map", quest.Key, step.Key)
+			}
+		}
 	}
 	return start, nil
 }

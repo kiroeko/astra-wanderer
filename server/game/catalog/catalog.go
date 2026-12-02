@@ -94,6 +94,18 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 		knownModes[declaration.key] = true
 	}
 	activities, defaultActivities := activityRules(settings)
+	if defaultActivities {
+		delete(activities, startMode)
+	}
+	questDungeons := make(map[string]*game.DungeonRule)
+	for _, quest := range start.Definition().Quests {
+		if quest.RoomVariant != "" && defaultActivities {
+			delete(activities, quest.RoomVariant)
+		}
+		if quest.Dungeon != nil {
+			questDungeons[quest.RoomVariant] = quest.Dungeon
+		}
+	}
 	worldPolicies := maps.Clone(settings.Worlds)
 	if worldPolicies == nil {
 		worldPolicies = make(map[string]game.WorldPolicy)
@@ -136,10 +148,23 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			declaration.layout, declaration.dungeon = compiled, rule
 			questLayouts[declaration.key] = compiled
 		}
+		if rule := questDungeons[declaration.key]; rule != nil {
+			compiled, err := rule.CompileQuestDungeon(declaration.layout)
+			if err != nil {
+				return nil, fmt.Errorf("quest dungeon %s: %w", declaration.key, err)
+			}
+			declaration.layout = compiled
+			questLayouts[declaration.key] = compiled
+		}
 	}
 	configs, err := settings.roomConfigs(declarations, defaults, overrides, properties, stringProperties, confirmationSeconds, waitStages)
 	if err != nil {
 		return nil, err
+	}
+	for key := range questDungeons {
+		if _, enabled := configs[key]; !enabled {
+			return nil, fmt.Errorf("quest dungeon %q requires an enabled room mode", key)
+		}
 	}
 	c := &Catalog{configs: configs, templates: templates, growth: growth, start: start,
 		layouts: questLayouts, declarations: make(map[string]modeDeclaration)}

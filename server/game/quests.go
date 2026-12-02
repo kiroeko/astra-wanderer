@@ -3,12 +3,14 @@ package game
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 )
@@ -16,88 +18,102 @@ import (
 // QuestDefinition describes content and participation rules. Each accepted
 // quest has its own cursor and completion record in the player's save.
 type QuestDefinition struct {
-	Key          string            `json:"key"`
-	Name         string            `json:"name"`
-	Kind         string            `json:"kind"`
-	AutoAccept   bool              `json:"auto_accept,omitempty"`
-	Required     bool              `json:"required,omitempty"`
-	Abandonable  bool              `json:"abandonable,omitempty"`
-	LockTravel   bool              `json:"lock_travel,omitempty"`
-	RoomVariant  string            `json:"room_variant,omitempty"`
-	Appearance   string            `json:"appearance,omitempty"`
-	Replayable   bool              `json:"replayable,omitempty"`
-	PlayerXP     int64             `json:"player_xp,omitempty"`
-	Entry        *QuestEntry       `json:"entry,omitempty"`
-	Area         *QuestArea        `json:"area,omitempty"`
-	Steps        []QuestStep       `json:"steps"`
-	UnlockWorlds []string          `json:"unlock_worlds,omitempty"`
-	UnlockGates  []QuestGateUnlock `json:"unlock_gates,omitempty"`
+	Key          string             `json:"key"`
+	Name         string             `json:"name"`
+	Kind         string             `json:"kind"`
+	AutoAccept   bool               `json:"auto_accept,omitempty"`
+	Required     bool               `json:"required,omitempty"`
+	Abandonable  bool               `json:"abandonable,omitempty"`
+	LockTravel   bool               `json:"lock_travel,omitempty"`
+	RoomVariant  string             `json:"room_variant,omitempty"`
+	Appearance   string             `json:"appearance,omitempty"`
+	Dungeon      *DungeonRule       `json:"dungeon,omitempty"`
+	PlayerXP     int64              `json:"player_xp,omitempty"`
+	Requirements *QuestRequirements `json:"requirements,omitempty"`
+	Reward       *QuestReward       `json:"reward,omitempty"`
+	Entry        *QuestEntry        `json:"entry,omitempty"`
+	Area         *QuestArea         `json:"area,omitempty"`
+	Steps        []QuestStep        `json:"steps"`
+	UnlockWorlds []string           `json:"unlock_worlds,omitempty"`
+	UnlockGates  []QuestGateUnlock  `json:"unlock_gates,omitempty"`
 }
 
 type QuestArea struct {
-	Mode   string           `json:"mode"`
-	Bounds exploration.Rect `json:"bounds"`
+	Mode   string                `json:"mode"`
+	Bounds combat.ActivityBounds `json:"bounds"`
 }
 
 func (area QuestArea) motionBounds() *combat.ActivityBounds {
-	bounds := combat.ActivityBounds(area.Bounds)
+	bounds := area.Bounds
 	return &bounds
 }
 
 type QuestStep struct {
-	Key          string      `json:"key"`
-	Text         string      `json:"text"`
-	Mode         string      `json:"mode"`
-	Scene        string      `json:"scene,omitempty"`
-	Dialogue     string      `json:"dialogue,omitempty"`
-	Reach        *QuestReach `json:"reach,omitempty"`
-	Defeats      int         `json:"defeats,omitempty"`
-	GuardSpawns  []string    `json:"guard_spawns,omitempty"`
-	StageGuards  []string    `json:"stage_guard_spawns,omitempty"`
-	WorldObjects []string    `json:"world_objects,omitempty"`
+	Key          string                          `json:"key"`
+	Text         string                          `json:"text"`
+	Mode         string                          `json:"mode"`
+	Scene        string                          `json:"scene,omitempty"`
+	Dialogue     string                          `json:"dialogue,omitempty"`
+	Reach        *QuestReach                     `json:"reach,omitempty"`
+	Interaction  *exploration.DungeonInteraction `json:"interaction,omitempty"`
+	DungeonClear bool                            `json:"dungeon_clear,omitempty"`
+	Defeats      int                             `json:"defeats,omitempty"`
+	GuardSpawns  []string                        `json:"guard_spawns,omitempty"`
+	StageGuards  []string                        `json:"stage_guard_spawns,omitempty"`
+	WorldObjects []string                        `json:"world_objects,omitempty"`
 }
 
 type QuestReach struct {
-	Position exploration.Point `json:"position"`
-	Radius   int32             `json:"radius"`
+	Position spatial.Point `json:"position"`
+	Radius   int32         `json:"radius"`
 }
 
 type QuestView struct {
 	QuestDefinition
-	Status            string     `json:"status"`
-	Current           *QuestStep `json:"current,omitempty"`
-	Playing           bool       `json:"playing,omitempty"`
-	CanReplay         bool       `json:"can_replay,omitempty"`
-	Count             int        `json:"count,omitempty"`
-	WorldID           string     `json:"world_id,omitempty"`
-	EntryAuthorized   bool       `json:"entry_authorized,omitempty"`
-	BreakthroughLevel int        `json:"breakthrough_level,omitempty"`
+	Status            string              `json:"status"`
+	Current           *QuestStep          `json:"current,omitempty"`
+	Playing           bool                `json:"playing,omitempty"`
+	Attempt           int64               `json:"attempt,omitempty"`
+	Count             int                 `json:"count,omitempty"`
+	WorldID           string              `json:"world_id,omitempty"`
+	EntryAuthorized   bool                `json:"entry_authorized,omitempty"`
+	BreakthroughLevel int                 `json:"breakthrough_level,omitempty"`
+	RewardReceipt     *QuestRewardReceipt `json:"reward_receipt,omitempty"`
 }
 
 type questCursor struct {
-	Key             string `json:"quest_key"`
-	Step            string `json:"step_key"`
-	WorldID         string `json:"-"`
-	Entered         bool   `json:"entered"`
-	EntryAuthorized bool   `json:"entry_authorized"`
-	Completed       bool   `json:"completed"`
-	Playing         bool   `json:"playing"`
-	Count           int    `json:"count"`
+	Key             string              `json:"quest_key"`
+	Attempt         int64               `json:"-"`
+	Step            string              `json:"step_key"`
+	WorldID         string              `json:"-"`
+	RetryRoom       string              `json:"-"`
+	Entered         bool                `json:"entered"`
+	EntryAuthorized bool                `json:"entry_authorized"`
+	Completed       bool                `json:"completed"`
+	Playing         bool                `json:"playing"`
+	Count           int                 `json:"count"`
+	RewardReceipt   *QuestRewardReceipt `json:"reward_receipt,omitempty"`
 }
 
 type questCatalog []QuestDefinition
 
-func defaultQuests(layout exploration.Layout, spawn exploration.Point) []QuestDefinition {
-	bounds := exploration.Rect{
+func defaultQuests(layout exploration.Layout, spawn spatial.Point) []QuestDefinition {
+	bounds := combat.ActivityBounds{
 		Min: exploration.Point{X: max(layout.Bounds.Min.X, spawn.X-3600), Z: max(layout.Bounds.Min.Z, spawn.Z-3600)},
 		Max: exploration.Point{X: min(layout.Bounds.Max.X, spawn.X+3600), Z: min(layout.Bounds.Max.Z, spawn.Z+3600)},
+	}
+	if layout.Spatial != nil {
+		bounds.Min = combat.SpawnPosition{X: max(layout.Spatial.Bounds.Min.X, spawn.X-3600), Z: max(layout.Spatial.Bounds.Min.Z, spawn.Z-3600)}
+		bounds.Max = combat.SpawnPosition{X: min(layout.Spatial.Bounds.Max.X, spawn.X+3600), Z: min(layout.Spatial.Bounds.Max.Z, spawn.Z+3600)}
+		bounds.MinY = max(layout.Spatial.Bounds.Min.Y, spawn.Y-3600)
+		bounds.MaxY = min(layout.Spatial.Bounds.Max.Y, spawn.Y+3600)
 	}
 	target := spawn
 	// The default content works for custom starting maps too. Prefer a
 	// distinct nearby waypoint where the tutorial can validate movement.
 	for _, offset := range [][2]int32{{0, 1800}, {1800, 0}, {0, -1800}, {-1800, 0}} {
-		candidate := exploration.Point{X: spawn.X + offset[0], Z: spawn.Z + offset[1]}
-		if bounds.Contains(candidate) && layout.Walkable(candidate) {
+		candidate := spatial.Point{X: spawn.X + offset[0], Y: spawn.Y, Z: spawn.Z + offset[1]}
+		if bounds.ContainsPosition(candidate.X, candidate.Y, candidate.Z) && layout.ValidDungeonPosition(candidate) {
 			target = candidate
 			break
 		}
@@ -110,7 +126,7 @@ func defaultQuests(layout exploration.Layout, spawn exploration.Point) []QuestDe
 			{Key: "waypoint", Text: "走到指引位置", Mode: layout.Key, Reach: &QuestReach{Position: target, Radius: 450}},
 		},
 	}}
-	if len(layout.Guards) != 0 {
+	if layout.DungeonGuardCount() != 0 {
 		quests = append(quests, QuestDefinition{Key: "local-patrol", Name: "林地巡查", Kind: "side", Abandonable: true,
 			PlayerXP: 80,
 			Entry:    &QuestEntry{Trigger: questEnterOnAccept},
@@ -147,13 +163,20 @@ func (quest QuestDefinition) stepIndex(key string) int {
 	return slices.IndexFunc(quest.Steps, func(step QuestStep) bool { return step.Key == key })
 }
 
+func (quest QuestDefinition) isVariantStep(cursor questCursor) bool {
+	index := quest.stepIndex(cursor.Step)
+	return index >= 0 && quest.RoomVariant != "" && quest.Steps[index].Mode == quest.RoomVariant
+}
+
 func (quest QuestDefinition) view(cursor questCursor) (QuestView, error) {
 	view := QuestView{QuestDefinition: quest, Status: "available"}
 	if cursor.Key == "" {
 		return view, nil
 	}
+	view.Attempt = cursor.Attempt
 	if cursor.Completed {
-		view.Status, view.CanReplay = "completed", quest.Replayable
+		view.Status = "completed"
+		view.RewardReceipt = cursor.RewardReceipt
 		return view, nil
 	}
 	index := quest.stepIndex(cursor.Step)
@@ -180,8 +203,26 @@ type questReader interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
+const questCursorColumns = "quest_key,attempt,step_key,COALESCE(world_id,''),COALESCE(retry_room_id,''),entered,entry_authorized,completed,playing,objective_count,reward_receipt"
+
+func scanQuestCursor(row interface{ Scan(...any) error }) (questCursor, error) {
+	var cursor questCursor
+	var receipt []byte
+	err := row.Scan(&cursor.Key, &cursor.Attempt, &cursor.Step, &cursor.WorldID, &cursor.RetryRoom, &cursor.Entered, &cursor.EntryAuthorized,
+		&cursor.Completed, &cursor.Playing, &cursor.Count, &receipt)
+	if err == nil && len(receipt) != 0 {
+		err = json.Unmarshal(receipt, &cursor.RewardReceipt)
+	}
+	return cursor, err
+}
+
+func readQuestCursor(ctx context.Context, db questRowReader, account, key string) (questCursor, error) {
+	return scanQuestCursor(db.QueryRowContext(ctx, `SELECT `+questCursorColumns+` FROM player_quests
+		WHERE account_id=$1 AND quest_key=$2`, account, key))
+}
+
 func readQuestCursors(ctx context.Context, db questReader, account string) (map[string]questCursor, error) {
-	rows, err := db.QueryContext(ctx, `SELECT quest_key,step_key,COALESCE(world_id,''),entered,entry_authorized,completed,playing,objective_count
+	rows, err := db.QueryContext(ctx, `SELECT `+questCursorColumns+`
 		FROM player_quests WHERE account_id=$1`, account)
 	if err != nil {
 		return nil, err
@@ -189,8 +230,8 @@ func readQuestCursors(ctx context.Context, db questReader, account string) (map[
 	defer rows.Close()
 	cursors := make(map[string]questCursor)
 	for rows.Next() {
-		var cursor questCursor
-		if err := rows.Scan(&cursor.Key, &cursor.Step, &cursor.WorldID, &cursor.Entered, &cursor.EntryAuthorized, &cursor.Completed, &cursor.Playing, &cursor.Count); err != nil {
+		cursor, err := scanQuestCursor(rows)
+		if err != nil {
 			return nil, err
 		}
 		cursors[cursor.Key] = cursor
@@ -230,6 +271,12 @@ func (start PlayerStart) WithQuests(content []QuestDefinition, layouts map[strin
 			return PlayerStart{}, fmt.Errorf("invalid quest definition %q", quest.Key)
 		}
 		seen[quest.Key] = true
+		if quest.Reward != nil && !quest.Reward.valid() {
+			return PlayerStart{}, fmt.Errorf("quest %q has an invalid reward", quest.Key)
+		}
+		if quest.Requirements != nil && (quest.AutoAccept || !quest.Requirements.valid()) {
+			return PlayerStart{}, fmt.Errorf("quest %q has invalid unlock requirements", quest.Key)
+		}
 		if quest.Appearance != "" && !keys.Valid(quest.Appearance, 64) {
 			return PlayerStart{}, fmt.Errorf("quest %q has an invalid appearance key", quest.Key)
 		}
@@ -243,48 +290,67 @@ func (start PlayerStart) WithQuests(content []QuestDefinition, layouts map[strin
 		if quest.Required {
 			required++
 			if !quest.AutoAccept || quest.Kind != "main" || quest.Abandonable || quest.Area == nil || quest.Area.Mode != start.mode ||
-				!quest.Area.Bounds.Contains(exploration.Point{X: start.position.X, Z: start.position.Z}) {
+				!quest.Area.Bounds.ContainsPosition(start.position.X, start.position.Y, start.position.Z) {
 				return PlayerStart{}, fmt.Errorf("required quest %q must start automatically within the starting map", quest.Key)
 			}
 		}
 		if quest.Area != nil {
 			layout := layouts[quest.Area.Mode]
 			bounds := quest.Area.Bounds
-			if layout == nil || layout.Spatial != nil || !layout.Bounds.Contains(bounds.Min) || !layout.Bounds.Contains(bounds.Max) ||
-				bounds.Min.X >= bounds.Max.X || bounds.Min.Z >= bounds.Max.Z {
+			if layout == nil || !validQuestBounds(layout, bounds) ||
+				!slices.ContainsFunc(quest.Steps, func(step QuestStep) bool { return step.Mode == quest.Area.Mode }) {
 				return PlayerStart{}, fmt.Errorf("quest %q has an invalid activity area", quest.Key)
+			}
+		}
+		if quest.Dungeon != nil && (quest.RoomVariant == "" || !quest.Steps[len(quest.Steps)-1].DungeonClear) {
+			return PlayerStart{}, fmt.Errorf("quest %q needs a private dungeon map and final dungeon clear step", quest.Key)
+		}
+		if quest.Dungeon != nil && quest.Area != nil && quest.Area.Mode == quest.RoomVariant {
+			spawn := layouts[quest.RoomVariant].DungeonSpawn()
+			if !quest.Area.Bounds.ContainsPosition(spawn.X, spawn.Y, spawn.Z) {
+				return PlayerStart{}, fmt.Errorf("quest %q dungeon spawn must be inside its activity area", quest.Key)
 			}
 		}
 		steps := make(map[string]bool, len(quest.Steps))
 		staged := quest.usesGuardStages()
-		for _, step := range quest.Steps {
+		for index, step := range quest.Steps {
 			layout := layouts[step.Mode]
 			kinds := 0
-			for _, present := range []bool{step.Reach != nil, step.Scene != "", step.Defeats != 0, len(step.WorldObjects) != 0} {
+			for _, present := range []bool{step.Reach != nil, step.Scene != "", step.Defeats != 0, len(step.WorldObjects) != 0,
+				step.Interaction != nil, step.DungeonClear} {
 				if present {
 					kinds++
 				}
 			}
 			if layout == nil || !keys.Valid(step.Key, 64) || steps[step.Key] || step.Text == "" || len(step.Text) > 512 ||
-				quest.Area != nil && quest.Area.Mode != step.Mode ||
-				quest.RoomVariant != "" && quest.RoomVariant != step.Mode ||
+				quest.Required && step.Mode != start.mode ||
+				quest.RoomVariant != "" && quest.Dungeon == nil && quest.RoomVariant != step.Mode ||
+				quest.Dungeon != nil && (quest.RoomVariant == step.Mode) != step.DungeonClear ||
 				kinds != 1 || len(step.GuardSpawns) != 0 && step.Defeats == 0 {
 				return PlayerStart{}, fmt.Errorf("quest %q has an invalid step %q", quest.Key, step.Key)
 			}
 			steps[step.Key] = true
-			if staged && (quest.RoomVariant == "" || layout.Spatial != nil || !validGuardSpawnFilter(layout, step.StageGuards) ||
-				step.Defeats > 0 && len(step.StageGuards) == 0) {
+			if staged && (quest.RoomVariant == "" || quest.Dungeon != nil || !validGuardSpawnFilter(layout, step.StageGuards) ||
+				step.Defeats > 0 && len(step.StageGuards) == 0 || !quest.guardStage(step.Key, layout).ValidFor(layout.DungeonGuardCount())) {
 				return PlayerStart{}, fmt.Errorf("quest %q has invalid stage guard spawns in %q", quest.Key, step.Key)
 			}
 			if step.Reach != nil {
 				reach := step.Reach
-				if step.Dialogue != "" || reach.Radius < 1 || reach.Radius > 5000 || layout.Spatial != nil || !layout.Walkable(reach.Position) ||
-					quest.Area != nil && !quest.Area.Bounds.Contains(reach.Position) {
+				if step.Dialogue != "" || !quest.validStepPoint(layout, reach.Position, reach.Radius) {
 					return PlayerStart{}, fmt.Errorf("quest %q has an invalid waypoint in %q", quest.Key, step.Key)
 				}
+			} else if step.Interaction != nil {
+				at := step.Interaction
+				if step.Dialogue != "" || !keys.Valid(at.Key, 64) || !quest.validStepPoint(layout, at.Position, at.Radius) {
+					return PlayerStart{}, fmt.Errorf("quest %q has an invalid interaction goal in %q", quest.Key, step.Key)
+				}
+			} else if step.DungeonClear {
+				if quest.Dungeon == nil || step.Dialogue != "" || index != len(quest.Steps)-1 {
+					return PlayerStart{}, fmt.Errorf("quest %q has an invalid dungeon clear step %q", quest.Key, step.Key)
+				}
 			} else if step.Defeats != 0 {
-				if step.Dialogue != "" || step.Defeats < 1 || step.Defeats > 10000 || layout.Spatial != nil ||
-					len(layout.Guards) == 0 || !validGuardSpawnFilter(layout, step.GuardSpawns) {
+				if step.Dialogue != "" || step.Defeats < 1 || step.Defeats > 10000 ||
+					layout.DungeonGuardCount() == 0 || !validGuardSpawnFilter(layout, step.GuardSpawns) {
 					return PlayerStart{}, fmt.Errorf("quest %q has an invalid defeat objective in %q", quest.Key, step.Key)
 				}
 				if staged && slices.ContainsFunc(step.GuardSpawns, func(key string) bool { return !slices.Contains(step.StageGuards, key) }) {
@@ -308,10 +374,36 @@ func (start PlayerStart) WithQuests(content []QuestDefinition, layouts map[strin
 	return start, nil
 }
 
+func validQuestBounds(layout *exploration.Layout, bounds combat.ActivityBounds) bool {
+	if !bounds.Valid() {
+		return false
+	}
+	if layout.Spatial == nil {
+		return !bounds.UsesHeight() && layout.Bounds.Contains(bounds.Min) && layout.Bounds.Contains(bounds.Max)
+	}
+	return bounds.UsesHeight() && layout.Spatial.Bounds.ContainsBox(spatial.Box{
+		Min: spatial.Point{X: bounds.Min.X, Y: bounds.MinY, Z: bounds.Min.Z},
+		Max: spatial.Point{X: bounds.Max.X, Y: bounds.MaxY, Z: bounds.Max.Z},
+	})
+}
+
+func (quest QuestDefinition) validStepPoint(layout *exploration.Layout, point spatial.Point, radius int32) bool {
+	area := quest.Area
+	return radius > 0 && radius <= 5000 && layout.ValidDungeonPosition(point) &&
+		(area == nil || area.Mode != layout.Key || area.Bounds.ContainsPosition(point.X, point.Y, point.Z))
+}
+
 func cloneQuests(quests []QuestDefinition) questCatalog {
 	result := slices.Clone(quests)
 	for i := range result {
 		quest := &result[i]
+		quest.Reward = quest.Reward.clone()
+		quest.Dungeon = quest.Dungeon.clone()
+		if quest.Requirements != nil {
+			req := *quest.Requirements
+			req.Regions = slices.Clone(req.Regions)
+			quest.Requirements = &req
+		}
 		if quest.Entry != nil {
 			entry := *quest.Entry
 			if entry.Location != nil {
@@ -334,6 +426,10 @@ func cloneQuests(quests []QuestDefinition) questCatalog {
 			if quest.Steps[j].Reach != nil {
 				reach := *quest.Steps[j].Reach
 				quest.Steps[j].Reach = &reach
+			}
+			if quest.Steps[j].Interaction != nil {
+				interaction := *quest.Steps[j].Interaction
+				quest.Steps[j].Interaction = &interaction
 			}
 		}
 	}

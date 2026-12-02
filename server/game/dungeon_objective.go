@@ -29,8 +29,8 @@ func (s *Service) interactDungeon(w http.ResponseWriter, r *http.Request, user i
 	ctx, room := r.Context(), r.PathValue("room")
 	err := s.Exploration.WithMember(room, user, input.Character, func(seat ExplorationSeat) error {
 		member := seat.Observation()
-		activity, found := s.activity(member.Mode)
-		if !found || activity.Dungeon == nil || len(activity.Dungeon.Interactions)+len(activity.Dungeon.Mechanisms) == 0 || !member.HasActor {
+		rule := s.dungeonRule(member.Mode)
+		if rule == nil || len(rule.Interactions)+len(rule.Mechanisms) == 0 || !member.HasActor {
 			return postgres.ErrNotFound
 		}
 		_, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {

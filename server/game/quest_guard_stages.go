@@ -20,9 +20,10 @@ func (quest QuestDefinition) guardStage(step string, layout *exploration.Layout)
 	for _, key := range quest.Steps[index].StageGuards {
 		allowed[key] = true
 	}
-	enabled := make([]byte, (len(layout.GuardSpawnKeys)+7)/8)
+	names := layout.DungeonGuardKeys()
+	enabled := make([]byte, (len(names)+7)/8)
 	used := 0
-	for i, key := range layout.GuardSpawnKeys {
+	for i, key := range names {
 		if allowed[key] {
 			enabled[i/8] |= 1 << (i % 8)
 			used = i/8 + 1

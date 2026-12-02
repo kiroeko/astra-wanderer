@@ -316,9 +316,9 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 `gameplay.worlds` 按顶层地图或玩法键配置 `record_changes` 和 `lifetime`。`lifetime` 取 `permanent` 或 `temporary`。副地图沿用父地图的世界策略。起始地图默认保存变化且永久存在。其他永久世界须在 `gameplay.worlds` 声明，再由任务的 `unlock_worlds` 解锁。配置为不保存变化的临时秘境每次新开使用同一份地图定义，最后一条玩家连接断开后结束，适用于单地图模式。
 
-有变更需要保存的临时世界由任务的 `room_variant` 引用，配置 `record_changes: true` 和 `lifetime: "temporary"`。通过地图目录配置该场景的怪物、机关与碰撞。任务配置使用 `unlock_gates` 指定 `{ "world": "expedition", "map": "expedition", "gate": "ruins-gate" }` 这样的目标。目标地图的对应 `world_objects` 项应开启 `quest_only` 并定义 `opens_door`，以便在任务完成时解除地图碰撞。
+`room_variant` 引用任务独占的一张独立顶层地图。主线的平行场景和任务秘境默认使用 `record_changes: true`、`lifetime: "temporary"`。普通支线可配置是否保存临时场景的变化。通过地图目录配置该场景的怪物、机关、碰撞和外观。任务可用 `unlock_gates` 指定 `{ "world": "expedition", "map": "expedition", "gate": "ruins-gate" }`。对应的 `world_objects` 项应开启 `quest_only` 并定义 `opens_door`，供任务完成时解除永久地图的阻挡。
 
-`gameplay.quests` 声明任务内容。普通主线须配置 `interact`，入口在玩家自己的永久地图。其后可以进入主线专用的临时任务世界。位置和半径使用地图坐标单位，省略 `y` 时取零。支线可用 `manual` 在领取后手动进入，或用 `on_accept` 在领取时开始参与。支线省略 `entry` 时默认手动进入。内置林地巡查采用领取即进入。新手教程随账号创建接取并进入。[任务流程](../gameplay/PLAYER_PROGRESSION.md) · [世界与地图](../gameplay/WORLDS_AND_MAPS.md)
+`gameplay.quests` 声明 `main` 与 `side` 两类任务。普通主线须配置 `interact`，入口使用玩家自己的永久地图，节点沿用该世界及其副地图，或使用主线专用场景。支线可用 `manual` 在领取后手动进入、`on_accept` 在领取时开始参与，或用 `interact` 指定交互入口。支线省略 `entry` 时默认手动进入。内置林地巡查采用领取即进入。新手教程随账号创建接取并进入，节点使用起始地图。[任务流程](../gameplay/PLAYER_PROGRESSION.md#任务与参与) · [世界与地图](../gameplay/WORLDS_AND_MAPS.md)
 
 ```json
 {
@@ -332,9 +332,27 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 }
 ```
 
-任务节点用 `defeats` 指定击杀数量。`guard_spawns` 选择同地图 `guard_spawn_keys` 中的出生点，省略时该地图所有贡献击杀都可计入。任务要等地图机关时，使用 `world_objects` 列出所需的机关键。
+`requirements.min_player_level` 检查当前可用的玩家等级，计入突破门槛。`requirements.regions` 要求已解锁列出的永久世界。单个区域可同时指定 `map` 与 `gate`，要求该世界的指定门已开启。等级和区域条件全部满足才可接取。`reward` 可配置 `items`、`currencies` 或两者，任务完成时直接发到共享背包。`player_xp` 随完成提交。
 
-具有 `room_variant` 的专用探索任务可用 `stage_guard_spawns` 明确各节点启用的出生点，取值来自该地图的 `guard_spawn_keys`。任一节点配置出生点后，全任务启用阶段筛选。省略列表的节点为空场景。配置了击杀目标的节点需要启用相应出生点，若再使用 `guard_spawns`，取值应包含在该节点启用的出生点里。[任务阶段与模拟](GAMEPLAY_DESIGN.md#任务来源和玩家目标)
+```json
+{
+  "requirements": {
+    "min_player_level": 15,
+    "regions": [{ "world": "expedition", "map": "expedition", "gate": "ruins-gate" }]
+  },
+  "reward": { "items": [{ "key": "ruins-token", "quantity": 2 }], "currencies": { "gold": 50 } },
+  "steps": [
+    { "key": "report", "mode": "expedition", "text": "向遗迹向导回报",
+      "interaction": { "key": "ruins-guide", "position": { "x": -1500, "z": -10500 }, "radius": 500 } }
+  ]
+}
+```
+
+每个节点配置一类目标。对话填写 `scene` 与 `dialogue`，到达位置用 `reach`，交互用 `interaction`，击杀数量用 `defeats`，持久机关目标用 `world_objects`。服务端会检查交互键、位置和可达条件。位置和半径使用地图坐标单位，省略 `y` 时取零。`area.bounds` 使用 `min`、`max` 的 X/Z 范围，3D 地图同时填写 `min_y` 与 `max_y`。
+
+`guard_spawns` 可筛选击杀目标，使用 2D 地图的 `guard_spawn_keys` 或 3D 地图的 `simulation.regions[].guards[].key`。专用探索任务也可用 `stage_guard_spawns` 指定每个节点启用哪些出生点。任一节点填写后，全任务启用阶段筛选，省略名单的节点为空场景。击杀节点需要启用相应出生点。若另填 `guard_spawns`，目标应包含在本节点启用的出生点中。[任务阶段与模拟](GAMEPLAY_DESIGN.md#任务来源和玩家目标)
+
+任务秘境使用 `room_variant`、`dungeon` 挑战配置和最后一个 `dungeon_clear: true` 节点。该节点的 `mode` 使用 `room_variant`。此前节点使用永久地图。`dungeon` 配置守卫、有序交互或机关状态中的一类目标，可配置限时和流式加载。准入由任务控制，场景容量为一席，奖励使用任务的 `reward`。普通秘境的排期、领奖次数、入口、选队与兑换模板归独立活动配置。[两种秘境入口](GAMEPLAY_DESIGN.md#任务来源和玩家目标)
 
 ### 成就与通行证
 

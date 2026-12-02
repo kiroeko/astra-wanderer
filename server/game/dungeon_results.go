@@ -45,26 +45,34 @@ func DungeonClearCommitter(submit func(context.Context, outbox.Message) error, m
 		if index < 0 {
 			return nil
 		}
-		var living []netcode.ActorID
-		if err := json.Unmarshal(batch.Events[index].ServerData, &living); err != nil {
+		recipients, err := dungeonClearRecipients(batch.Events[index], batch.Members)
+		if err != nil {
 			return err
 		}
 		clear := dungeonClear{Room: batch.Room, Epoch: batch.Epoch, Tick: batch.Tick, Mode: mode,
-			At: batch.OccurredAt, EventClosesAt: rule.Schedule.CloseAt(), Reward: rule.Reward}
-		for _, member := range batch.Members {
-			if slices.Contains(living, member.Actor) &&
-				(member.State == netcode.MemberConnected || member.State == netcode.MemberReconnecting) {
-				clear.Recipients = append(clear.Recipients, member.Principal)
-			}
-		}
-		slices.Sort(clear.Recipients)
-		clear.Recipients = slices.Compact(clear.Recipients)
+			At: batch.OccurredAt, EventClosesAt: rule.Schedule.CloseAt(), Reward: rule.Reward, Recipients: recipients}
 		payload, err := json.Marshal(clear)
 		if err != nil {
 			return err
 		}
 		return submit(ctx, outbox.Message{Kind: DungeonClearKind, Version: 1, Scope: clear.Room, Key: clear.key(), Payload: payload})
 	}
+}
+
+func dungeonClearRecipients(event netcode.WorldEvent, members []netcode.RoomMember) ([]string, error) {
+	var living []netcode.ActorID
+	if err := json.Unmarshal(event.ServerData, &living); err != nil {
+		return nil, err
+	}
+	var recipients []string
+	for _, member := range members {
+		if slices.Contains(living, member.Actor) &&
+			(member.State == netcode.MemberConnected || member.State == netcode.MemberReconnecting) {
+			recipients = append(recipients, member.Principal)
+		}
+	}
+	slices.Sort(recipients)
+	return slices.Compact(recipients), nil
 }
 
 func (clear dungeonClear) valid(message outbox.Message) bool {

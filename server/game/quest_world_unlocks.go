@@ -19,6 +19,23 @@ type QuestGateUnlock struct {
 
 func (start PlayerStart) validateQuestWorldUnlocks(layouts map[string]*exploration.Layout) error {
 	for _, quest := range start.quests {
+		if quest.Requirements != nil {
+			for _, region := range quest.Requirements.Regions {
+				if start.worldPolicies[region.World].Lifetime != WorldPermanent {
+					return fmt.Errorf("quest %q requires undefined permanent region %q", quest.Key, region.World)
+				}
+				if region.Gate != "" {
+					layout := layouts[region.Map]
+					if layout == nil || !start.worldPolicies[region.World].RecordChanges ||
+						layout.Key != region.World && layout.Parent != region.World {
+						return fmt.Errorf("quest %q requires a region gate outside world %q", quest.Key, region.World)
+					}
+					if gate, found := layout.WorldObject(region.Gate); !found || gate.OpensDoor == nil {
+						return fmt.Errorf("quest %q requires unknown region gate %q", quest.Key, region.Gate)
+					}
+				}
+			}
+		}
 		for _, key := range quest.UnlockWorlds {
 			if start.worldPolicies[key].Lifetime != WorldPermanent {
 				return fmt.Errorf("quest %q unlocks an undefined permanent world %q", quest.Key, key)

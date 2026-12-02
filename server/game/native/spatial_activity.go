@@ -1,0 +1,53 @@
+//go:build (windows && amd64) || (linux && cgo && (amd64 || arm64))
+
+package native
+
+import (
+	"encoding/json"
+
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
+)
+
+func (s *spatialSeat) allowsActivity(point spatial.Point) bool {
+	return s.Activity == nil || s.Activity.Bounds == nil || s.Activity.Bounds.ContainsPosition(point.X, point.Y, point.Z)
+}
+
+func (w *spatialExpedition) validSpatialActivity(policy *combat.ActivityPolicy) bool {
+	return policy == nil || (policy.Bounds == nil || policy.Bounds.Valid() && policy.Bounds.UsesHeight()) &&
+		policy.GuardStage.ValidFor(len(w.guards))
+}
+
+func (w *spatialExpedition) updateSpatialActivity(payload []byte) bool {
+	var update combat.ActivityUpdate
+	if json.Unmarshal(payload, &update) != nil || !w.validSpatialActivity(&update.Policy) {
+		return false
+	}
+	seat := w.state.Seats[update.Seat]
+	if seat == nil {
+		return false
+	}
+	if seat.Activity == nil || seat.Activity.Revision <= update.Policy.Revision {
+		seat.Activity = &update.Policy
+		w.setSpatialGuardStage(update.Policy.GuardStage, update.Policy.Revision)
+	}
+	return true
+}
+
+func (w *spatialExpedition) allowsSpatialGuard(id uint32) bool {
+	return w.state.GuardStage == nil || w.state.GuardStage.Allows(id+1)
+}
+
+func (w *spatialExpedition) setSpatialGuardStage(stage *combat.GuardStage, revision uint64) {
+	if revision < w.state.GuardStageRevision {
+		return
+	}
+	w.state.GuardStage, w.state.GuardStageRevision = stage, revision
+	for id := range w.warmActors {
+		if !w.allowsSpatialGuard(id) {
+			delete(w.warmActors, id)
+			delete(w.state.GuardUntil, id)
+			delete(w.active, id)
+		}
+	}
+}

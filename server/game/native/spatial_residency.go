@@ -85,7 +85,7 @@ func (w *spatialExpedition) focus(position, previous spatial.Point, space uint32
 	w.scratch = w.targets.query(active, w.scratch)
 	for _, id := range w.scratch {
 		region := w.guardRegion[id]
-		if w.regionSpaces[region] == space && policy.Active.Touches(position, w.mapDef.Body.Bounds(w.guards[id].Position)) {
+		if w.allowsSpatialGuard(id) && w.regionSpaces[region] == space && policy.Active.Touches(position, w.mapDef.Body.Bounds(w.guards[id].Position)) {
 			w.wantedGuards[id] = struct{}{}
 			w.wanted[region] = true
 		}
@@ -131,6 +131,9 @@ func (w *spatialExpedition) updateResidency() {
 
 func (w *spatialExpedition) loadRegion(region uint32) {
 	for _, id := range w.regionGuards[region] {
+		if !w.allowsSpatialGuard(id) {
+			continue
+		}
 		w.refreshSpatialGuard(id)
 		w.warmActors[id] = w.guardState(id)
 	}
@@ -151,6 +154,9 @@ func (w *spatialExpedition) refreshActive() {
 	}
 	for _, id := range live {
 		if w.refreshSpatialGuard(id) {
+			w.warmActors[id] = w.guardState(id)
+		}
+		if _, present := w.warmActors[id]; !present {
 			w.warmActors[id] = w.guardState(id)
 		}
 		w.active[id] = struct{}{}

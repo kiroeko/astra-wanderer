@@ -44,16 +44,17 @@ type personalExpeditionResult struct {
 	Critical  []encounterResult              `json:"critical,omitempty"`
 	Refreshes []guardRefresh                 `json:"refreshes,omitempty"`
 	Beacon    *combat.BeaconVisit            `json:"beacon,omitempty"`
+	Dungeon   *questDungeonOutcome           `json:"quest_dungeon,omitempty"`
 }
 
 func (result personalExpeditionResult) ordered() bool {
-	return len(result.Critical) > 0 || len(result.Refreshes) > 0 || len(result.Ordinary.Bosses) > 0 ||
+	return result.Dungeon != nil || len(result.Critical) > 0 || len(result.Refreshes) > 0 || len(result.Ordinary.Bosses) > 0 ||
 		slices.ContainsFunc(result.Ordinary.Drops, func(drop exploration.PersonalDrop) bool { return drop.Direct })
 }
 
 func stagePersonalResult(ctx context.Context, submit func(context.Context, outbox.Message) error, source directory.PersonalResultSource,
 	layout *exploration.Layout, kind uint32, batch netcode.RoomEvents, critical []encounterResult, refreshes []guardRefresh,
-	beacon *combat.BeaconVisit) error {
+	beacon *combat.BeaconVisit, dungeon *questDungeonOutcome) error {
 	rewards, err := layout.ResolveGuardRewards(batch, kind)
 	if errors.Is(err, exploration.ErrDropConflict) {
 		return postgres.ErrConflict
@@ -62,7 +63,7 @@ func stagePersonalResult(ctx context.Context, submit func(context.Context, outbo
 		return err
 	}
 	rewards.WorldID = source.World
-	result := personalExpeditionResult{Source: source, Ordinary: rewards, Critical: critical, Refreshes: refreshes, Beacon: beacon}
+	result := personalExpeditionResult{Source: source, Ordinary: rewards, Critical: critical, Refreshes: refreshes, Beacon: beacon, Dungeon: dungeon}
 	if !result.ordered() && len(rewards.Defeats) == 0 && beacon == nil {
 		return nil
 	}
@@ -100,6 +101,10 @@ func (s *Service) PersistPersonalExpeditionResult(ctx context.Context, message o
 	}
 	if visit := result.Beacon; visit != nil && (!keys.Valid(visit.Principal, 64) || !keys.Valid(visit.Point, 64)) {
 		return errors.New("invalid beacon visit")
+	}
+	if dungeon := result.Dungeon; dungeon != nil && (dungeon.Character != "" && !keys.Valid(dungeon.Character, 64) ||
+		message.Key != fmt.Sprintf("%s/%d/%d", ordinary.Room, ordinary.Epoch, ordinary.Tick)) {
+		return errors.New("invalid quest dungeon outcome")
 	}
 	for _, encounter := range result.Critical {
 		if encounter.Guard == 0 || !keys.Valid(encounter.Key, 64) || encounter.Rewards.Room != ordinary.Room ||
@@ -221,7 +226,11 @@ func (s *Service) writeExpeditionOutcomes(ctx context.Context, tx *sql.Tx, saved
 	if err := writeGuardRefreshes(ctx, tx, saved.ID, result.Refreshes); err != nil {
 		return nil, false, err
 	}
-	return declined, len(accepted) > 0 || len(ordinary.Defeats) > 0 || len(ordinary.Drops) > 0 || len(result.Refreshes) > 0, nil
+	var appliedDungeon bool
+	if result.Dungeon != nil {
+		appliedDungeon, err = s.applyQuestDungeonOutcome(ctx, tx, saved, ordinary, *result.Dungeon)
+	}
+	return declined, appliedDungeon || len(accepted) > 0 || len(ordinary.Defeats) > 0 || len(ordinary.Drops) > 0 || len(result.Refreshes) > 0, err
 }
 
 func deliverDirectGuardLoot(ctx context.Context, tx *sql.Tx, rewards exploration.GuardRewards) error {

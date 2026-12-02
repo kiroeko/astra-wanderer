@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
@@ -67,28 +66,9 @@ func (quest QuestDefinition) validateEntry(layouts map[string]*exploration.Layou
 			quest.Area != nil && at.Mode != quest.Area.Mode) {
 			break
 		}
-		point := exploration.Point{X: at.Position.X, Z: at.Position.Z}
-		if layout.Spatial != nil {
-			if layout.Spatial.Bounds.Contains(spatial.Point(at.Position)) {
-				return nil
-			}
-		} else if at.Position.Y == 0 && layout.Walkable(point) &&
-			(quest.Area == nil || quest.RoomVariant != "" || quest.Area.Mode == at.Mode && quest.Area.Bounds.Contains(point)) {
+		if quest.validStepPoint(layout, spatial.Point(at.Position), at.Radius) {
 			return nil
 		}
 	}
 	return fmt.Errorf("quest %q has invalid entry rules", quest.Key)
-}
-
-func (quest QuestDefinition) checkInteraction(member RoomObservation, key string) error {
-	at := quest.Entry.Location
-	if !member.HasActor || combat.ReadView(member.Actor).GetHealth() <= 0 || member.Mode != at.Mode || key != at.Interaction {
-		return errQuestEntry
-	}
-	dx, dy, dz := int64(member.Actor.X)-int64(at.Position.X), int64(member.Actor.Y)-int64(at.Position.Y), int64(member.Actor.Z)-int64(at.Position.Z)
-	radius := int64(at.Radius)
-	if !absWithin(dx, radius) || !absWithin(dy, radius) || !absWithin(dz, radius) || dx*dx+dy*dy+dz*dz > radius*radius {
-		return errQuestEntry
-	}
-	return nil
 }

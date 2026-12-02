@@ -18,14 +18,25 @@ public sealed record BackendMainWorld(string WorldId, string Mode, BackendPlayer
     string? RevivalMap = null);
 
 public sealed record BackendQuest(string Key, string Name, string Kind, string Status, BackendQuestStep? Current,
-    bool Playing, bool Required, bool Abandonable, bool CanReplay, string? RoomVariant, string? Appearance,
-    int Count, BackendQuestStep[] Steps, string? WorldId, BackendQuestEntry? Entry, bool EntryAuthorized, int BreakthroughLevel = 0);
+    bool Playing, bool Required, bool Abandonable, string? RoomVariant, string? Appearance,
+    int Count, BackendQuestStep[] Steps, string? WorldId, BackendQuestEntry? Entry, bool EntryAuthorized, long Attempt,
+    int BreakthroughLevel = 0, BackendQuestRequirements? Requirements = null, BackendQuestReward? Reward = null,
+    BackendQuestArea? Area = null, BackendQuestRewardReceipt? RewardReceipt = null);
 
 public sealed record BackendQuestEntry(string Trigger, BackendQuestEntryLocation? Location);
 public sealed record BackendQuestEntryLocation(string Mode, string InteractionKey, BackendPlayerPosition Position, int Radius);
 
 public sealed record BackendQuestStep(string Key, string Text, string Mode, string? Scene, string? Dialogue, BackendQuestReach? Reach,
-    int Defeats, string[]? GuardSpawns = null, string[]? WorldObjects = null);
+    int Defeats, string[]? GuardSpawns = null, string[]? WorldObjects = null, string[]? StageGuardSpawns = null,
+    BackendQuestInteraction? Interaction = null, bool DungeonClear = false);
+
+public sealed record BackendQuestInteraction(string Key, BackendPlayerPosition Position, int Radius);
+public sealed record BackendQuestRegion(string World, string? Map, string? Gate);
+public sealed record BackendQuestRequirements(int MinPlayerLevel, BackendQuestRegion[]? Regions);
+public sealed record BackendQuestReward(BackendItem[]? Items, IReadOnlyDictionary<string, long>? Currencies);
+public sealed record BackendQuestRewardReceipt(BackendItem[]? Items, IReadOnlyDictionary<string, long>? Currencies, DateTimeOffset GrantedAt);
+public sealed record BackendQuestArea(string Mode, BackendQuestAreaBounds Bounds);
+public sealed record BackendQuestAreaBounds(BackendPlayerPosition Min, BackendPlayerPosition Max, int MinY, int MaxY);
 
 public sealed record BackendPlayerObjective(string Key, string Name, string Kind, string Event, string? Map, string? Source,
     int Count, int Target, bool Active, DateTimeOffset? StartsAt, DateTimeOffset? EndsAt, DateTimeOffset? CompletedAt);
@@ -84,25 +95,30 @@ public sealed partial class BackendClient
     public Task<BackendQuest> AbandonQuestAsync(string quest, CancellationToken stop = default) =>
         AuthorizedAsync<BackendQuest>(HttpMethod.Delete, $"v1/quests/{Uri.EscapeDataString(quest)}", null, stop);
 
-    public Task<BackendGrant> EnterQuestWorldAsync(string quest, string character, CancellationToken stop = default) =>
+    public Task<BackendGrant> EnterQuestWorldAsync(string quest, string character, long attempt, CancellationToken stop = default) =>
         AuthorizedAsync<BackendGrant>(HttpMethod.Post, $"v1/quests/{Uri.EscapeDataString(quest)}/enter-world",
-            new { character_id = character }, stop);
+            new { character_id = character, attempt }, stop);
 
-    public Task<BackendQuest> ChangeQuestParticipationAsync(BackendGrant grant, string quest, bool enter, CancellationToken stop = default) =>
-        AuthorizedAsync<BackendQuest>(enter ? HttpMethod.Put : HttpMethod.Delete,
-            $"{RoomQuestPath(grant, quest)}/participation", new { character_id = grant.CharacterId }, stop);
-
-    public Task<BackendQuest> InteractToEnterQuestAsync(BackendGrant grant, string quest, string interactionKey, CancellationToken stop = default) =>
+    public Task<BackendQuest> EnterQuestAsync(BackendGrant grant, string quest, long attempt, CancellationToken stop = default) =>
         AuthorizedAsync<BackendQuest>(HttpMethod.Put, $"{RoomQuestPath(grant, quest)}/participation",
-            new { character_id = grant.CharacterId, interaction_key = interactionKey }, stop);
+            new { character_id = grant.CharacterId, attempt }, stop);
 
-    public Task<BackendQuest> BeginQuestDialogueAsync(BackendGrant grant, string quest, string step, CancellationToken stop = default) =>
+    public Task<BackendQuest> ExitQuestAsync(BackendGrant grant, string quest, long attempt, bool confirmRestart, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendQuest>(HttpMethod.Delete, $"{RoomQuestPath(grant, quest)}/participation",
+            new { character_id = grant.CharacterId, attempt, confirm_restart = confirmRestart }, stop);
+
+    public Task<BackendQuest> InteractToEnterQuestAsync(BackendGrant grant, string quest, string interactionKey, long attempt, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendQuest>(HttpMethod.Put, $"{RoomQuestPath(grant, quest)}/participation",
+            new { character_id = grant.CharacterId, interaction_key = interactionKey, attempt }, stop);
+
+    public Task<BackendQuest> BeginQuestDialogueAsync(BackendGrant grant, string quest, string step, long attempt, CancellationToken stop = default) =>
         AuthorizedAsync<BackendQuest>(HttpMethod.Put, $"{RoomQuestPath(grant, quest)}/steps/{Uri.EscapeDataString(step)}/dialogue",
-            new { character_id = grant.CharacterId }, stop);
+            new { character_id = grant.CharacterId, attempt }, stop);
 
-    public Task<BackendQuest> CompleteQuestStepAsync(BackendGrant grant, string quest, string step, CancellationToken stop = default) =>
+    public Task<BackendQuest> CompleteQuestStepAsync(BackendGrant grant, string quest, string step, long attempt,
+        CancellationToken stop = default, string? interactionKey = null) =>
         AuthorizedAsync<BackendQuest>(HttpMethod.Put, $"{RoomQuestPath(grant, quest)}/steps/{Uri.EscapeDataString(step)}/complete",
-            new { character_id = grant.CharacterId }, stop);
+            new { character_id = grant.CharacterId, attempt, interaction_key = interactionKey }, stop);
 
     private sealed record RevivalReply(BackendGrant? Grant);
 

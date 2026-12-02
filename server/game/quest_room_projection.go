@@ -71,7 +71,12 @@ func (s *Service) applyQuestRoomProjection(ctx context.Context, projection quest
 		if s.CloseQuestRoom == nil {
 			return nil
 		}
-		if err := s.CloseQuestRoom(ctx, projection.room, projection.account); err != nil && !errors.Is(err, postgres.ErrNotFound) {
+		if err := s.CloseQuestRoom(ctx, projection.room, projection.account); err != nil &&
+			!errors.Is(err, postgres.ErrNotFound) && !errors.Is(err, netcode.ErrRoomClosed) {
+			return err
+		}
+		if _, err := s.Store.DB().ExecContext(ctx, `UPDATE player_quests SET retry_room_id=NULL WHERE account_id=$1 AND retry_room_id=$2`,
+			projection.account, projection.room); err != nil {
 			return err
 		}
 	} else {

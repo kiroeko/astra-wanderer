@@ -134,23 +134,25 @@ public partial class BackendLobby
     internal Task<BackendGrant?> ReviveAsync(BackendGrant grant, string request) =>
         _backend!.ReviveAsync(grant, request, _lifetime.Token);
 
-    internal async Task<bool> UpdateStartingQuestAsync(BackendGrant grant, bool beginDialogue)
+    internal async Task<BackendQuest?> UpdateStartingQuestAsync(BackendGrant grant, bool beginDialogue)
     {
         if (_backend is not { } backend || StartingQuest(grant) is not { Current: { } step } quest)
-            return false;
+            return null;
         try
         {
             var updated = beginDialogue
-                ? await backend.BeginQuestDialogueAsync(grant, quest.Key, step.Key, _lifetime.Token)
-                : await backend.CompleteQuestStepAsync(grant, quest.Key, step.Key, _lifetime.Token);
+                ? await backend.BeginQuestDialogueAsync(grant, quest.Key, step.Key, quest.Attempt, _lifetime.Token)
+                : await backend.CompleteQuestStepAsync(grant, quest.Key, step.Key, quest.Attempt, _lifetime.Token);
             if (!ReferenceEquals(backend, _backend) || _playerSave is null)
-                return false;
+                return null;
             _playerSave = _playerSave with { RequiredQuest = updated.Status == "completed" ? null : updated };
-            return true;
+            if (updated.RewardReceipt is not null)
+                NotifyInventoryChanged(grant.CharacterId);
+            return updated;
         }
         catch (Exception error) when (IsBackendError(error))
         {
-            return false;
+            return null;
         }
     }
 

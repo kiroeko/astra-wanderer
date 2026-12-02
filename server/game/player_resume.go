@@ -41,7 +41,7 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 	}
 	if departing {
 		for _, quest := range s.quests {
-			if quest.Kind != "main" && quest.RoomVariant == room.Mode {
+			if quest.Kind != "main" && quest.Dungeon == nil && quest.RoomVariant == room.Mode {
 				if _, err := tx.ExecContext(ctx, `UPDATE player_quests SET entered=FALSE,playing=FALSE
 					WHERE account_id=$1 AND quest_key=$2 AND entered`, profile.AccountID, quest.Key); err != nil {
 					return err
@@ -91,9 +91,11 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 			if err := saveCharacterBonds(ctx, tx, profile.AccountID, room.ID, actor.ControlledBy, formation.Control); err != nil {
 				return err
 			}
-			for _, character := range slices.Sorted(maps.Keys(formation.Health)) {
-				if err := saveCharacterHealth(ctx, tx, profile.AccountID, character, formation.Health[character]); err != nil {
-					return err
+			if _, questDungeon := s.questDungeon(room.Mode); !questDungeon {
+				for _, character := range slices.Sorted(maps.Keys(formation.Health)) {
+					if err := saveCharacterHealth(ctx, tx, profile.AccountID, character, formation.Health[character]); err != nil {
+						return err
+					}
 				}
 			}
 			if ownPermanent && active != profile.ID {

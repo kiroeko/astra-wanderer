@@ -31,7 +31,7 @@ type DungeonRule struct {
 	Unlock             *DungeonUnlock                      `json:"unlock,omitempty"`
 	Quota              *DungeonQuota                       `json:"quota,omitempty"`
 	Lineup             *DungeonLineup                      `json:"lineup,omitempty"`
-	Reward             *DungeonReward                      `json:"reward"`
+	Reward             *DungeonReward                      `json:"reward,omitempty"`
 }
 
 type DungeonSchedule struct {
@@ -130,19 +130,8 @@ func (d DungeonRule) Entrance(key string) (DungeonEntrance, bool) {
 
 // Compile validates the activity and builds its replayable simulation rules.
 func (d DungeonRule) Compile(layout *exploration.Layout, start PlayerStart, layouts map[string]*exploration.Layout, templates TemplateCatalog) (*exploration.Layout, error) {
-	if layout == nil || layout.Parent != "" || layout.Home ||
-		layout.HasWorldLoot() || len(layout.CriticalEncounters) != 0 || len(layout.CollectionNodes) != 0 ||
-		len(layout.WorldObjects) != 0 || len(layout.RevivalPoints) != 0 || len(layout.Portals) != 0 ||
-		layout.OrdinaryGuardRespawnSeconds != 0 {
-		return nil, fmt.Errorf("a dungeon requires an independent expedition map without open-world rewards or portals")
-	}
 	if d.Schedule != nil && (d.Schedule.OpensAt.IsZero() || !d.Schedule.EndsAt.After(d.Schedule.OpensAt)) {
 		return nil, fmt.Errorf("a dungeon schedule requires an opening and a later ending time")
-	}
-	for _, percent := range []uint32{d.GuardHealthPercent, d.GuardDamagePercent} {
-		if percent != 0 && (percent < 100 || percent > 100_000) {
-			return nil, fmt.Errorf("dungeon guard strength must be between 100 and 100000 percent")
-		}
 	}
 	if d.Quota != nil && (d.Quota.Count == 0 || d.Quota.Reset != "" && d.Quota.Reset != "daily" &&
 		d.Quota.Reset != "weekly" && (d.Quota.Reset != "event" || d.Schedule == nil)) {
@@ -189,8 +178,31 @@ func (d DungeonRule) Compile(layout *exploration.Layout, start PlayerStart, layo
 	if err := d.Reward.validate(); err != nil {
 		return nil, err
 	}
-	if !layout.ValidDungeonPosition(d.Reward.Point.Position) {
+	if layout != nil && !layout.ValidDungeonPosition(d.Reward.Point.Position) {
 		return nil, fmt.Errorf("dungeon reward point must be in the playable area")
+	}
+	return d.compileChallenge(layout)
+}
+
+// CompileQuestDungeon uses the same challenge rules. The quest owns entry and rewards.
+func (d DungeonRule) CompileQuestDungeon(layout *exploration.Layout) (*exploration.Layout, error) {
+	if len(d.Entrances) != 0 || d.Schedule != nil || d.Quota != nil || d.Unlock != nil || d.Lineup != nil || d.Reward != nil {
+		return nil, fmt.Errorf("a quest dungeon takes challenge settings only")
+	}
+	return d.compileChallenge(layout)
+}
+
+func (d DungeonRule) compileChallenge(layout *exploration.Layout) (*exploration.Layout, error) {
+	if layout == nil || layout.Parent != "" || layout.Home ||
+		layout.HasWorldLoot() || len(layout.CriticalEncounters) != 0 || len(layout.CollectionNodes) != 0 ||
+		len(layout.WorldObjects) != 0 || len(layout.RevivalPoints) != 0 || len(layout.Portals) != 0 ||
+		layout.OrdinaryGuardRespawnSeconds != 0 {
+		return nil, fmt.Errorf("a dungeon requires an independent expedition map without open-world rewards or portals")
+	}
+	for _, percent := range []uint32{d.GuardHealthPercent, d.GuardDamagePercent} {
+		if percent != 0 && (percent < 100 || percent > 100_000) {
+			return nil, fmt.Errorf("dungeon guard strength must be between 100 and 100000 percent")
+		}
 	}
 	compiled := *layout
 	scenario := &exploration.DungeonScenario{StreamMap: d.StreamMap, LoadSeconds: uint32(d.LoadTimeout() / time.Second),

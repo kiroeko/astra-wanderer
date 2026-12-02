@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
@@ -45,13 +46,13 @@ func (s *Service) PreparePlayerAdmission(ctx context.Context, room directory.Roo
 				return nil, err
 			}
 			records := s.worldPolicies[room.Mode].RecordChanges
-			if cursor.Key == "" || cursor.Completed || room.Personal != records || !room.Unlisted || room.Owner != profile.AccountID ||
+			if cursor.Key == "" || cursor.Completed || !quest.isVariantStep(cursor) || room.Personal != records || !room.Unlisted || room.Owner != profile.AccountID ||
 				quest.entryTrigger() == questEnterInteract && !cursor.EntryAuthorized || quest.Kind == "main" && !cursor.Entered ||
 				records && (cursor.WorldID == "" || cursor.WorldID != room.WorldID) {
 				return nil, errQuestActivity
 			}
 			if !cursor.Entered {
-				cursors, err = s.prepareQuestVariant(ctx, profile.AccountID, quest.Key, true)
+				cursors, err = s.prepareQuestVariant(ctx, profile.AccountID, quest.Key, cursor.Attempt, true)
 				if err != nil {
 					return nil, err
 				}
@@ -101,7 +102,8 @@ func (s *Service) PreparePlayerAdmission(ctx context.Context, room directory.Roo
 		}
 	}
 	stage := quest.guardStage(cursor.Step, s.layouts[room.Mode])
-	if quest.Area == nil && stage == nil {
+	bounded := quest.Area != nil && quest.Area.Mode == room.Mode
+	if !bounded && stage == nil {
 		return raw, nil
 	}
 	var restore combat.PlayerProfile
@@ -109,30 +111,33 @@ func (s *Service) PreparePlayerAdmission(ctx context.Context, room directory.Roo
 		return nil, err
 	}
 	policy := &combat.ActivityPolicy{LockCharacterSwitch: quest.Required, GuardStage: stage}
-	if quest.Area != nil {
+	if bounded {
 		policy.Bounds = quest.Area.motionBounds()
 	}
 	if err := s.Store.DB().QueryRowContext(ctx, `SELECT quest_revision FROM player_saves WHERE account_id=$1`, profile.AccountID).Scan(&policy.Revision); err != nil {
 		return nil, err
 	}
-	if policy.Bounds != nil && (restore.Spawn == nil || !policy.Bounds.Contains(restore.Spawn.X, restore.Spawn.Z)) {
+	if policy.Bounds != nil && (restore.Spawn == nil || !policy.Bounds.ContainsPosition(restore.Spawn.X, restore.SpawnY, restore.Spawn.Z)) {
+		var spawn spatial.Point
 		if quest.Required {
-			restore.Spawn = &combat.SpawnPosition{X: save.Position.X, Z: save.Position.Z}
+			spawn = spatial.Point(save.Position)
 		} else if step := quest.Steps[index]; step.Reach != nil {
-			restore.Spawn = &step.Reach.Position
+			spawn = step.Reach.Position
+		} else if step.Interaction != nil {
+			spawn = step.Interaction.Position
 		} else if layout := s.layouts[room.Mode]; layout != nil {
-			spawn := mapStart(layout)
-			restore.Spawn = &combat.SpawnPosition{X: spawn.X, Z: spawn.Z}
+			spawn = spatial.Point(mapStart(layout))
 		}
-		if restore.Spawn == nil || !policy.Bounds.Contains(restore.Spawn.X, restore.Spawn.Z) {
+		if !policy.Bounds.ContainsPosition(spawn.X, spawn.Y, spawn.Z) || !s.layouts[room.Mode].ValidDungeonPosition(spawn) {
 			return nil, errQuestActivity
 		}
+		restore.Spawn, restore.SpawnY = &combat.SpawnPosition{X: spawn.X, Z: spawn.Z}, spawn.Y
 	}
 	restore.Activity = policy
 	return json.Marshal(restore)
 }
 
-func (s *Service) prepareQuestVariant(ctx context.Context, account, key string, enter bool) (map[string]questCursor, error) {
+func (s *Service) prepareQuestVariant(ctx context.Context, account, key string, attempt int64, enter bool) (map[string]questCursor, error) {
 	return postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (map[string]questCursor, error) {
 		if err := identity.LockAccounts(ctx, tx, account); err != nil {
 			return nil, err
@@ -152,11 +157,15 @@ func (s *Service) prepareQuestVariant(ctx context.Context, account, key string, 
 		if cursor.Key == "" || cursor.Completed || entered && active.Key != key {
 			return nil, errQuestActivity
 		}
+		if cursor.Attempt != attempt {
+			return nil, errQuestAttempt
+		}
 		quest, found := s.quests.find(key)
 		if !found || quest.RoomVariant == "" {
 			return nil, postgres.ErrNotFound
 		}
-		if quest.entryTrigger() == questEnterInteract && !cursor.EntryAuthorized || quest.Kind == "main" && !cursor.Entered {
+		if !quest.isVariantStep(cursor) || quest.entryTrigger() == questEnterInteract && !cursor.EntryAuthorized ||
+			(quest.Kind == "main" || quest.Dungeon != nil) && !cursor.Entered {
 			return nil, errQuestEntry
 		}
 		if s.worldPolicies[quest.RoomVariant].RecordChanges {

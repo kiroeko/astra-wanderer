@@ -50,10 +50,12 @@ func TestPostgresWorldLevelUnlockAndAdjustment(t *testing.T) {
 			if err := acceptQuest(ctx, tx, account, quest); err != nil {
 				return struct{}{}, err
 			}
-			if _, _, err := s.changeRoomQuestTx(ctx, tx, account, "", enterQuest, member, quest, ""); err != nil {
+			attempt := questAttemptForTest(t, ctx, tx, account, quest.Key)
+			view, _, err := s.changeRoomQuestTx(ctx, tx, account, "", enterQuest, member, quest, "", attempt)
+			if err != nil {
 				return struct{}{}, err
 			}
-			_, _, err := s.changeRoomQuestTx(ctx, tx, account, "camp", completeQuestStep, member, quest, "")
+			_, _, err = s.changeRoomQuestTx(ctx, tx, account, "camp", completeQuestStep, member, quest, "", view.Attempt)
 			return struct{}{}, err
 		})
 		if !errors.Is(err, expected) {
@@ -126,7 +128,8 @@ func TestPostgresWorldLevelUnlockAndAdjustment(t *testing.T) {
 	}{{"", enterQuest}, {"first", startQuestDialogue}, {"first", completeQuestStep},
 		{"second", startQuestDialogue}, {"second", completeQuestStep}, {"second", completeQuestStep}} {
 		commit(func(tx *sql.Tx) error {
-			_, _, err := s.changeRoomQuestTx(ctx, tx, account, op.step, op.action, member, story, "npc-start")
+			attempt := questAttemptForTest(t, ctx, tx, account, story.Key)
+			_, _, err := s.changeRoomQuestTx(ctx, tx, account, op.step, op.action, member, story, "npc-start", attempt)
 			return err
 		})
 	}

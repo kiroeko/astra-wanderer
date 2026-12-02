@@ -131,7 +131,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 		t.Fatal(err)
 	}
 	stageCtx, cancel := context.WithTimeout(ctx, time.Second)
-	err = stagePersonalResult(stageCtx, journal.Submit, source, &layout, kind, ordinary, []encounterResult{critical}, nil, nil)
+	err = stagePersonalResult(stageCtx, journal.Submit, source, &layout, kind, ordinary, []encounterResult{critical}, nil, nil, nil)
 	cancel()
 	if err != nil || !journal.PendingScope(source.Room) {
 		t.Fatalf("combat loop must accept the result while the durable world row is locked: %v", err)

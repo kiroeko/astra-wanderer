@@ -57,22 +57,17 @@ func (s *Service) explorationStatus(ctx context.Context, room string, caller ide
 	if err != nil {
 		return ExplorationStatus{}, err
 	}
-	if place.worldID == "" {
-		if activity, ok := s.activity(place.mapKey); ok && activity.Dungeon != nil {
-			progress, err := readProgress(profile)
-			if err != nil {
-				return ExplorationStatus{}, err
-			}
-			status := ExplorationStatus{Progress: progress, Drops: []Loot{}, Nodes: []CollectionNodeView{}}
-			var formation combat.FormationProgress
-			if json.Unmarshal(place.member.Actor.SeatData, &formation) == nil {
-				status.DungeonRun = formation.Dungeon
-			}
-			if status.DungeonRun != nil && status.DungeonRun.Phase == combat.DungeonCleared {
-				status.Dungeon, err = readDungeonCompletion(ctx, s.Store.DB(), place.room, place.mapKey, place.epoch, profile.ID)
-			}
-			return status, err
+	if rule := s.dungeonRule(place.mapKey); rule != nil {
+		progress, err := readProgress(profile)
+		if err != nil {
+			return ExplorationStatus{}, err
 		}
+		status := ExplorationStatus{Progress: progress, Drops: []Loot{}, Nodes: []CollectionNodeView{},
+			DungeonRun: dungeonRunFromActor(place.member.Actor)}
+		if rule.Reward != nil && status.DungeonRun != nil && status.DungeonRun.Phase == combat.DungeonCleared {
+			status.Dungeon, err = readDungeonCompletion(ctx, s.Store.DB(), place.room, place.mapKey, place.epoch, profile.ID)
+		}
+		return status, err
 	}
 	status, err := s.nearbyLoot(ctx, place, profile, place.member.Actor, grid)
 	if err == nil && place.worldID != "" {

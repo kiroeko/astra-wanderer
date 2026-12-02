@@ -38,7 +38,7 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 	persistRefreshes := recordChanges && layout.OrdinaryGuardRespawnSeconds != 0
 	ordinary := guardDropCommitter(submit, kind, layout, source.World)
 	settlement := layout.NeedsRewardSettlement()
-	if len(layout.CriticalEncounters) == 0 && len(layout.RevivalPoints) == 0 && !persistRefreshes && !source.Recoverable && !settlement {
+	if len(layout.CriticalEncounters) == 0 && len(layout.RevivalPoints) == 0 && layout.Dungeon == nil && !persistRefreshes && !source.Recoverable && !settlement {
 		return ordinary
 	}
 	critical := make(map[netcode.ActorID]exploration.CriticalEncounter, len(layout.CriticalEncounters))
@@ -50,7 +50,8 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 			return postgres.ErrConflict
 		}
 		if !slices.ContainsFunc(batch.Events, func(event netcode.WorldEvent) bool {
-			return event.Kind == kind || event.Kind == combat.BeaconEnteredEvent
+			return event.Kind == kind || event.Kind == combat.BeaconEnteredEvent || layout.Dungeon != nil &&
+				(event.Kind == combat.DungeonClearedEvent || event.Kind == combat.DungeonReturningEvent)
 		}) {
 			return nil
 		}
@@ -59,7 +60,25 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 		var completed []encounterResult
 		var refreshes []guardRefresh
 		var beacon *combat.BeaconVisit
+		var dungeon *questDungeonOutcome
 		for i, event := range batch.Events {
+			if layout.Dungeon != nil && event.Kind == combat.DungeonClearedEvent {
+				recipients, err := dungeonClearRecipients(event, batch.Members)
+				if err != nil {
+					return err
+				}
+				dungeon = &questDungeonOutcome{}
+				if len(recipients) == 1 {
+					dungeon.Character = recipients[0]
+				}
+				continue
+			}
+			if layout.Dungeon != nil && event.Kind == combat.DungeonReturningEvent {
+				if dungeon == nil {
+					dungeon = &questDungeonOutcome{}
+				}
+				continue
+			}
 			if event.Kind == combat.BeaconEnteredEvent {
 				if beacon != nil {
 					return postgres.ErrConflict
@@ -95,10 +114,10 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 			}
 			completed = append(completed, result)
 		}
-		if !source.Recoverable && !settlement && len(completed) == 0 && len(refreshes) == 0 && beacon == nil {
+		if !source.Recoverable && !settlement && len(completed) == 0 && len(refreshes) == 0 && beacon == nil && dungeon == nil {
 			return ordinary(ctx, normalBatch)
 		}
-		return stagePersonalResult(ctx, submit, source, layout, kind, normalBatch, completed, refreshes, beacon)
+		return stagePersonalResult(ctx, submit, source, layout, kind, normalBatch, completed, refreshes, beacon, dungeon)
 	}
 }
 

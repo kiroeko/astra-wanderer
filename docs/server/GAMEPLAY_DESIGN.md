@@ -39,7 +39,7 @@
 
 查询开放地图的访客席位与暂停来访使用同一把世界行锁。开放地图还有有效访客席位时拒绝进入主线。进入时在同一事务中打开 `player_main_quest_runs` 的参与记录、暂停开放地图的访客准入，并使该范围内已经签发的访客权限凭据失效。完成主线或退出允许中止的主线时关闭记录，并恢复房主保存的来访偏好。[个人世界准入](PLAYER_WORLDS.md#访客与持久写入)
 
-主线和支线进入、退出及节点完成共用玩家存档行锁。主线参加期间，支线视图显示 `paused` 并保留节点和计数。支线的延迟战斗结果以宿主记录的事件发生时间判断当时是否暂停。当前参与的主线随下线保存，继续游玩时先选主线当前节点的地图，再恢复已开始的对话。[任务事务回归](../../server/game/player_progression_postgres_test.go) · [真实宿主的主线与来访](../../server/game/native/world_lifecycle_windows_test.go)
+主线和支线进入、退出及节点完成共用玩家存档行锁。主线参与期间，支线视图显示 `paused` 并保留节点和计数。延迟战果以宿主记录的发生时间判断支线当时是否暂停。掉线、关闭客户端和返回登录页保留主线存档，继续游玩优先恢复主线当前节点的地图与已开始的对话。确认退出主线会更换 `attempt`、重置节点及击杀记录、退役私人任务场景，然后解除来访与支线限制。教程只能通过完成来解除限制。[任务事务回归](../../server/game/player_progression_postgres_test.go) · [退出和重置回归](../../server/game/quest_rules_postgres_test.go) · [真实宿主的主线与来访](../../server/game/native/world_lifecycle_windows_test.go)
 
 永久世界的开放地图可设为所有人可申请、好友可申请、好友可直接加入或禁止来访。目录在签发事务内确认访客资格，将当次批准或好友直入绑定到登录和角色。两种来访使用相同的预约、入席、续接和退出流程。切回审批会撤销直入凭据，解除好友会撤销依赖该关系的凭据，并在同一事务登记宿主清理。直入访客也参与世界等级的在场检查和主线隔离，战斗、掉落及秘境回程按普通访客规则执行。[来访授权与恢复验收](../../server/platform/backend/personal_world_visits_postgres_test.go) · [真实来访档位验收](../../server/game/native/world_lifecycle_windows_test.go)
 
@@ -64,6 +64,19 @@
 专用任务地图的每个节点可声明当前启用的守卫出生点。切换节点时，任务进度和房间应应用的策略在同一 PostgreSQL 事务提交。结束或退出专用任务地图时，同一事务记录关闭要求。宿主优先立即应用，并在请求断开或暂时超时时补发。新宿主从检查点恢复后重新核对最新策略，旧回执无法覆盖更新的房间状态。正在关闭的任务房会拒绝再次入场。区块按需激活本阶段守卫，停用的守卫保留已有生命值和位置，结束其尚未落地的近战动作。上阶段的迟到战果不能推进新节点。[存档与投影故障验收](../../server/game/quest_guard_stages_postgres_test.go) · [阶段切换及检查点验收](../../server/game/native/expedition_guard_stage_test.go) · [GNS 联测](../../server/game/native/world_lifecycle_windows_test.go)
 
 任务的活动范围和换人限制绑定房间席位。主动或阵亡切换角色时，新的受控角色继续遵循该席的最新任务修订。[切人交错回归](../../server/game/native/formation_expedition_test.go)
+
+任务秘境复用普通秘境的权威通关判定与失败时限。可以在当前节点进入该账号的单席房间，沿用出战编队和配装。每场从满血开始，场内的生命值独立于主世界。通关事件先写房间宿主持久效果队列，再由有权结算该房间的战果事务核对账号、任务实例和当前节点。任务完成、配置解锁、背包、到账回执与房间退役要求一起提交。失败后的退场保留任务节点，旧房间交还席位后即可重新挑战。下一场拥有新的临时世界 ID，上一场迟到的事件无法完成这一场。[3D 私人秘境与发奖联测](../../server/game/native/spatial_dungeon_windows_test.go)
+
+任务交付和资产发放使用同一个 PostgreSQL 事务。背包或钱包容量不足时保留当前节点，交互交付可重试，秘境通关结果由持久队列重试。成功后 `reward_receipt` 返回实际到账的道具、货币和时间。客户端可用任务键与 `attempt` 去重，并显示到账提示。重连或异步通关后通过 `GET /v1/quests` 查询同一回执。[发奖事务回归](../../server/game/quest_rules_postgres_test.go)
+
+| 操作 | 服务端合同 |
+| --- | --- |
+| `GET /v1/quests` | 返回任务状态、当前节点、`attempt` 和解锁条件。未达等级或区域条件显示 `locked`。已发奖的任务返回 `reward_receipt`。 |
+| `PUT /v1/quests/{quest}` | 再次核对解锁条件并接受任务。配置为 `on_accept` 时同时进入。 |
+| `PUT /v1/rooms/{room}/quests/{quest}/participation` | 以当前席位的已提交位置核对入口。首次交互接取可以省略 `attempt`，已有任务时客户端发送当前 `attempt`。 |
+| `DELETE /v1/rooms/{room}/quests/{quest}/participation` | 发送 `character_id` 与 `attempt`。确认退出主线再带 `confirm_restart: true`。 |
+| `PUT /v1/rooms/{room}/quests/{quest}/steps/{step}/dialogue` 或 `complete` | 发送 `character_id` 与 `attempt`。交互目标还需匹配 `interaction_key`。任务秘境的完成由房间结果提交。 |
+| `POST /v1/quests/{quest}/enter-world` | 发送 `character_id` 与 `attempt`，核对当前节点后取得私人任务场景的入场凭据。 |
 
 ## 成就与通行证
 

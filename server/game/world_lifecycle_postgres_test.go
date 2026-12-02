@@ -51,16 +51,17 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 	if _, err := worlds.ReadOwned(ctx, store.DB(), account, island, true); !postgres.IsMissing(err) {
 		t.Fatalf("new world was available before its quest: %v", err)
 	}
-	if _, err := s.prepareQuestVariant(ctx, account, quest.Key, false); !errors.Is(err, errQuestEntry) {
+	attempt := questAttemptForTest(t, ctx, store.DB(), account, quest.Key)
+	if _, err := s.prepareQuestVariant(ctx, account, quest.Key, attempt, false); !errors.Is(err, errQuestEntry) {
 		t.Fatalf("opened the variant before its main-world interaction: %v", err)
 	}
 	transact(func(tx *sql.Tx) error {
 		member := RoomObservation{WorldID: initial.WorldID, Owner: account, Mode: initial.WorldMode, Personal: true,
 			Actor: combat.WithView(netcode.ActorState{X: initial.Position.X, Z: initial.Position.Z}, &combat.View{Health: 200}), HasActor: true}
-		_, _, err := s.changeRoomQuestTx(ctx, tx, account, "", enterQuest, member, quest, "dream-guide")
+		_, _, err := s.changeRoomQuestTx(ctx, tx, account, "", enterQuest, member, quest, "dream-guide", attempt)
 		return err
 	})
-	cursors, err := s.prepareQuestVariant(ctx, account, quest.Key, false)
+	cursors, err := s.prepareQuestVariant(ctx, account, quest.Key, questAttemptForTest(t, ctx, store.DB(), account, quest.Key), false)
 	if err != nil || cursors[quest.Key].WorldID == "" || !cursors[quest.Key].Entered || !cursors[quest.Key].EntryAuthorized {
 		t.Fatalf("opening an instance lost the authorized main quest entry: %v, %v", cursors, err)
 	}
@@ -84,7 +85,7 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	transact(func(tx *sql.Tx) error { return s.SavePlayerActor(ctx, tx, dreamRoom, profile, actor, true) })
-	reopened, err := s.prepareQuestVariant(ctx, account, quest.Key, true)
+	reopened, err := s.prepareQuestVariant(ctx, account, quest.Key, cursors[quest.Key].Attempt, true)
 	saved, loadErr := worlds.ReadPersonal(ctx, store.DB(), dreamID)
 	if err != nil || loadErr != nil || reopened[quest.Key].WorldID != dreamID || !strings.Contains(string(saved.Data), "dream-gate") {
 		t.Fatalf("room shutdown reset a live quest world: %v %v %s", err, loadErr, saved.Data)
@@ -93,7 +94,7 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 	advance := func(action questAction) {
 		t.Helper()
 		transact(func(tx *sql.Tx) error {
-			_, _, err := s.changeRoomQuestTx(ctx, tx, account, "farewell", action, observation, quest, "")
+			_, _, err := s.changeRoomQuestTx(ctx, tx, account, "farewell", action, observation, quest, "", cursors[quest.Key].Attempt)
 			return err
 		})
 	}
@@ -132,6 +133,30 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 		WHERE q.account_id=$1 AND q.ended_at IS NULL`, copyAccount.ID).Scan(&visitsOpen); err != nil || visitsOpen {
 		t.Fatalf("the imported active story did not keep visits suspended: %t, %v", visitsOpen, err)
 	}
+	advance(exitQuest)
+	if _, err := worlds.ReadPersonal(ctx, store.DB(), dreamID); !postgres.IsMissing(err) {
+		t.Fatalf("explicit exit did not retire the quest world: %v", err)
+	}
+	if err := worlds.DeleteRetiredTemporary(ctx, store.DB(), dreamID); err != nil {
+		t.Fatal(err)
+	}
+	attempt = questAttemptForTest(t, ctx, store.DB(), account, quest.Key)
+	transact(func(tx *sql.Tx) error {
+		member := RoomObservation{WorldID: initial.WorldID, Owner: account, Mode: initial.WorldMode, Personal: true, HasActor: true,
+			Actor: combat.WithView(netcode.ActorState{X: initial.Position.X, Z: initial.Position.Z}, &combat.View{Health: 200})}
+		_, _, err := s.changeRoomQuestTx(ctx, tx, account, "", enterQuest, member, quest, "dream-guide", attempt)
+		return err
+	})
+	cursors, err = s.prepareQuestVariant(ctx, account, quest.Key, attempt, false)
+	if err != nil || cursors[quest.Key].WorldID == dreamID {
+		t.Fatalf("new attempt did not acquire its own world: %+v (%v)", cursors, err)
+	}
+	dreamID = cursors[quest.Key].WorldID
+	observation.WorldID = dreamID
+	if fresh, err := worlds.ReadPersonal(ctx, store.DB(), dreamID); err != nil || strings.Contains(string(fresh.Data), "dream-gate") {
+		t.Fatalf("new attempt inherited a former scene change: %+v (%v)", fresh, err)
+	}
+	advance(startQuestDialogue)
 	advance(completeQuestStep)
 	advance(completeQuestStep)
 	if _, err := worlds.ReadPersonal(ctx, store.DB(), dreamID); !errors.Is(err, sql.ErrNoRows) {

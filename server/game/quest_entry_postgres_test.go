@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -59,9 +60,13 @@ func TestPostgresQuestEntryUsesCommittedRoomPosition(t *testing.T) {
 	accept("local-patrol", "entered")
 	accept("npc-test", "accepted")
 	accept("private-test", "accepted")
+	cursor, err := readQuestCursor(ctx, store.DB(), character.AccountID, "private-test")
+	if err != nil {
+		t.Fatal(err)
+	}
 	tryWorld := func(want error) {
 		t.Helper()
-		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", strings.NewReader(`{"character_id":"`+character.ID+`"}`))
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", strings.NewReader(fmt.Sprintf(`{"character_id":%q,"attempt":%d}`, character.ID, cursor.Attempt)))
 		req.SetPathValue("quest", "private-test")
 		if err := s.enterQuestWorld(httptest.NewRecorder(), req, session.Identity); !errors.Is(err, want) {
 			t.Fatalf("enter variant: %v, want %v", err, want)
@@ -73,7 +78,7 @@ func TestPostgresQuestEntryUsesCommittedRoomPosition(t *testing.T) {
 	tryWorld(errQuestEntry)
 	act := func(action questAction, key string, want error) {
 		t.Helper()
-		body, err := json.Marshal(map[string]string{"character_id": character.ID, "interaction_key": key})
+		body, err := json.Marshal(map[string]any{"character_id": character.ID, "interaction_key": key, "attempt": cursor.Attempt})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -63,14 +63,22 @@ public partial class ArenaClient
         _questRequest = true;
         try
         {
-            if (await _lobby.UpdateStartingQuestAsync(grant, beginDialogue) && ReferenceEquals(grant, _managedGrant) &&
-                !beginDialogue)
+            var quest = await _lobby.UpdateStartingQuestAsync(grant, beginDialogue);
+            if (quest is not null && ReferenceEquals(grant, _managedGrant) && !beginDialogue)
             {
                 ResetWorldArrival();
                 if (_lobby.StartingQuest(grant) is null)
                 {
                     _ground.SetQuestGoal(null);
-                    _hud.ShowFeedback("新手教程已完成，可以自由探索");
+                    var feedback = "新手教程已完成，可以自由探索";
+                    if (quest.RewardReceipt is { } reward)
+                    {
+                        var items = reward.Items?.Select(item => $"{item.Key} × {item.Quantity}") ?? [];
+                        var currencies = reward.Currencies?.OrderBy(entry => entry.Key)
+                            .Select(entry => $"{entry.Key} × {entry.Value}") ?? [];
+                        feedback += $" · 获得 {string.Join("、", items.Concat(currencies))}";
+                    }
+                    _hud.ShowFeedback(feedback);
                 }
             }
         }

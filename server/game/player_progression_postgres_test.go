@@ -101,7 +101,8 @@ func TestPostgresQuestNodesAndDefeatsSurviveReentry(t *testing.T) {
 			if op == enterQuest && definition.entryTrigger() == questEnterInteract {
 				interaction = definition.Entry.Location.Interaction
 			}
-			_, _, err := s.changeRoomQuestTx(ctx, tx, profile.AccountID, step, op, observation, definition, interaction)
+			attempt := questAttemptForTest(t, ctx, tx, profile.AccountID, quest)
+			_, _, err := s.changeRoomQuestTx(ctx, tx, profile.AccountID, step, op, observation, definition, interaction, attempt)
 			return struct{}{}, err
 		})
 		if !errors.Is(err, expected) {

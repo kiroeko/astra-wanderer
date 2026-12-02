@@ -51,7 +51,8 @@ func TestPostgresQuestGuardStageFollowsPersistedNodeAndFiltersDefeats(t *testing
 		var policy combat.ActivityPolicy
 		transact(func(tx *sql.Tx) error {
 			var err error
-			_, policy, err = s.changeRoomQuestTx(ctx, tx, owner.AccountID, step, command, observation, quest, "")
+			attempt := questAttemptForTest(t, ctx, tx, owner.AccountID, quest.Key)
+			_, policy, err = s.changeRoomQuestTx(ctx, tx, owner.AccountID, step, command, observation, quest, "", attempt)
 			return err
 		})
 		return policy
@@ -94,12 +95,16 @@ func TestPostgresQuestRoomProjectionRecoversAfterInterruptedDelivery(t *testing.
 	if _, err := s.PreparePlayerAdmission(ctx, room, owner, []byte(`{}`)); err != nil {
 		t.Fatal(err)
 	}
+	cursor, err := readQuestCursor(ctx, s.Store.DB(), owner.AccountID, quest.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
 	actor := combat.WithView(netcode.ActorState{ID: 1 << 30, ControlledBy: 7}, &combat.View{Health: 100, MaxHealth: 100})
 	s.Exploration = &questEntryTestRoom{profile: owner, member: RoomObservation{ID: roomID, Mode: room.Mode,
 		Owner: owner.AccountID, HasActor: true, Actor: actor}}
 	call := func(ctx context.Context, action questAction, step string) error {
 		t.Helper()
-		body, err := json.Marshal(map[string]string{"character_id": owner.ID})
+		body, err := json.Marshal(map[string]any{"character_id": owner.ID, "attempt": cursor.Attempt})
 		if err != nil {
 			return err
 		}

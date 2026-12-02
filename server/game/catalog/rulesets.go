@@ -120,7 +120,7 @@ var rulesets = []rulesetDeclaration{
 			return lib.NewSpatialExpedition(layout, initial)
 		},
 		bind: func(mode *backend.Mode, declaration modeDeclaration, _ *backend.RewardQueue, effects *outbox.Journal) {
-			if declaration.dungeon != nil || declaration.layout.DungeonGuardCount() != 0 || declaration.layout.PublishesSpatialGuardDefeats() {
+			if declaration.layout.Dungeon != nil || declaration.layout.DungeonGuardCount() != 0 || declaration.layout.PublishesSpatialGuardDefeats() {
 				bindWorldRewards(mode, declaration, effects)
 			}
 		},
@@ -301,15 +301,15 @@ func describeSpatialExpedition(c *Catalog, _ Settings, declaration modeDeclarati
 	admit, checkpoint := roomProgress(layout.Key, c.templates, c.growth)
 	personalAdmission := game.PersonalPositionAdmission(c.templates, c.growth)
 	actions := native.SpatialExpeditionActions(layout.Spatial)
-	var signals []string
+	signals := []string{combat.ActivitySignal}
 	if layout.UsesSpatialFormation() {
 		actions = append(actions, netcode.ActionRegistration{Kind: combat.SwitchFighterAction, Name: "switch-character", PayloadBytes: []int{1}})
 	}
 	if layout.Dungeon != nil {
-		signals = []string{combat.DungeonInteractSignal, combat.DungeonReturnSignal}
+		signals = append(signals, combat.DungeonInteractSignal, combat.DungeonReturnSignal)
 		checkpoint = nil
 	} else if layout.SpatialCampaign {
-		signals = []string{combat.ReviveInPlaceSignal}
+		signals = append(signals, combat.ReviveInPlaceSignal)
 	}
 	return backend.Mode{Name: layout.Name, PublicMap: public, AdmissionData: admit, Checkpoint: checkpoint,
 		PersonalAdmission: func(character backend.Character, point *backend.PersonalPosition) ([]byte, error) {

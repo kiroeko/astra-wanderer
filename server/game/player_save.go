@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -84,15 +86,12 @@ func NewPlayerStart(templates TemplateCatalog, templateKey string, layout explor
 	if !found || spec.public().RequiresAcquisition {
 		return PlayerStart{}, fmt.Errorf("gameplay.starting_character %q must name an available starter template", templateKey)
 	}
-	spawn := layout.Camp
-	if layout.PlayerStart != nil {
-		spawn = *layout.PlayerStart
-	}
-	if layout.Parent != "" || layout.Spatial != nil || !layout.Walkable(spawn) {
+	spawn := mapStart(&layout)
+	if layout.Parent != "" || !layout.ValidDungeonPosition(spatial.Point(spawn)) {
 		return PlayerStart{}, fmt.Errorf("starting world %q must be a personal map with a walkable starting point", layout.Key)
 	}
 	start := PlayerStart{template: spec.public(), mode: layout.Key,
-		position: worlds.PersonalPosition{X: spawn.X, Z: spawn.Z}, quests: defaultQuests(layout, spawn),
+		position: spawn, quests: defaultQuests(layout, spatial.Point(spawn)),
 		stamina: defaultStaminaRules(), profiles: defaultProfileRules()}
 	return start.WithProgression(nil)
 }
@@ -219,23 +218,21 @@ func (s *Service) continuePlayer(w http.ResponseWriter, r *http.Request, user id
 		if layout := s.layouts[save.ResumeMap]; !save.Away && layout != nil && layout.Parent == save.WorldMode {
 			mode = save.ResumeMap
 		}
-		if save.MainQuest != nil && save.MainQuest.Current != nil {
-			mode = save.MainQuest.Current.Mode
-		}
-		if save.Dialogue != nil {
-			mode = save.Dialogue.Mode
-		}
-		for _, quest := range save.ActiveQuests {
-			if quest.RoomVariant == "" || save.Dialogue != nil && quest.RoomVariant != mode {
-				continue
+		active := save.MainQuest
+		if active == nil {
+			index := slices.IndexFunc(save.ActiveQuests, func(quest QuestView) bool { return quest.restrictsActivity() })
+			if index >= 0 {
+				active = &save.ActiveQuests[index]
 			}
-			mode = quest.RoomVariant
-			if _, err := s.prepareQuestVariant(ctx, user.ID, quest.Key, false); err != nil {
-				return err
-			}
-			break
 		}
-		if layout := s.layouts[mode]; layout != nil && layout.Parent != "" {
+		if active != nil && active.Current != nil {
+			mode = active.Current.Mode
+		}
+		if active != nil && mode == active.RoomVariant {
+			enter = func(ctx context.Context, user identity.Identity, character, mode string) (admission.Grant, error) {
+				return s.openQuestWorld(ctx, user, character, active.Key, mode, active.Attempt)
+			}
+		} else if layout := s.layouts[mode]; layout != nil && layout.Parent != "" {
 			enter = s.OpenOwnedWorldMap
 		} else if mode != save.WorldMode && !s.worldPolicies[mode].UsesSavedWorld() {
 			enter = s.OpenActivityRoom

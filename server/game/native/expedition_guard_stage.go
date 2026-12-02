@@ -13,18 +13,7 @@ import (
 )
 
 func (e *expedition) validGuardStage(stage *combat.GuardStage) bool {
-	if stage == nil {
-		return true
-	}
-	if !stage.Valid() || len(stage.Enabled) > (len(e.layout.Guards)+7)/8 {
-		return false
-	}
-	for id := len(e.layout.Guards) + 1; id <= len(stage.Enabled)*8; id++ {
-		if stage.Allows(uint32(id)) {
-			return false
-		}
-	}
-	return true
+	return stage.ValidFor(len(e.layout.Guards))
 }
 
 func (e *expedition) allowsGuard(id uint32) bool {

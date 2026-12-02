@@ -30,7 +30,8 @@ type spatialSeat struct {
 	Position             spatial.Point
 	Space                uint32 `json:",omitempty"`
 	DefaultFighter       spatialFighter
-	Formation            *spatialFormation `json:",omitempty"`
+	Formation            *spatialFormation      `json:",omitempty"`
+	Activity             *combat.ActivityPolicy `json:",omitempty"`
 	Vaults               map[uint32]uint8
 	NextProtectionSample netcode.Tick `json:",omitempty"`
 }
@@ -46,11 +47,13 @@ type protectionDenial struct {
 }
 
 type spatialState struct {
-	Revision    string
-	Tick        netcode.Tick
-	Seats       map[netcode.ActorID]*spatialSeat
-	NextFighter netcode.ActorID
-	Dungeon     *dungeonCombatState `json:",omitempty"`
+	Revision           string
+	Tick               netcode.Tick
+	Seats              map[netcode.ActorID]*spatialSeat
+	NextFighter        netcode.ActorID
+	Dungeon            *dungeonCombatState `json:",omitempty"`
+	GuardStage         *combat.GuardStage  `json:",omitempty"`
+	GuardStageRevision uint64              `json:",omitempty"`
 	// Unchanged guards use the authored health. Defeated guards stay defeated
 	// after their chunk dormancy and after a room checkpoint is restored.
 	GuardHealth       map[uint32]int32
@@ -232,7 +235,10 @@ func (w *spatialExpedition) join(change netcode.SeatChange) error {
 	if err := profile.Validate(); err != nil {
 		return err
 	}
-	seat := &spatialSeat{Position: w.mapDef.Camp}
+	if !w.validSpatialActivity(profile.Activity) {
+		return netcode.ErrInvalidAdmission
+	}
+	seat := &spatialSeat{Position: w.mapDef.Camp, Activity: profile.Activity}
 	if w.layout.UsesSpatialFormation() {
 		if profile.Formation == nil || w.state.NextFighter >= spatialGuardBase {
 			return errors.New("spatial campaign admission requires a formation and an available body identity")
@@ -245,9 +251,15 @@ func (w *spatialExpedition) join(change netcode.SeatChange) error {
 		point := spatial.Point{X: profile.Spawn.X, Y: profile.SpawnY, Z: profile.Spawn.Z}
 		// A fresh session has no keys. Validate an old location against the
 		// current map and permissions before placing the character there.
-		if w.allowsPosition(point, point, seat) {
+		if seat.allowsActivity(point) && w.allowsPosition(point, point, seat) {
 			seat.Position = point
 		}
+	}
+	if !seat.allowsActivity(seat.Position) {
+		return netcode.ErrInvalidAdmission
+	}
+	if policy := seat.Activity; policy != nil && policy.GuardStage != nil {
+		w.setSpatialGuardStage(policy.GuardStage, policy.Revision)
 	}
 	seat.Space = w.spaceAt(seat.Position)
 	w.state.Seats[change.Actor] = seat
@@ -324,7 +336,7 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 		previous := seat.Position
 		if player.Position != nil && seat.fighter().Health > 0 {
 			point := spatial.Point{X: player.Position.X, Y: player.Position.Y, Z: player.Position.Z}
-			if point != previous {
+			if point != previous && seat.allowsActivity(point) {
 				allowed, vault := w.positionVerdict(previous, point, seat)
 				switch {
 				case allowed:
@@ -358,7 +370,9 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 		}
 		if command.Kind == combat.SwitchFighterAction {
 			if !w.layout.ForbidCharacterSwitch && len(command.Payload) == 1 {
-				frame.CommandApplied[i] = w.switchFighter(seat, int(command.Payload[0]))
+				if !w.layout.ForbidCharacterSwitch && (seat.Activity == nil || !seat.Activity.LockCharacterSwitch) {
+					frame.CommandApplied[i] = w.switchFighter(seat, int(command.Payload[0]))
+				}
 			}
 			continue
 		}
@@ -600,12 +614,13 @@ func (w *spatialExpedition) RestoreReplayState(data []byte) error {
 	if state.Revision != w.state.Revision || len(state.Seats) > w.config.MaxPlayers ||
 		state.Seats == nil || state.GuardHealth == nil || state.GuardUntil == nil || state.Resident == nil ||
 		state.NextFighter < firstFormationActor || state.NextFighter > spatialGuardBase ||
-		!state.Dungeon.valid(w.layout.Dungeon, state.Tick) || !state.WorldRank.Valid() {
+		!state.Dungeon.valid(w.layout.Dungeon, state.Tick) || !state.WorldRank.Valid() || !state.GuardStage.ValidFor(len(w.guards)) {
 		return errors.New("spatial checkpoint belongs to a different map or room configuration")
 	}
 	used := make(map[netcode.ActorID]bool)
 	for id, seat := range state.Seats {
 		if id == 0 || id >= firstFormationActor || seat == nil ||
+			!w.validSpatialActivity(seat.Activity) ||
 			(seat.Formation != nil) != w.layout.UsesSpatialFormation() ||
 			w.spaceAt(seat.Position) != seat.Space || !w.allowsPosition(seat.Position, seat.Position, seat) {
 			return fmt.Errorf("invalid spatial checkpoint seat %d", id)
@@ -652,7 +667,7 @@ func (w *spatialExpedition) RestoreReplayState(data []byte) error {
 		}
 	}
 	for id, until := range state.GuardUntil {
-		if int(id) >= len(w.guards) || until < state.Tick {
+		if int(id) >= len(w.guards) || until < state.Tick || state.GuardStage != nil && !state.GuardStage.Allows(id+1) {
 			return fmt.Errorf("invalid spatial checkpoint active guard %d", id)
 		}
 		if resident, found := state.Resident[w.guardRegion[id]]; !found || resident.ActiveUntil < until {

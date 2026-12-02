@@ -163,9 +163,17 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 		return err
 	}
 	for _, cursor := range archive.Quests {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO player_quests (account_id,quest_key,step_key,entered,completed,playing,objective_count,world_id,entry_authorized)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9)`, account, cursor.Key, cursor.Step, cursor.Entered,
-			cursor.Completed, cursor.Playing, cursor.Count, questWorlds[cursor.Key], cursor.EntryAuthorized); err != nil {
+		var receipt []byte
+		if cursor.RewardReceipt != nil {
+			var err error
+			receipt, err = json.Marshal(cursor.RewardReceipt)
+			if err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO player_quests (account_id,quest_key,step_key,entered,completed,playing,objective_count,world_id,entry_authorized,reward_receipt)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,$10::jsonb)`, account, cursor.Key, cursor.Step, cursor.Entered,
+			cursor.Completed, cursor.Playing, cursor.Count, questWorlds[cursor.Key], cursor.EntryAuthorized, receipt); err != nil {
 			return err
 		}
 		if quest, _ := catalog.find(cursor.Key); cursor.Entered && quest.Kind == "main" {
@@ -202,7 +210,7 @@ func validImportedContinuity(archive accountPlayerSaveExport, sourceCharacters [
 			return false
 		}
 		if claim := tally.Claim; claim != nil && (claim.Key != tally.Key || claim.ClaimedAt.IsZero() ||
-			tally.CompletedAt == nil || claim.ClaimedAt.Before(*tally.CompletedAt) || !validAchievementReward(claim.Reward)) {
+			tally.CompletedAt == nil || claim.ClaimedAt.Before(*tally.CompletedAt) || !validRewardItems(claim.Reward)) {
 			return false
 		}
 		objectives[tally.Key] = true
@@ -297,6 +305,9 @@ func validImportedQuests(catalog questCatalog, cursors []questCursor) bool {
 			cursor.Entered && quest.Kind == "main" && main ||
 			cursor.Entered && quest.Kind != "main" && quest.restrictsActivity() && entered ||
 			quest.Required && !cursor.Entered && !cursor.Completed {
+			return false
+		}
+		if receipt := cursor.RewardReceipt; receipt != nil && (!cursor.Completed || !receipt.QuestReward.valid() || receipt.GrantedAt.IsZero()) {
 			return false
 		}
 		entered = entered || cursor.Entered && quest.Kind != "main" && quest.restrictsActivity()

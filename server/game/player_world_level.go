@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
@@ -109,11 +110,11 @@ func (start PlayerStart) WithProgression(config *PlayerProgressRules) (PlayerSta
 		if !found && key == defaultBreakthroughKey(level) && start.mode != "" {
 			quest = QuestDefinition{Key: key, Name: fmt.Sprintf("%d 级突破", level), Kind: "side",
 				Steps: []QuestStep{{Key: "camp", Text: "回到营地确认等级突破", Mode: start.mode,
-					Reach: &QuestReach{Position: exploration.Point{X: start.position.X, Z: start.position.Z}, Radius: 500}}}}
+					Reach: &QuestReach{Position: spatial.Point(start.position), Radius: 500}}}}
 			start.quests = append(start.quests, quest)
 			found = true
 		}
-		if !found || quest.AutoAccept || quest.Replayable {
+		if !found || quest.AutoAccept {
 			return PlayerStart{}, fmt.Errorf("level %d breakthrough requires an existing nonautomatic quest", level)
 		}
 	}

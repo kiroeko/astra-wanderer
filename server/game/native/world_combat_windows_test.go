@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -182,10 +183,16 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 	call(origin, roomPath+"/collections/rank-cache/claim", player.AccessToken,
 		map[string]any{"character_id": protagonist, "generation": 1}, nil, http.StatusOK)
 	gate := "/quests/" + progression.BreakthroughQuests[10]
-	playerBody := `{"character_id":"` + protagonist + `"}`
 	change(origin, http.MethodPut, "/v1"+gate, player.AccessToken, "", http.StatusOK)
-	change(origin, http.MethodPut, roomPath+gate+"/participation", player.AccessToken, playerBody, http.StatusOK)
-	change(origin, http.MethodPut, roomPath+gate+"/steps/camp/complete", player.AccessToken, playerBody, http.StatusOK)
+	var quests []game.QuestView
+	call(second, "/v1/quests", player.AccessToken, nil, &quests, http.StatusOK)
+	index := slices.IndexFunc(quests, func(quest game.QuestView) bool { return quest.Key == progression.BreakthroughQuests[10] })
+	if index < 0 {
+		t.Fatal("missing breakthrough quest")
+	}
+	questBody := fmt.Sprintf(`{"character_id":%q,"attempt":%d}`, protagonist, quests[index].Attempt)
+	change(origin, http.MethodPut, roomPath+gate+"/participation", player.AccessToken, questBody, http.StatusOK)
+	change(origin, http.MethodPut, roomPath+gate+"/steps/camp/complete", player.AccessToken, questBody, http.StatusOK)
 	var save game.PlayerSave
 	call(second, "/v1/player-save", player.AccessToken, nil, &save, http.StatusOK)
 	if save.WorldLevel != 2 || save.UnlockedWorldLevel != 2 {
@@ -288,7 +295,7 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 	}
 	rewardPath := roomPath + "/boss-rewards/" + station
 	for range 2 {
-		change(origin, http.MethodPut, rewardPath, player.AccessToken, playerBody, http.StatusOK)
+		change(origin, http.MethodPut, rewardPath, player.AccessToken, fmt.Sprintf(`{"character_id":%q}`, protagonist), http.StatusOK)
 	}
 	var stamina game.StaminaView
 	call(second, "/v1/player-save/stamina", player.AccessToken, nil, &stamina, http.StatusOK)

@@ -37,7 +37,7 @@ type AchievementClaimReceipt struct {
 	ClaimedAt time.Time          `json:"claimed_at"`
 }
 
-func validAchievementReward(reward []assets.ItemStack) bool {
+func validRewardItems(reward []assets.ItemStack) bool {
 	if len(reward) == 0 || len(reward) > 16 {
 		return false
 	}

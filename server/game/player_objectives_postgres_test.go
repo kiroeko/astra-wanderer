@@ -107,7 +107,8 @@ func TestPostgresStableDefeatAndPassiveObjectives(t *testing.T) {
 	action := func(step string, op questAction) {
 		t.Helper()
 		commit(func(tx *sql.Tx) error {
-			_, _, err := s.changeRoomQuestTx(ctx, tx, owner.AccountID, step, op, member, story, "npc-start")
+			attempt := questAttemptForTest(t, ctx, tx, owner.AccountID, story.Key)
+			_, _, err := s.changeRoomQuestTx(ctx, tx, owner.AccountID, step, op, member, story, "npc-start", attempt)
 			return err
 		})
 	}
@@ -153,7 +154,8 @@ func TestPostgresStableDefeatAndPassiveObjectives(t *testing.T) {
 	finishPuzzle := func(expected error) {
 		t.Helper()
 		_, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (QuestView, error) {
-			view, _, err := s.changeRoomQuestTx(ctx, tx, owner.AccountID, "mechanisms", completeQuestStep, member, puzzle, "")
+			attempt := questAttemptForTest(t, ctx, tx, owner.AccountID, puzzle.Key)
+			view, _, err := s.changeRoomQuestTx(ctx, tx, owner.AccountID, "mechanisms", completeQuestStep, member, puzzle, "", attempt)
 			return view, err
 		})
 		if !errors.Is(err, expected) {

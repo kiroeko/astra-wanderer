@@ -60,7 +60,7 @@ func (start PlayerStart) WithObjectives(definitions []ObjectiveDefinition, layou
 		if !rule.validCondition(layout, start.quests) {
 			return PlayerStart{}, fmt.Errorf("invalid condition for objective %q", rule.Key)
 		}
-		if rule.Kind == objectiveAchievement && !validAchievementReward(rule.Reward) ||
+		if rule.Kind == objectiveAchievement && !validRewardItems(rule.Reward) ||
 			rule.Kind == objectiveBattlePass && len(rule.Reward) != 0 {
 			return PlayerStart{}, fmt.Errorf("invalid reward for objective %q", rule.Key)
 		}
