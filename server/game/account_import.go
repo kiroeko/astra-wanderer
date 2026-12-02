@@ -54,6 +54,9 @@ func prepareAccountImportData(raw json.RawMessage, sourceCharacters []string, st
 		if !keys.Valid(player.WorldID, 64) || !keys.Valid(player.WorldMode, 64) || !keys.Valid(player.ResumeMap, 64) ||
 			!slices.Contains(sourceCharacters, player.ProtagonistID) || !slices.Contains(sourceCharacters, player.ResumeCharacterID) ||
 			!validArchivedPlayerRank(player.WorldProgress) || !player.Stamina.valid() || player.Health != nil ||
+			player.OverflowExperience < 0 || player.OverflowExperience >= maxPlayerExperience ||
+			player.OverflowExperience > 0 && player.UnlockedWorldLevel != maxWorldLevel ||
+			!player.Profile.valid(sourceCharacters) || !validArchivedDungeonLineups(player.DungeonLineups, sourceCharacters) ||
 			player.RequiredQuest != nil || player.MainQuest != nil || len(player.ActiveQuests) != 0 || player.Dialogue != nil ||
 			!validImportedQuests(start.quests, player.Quests) ||
 			!validImportedContinuity(*player, sourceCharacters) || !validImportedWorlds(start, *player, sourceCharacters) {
@@ -125,7 +128,8 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET player_experience=$2,world_level=$3,unlocked_world_level=$4,
-		world_change_after=$5 WHERE account_id=$1`, account, save.PlayerExperience, save.WorldLevel, save.UnlockedWorldLevel, save.WorldChangeAfter); err != nil {
+		world_change_after=$5,overflow_experience=$6,world_level_revision=world_level_revision+1 WHERE account_id=$1`,
+		account, save.PlayerExperience, save.WorldLevel, save.UnlockedWorldLevel, save.WorldChangeAfter, archive.OverflowExperience); err != nil {
 		return err
 	}
 	var priorMain string
@@ -144,11 +148,11 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 	}
 	for _, saved := range archive.Formations {
 		formation := Formation{Name: saved.Name, Active: saved.Active, Characters: make([]string, len(saved.Characters)),
-			EquipmentPresets: make(map[string]string, len(saved.EquipmentPresets))}
+			EquipmentOverrides: make(map[string]map[string]string, len(saved.EquipmentOverrides))}
 		for i, character := range saved.Characters {
 			formation.Characters[i] = mapping[character]
-			if preset, found := saved.EquipmentPresets[character]; found {
-				formation.EquipmentPresets[mapping[character]] = preset
+			if overrides, found := saved.EquipmentOverrides[character]; found {
+				formation.EquipmentOverrides[mapping[character]] = overrides
 			}
 		}
 		if _, err := writeFormation(ctx, tx, account, formation); err != nil {
@@ -169,6 +173,9 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 				return err
 			}
 		}
+	}
+	if err := restorePlayerPresentation(ctx, tx, account, archive, mapping); err != nil {
+		return err
 	}
 	return restoreAccountContinuity(ctx, tx, account, archive, mapping)
 }

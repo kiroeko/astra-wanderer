@@ -36,14 +36,28 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 80*time.Second)
 	defer cancel()
 	store, work, executable, config := preparePersonalRecoveryHost(t, ctx, dsn, dll, 0, false)
+	ranks := make(exploration.WorldLootTable, exploration.MaxWorldLevel)
+	for level := uint32(1); level <= exploration.MaxWorldLevel; level++ {
+		ranks[level] = []exploration.LootEntry{{Item: "rank-marker", Probability: 10_000,
+			MinQuantity: int64(level) * 2, MaxQuantity: int64(level) * 2}}
+	}
+	ranks[1] = append(ranks[1], exploration.LootEntry{Item: "rank-direct", Probability: 10_000,
+		MinQuantity: 3, MaxQuantity: 3, Direct: true})
 	layout := exploration.Layout{Key: "expedition", Name: "Ranked forest", Capacity: 4,
 		Bounds: residencyRect(-2_000, -2_000, 12_000, 2_000), DetectionRange: 1_000,
 		Guards:         []exploration.Point{{X: 600}, {X: 3_000}, {X: 5_500}, {X: 8_000}},
 		GuardSpawnKeys: []string{"entry", "east", "far", "summit"}, OrdinaryGuardRespawnSeconds: 120,
-		Drop: &exploration.Drop{Item: "rank-marker", Quantity: 2},
+		Drop:      &exploration.Drop{Item: "rank-marker", Quantity: 2},
+		GuardLoot: []exploration.GuardLootRule{{Guard: 1, Ranks: ranks}},
+		BossRewards: []exploration.BossRewardRule{{Guard: 4, Radius: 1_500, StaminaCost: 40,
+			Items: []exploration.Drop{{Item: "summit-reward", Quantity: 1}}}},
 		CollectionNodes: []exploration.CollectionNode{{Key: "rank-cache", Name: "Rank cache", Kind: exploration.CollectionChest,
 			Radius: 500, PlayerXP: 10, Reward: exploration.Drop{Item: "cache-marker", Quantity: 1}}}}
 	mapFile := filepath.Join(work, "ranked-forest.json")
+	progression := game.DefaultPlayerProgressRules()
+	for i := range progression.ExperienceThresholds {
+		progression.ExperienceThresholds[i] = int64(i)
+	}
 	writeJSON := func(path string, value any) {
 		t.Helper()
 		data, err := json.Marshal(value)
@@ -60,7 +74,7 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 			"cluster_key": rand.Text() + rand.Text(), "dll": dll, "exploration_config": mapFile,
 			"effect_journal_directory": filepath.Join(work, "effects")},
 		"gameplay": map[string]any{"enabled_modes": []string{"expedition"},
-			"player_progression": game.PlayerProgressRules{ExperienceThresholds: []int64{0, 10}, WorldUnlockLevels: []int{1, 2}}}})
+			"player_progression": progression}})
 	origin, _ := startProductionRecoveryHost(t, ctx, executable, config, work, rand.Text())
 	call := func(base, path, token string, input, output any, expected int) {
 		t.Helper()
@@ -147,7 +161,7 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 		}
 	}
 	owner := join(entry.Grant)
-	assertStrength(owner.welcome.Baseline, ArenaNPC, 50, 8, 2)
+	assertStrength(owner.welcome.Baseline, ArenaNPC, 50, 8, 0)
 	second, _ := startProductionRecoveryHost(t, ctx, executable, config, work, rand.Text())
 	visitor, visitorCharacter := createPlayer(second)
 	worldPath := "/v1/personal-worlds/" + room.WorldID
@@ -159,14 +173,19 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 		t.Fatal("the guest entered a different world room")
 	}
 	guest := join(guestGrant)
-	assertStrength(guest.welcome.Baseline, ArenaNPC, 50, 8, 2)
+	assertStrength(guest.welcome.Baseline, ArenaNPC, 50, 8, 0)
 	roomPath := "/v1/rooms/" + room.ID
 	call(origin, roomPath+"/collections/rank-cache/claim", player.AccessToken,
 		map[string]any{"character_id": protagonist, "generation": 1}, nil, http.StatusOK)
+	gate := "/quests/" + progression.BreakthroughQuests[10]
+	playerBody := `{"character_id":"` + protagonist + `"}`
+	change(origin, http.MethodPut, "/v1"+gate, player.AccessToken, "", http.StatusOK)
+	change(origin, http.MethodPut, roomPath+gate+"/participation", player.AccessToken, playerBody, http.StatusOK)
+	change(origin, http.MethodPut, roomPath+gate+"/steps/camp/complete", player.AccessToken, playerBody, http.StatusOK)
 	var save game.PlayerSave
 	call(second, "/v1/player-save", player.AccessToken, nil, &save, http.StatusOK)
 	if save.WorldLevel != 2 || save.UnlockedWorldLevel != 2 {
-		t.Fatalf("the cache did not immediately unlock and apply world rank two: %+v", save.WorldProgress)
+		t.Fatalf("the breakthrough did not immediately apply world rank two: %+v", save.WorldProgress)
 	}
 	readSnapshot := func(link *fighterLink, until func(*wire.Snapshot) bool) *wire.Snapshot {
 		t.Helper()
@@ -196,7 +215,7 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 	paired := moveUntil(guest, ArenaNPC+1, 78)
 	assertStrength(paired, ArenaNPC+1, 78, 9, 3)
 	ready := readSnapshot(owner, func(snapshot *wire.Snapshot) bool { return snapshot.Tick >= paired.Tick })
-	assertStrength(ready, ArenaNPC, 50, 8, 2)
+	assertStrength(ready, ArenaNPC, 50, 8, 0)
 	actorIndex := slices.IndexFunc(ready.Actors, func(actor *wire.Actor) bool { return actor.Id == ready.ControlledActorId })
 	if actorIndex < 0 {
 		t.Fatal("the owner has no controlled fighter")
@@ -219,6 +238,11 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 			WHERE world_id=$1 AND room_id=$2 AND guard_actor=$3 AND item_key='rank-marker'`, room.WorldID, room.ID, uint32(ArenaNPC)).
 			Scan(&count, &quantity) == nil && count == 2 && quantity == 4
 	})
+	var credited int
+	if err := store.DB().QueryRowContext(ctx, `SELECT count(*) FROM item_stacks
+		WHERE character_id IN ($1,$2) AND item_key='rank-direct' AND quantity=3`, protagonist, visitorCharacter).Scan(&credited); err != nil || credited != 2 {
+		t.Fatalf("the defeat did not grant the same direct reward to both players: %d (%v)", credited, err)
+	}
 	change(second, http.MethodDelete, worldPath+"/presence/"+visitorCharacter, visitor.AccessToken, "", http.StatusNoContent)
 	guest.endpoint.Close()
 	var view directory.RoomView
@@ -235,5 +259,42 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 	change(second, http.MethodPut, "/v1/player-save/world-level", player.AccessToken, `{"level":1}`, http.StatusOK)
 	lowered := moveUntil(owner, ArenaNPC+3, 50)
 	assertStrength(lowered, ArenaNPC+2, 63, 9, 3)
-	assertStrength(lowered, ArenaNPC+3, 50, 8, 2)
+	assertStrength(lowered, ArenaNPC+3, 50, 8, 0)
+
+	actorIndex = slices.IndexFunc(lowered.Actors, func(actor *wire.Actor) bool { return actor.Id == lowered.ControlledActorId })
+	if actorIndex < 0 {
+		t.Fatal("the owner has no fighter for the boss")
+	}
+	fighter = lowered.Actors[actorIndex]
+	payload = binary.LittleEndian.AppendUint32(nil, fighter.MotionRevision)
+	payload = binary.LittleEndian.AppendUint32(payload, uint32(ArenaNPC+3))
+	sendUDP(t, owner.endpoint, owner.conn, &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
+		Epoch: lowered.Epoch, Sequence: 2, IssuedTick: lowered.Tick, Kind: ArenaMelee, ControlledActorId: fighter.Id, Payload: payload,
+		View: &wire.RenderView{FromTick: lowered.Tick, ToTick: lowered.Tick},
+	}}})
+	var station string
+	awaitRecovery(t, ctx, func() bool {
+		return store.DB().QueryRowContext(ctx, "SELECT id FROM world_boss_rewards WHERE room_id=$1", room.ID).Scan(&station) == nil
+	})
+	statusPath := roomPath + "/exploration?character_id="
+	var explorationView game.ExplorationStatus
+	call(origin, statusPath+protagonist, player.AccessToken, nil, &explorationView, http.StatusOK)
+	if len(explorationView.BossRewards) != 1 || explorationView.BossRewards[0].ID != station {
+		t.Fatalf("owner did not see their boss reward: %+v", explorationView.BossRewards)
+	}
+	rewardPath := roomPath + "/boss-rewards/" + station
+	for range 2 {
+		change(origin, http.MethodPut, rewardPath, player.AccessToken, playerBody, http.StatusOK)
+	}
+	var stamina game.StaminaView
+	call(second, "/v1/player-save/stamina", player.AccessToken, nil, &stamina, http.StatusOK)
+	if stamina.Balance != 260 {
+		t.Fatalf("boss reward did not charge stamina exactly once: %+v", stamina)
+	}
+	call(second, "/v1/player-save/world-visits/"+player.ID, visitor.AccessToken, struct{}{}, nil, http.StatusNoContent)
+	change(second, http.MethodPut, worldPath+"/visit-requests/"+visitor.ID, player.AccessToken, `{"allow":true}`, http.StatusNoContent)
+	call(second, worldPath+"/visit", visitor.AccessToken, map[string]string{"character_id": visitorCharacter}, &guestGrant, http.StatusOK)
+	join(guestGrant)
+	guestBody := `{"character_id":"` + visitorCharacter + `"}`
+	change(origin, http.MethodPut, rewardPath, visitor.AccessToken, guestBody, http.StatusNotFound)
 }

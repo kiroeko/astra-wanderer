@@ -166,7 +166,7 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "room-membership", lobby, worker], check=True, timeout=26)
     with game_host(exe, native, directory, env, "profile-entry") as lobby:
         with game_host(exe, native, directory, env, "profile-worker") as worker:
-            subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "account-profile", lobby, worker], check=True, timeout=30)
+            check_account_profile(lobby, worker, operator_username, operator_password, postgres, env)
     with game_host(exe, native, directory, env, "data-entry") as lobby:
         with game_host(exe, native, directory, env, "data-worker") as worker:
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "account-data", lobby, worker], check=True, timeout=45)
@@ -273,6 +273,20 @@ def expect_http(code, call):
             return
         raise
     raise RuntimeError(f"Expected HTTP {code}")
+
+
+def check_account_profile(lobby, worker, operator_username, operator_password, postgres, env):
+    login = {"username": secrets.token_hex(12), "password": secrets.token_hex(24)}
+    account = request(lobby, "/v1/accounts", dict(login, display_name="Profile original"))
+    complete_fixture_tutorial(postgres, account["id"])
+    operator = request(worker, "/v1/admin/sessions", {"identifier": operator_username,
+                       "password": operator_password})["access_token"]
+    character, = request(worker, f"/v1/admin/accounts/{account['id']}/characters", token=operator)
+    request(worker, f"/v1/admin/characters/{character['id']}/grants",
+            {"item": {"key": "rename-card", "quantity": 2}, "reason": "Profile fixture"},
+            operator, request_key="profile-rename-fixture")
+    subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "account-profile", lobby, worker],
+                   input=json.dumps(login).encode("utf-8"), check=True, timeout=30)
 
 
 def check_storage(entry, host):

@@ -26,13 +26,16 @@ type accountGameExport struct {
 
 type accountPlayerSaveExport struct {
 	PlayerSave
-	Stamina    staminaBalance       `json:"stamina"`
-	Worlds     []accountWorldExport `json:"worlds"`
-	Quests     []questCursor        `json:"quests"`
-	Objectives []objectiveTally     `json:"objectives,omitempty"`
-	Vitals     map[string]int32     `json:"vitals"`
-	BondMicros map[string]int64     `json:"bond_control_micros,omitempty"`
-	Formations []Formation          `json:"formations"`
+	Profile            accountPlayerProfile        `json:"profile"`
+	DungeonLineups     map[string]DungeonSelection `json:"dungeon_lineups,omitempty"`
+	OverflowExperience int64                       `json:"overflow_experience,omitempty"`
+	Stamina            staminaBalance              `json:"stamina"`
+	Worlds             []accountWorldExport        `json:"worlds"`
+	Quests             []questCursor               `json:"quests"`
+	Objectives         []objectiveTally            `json:"objectives,omitempty"`
+	Vitals             map[string]int32            `json:"vitals"`
+	BondMicros         map[string]int64            `json:"bond_control_micros,omitempty"`
+	Formations         []Formation                 `json:"formations"`
 }
 
 type accountFarmExport struct {
@@ -72,6 +75,10 @@ func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.Ra
 		if err != nil {
 			return nil, fmt.Errorf("export player stamina: %w", err)
 		}
+		if err := tx.QueryRowContext(ctx, "SELECT overflow_experience FROM player_saves WHERE account_id=$1", account).
+			Scan(&archive.PlayerSave.OverflowExperience); err != nil {
+			return nil, fmt.Errorf("export overflow experience: %w", err)
+		}
 		archive.PlayerSave.Formations, err = readFormations(ctx, tx, account)
 		if err != nil {
 			return nil, fmt.Errorf("export formations: %w", err)
@@ -79,11 +86,15 @@ func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.Ra
 		if err := readAccountContinuity(ctx, tx, account, archive.PlayerSave); err != nil {
 			return nil, err
 		}
+		if err := exportPlayerPresentation(ctx, tx, account, archive.PlayerSave); err != nil {
+			return nil, fmt.Errorf("export profile and dungeon lineups: %w", err)
+		}
 	case !postgres.IsMissing(err):
 		return nil, fmt.Errorf("export player save: %w", err)
 	}
 	archive.ExplorationDrops, err = exportGameRows(ctx, tx, account, &rows, &bytes, `SELECT
-		d.id, d.room_id, d.map_key, d.world_id, d.character_id, d.position_x, d.position_z, d.item_key,
+		d.id, d.room_id, d.defeat_epoch, d.defeat_tick, d.guard_actor, d.map_key, d.world_id, d.character_id,
+		d.position_x, d.position_y, d.position_z, d.space_id, d.item_key,
 		d.quantity, d.expires_at, d.claimed_at
 		FROM characters c JOIN exploration_drops d ON d.character_id = c.id
 		WHERE c.account_id = $1 ORDER BY d.id`)

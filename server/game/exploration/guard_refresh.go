@@ -20,7 +20,7 @@ func (m Layout) validateGuardSpawnKeys() error {
 	if len(m.GuardSpawnKeys) == 0 && m.OrdinaryGuardRespawnSeconds == 0 {
 		return nil
 	}
-	if len(m.GuardSpawnKeys) != len(m.Guards) {
+	if len(m.GuardSpawnKeys) != m.DungeonGuardCount() {
 		return fmt.Errorf("exploration map %q requires one spawn key per guard", m.Key)
 	}
 	seen := make(map[string]bool, len(m.GuardSpawnKeys))
@@ -50,7 +50,8 @@ func (m Layout) DecodeRoomStart(data []byte, rate uint32) (WorldRank, []GuardCoo
 	}
 	rank, valid := DecodeWorldRank(data[:worldRankBytes])
 	data = data[worldRankBytes:]
-	if !valid || m.OrdinaryGuardRespawnSeconds == 0 && len(data) != 0 || len(data)%6 != 0 || len(data)/6 > len(m.Guards) {
+	guardCount := m.DungeonGuardCount()
+	if !valid || m.OrdinaryGuardRespawnSeconds == 0 && len(data) != 0 || len(data)%6 != 0 || len(data)/6 > guardCount {
 		return WorldRank{}, nil, netcode.ErrInvalidWorldState
 	}
 	seen := make(map[uint32]bool, len(data)/6)
@@ -61,7 +62,7 @@ func (m Layout) DecodeRoomStart(data []byte, rate uint32) (WorldRank, []GuardCoo
 	for len(data) > 0 {
 		spawn := uint32(binary.LittleEndian.Uint16(data))
 		ticks := binary.LittleEndian.Uint32(data[2:])
-		if spawn == 0 || int(spawn) > len(m.Guards) || seen[spawn] || ticks == 0 || ticks > MaxGuardRefreshSeconds*rate {
+		if spawn == 0 || int(spawn) > guardCount || seen[spawn] || ticks == 0 || ticks > MaxGuardRefreshSeconds*rate {
 			return WorldRank{}, nil, netcode.ErrInvalidWorldState
 		}
 		seen[spawn] = true

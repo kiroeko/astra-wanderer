@@ -521,7 +521,7 @@ func (e *expedition) frameActors() []netcode.ActorState {
 	for _, npc := range e.npcs[:e.last.npcCount] {
 		guard := e.actorID(npc.code)
 		view := &combat.View{}
-		if e.layout.Drop != nil && !e.isCriticalGuard(guard) {
+		if e.layout.CanPreviewGuardDrop(guard) {
 			view.GuardDropQuantity = uint32(e.layout.GuardRewardAtLevel(*e.layout.Drop, e.guardWorldLevel(npc)).Quantity)
 		}
 		actors = append(actors, fighterState(guard, npc.fighter, e.guardRevision(guard), 0, e.tick, view))

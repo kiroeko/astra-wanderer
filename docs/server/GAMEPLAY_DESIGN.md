@@ -73,17 +73,33 @@ Godot 的地面拾取、开箱和采集可在交互时立即显示取得效果�
 
 ### 掉落资格和有效期
 
-守卫倒下时记录已入房的席位，包含仍保留原角色的重连席。`drop_audience` 默认是 `room`，为这些玩家各留一份。`finisher` 只分给打出最后一击的玩家。地面掉落归各自领取者，作用域包含房间、epoch、地图和世界。原地接管保留该实例。若世界重开了新房间，上一实例的地面物品随之结束。未领掉落到期后分批清理，已领收据留给重试及审计。
+守卫倒下时记录已入房的席位，包含有效重连席及阵亡角色所在的席位。普通守卫的分档表以一次击杀为单位抽取，用同一结果给名单上的每名玩家生成一份奖励。概率和数量使用开战时锁定的档。后入场的玩家从下一次击杀开始参与分配。各人独立拾取自己的一份。掉落按房间实例、地图、世界和空间筛选，拾取再核对权威坐标和交互范围。原席重连或离开后回到同一实例继续沿用已有的一份，未领物品到期后分批清理。
 
-关键遭遇默认直接发到背包。场景完成、每个领取者的发放收据、背包和资产流水在同一事务提交。可以将非重要的遭遇奖励配置为限时地面掉落。临时地图按活动或任务的结束规则发放奖励，普通守卫不生成地面掉落。[个人世界掉落](PLAYER_WORLDS.md#关键遭遇和个人掉落) · [实例与入账回归](../../server/game/exploration_loot_instance_postgres_test.go)
+普通怪的 `direct` 奖励和默认的关键遭遇奖励在战果入账时直接发给对应玩家。直接奖励、库存和流水与战果使用同一事务。关键遭遇可配置限时地面奖励，并可指定仅最后一击者领取。房主宝箱和固定单件采集奖励走节点事务，奖励随本次开箱或采集回执一起确认。临时地图按各自的活动或任务配置发放奖励。[个人世界掉落](PLAYER_WORLDS.md#关键遭遇和个人掉落) · [实例与入账回归](../../server/game/exploration_loot_instance_postgres_test.go)
+
+## 玩家资料卡
+
+玩家资料以账号 ID 为公开索引。登录用户名和邮箱存放于平台身份模块。下面的资料卡读取使用公开展示名、外观、签名、生日月日和展示柜。自己的编辑视图另返回已解锁外观列表。角色详情复用自身成长视图中的角色数据和属性计算，并按普通出战编队解析该角色的实际配装。[业务规则](../gameplay/PLAYER_PROGRESSION.md#玩家资料卡)
+
+| 方法与路径 | 规则 |
+| --- | --- |
+| `GET /v1/player-profiles/{player}` | 登录玩家按公开玩家 ID 读资料卡。 |
+| `GET /v1/player-profiles/{player}/showcase/{character}` | 读指定展示柜角色的只读详情。 |
+| `GET /v1/player-save/profile` | 读自己的资料卡和外观解锁列表。 |
+| `PATCH /v1/player-save/profile` | 修改传入的外观和签名，填写一次生日，或提交新的 `showcase` 排列。空字符串清除头像框、称号或相应展示位。 |
+| `PATCH /v1/accounts/me` | 提交 `display_name`、上次读到的 `revision` 以及 `Idempotency-Key`。名字实际变化时扣一件改名道具。 |
+| `PUT /v1/admin/accounts/{account}/player-profile/signature-reset` | 有资料写权限的运营人员提交 `reason` 与 `Idempotency-Key` 后重置签名。 |
+| `PUT /v1/admin/accounts/{account}/player-profile/cosmetics/{kind}/{item}` | 使用同一运营权限、原因及幂等键发放已注册外观。 |
+
+扣道具、更新显示名和记录回执在同一事务完成。运营走已审计的资料修改入口。账号档案保存外观解锁与展示柜，导入时将展示位重映射到新存档角色。[资料卡、运营与重试回归](../../server/game/player_profiles_postgres_test.go)
 
 ## 玩家经验与世界等级
 
-玩家经验归账号存档。任务完成、采集或开箱及机关激活可以配置 `player_xp`，沿用各自的持久收据和事务，重试只加一次。玩家等级由累计经验得出，世界的最高解锁档和当前档分别保存。新档在同一次经验写入中立即生效并重开 24 小时冷却。
+玩家经验归账号存档。任务完成、采集或开箱及机关激活可以配置 `player_xp`，沿用各自的持久收据和事务，重试只加一次。玩家等级按累计经验和已完成的等级突破得出。七个突破任务各自核对门槛，完成后在同一事务应用已积存的经验、解锁并使用下一档世界等级、重开 24 小时冷却。升到 60 级后的溢出按配置换成账号货币，兑换余额与任务或交互一并提交。折合不满一单位货币的经验留到后续兑换。
 
 房主手动选择最高解锁档或低一档。改档事务先锁住该账号的永久世界，再查看访客席位与可调整时间。预留或已入场的有效客席都会挡住改档。重复提交当前档只读取结果，不延长冷却。位置和生命值保存只改续玩数据，账号档案会记录等级和冷却。[数值配置](CONFIGURATION.md#玩家等级和世界等级) · [事务验收](../../server/game/player_world_level_postgres_test.go)
 
-永久世界的探索守卫在每次遭遇开始时锁定世界档位及该地图已连接席位数。开战输入是权威守卫的首次追击或攻击、有效的玩家近战起手或投射物命中。区块唤醒只准备守卫。空闲守卫会把当前的预期生命和伤害同步给客户端，供首次攻击的本地预测使用。C++ 保留已开战守卫的生命上限、伤害及档位，休眠和房间检查点沿用这些值。普通怪刷新后重新确定强度。客户端用快照的当前掉落数量做本地表现，结算用该守卫锁定的档计算数量，再按击杀 tick 的个人资格分发。日常模拟不会查询 PostgreSQL。[冷区与检查点回归](../../server/game/native/expedition_scaling_test.go) · [双宿主 PostgreSQL 与 GNS 验收](../../server/game/native/world_combat_windows_test.go)
+永久世界的权威守卫在每次开战时按当时的世界档位和已连接席位数锁定强度。平面探索用首次追击、有效近战起手或投射物命中触发，锁定生命、伤害和掉落档位。当前 3D 探索守卫在首次有效命中锁定生命和掉落档位。区块唤醒只准备守卫。休眠和检查点保留交战值，刷新后的下一场重新取值。简单固定掉落可在客户端预览数量。分档随机奖励等服务端确认具体物品后显示，拾取交互仍可即时表现。[冷区与检查点回归](../../server/game/native/expedition_scaling_test.go) · [双宿主 PostgreSQL 与 GNS 验收](../../server/game/native/world_combat_windows_test.go)
 
 首次开房从世界房主的存档读取档位和修订，随第一拍记录。任务、采集物、机关奖励与手动改档在提交后向已开的地图发送修订。宿主每秒合批补读以覆盖发送中断，迟到修订不能覆盖新档。成长记录归玩家存档，房间仅保存开始新遭遇所需的投影和当前战斗的已锁定值。[数值配置](CONFIGURATION.md#开放世界遭遇强度)
 
@@ -93,7 +109,7 @@ Godot 的地面拾取、开箱和采集可在交互时立即显示取得效果�
 
 角色获取根据同一模板的累计次数处理。首次创建 1 级实例，后续六次各发一份专用命座材料，从第八次开始发出一次抽取所需道具和指定积分。获取与命座提升各有独立回执。第八次的故障注入验证了扣费、次数、到账和回执一起回滚，并发同键重试只发一次。[角色获取与命座回归](../../server/game/growth_postgres_test.go)
 
-装备和预设保存在所属角色。预设引用稳定装备实例，编队保存成员的预设选择，在正式入场时解析为战斗属性。装备等级归实例，销毁在同一写入清空相关槽位。存档导入重映射编队中的角色 ID，装备和预设 ID 保留在该角色的存档中。[配装、材料与档案回归](../../server/game/growth_equipment_postgres_test.go)
+装备实例和默认配装属于角色。普通编队与每个秘境分别保存 `equipment_overrides`。键依次为角色实例 ID 和槽位键，值是已拥有的装备实例 ID，或表示指定为空的 `""`。省略槽位时跟随角色默认值。保存编队时提交该编队当前全部覆盖，删去某个键即恢复跟随。在正式入场及读公开角色资料时解析相应槽位。销毁装备在同一事务清空角色配装与显式覆盖的引用，导入按角色 ID 重映射编队。[配装、材料与档案回归](../../server/game/growth_equipment_postgres_test.go)
 
 好感度按权威模拟的实际操控时间计算。每个 tick 只为在线席位当前操控且存活的角色累计，退场中的角色和断线保留的席位暂停。一段入场内的累计随模拟检查点保存，持久事务只消费超过上次水位的部分。换地图或释放后重新入场获得新计数段，账号档案保存总时间。[切人与断线回归](../../server/game/native/formation_expedition_test.go) · [事务与恢复回归](../../server/game/character_bonds_postgres_test.go)
 
@@ -140,6 +156,12 @@ Godot 的地面拾取、开箱和采集可在交互时立即显示取得效果�
 
 通关当拍仍在席位上的存活编队获得个人领奖资格，包括仍保有原席的断线玩家。鬼魂和只拿到入场票的预约席位无领取资格。奖励资格提交后开放领奖点，三分钟从资格落库时起算，取活动统一清场时间与该期限中的较早者。场内 `GET /v1/rooms/{room}/exploration` 的 `dungeon` 返回同一个截止时间和个人奖励。玩家到点调用 `PUT /v1/rooms/{room}/dungeon-reward`，提交 `character_id`。消耗资源、发奖、计一次领奖额度和记回执共用同一笔事务。重复提交返回原回执。[领奖事务回归](../../server/game/dungeon_rewards_postgres_test.go) · [延迟落库验收](../../server/game/native/dungeon_lifecycle_windows_test.go)
 
+## 账号体力与大世界 Boss
+
+`GET /v1/player-save/stamina` 返回按当前时间补算的体力余额、自然上限、每日恢复量及适用的下次恢复时间。新账号按当前阶段有初始满体力。`POST /v1/player-save/stamina/restore` 提交 `item` 及 `Idempotency-Key`，消耗一件已到账道具，保存恢复结果及回执。自然恢复、道具恢复和两类领奖共用账号余额。每次扣减在事务内先结算已过去的时间。[体力配置](CONFIGURATION.md#玩家资料卡与体力) · [阶段和恢复回归](../../server/game/player_stamina_test.go)
+
+配置了 Boss 奖励的守卫在倒下时冻结兑换模板、房间实例和当场的账号名单。此后入房的玩家无法领取该场奖励。`GET /v1/rooms/{room}/exploration` 在 `boss_rewards` 返回当前视野和空间内可见的个人奖励点与截止时间。到达后调用 `PUT /v1/rooms/{room}/boss-rewards/{reward}`，提交 `character_id`。房间确认当前角色的授权和位置，奖励事务核对账号资格和击杀后三分钟期限。扣体力、各项奖励和成功回执一起提交。未领过的奖励到期后作废，当前有效席位重试已成功请求时可以获取原回执。[Boss 资格、到期和回滚回归](../../server/game/world_boss_rewards_postgres_test.go)
+
 ## 秘境团灭与离场
 
 编队当前角色倒下后自动切换到存活角色。个人全队倒下时进入观战状态。所有出战编队倒下时整场失败。探索读接口的 `dungeon_run` 返回 `phase`、阶段截止 tick、当前交互目标、观战标记和失败或回程原因。阶段依次使用 `preparing`、`fighting`、`failed` 或 `cleared`，到期进入 `returning`。Godot 在整场失败时显示「确定」，服务端在失败十秒后走同一回程流程。[Godot 失败和回程验收](../../server/game/native/testdata/godot-dungeon-failure.gd)
@@ -168,3 +190,11 @@ python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --nativ
 ```
 
 本轮更新当前 v1 初始表。需要试玩新版本时，按预发布流程为它创建空 PostgreSQL 库并运行 `astra migrate`。[持久化数据规则](DATA.md)
+
+## 玩家资料、进度与奖励验收
+
+- 真实 PostgreSQL 回归覆盖默认资料与公开字段、外观解锁、生日只设一次、运营审计、改名耗材与重试。逐槽配装回归同时查普通编队、秘境选择和公开详情，并核对销毁和档案角色 ID 映射。[资料卡验证](../../server/game/player_profiles_postgres_test.go) · [逐槽配装验证](../../server/game/growth_equipment_postgres_test.go)
+- 等级门槛验证涵盖保留经验、按顺序完成七项突破、八档世界等级、改档冷却和满级货币折算。体力和奖励回归覆盖分阶段积攒体力、奖励入账失败后整笔回滚、重复扣费防护，以及 Boss 资格到期和未参战玩家的资格。[等级验证](../../server/game/player_world_level_postgres_test.go) · [体力验证](../../server/game/player_stamina_test.go) · [Boss 验证](../../server/game/world_boss_rewards_postgres_test.go)
+- 正式宿主与 GNS 验收使用两名世界玩家。开战后调整世界等级，原守卫继续按锁定档为两人生成等量奖励，直发条目各入一次背包。Boss 兑换在不同宿主读到同一体力余额，后进房者领不到旧场奖励。C# 跨宿主用例验证当前 v1 的逐槽 JSON、改名收据及改名时保留原 GNS 席位。[世界战斗联测](../../server/game/native/world_combat_windows_test.go) · [C# 跨宿主联测](../../client/network/Astra.Network.Tests/AccountProfileChecks.cs)
+
+正式验收脚本要求新增 PostgreSQL 回归实际报告通过。新资料卡、体力和 Boss 奖励点提供服务端接口，游戏内专用界面与正式怪物掉落表随之后的客户端及内容接入。[验收脚本](../../server/scripts/test_postgresql.py) · [启动配置](CONFIGURATION.md#玩家等级和世界等级)

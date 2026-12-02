@@ -22,8 +22,9 @@ var errDungeonLineupLocked = &httpapi.HTTPError{Status: http.StatusConflict, Cod
 	Message: "cancel readiness before editing the dungeon lineup"}
 
 type DungeonSelection struct {
-	Slots  []DungeonSlot `json:"slots"`
-	Active int           `json:"active"`
+	Slots              []DungeonSlot                `json:"slots"`
+	Active             int                          `json:"active"`
+	EquipmentOverrides map[string]map[string]string `json:"equipment_overrides,omitempty"`
 }
 
 type DungeonSlot struct {
@@ -73,11 +74,12 @@ func (s *Service) dungeonSelection(ctx context.Context, db worldStateReader, act
 	return selection, nil
 }
 
-func validateDungeonSelection(ctx context.Context, db worldStateReader, rule *DungeonLineup, account string, selection DungeonSelection) error {
+func (s *Service) validateDungeonSelection(ctx context.Context, db worldStateReader, rule *DungeonLineup, account string, selection DungeonSelection) error {
 	if len(selection.Slots) == 0 || len(selection.Slots) > rule.size() || selection.Active < 0 || selection.Active >= len(selection.Slots) {
 		return postgres.ErrInvalid
 	}
 	var seen []DungeonSlot
+	var owned []string
 	for _, slot := range selection.Slots {
 		if (slot.Character == "") == (slot.Trial == "") || slices.Contains(seen, slot) {
 			return postgres.ErrInvalid
@@ -94,9 +96,10 @@ func validateDungeonSelection(ctx context.Context, db worldStateReader, rule *Du
 			if _, err := characters.ReadOwned(ctx, db, account, slot.Character); err != nil {
 				return err
 			}
+			owned = append(owned, slot.Character)
 		}
 	}
-	return nil
+	return s.validateTeamEquipment(ctx, db, account, owned, selection.EquipmentOverrides)
 }
 
 func storeDungeonSelection(ctx context.Context, tx *sql.Tx, activity Activity, account string, selection DungeonSelection) error {
@@ -124,7 +127,7 @@ func (s *Service) ConfirmDungeonLineupTx(ctx context.Context, tx *sql.Tx, mode, 
 	if err != nil {
 		return err
 	}
-	if err := validateDungeonSelection(ctx, tx, activity.Dungeon.Lineup, account, selection); err != nil {
+	if err := s.validateDungeonSelection(ctx, tx, activity.Dungeon.Lineup, account, selection); err != nil {
 		return err
 	}
 	if !activity.Dungeon.Lineup.fixed() {
@@ -173,7 +176,7 @@ func (s *Service) editDungeonLineup(w http.ResponseWriter, r *http.Request, user
 		if frozen {
 			return struct{}{}, errDungeonLineupLocked
 		}
-		if err := validateDungeonSelection(ctx, tx, activity.Dungeon.Lineup, user.ID, selection); err != nil {
+		if err := s.validateDungeonSelection(ctx, tx, activity.Dungeon.Lineup, user.ID, selection); err != nil {
 			return struct{}{}, err
 		}
 		return struct{}{}, storeDungeonSelection(ctx, tx, activity, user.ID, selection)
@@ -225,7 +228,7 @@ func (s *Service) prepareDungeonFormation(ctx context.Context, activity Activity
 	if err != nil {
 		return nil, err
 	}
-	if err := validateDungeonSelection(ctx, db, activity.Dungeon.Lineup, account, selection); err != nil {
+	if err := s.validateDungeonSelection(ctx, db, activity.Dungeon.Lineup, account, selection); err != nil {
 		return nil, err
 	}
 	formation := combat.FormationAdmission{ID: activity.Key}
@@ -241,7 +244,7 @@ func (s *Service) prepareDungeonFormation(ctx context.Context, activity Activity
 			})
 			continue
 		}
-		member, err := s.ownedFormationMember(ctx, db, account, slot.Character, "")
+		member, err := s.ownedFormationMember(ctx, db, account, slot.Character, selection.EquipmentOverrides[slot.Character])
 		if err != nil {
 			return nil, err
 		}

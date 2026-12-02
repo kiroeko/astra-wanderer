@@ -11,7 +11,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -35,6 +34,7 @@ type CollectionNodeView struct {
 	Name        string            `json:"name"`
 	Kind        string            `json:"kind"`
 	Position    exploration.Point `json:"position"`
+	Height      int32             `json:"height,omitempty"`
 	Radius      int32             `json:"radius"`
 	Generation  int64             `json:"generation"`
 	Ready       bool              `json:"ready"`
@@ -72,7 +72,7 @@ func (s *Service) nearbyCollections(ctx context.Context, place lootLocation, pro
 		keys = append(keys, node.Key)
 		indices[node.Key] = index
 		locked := node.RequiresMechanism != "" && !opened[node.RequiresMechanism]
-		views[index] = CollectionNodeView{Key: node.Key, Name: node.Name, Kind: node.Kind, Position: node.Position,
+		views[index] = CollectionNodeView{Key: node.Key, Name: node.Name, Kind: node.Kind, Position: node.Position, Height: node.Height,
 			Radius: node.Radius, Generation: 1, Ready: !locked, Locked: locked,
 			PreviewItem: assets.ItemStack{Key: node.Reward.Item, Quantity: node.Reward.Quantity}}
 	}
@@ -144,26 +144,30 @@ func (s *Service) claimCollection(ctx context.Context, room string, caller ident
 			return postgres.ErrNotFound
 		}
 		awardsExperience = node.PlayerXP > 0
-		catalog, err := layout.CollisionCatalog()
-		if err != nil {
-			return err
+		var catalog *exploration.CollisionCatalog
+		if layout.Spatial == nil {
+			catalog, err = layout.CollisionCatalog()
+			if err != nil {
+				return err
+			}
 		}
 		actor := place.member.Actor
-		inRange := combat.ReadView(actor).GetHealth() > 0 && grid.InView(actor, 0, node.Position.X, node.Position.Z) &&
-			exploration.WithinRadius(node.Position, actor, node.Radius)
+		inRange := grid.InView(actor, actor.Space, node.Position.X, node.Position.Z) &&
+			withinDungeonPoint(layout, actor, node.SpatialPoint(), node.Radius)
 		receipt, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (CollectionReceipt, error) {
 			profile, err := member.LockCharacter(ctx, tx)
 			if err != nil {
 				return CollectionReceipt{}, err
 			}
 			var opened map[string]bool
-			if catalog.HasPuzzleDoors() || node.RequiresMechanism != "" {
+			if catalog != nil && (catalog.HasPuzzleDoors() || node.RequiresMechanism != "") {
 				opened, err = readOpenMechanisms(ctx, tx, place.worldID, place.mapKey)
 				if err != nil {
 					return CollectionReceipt{}, err
 				}
 			}
-			reachable := inRange && catalog.InteractionSegmentClear(exploration.Point{X: actor.X, Z: actor.Z}, node.Position, opened)
+			reachable := inRange && (catalog == nil ||
+				catalog.InteractionSegmentClear(exploration.Point{X: actor.X, Z: actor.Z}, node.Position, opened))
 			return s.claimCollectionTx(ctx, tx, place, profile, node, generation, reachable, opened)
 		})
 		return err
@@ -245,7 +249,7 @@ func (s *Service) claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootL
 	if err != nil {
 		return CollectionReceipt{}, err
 	}
-	if err := s.awardPlayerExperience(ctx, tx, profile.AccountID, node.PlayerXP); err != nil {
+	if err := s.awardPlayerExperience(ctx, tx, profile.AccountID, "collection/"+receipt.ID, node.PlayerXP); err != nil {
 		return CollectionReceipt{}, err
 	}
 	return receipt, s.objectives.record(ctx, tx, objectiveEvent{Kind: objectiveCollection, Map: place.mapKey, Source: node.Key,

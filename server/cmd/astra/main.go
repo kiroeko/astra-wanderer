@@ -354,6 +354,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		AdminOrigin: host.AdminOrigin, TrustedProxyCIDRs: host.TrustedProxyCIDRs, Logger: logger,
 		Templates:               settings.catalog.Templates().Public(),
 		InitializePlayer:        settings.catalog.PlayerStart().Initialize,
+		UpdatePlayerDisplayName: gameService.RenamePlayerTx,
 		DisableAccountSaveSlots: true, DisableGuestAccounts: true, DisablePersistentWorldGrants: true, GameDeviceTakeover: true,
 		Rewards: room.rewards, EffectStats: effectStats, PasswordReset: services.resetSender, UDPAuthority: room.authority, Platforms: services.platforms,
 		VerifyEmail:    services.verifyEmailSender,
@@ -400,6 +401,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	}
 	gameService.BindSettlementSignal(rooms.SignalPersonalResult)
 	gameService.RegisterRoutes(api)
+	gameService.RegisterProfileOperators(api.ProtectOperator)
 	prepare, finishPrepare := context.WithTimeout(stop, time.Minute)
 	err = api.PreparePersistence(prepare)
 	finishPrepare()

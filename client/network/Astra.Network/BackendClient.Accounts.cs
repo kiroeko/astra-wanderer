@@ -38,9 +38,9 @@ public sealed partial class BackendClient
     public Task<BackendAccount> AccountAsync(CancellationToken stop = default) =>
         AuthorizedAsync<BackendAccount>(HttpMethod.Get, "v1/accounts/me", null, stop);
 
-    /// <summary>Change the signed-in account's display name using the profile revision last read from the server.</summary>
-    public Task<BackendAccount> UpdateDisplayNameAsync(string displayName, string revision, CancellationToken stop = default) =>
-        AuthorizedAsync<BackendAccount>(HttpMethod.Patch, "v1/accounts/me", new { DisplayName = displayName, Revision = revision }, stop,
+    /// <summary>Change the display name using the last revision and a request key kept across retries.</summary>
+    public Task<BackendAccount> UpdateDisplayNameAsync(string displayName, string revision, string request, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendAccount>(HttpMethod.Patch, "v1/accounts/me", new { DisplayName = displayName, Revision = revision }, stop, request,
             updateSession: static (session, account) => session with { DisplayName = account.DisplayName });
 
     /// <summary>Download the complete v1 export. The caller chooses where to save the private document.</summary>

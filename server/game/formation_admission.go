@@ -15,7 +15,7 @@ import (
 func (s *Service) formationAdmission(ctx context.Context, account string, selected Formation, active string) (combat.FormationAdmission, error) {
 	formation := combat.FormationAdmission{ID: selected.ID, Active: active, Members: make([]combat.FormationMember, 0, len(selected.Characters))}
 	for _, id := range selected.Characters {
-		member, err := s.ownedFormationMember(ctx, s.Store.DB(), account, id, selected.EquipmentPresets[id])
+		member, err := s.ownedFormationMember(ctx, s.Store.DB(), account, id, selected.EquipmentOverrides[id])
 		if err != nil {
 			return combat.FormationAdmission{}, err
 		}
@@ -24,12 +24,12 @@ func (s *Service) formationAdmission(ctx context.Context, account string, select
 	return formation, formation.Validate()
 }
 
-func (s *Service) ownedFormationMember(ctx context.Context, db worldStateReader, account, id, preset string) (combat.FormationMember, error) {
+func (s *Service) ownedFormationMember(ctx context.Context, db worldStateReader, account, id string, overrides map[string]string) (combat.FormationMember, error) {
 	character, err := characters.ReadOwned(ctx, db, account, id)
 	if err != nil {
 		return combat.FormationMember{}, err
 	}
-	raw, err := characterAdmission(character, s.templates, s.growth, "", preset, nil)
+	raw, err := characterAdmission(character, s.templates, s.growth, "", overrides, nil)
 	if err != nil {
 		return combat.FormationMember{}, err
 	}

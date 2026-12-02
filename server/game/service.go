@@ -107,6 +107,7 @@ type Service struct {
 	objectives         objectiveCatalog
 	progression        PlayerProgressRules
 	stamina            StaminaRules
+	profiles           ProfileRules
 	worldPolicies      map[string]WorldPolicy
 	questHost          string
 	startingWorld      string
@@ -129,7 +130,7 @@ type Service struct {
 func NewService(store GameplayPersistence, configs GameplayConfigs, layouts map[string]*exploration.Layout,
 	growth GrowthRules, templates TemplateCatalog, start PlayerStart) *Service {
 	return &Service{Store: store, Configs: configs, layouts: layouts, growth: growth, templates: templates,
-		quests: start.quests, objectives: start.objectives, progression: start.progression, stamina: start.stamina,
+		quests: start.quests, objectives: start.objectives, progression: start.progression, stamina: start.stamina, profiles: start.profiles,
 		worldPolicies: start.worldPolicies, startingWorld: start.mode, questHost: rand.Text()}
 }
 

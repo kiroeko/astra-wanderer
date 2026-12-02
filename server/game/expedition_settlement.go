@@ -16,6 +16,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
@@ -46,7 +47,8 @@ type personalExpeditionResult struct {
 }
 
 func (result personalExpeditionResult) ordered() bool {
-	return len(result.Critical) > 0 || len(result.Refreshes) > 0
+	return len(result.Critical) > 0 || len(result.Refreshes) > 0 || len(result.Ordinary.Bosses) > 0 ||
+		slices.ContainsFunc(result.Ordinary.Drops, func(drop exploration.PersonalDrop) bool { return drop.Direct })
 }
 
 func stagePersonalResult(ctx context.Context, submit func(context.Context, outbox.Message) error, source directory.PersonalResultSource,
@@ -207,6 +209,12 @@ func (s *Service) writeExpeditionOutcomes(ctx context.Context, tx *sql.Tx, saved
 	if err := insertPersonalEncounterDrops(ctx, tx, pendingGuardDrops(ordinary)); err != nil {
 		return nil, false, err
 	}
+	if err := deliverDirectGuardLoot(ctx, tx, ordinary); err != nil {
+		return nil, false, err
+	}
+	if err := stageBossRewards(ctx, tx, ordinary); err != nil {
+		return nil, false, err
+	}
 	if err := s.recordDefeatProgress(ctx, tx, ordinary); err != nil {
 		return nil, false, err
 	}
@@ -214,6 +222,36 @@ func (s *Service) writeExpeditionOutcomes(ctx context.Context, tx *sql.Tx, saved
 		return nil, false, err
 	}
 	return declined, len(accepted) > 0 || len(ordinary.Defeats) > 0 || len(ordinary.Drops) > 0 || len(result.Refreshes) > 0, nil
+}
+
+func deliverDirectGuardLoot(ctx context.Context, tx *sql.Tx, rewards exploration.GuardRewards) error {
+	var recipients []string
+	for _, drop := range rewards.Drops {
+		if drop.Direct {
+			recipients = append(recipients, drop.Character)
+		}
+	}
+	if len(recipients) == 0 {
+		return nil
+	}
+	eligible, err := eligibleEncounterCharacters(ctx, tx, rewards)
+	if err != nil {
+		return err
+	}
+	recipients = slices.DeleteFunc(recipients, func(character string) bool { return !eligible[character] })
+	writers, err := assets.LockCharactersTx(ctx, tx, recipients)
+	if err != nil {
+		return err
+	}
+	for _, drop := range rewards.Drops {
+		if drop.Direct && eligible[drop.Character] {
+			if err := writers.For(drop.Character).CreditReward(ctx, assets.GoldCurrency, "guard-reward", drop.ID,
+				nil, assets.ItemStack{Key: drop.Reward.Item, Quantity: drop.Reward.Quantity}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 type encounterDelivery uint8

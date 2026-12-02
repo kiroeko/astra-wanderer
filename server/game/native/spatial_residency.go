@@ -131,6 +131,7 @@ func (w *spatialExpedition) updateResidency() {
 
 func (w *spatialExpedition) loadRegion(region uint32) {
 	for _, id := range w.regionGuards[region] {
+		w.refreshSpatialGuard(id)
 		w.warmActors[id] = w.guardState(id)
 	}
 }
@@ -149,6 +150,9 @@ func (w *spatialExpedition) refreshActive() {
 		live = live[:slots]
 	}
 	for _, id := range live {
+		if w.refreshSpatialGuard(id) {
+			w.warmActors[id] = w.guardState(id)
+		}
 		w.active[id] = struct{}{}
 	}
 }

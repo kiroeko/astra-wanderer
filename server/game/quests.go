@@ -64,13 +64,14 @@ type QuestReach struct {
 
 type QuestView struct {
 	QuestDefinition
-	Status          string     `json:"status"`
-	Current         *QuestStep `json:"current,omitempty"`
-	Playing         bool       `json:"playing,omitempty"`
-	CanReplay       bool       `json:"can_replay,omitempty"`
-	Count           int        `json:"count,omitempty"`
-	WorldID         string     `json:"world_id,omitempty"`
-	EntryAuthorized bool       `json:"entry_authorized,omitempty"`
+	Status            string     `json:"status"`
+	Current           *QuestStep `json:"current,omitempty"`
+	Playing           bool       `json:"playing,omitempty"`
+	CanReplay         bool       `json:"can_replay,omitempty"`
+	Count             int        `json:"count,omitempty"`
+	WorldID           string     `json:"world_id,omitempty"`
+	EntryAuthorized   bool       `json:"entry_authorized,omitempty"`
+	BreakthroughLevel int        `json:"breakthrough_level,omitempty"`
 }
 
 type questCursor struct {

@@ -55,6 +55,7 @@ type Settings struct {
 	Objectives          []game.ObjectiveDefinition    `json:"objectives,omitempty"`
 	PlayerProgression   *game.PlayerProgressRules     `json:"player_progression,omitempty"`
 	Stamina             *game.StaminaRules            `json:"stamina,omitempty"`
+	Profiles            *game.ProfileRules            `json:"profiles,omitempty"`
 	WorldCombat         *exploration.EncounterScaling `json:"world_combat,omitempty"`
 	Worlds              map[string]game.WorldPolicy   `json:"worlds,omitempty"`
 	Growth              *game.GrowthRules             `json:"growth,omitempty"`

@@ -93,11 +93,7 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 	advance := func(action questAction) {
 		t.Helper()
 		transact(func(tx *sql.Tx) error {
-			cursors, err := readQuestCursors(ctx, tx, account)
-			if err != nil {
-				return err
-			}
-			_, err = s.advanceQuest(ctx, tx, account, "farewell", action, observation, quest, cursors[quest.Key], "")
+			_, _, err := s.changeRoomQuestTx(ctx, tx, account, "farewell", action, observation, quest, "")
 			return err
 		})
 	}

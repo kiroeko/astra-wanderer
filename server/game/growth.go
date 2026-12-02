@@ -78,22 +78,28 @@ type growthConstellation struct {
 	Available bool   `json:"available"`
 }
 
+type characterDetails struct {
+	CharacterID       string        `json:"character_id"`
+	Name              string        `json:"name"`
+	Template          string        `json:"template"`
+	Level             int           `json:"level"`
+	Experience        int64         `json:"experience"`
+	Refinement        int           `json:"refinement"`
+	Favor             int64         `json:"favor"`
+	ControlledSeconds int64         `json:"controlled_seconds"`
+	CopiesReceived    int64         `json:"copies_received"`
+	Skills            []growthSkill `json:"skills"`
+	Equipment         []growthGear  `json:"equipment"`
+	Stats             growthStats   `json:"stats"`
+	ChargedBow        bool          `json:"charged_bow"`
+}
+
 type growthView struct {
-	CharacterID         string               `json:"character_id"`
-	Level               int                  `json:"level"`
-	Experience          int64                `json:"experience"`
-	Refinement          int                  `json:"refinement"`
-	Favor               int64                `json:"favor"`
-	ControlledSeconds   int64                `json:"controlled_seconds"`
-	CopiesReceived      int64                `json:"copies_received"`
+	characterDetails
 	Constellation       *growthConstellation `json:"constellation,omitempty"`
 	EquipmentPreset     string               `json:"equipment_preset"`
 	EquipmentPresets    []growthPreset       `json:"equipment_presets"`
-	Skills              []growthSkill        `json:"skills"`
-	Equipment           []growthGear         `json:"equipment"`
 	Options             []growthGearOption   `json:"options"`
-	Stats               growthStats          `json:"stats"`
-	ChargedBow          bool                 `json:"charged_bow"`
 	Acquisitions        []growthAcquisition  `json:"acquisitions"`
 	ExperienceMaterials []growthMaterial     `json:"experience_materials"`
 }
@@ -203,11 +209,14 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characte
 	if err != nil {
 		return growthView{}, err
 	}
-	selected, preset, err := resolveEquipmentPreset(ctx, tx, character, saved.Growth, selected)
+	selected, preset, err := resolveEquipmentPreset(saved.Growth, selected)
 	if err != nil {
 		return growthView{}, err
 	}
-	profile := s.growth.profile(saved, preset)
+	detail, err := s.describeCharacter(ctx, tx, character, saved, preset)
+	if err != nil {
+		return growthView{}, err
+	}
 	defaultPreset, _ := saved.Growth.equipmentPreset(defaultEquipmentPreset)
 	presets := []growthPreset{{Key: defaultEquipmentPreset, Name: defaultPreset.Name}}
 	for _, key := range slices.Sorted(maps.Keys(saved.Growth.Presets)) {
@@ -216,22 +225,10 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characte
 		}
 	}
 	template, _ := s.templates.lookup(character.Template)
-	template.addSkillBonuses(&profile, saved.Growth)
-	view := growthView{CharacterID: character.ID, Level: saved.level(), Experience: saved.Experience, Refinement: saved.Growth.Refinement,
-		CopiesReceived: saved.Growth.copiesReceived(), EquipmentPreset: selected, EquipmentPresets: presets,
-		Equipment: make([]growthGear, 0), Options: make([]growthGearOption, 0, len(s.growth.Equipment)),
+	view := growthView{characterDetails: detail, EquipmentPreset: selected, EquipmentPresets: presets,
+		Options:             make([]growthGearOption, 0, len(s.growth.Equipment)),
 		Acquisitions:        make([]growthAcquisition, 0, len(s.templates.entries)),
-		ExperienceMaterials: make([]growthMaterial, 0, len(s.growth.ExperienceMaterials)),
-		ChargedBow:          slices.Contains(template.ProjectileActions, exploration.ChargedArrowAction),
-		Stats: growthStats{MaxHealth: *profile.Attributes.MaxHealth, AttackDamage: *profile.Attributes.Damage,
-			AttackRange: *profile.Attributes.Range, MoveSpeed: *profile.Attributes.MoveSpeed, RangedDamageBonus: profile.RangedDamageBonus}}
-	var controlledMicros int64
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT control_micros FROM player_character_bonds WHERE character_id=$1),0)`,
-		character.ID).Scan(&controlledMicros); err != nil {
-		return growthView{}, err
-	}
-	view.ControlledSeconds = controlledMicros / microsPerSecond
-	view.Favor = view.ControlledSeconds / s.growth.FavorSecondsPerPoint
+		ExperienceMaterials: make([]growthMaterial, 0, len(s.growth.ExperienceMaterials))}
 	backpack, err := playerBackpack(ctx, tx, character)
 	if err != nil {
 		return growthView{}, err
@@ -252,7 +249,7 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characte
 	for _, material := range s.growth.ExperienceMaterials {
 		view.ExperienceMaterials = append(view.ExperienceMaterials, growthMaterial{ExperienceMaterialSpec: material, Quantity: materials[material.Key]})
 	}
-	s.growth.projectEquipment(&view, saved.Growth, preset, materials)
+	s.growth.projectEquipmentOptions(&view, saved.Growth, materials)
 	view.Skills = template.skillGrowthView(saved.Growth, materials)
 	for _, spec := range s.templates.entries {
 		if spec.UnlockCost == nil {
@@ -275,6 +272,27 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characte
 			Available: materials[spec.UnlockCost.Key] >= spec.UnlockCost.Quantity})
 	}
 	return view, nil
+}
+
+func (s *Service) describeCharacter(ctx context.Context, db worldStateReader, character characters.Profile, saved growthSave,
+	preset equipmentPreset) (characterDetails, error) {
+	profile := s.growth.profile(saved, preset)
+	template, _ := s.templates.lookup(character.Template)
+	template.addSkillBonuses(&profile, saved.Growth)
+	detail := characterDetails{CharacterID: character.ID, Name: character.Name, Template: character.Template,
+		Level: saved.level(), Experience: saved.Experience, Refinement: saved.Growth.Refinement, CopiesReceived: saved.Growth.copiesReceived(),
+		Skills: template.skillGrowthView(saved.Growth, nil), Equipment: s.growth.equippedItems(saved.Growth, preset),
+		ChargedBow: slices.Contains(template.ProjectileActions, exploration.ChargedArrowAction),
+		Stats: growthStats{MaxHealth: *profile.Attributes.MaxHealth, AttackDamage: *profile.Attributes.Damage,
+			AttackRange: *profile.Attributes.Range, MoveSpeed: *profile.Attributes.MoveSpeed, RangedDamageBonus: profile.RangedDamageBonus}}
+	var controlledMicros int64
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE((SELECT control_micros FROM player_character_bonds WHERE character_id=$1),0)`,
+		character.ID).Scan(&controlledMicros); err != nil {
+		return characterDetails{}, err
+	}
+	detail.ControlledSeconds = controlledMicros / microsPerSecond
+	detail.Favor = detail.ControlledSeconds / s.growth.FavorSecondsPerPoint
+	return detail, nil
 }
 
 func (s *Service) mutateGrowth(ctx context.Context, account, key string, request growthRequest) (json.RawMessage, error) {

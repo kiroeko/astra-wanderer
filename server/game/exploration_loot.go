@@ -12,6 +12,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -27,6 +28,8 @@ const (
 type Loot struct {
 	ID         string            `json:"id"`
 	Position   exploration.Point `json:"position"`
+	Height     int32             `json:"height,omitempty"`
+	Space      uint32            `json:"space,omitempty"`
 	Item       assets.ItemStack  `json:"item"`
 	SourceRoom string            `json:"source_room,omitempty"`
 	RoomEpoch  uint64            `json:"room_epoch,omitempty"`
@@ -47,12 +50,13 @@ type ExplorationProgress struct {
 }
 
 type ExplorationStatus struct {
-	Progress   ExplorationProgress     `json:"progress"`
-	Drops      []Loot                  `json:"drops"`
-	Nodes      []CollectionNodeView    `json:"nodes"`
-	Home       *HomeDecorations        `json:"home,omitempty"`
-	Dungeon    *DungeonCompletionView  `json:"dungeon,omitempty"`
-	DungeonRun *combat.DungeonProgress `json:"dungeon_run,omitempty"`
+	Progress    ExplorationProgress     `json:"progress"`
+	Drops       []Loot                  `json:"drops"`
+	Nodes       []CollectionNodeView    `json:"nodes"`
+	Home        *HomeDecorations        `json:"home,omitempty"`
+	Dungeon     *DungeonCompletionView  `json:"dungeon,omitempty"`
+	DungeonRun  *combat.DungeonProgress `json:"dungeon_run,omitempty"`
+	BossRewards []BossRewardStation     `json:"boss_rewards,omitempty"`
 }
 
 type PickupReceipt struct {
@@ -67,18 +71,19 @@ func dropInsert(drops []pendingDrop) (string, []any) {
 	var query strings.Builder
 	query.WriteString(`INSERT INTO exploration_drops
 		(id, room_id, map_key, character_id, position_x, position_z, item_key, quantity, expires_at, world_id,
-		defeat_epoch, defeat_tick, guard_actor) VALUES `)
-	args := make([]any, 0, 13*len(drops))
+		defeat_epoch, defeat_tick, guard_actor, position_y, space_id) VALUES `)
+	args := make([]any, 0, 15*len(drops))
 	for i, d := range drops {
 		if i != 0 {
 			query.WriteByte(',')
 		}
 		start := len(args) + 1
-		fmt.Fprintf(&query, "($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,NULLIF($%d,''),$%d::numeric,$%d::numeric,$%d)",
+		fmt.Fprintf(&query, "($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,NULLIF($%d,''),$%d::numeric,$%d::numeric,$%d,$%d,$%d)",
 			start, start+1, start+2, start+3, start+4, start+5, start+6, start+7, start+8, start+9,
-			start+10, start+11, start+12)
+			start+10, start+11, start+12, start+13, start+14)
 		args = append(args, d.ID, d.room, d.mapKey, d.character, d.Position.X, d.Position.Z, d.Item.Key, d.Item.Quantity,
-			dropExpiry(d.expiresAt), d.worldID, strconv.FormatUint(d.RoomEpoch, 10), strconv.FormatUint(uint64(d.DefeatTick), 10), d.GuardActor)
+			dropExpiry(d.expiresAt), d.worldID, strconv.FormatUint(d.RoomEpoch, 10), strconv.FormatUint(uint64(d.DefeatTick), 10), d.GuardActor,
+			d.Height, d.Space)
 	}
 	return query.String(), args
 }
@@ -97,7 +102,10 @@ func (s *Service) PruneExpiredLoot(ctx context.Context) error {
 		SELECT id FROM exploration_drops WHERE claimed_at IS NULL AND expires_at<=statement_timestamp()
 		ORDER BY expires_at,id LIMIT 4096 FOR UPDATE SKIP LOCKED
 	) DELETE FROM exploration_drops d USING expired e WHERE d.id=e.id`)
-	return err
+	if err != nil {
+		return err
+	}
+	return s.pruneBossRewards(ctx)
 }
 
 func (s *Service) stageDrops(ctx context.Context, drops []pendingDrop) error {
@@ -201,9 +209,10 @@ func insertDropBatchTx(ctx context.Context, tx *sql.Tx, drops []pendingDrop) err
 			err := tx.QueryRowContext(ctx, `SELECT room_id = $1 AND map_key = $2 AND character_id = $3 AND position_x = $4 AND position_z = $5
 				AND item_key = $6 AND quantity = $7 AND expires_at = $8
 				AND world_id IS NOT DISTINCT FROM NULLIF($10,'') AND defeat_epoch = $11::numeric AND defeat_tick = $12::numeric
-				AND guard_actor = $13 FROM exploration_drops WHERE id = $9`,
+				AND guard_actor = $13 AND position_y = $14 AND space_id = $15 FROM exploration_drops WHERE id = $9`,
 				d.room, d.mapKey, d.character, d.Position.X, d.Position.Z, d.Item.Key, d.Item.Quantity,
-				dropExpiry(d.expiresAt), d.ID, d.worldID, strconv.FormatUint(d.RoomEpoch, 10), strconv.FormatUint(uint64(d.DefeatTick), 10), d.GuardActor).Scan(&same)
+				dropExpiry(d.expiresAt), d.ID, d.worldID, strconv.FormatUint(d.RoomEpoch, 10), strconv.FormatUint(uint64(d.DefeatTick), 10), d.GuardActor,
+				d.Height, d.Space).Scan(&same)
 			if err != nil {
 				return err
 			}
@@ -240,26 +249,26 @@ func (s *Service) nearbyLoot(ctx context.Context, place lootLocation, character 
 	if err != nil {
 		return ExplorationStatus{}, err
 	}
-	const columns = "d.room_id, d.id, d.position_x, d.position_z, d.item_key, d.quantity, d.defeat_epoch::text, d.defeat_tick::text, d.guard_actor"
+	const columns = "d.room_id, d.id, d.position_x, d.position_z, d.item_key, d.quantity, d.defeat_epoch::text, d.defeat_tick::text, d.guard_actor, d.position_y, d.space_id"
 	result := ExplorationStatus{Progress: progress, Drops: []Loot{}, Nodes: []CollectionNodeView{}}
-	// Each expedition map is a separate room; its authored loot is in space 0.
-	if actor.Space != 0 {
-		return result, nil
-	}
 	minX, minZ, maxX, maxZ := grid.ViewBounds(actor)
 	rows, err := s.Store.DB().QueryContext(ctx, `SELECT `+columns+` FROM exploration_drops d WHERE `+lootSourceFilter+`
 		AND claimed_at IS NULL AND expires_at > statement_timestamp()
-		AND position_x BETWEEN $6 AND $7 AND position_z BETWEEN $8 AND $9 ORDER BY id`,
-		place.room, place.mapKey, place.worldID, character.ID, strconv.FormatUint(place.epoch, 10), minX, maxX, minZ, maxZ)
+		AND position_x BETWEEN $6 AND $7 AND position_z BETWEEN $8 AND $9 AND space_id=$10 ORDER BY id`,
+		place.room, place.mapKey, place.worldID, character.ID, strconv.FormatUint(place.epoch, 10), minX, maxX, minZ, maxZ, actor.Space)
 	if err != nil {
 		return ExplorationStatus{}, err
 	}
 	defer rows.Close()
+	layout := s.layouts[place.mapKey]
 	for rows.Next() {
 		var drop Loot
 		if err := rows.Scan(&drop.SourceRoom, &drop.ID, &drop.Position.X, &drop.Position.Z, &drop.Item.Key, &drop.Item.Quantity,
-			&drop.RoomEpoch, &drop.DefeatTick, &drop.GuardActor); err != nil {
+			&drop.RoomEpoch, &drop.DefeatTick, &drop.GuardActor, &drop.Height, &drop.Space); err != nil {
 			return ExplorationStatus{}, err
+		}
+		if !withinExplorationHeightView(layout, actor, spatial.Point{X: drop.Position.X, Y: drop.Height, Z: drop.Position.Z}) {
+			continue
 		}
 		result.Drops = append(result.Drops, drop)
 	}
@@ -271,7 +280,8 @@ func (s *Service) pickUp(ctx context.Context, place lootLocation, dropID string,
 		return PickupReceipt{}, identity.ErrForbidden
 	}
 	var reachable func(netcode.ActorState, exploration.Point) bool
-	if layout := s.layouts[place.mapKey]; layout != nil {
+	layout := s.layouts[place.mapKey]
+	if layout != nil && layout.Spatial == nil {
 		var err error
 		reachable, err = s.interactionReachability(ctx, layout, place.member)
 		if err != nil {
@@ -282,6 +292,12 @@ func (s *Service) pickUp(ctx context.Context, place lootLocation, dropID string,
 		profile, err := place.seat.LockCharacter(ctx, tx)
 		if err != nil {
 			return PickupReceipt{}, err
+		}
+		if layout != nil && layout.Spatial != nil {
+			return claimLoot(ctx, tx, place, profile, dropID, func(drop Loot) bool {
+				return drop.Space == actor.Space && withinDungeonPoint(layout, actor,
+					spatial.Point{X: drop.Position.X, Y: drop.Height, Z: drop.Position.Z}, pickupRange)
+			})
 		}
 		return claimNearbyLoot(ctx, tx, place, profile, dropID, actor, grid, reachable)
 	})
@@ -307,10 +323,11 @@ func claimLoot(ctx context.Context, tx *sql.Tx, place lootLocation, profile char
 	receipt := PickupReceipt{Loot: Loot{ID: dropID}, Progress: progress}
 	var claimed, expired bool
 	err = tx.QueryRowContext(ctx, `SELECT d.room_id, position_x, position_z, item_key, quantity,
-			defeat_epoch::text, defeat_tick::text, guard_actor, claimed_at IS NOT NULL,
+			defeat_epoch::text, defeat_tick::text, guard_actor, position_y, space_id, claimed_at IS NOT NULL,
 			expires_at <= statement_timestamp() FROM exploration_drops d WHERE d.id = $6 AND `+lootSourceFilter+` FOR UPDATE`,
 		place.room, place.mapKey, place.worldID, profile.ID, strconv.FormatUint(place.epoch, 10), dropID).Scan(&receipt.SourceRoom, &receipt.Position.X, &receipt.Position.Z,
-		&receipt.Item.Key, &receipt.Item.Quantity, &receipt.RoomEpoch, &receipt.DefeatTick, &receipt.GuardActor, &claimed, &expired)
+		&receipt.Item.Key, &receipt.Item.Quantity, &receipt.RoomEpoch, &receipt.DefeatTick, &receipt.GuardActor,
+		&receipt.Height, &receipt.Space, &claimed, &expired)
 	if postgres.IsMissing(err) {
 		return PickupReceipt{}, postgres.ErrNotFound
 	}

@@ -49,7 +49,7 @@ type WorldRank struct {
 
 func (r WorldRank) Valid() bool { return r.Revision > 0 && ValidWorldLevel(r.Level) }
 
-func ValidWorldLevel(level uint32) bool { return level >= 1 && level <= 256 }
+func ValidWorldLevel(level uint32) bool { return level >= 1 && level <= MaxWorldLevel }
 
 const worldRankBytes = 12
 

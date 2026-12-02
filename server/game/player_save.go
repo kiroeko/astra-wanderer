@@ -11,6 +11,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
@@ -55,6 +56,7 @@ type PlayerStart struct {
 	objectives    objectiveCatalog
 	progression   PlayerProgressRules
 	stamina       StaminaRules
+	profiles      ProfileRules
 	worldPolicies map[string]WorldPolicy
 	homeParents   map[string]string
 }
@@ -67,13 +69,14 @@ type PlayerStartDefinition struct {
 	Objectives    []ObjectiveDefinition   `json:"objectives,omitempty"`
 	Progression   PlayerProgressRules     `json:"player_progression"`
 	Stamina       StaminaRules            `json:"stamina"`
+	Profiles      ProfileRules            `json:"profiles"`
 	WorldPolicies map[string]WorldPolicy  `json:"world_policies"`
 }
 
 func (start PlayerStart) Definition() PlayerStartDefinition {
 	return PlayerStartDefinition{Template: start.template.Key, World: start.mode, Position: start.position,
 		Quests: cloneQuests(start.quests), Objectives: cloneObjectives(start.objectives), Progression: start.progression.clone(),
-		Stamina: start.stamina.clone(), WorldPolicies: maps.Clone(start.worldPolicies)}
+		Stamina: start.stamina.clone(), Profiles: start.profiles.clone(), WorldPolicies: maps.Clone(start.worldPolicies)}
 }
 
 func NewPlayerStart(templates TemplateCatalog, templateKey string, layout exploration.Layout) (PlayerStart, error) {
@@ -88,9 +91,10 @@ func NewPlayerStart(templates TemplateCatalog, templateKey string, layout explor
 	if layout.Parent != "" || layout.Spatial != nil || !layout.Walkable(spawn) {
 		return PlayerStart{}, fmt.Errorf("starting world %q must be a personal map with a walkable starting point", layout.Key)
 	}
-	return PlayerStart{template: spec.public(), mode: layout.Key,
+	start := PlayerStart{template: spec.public(), mode: layout.Key,
 		position: worlds.PersonalPosition{X: spawn.X, Z: spawn.Z}, quests: defaultQuests(layout, spawn),
-		progression: DefaultPlayerProgressRules(), stamina: defaultStaminaRules()}, nil
+		stamina: defaultStaminaRules(), profiles: defaultProfileRules()}
+	return start.WithProgression(nil)
 }
 
 func (start PlayerStart) Initialize(ctx context.Context, tx *sql.Tx, account identity.Account) (characters.Profile, error) {
@@ -110,6 +114,9 @@ func (start PlayerStart) Initialize(ctx context.Context, tx *sql.Tx, account ide
 		return characters.Profile{}, err
 	}
 	if err := start.stamina.initialize(ctx, tx, account.ID); err != nil {
+		return characters.Profile{}, err
+	}
+	if err := start.profiles.initialize(ctx, tx, account.ID); err != nil {
 		return characters.Profile{}, err
 	}
 	if _, err := writeFormation(ctx, tx, account.ID, Formation{Name: "编队 1", Characters: []string{character.ID}, Active: true}); err != nil {
@@ -146,6 +153,14 @@ func writePlayerSave(ctx context.Context, tx *sql.Tx, account string, save Playe
 		    resume_character_id=EXCLUDED.resume_character_id,away=EXCLUDED.away,resume_map_key=EXCLUDED.resume_map_key`,
 		account, save.ProtagonistID, save.WorldID, save.ResumeCharacterID, save.Away, save.ResumeMap)
 	return postgres.ChangedRevision(result, err)
+}
+
+func lockPlayerBackpack(ctx context.Context, tx *sql.Tx, account string) (assets.Writer, error) {
+	var backpack string
+	if err := tx.QueryRowContext(ctx, "SELECT protagonist_id FROM player_saves WHERE account_id=$1", account).Scan(&backpack); err != nil {
+		return assets.Writer{}, err
+	}
+	return assets.LockCharacterTx(ctx, tx, backpack)
 }
 
 func readPlayerSave(ctx context.Context, db interface {

@@ -85,6 +85,10 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	if err != nil {
 		return nil, fmt.Errorf("gameplay.stamina: %w", err)
 	}
+	start, err = start.WithProfiles(settings.Profiles)
+	if err != nil {
+		return nil, fmt.Errorf("gameplay.profiles: %w", err)
+	}
 	knownModes := make(map[string]bool, len(declarations))
 	for _, declaration := range declarations {
 		knownModes[declaration.key] = true
@@ -164,7 +168,10 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			}
 			declaration.recordChanges = !defined || policy.RecordChanges
 			declaration.temporary = defined && policy.Lifetime == game.WorldTemporary
-			if defined && policy.Lifetime == game.WorldPermanent && !layout.Home && layout.Spatial == nil && len(layout.Guards) != 0 {
+			if len(layout.BossRewards) != 0 && (!defined || policy.Lifetime != game.WorldPermanent) {
+				return nil, fmt.Errorf("map %q requires a permanent world for boss reward stations", layout.Key)
+			}
+			if defined && policy.Lifetime == game.WorldPermanent && layout.DungeonGuardCount() != 0 {
 				compiled := *layout
 				if compiled.EncounterScaling == nil {
 					compiled.EncounterScaling = &scaling

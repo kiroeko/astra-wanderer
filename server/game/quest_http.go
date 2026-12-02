@@ -14,6 +14,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
@@ -29,7 +30,7 @@ func (s *Service) playerSaveView(ctx context.Context, account string) (PlayerSav
 	if err != nil {
 		return PlayerSave{}, err
 	}
-	save.PlayerLevel = s.progression.playerLevel(save.PlayerExperience)
+	save.PlayerLevel = s.progression.playerLevel(save.PlayerExperience, save.UnlockedWorldLevel)
 	cursors, err := readQuestCursors(ctx, s.Store.DB(), account)
 	if err != nil {
 		return PlayerSave{}, err
@@ -64,6 +65,10 @@ func (s *Service) playerSaveView(ctx context.Context, account string) (PlayerSav
 
 func (s *Service) registerQuests(routes GameplayRoutes) {
 	routes.Protect("GET /v1/quests", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
+		save, err := readPlayerSave(r.Context(), s.Store.DB(), user.ID)
+		if err != nil {
+			return err
+		}
 		cursors, err := readQuestCursors(r.Context(), s.Store.DB(), user.ID)
 		if err != nil {
 			return err
@@ -73,6 +78,12 @@ func (s *Service) registerQuests(routes GameplayRoutes) {
 			view, err := s.quests.view(quest, cursors)
 			if err != nil {
 				return err
+			}
+			if rank := s.progression.breakthroughRank(quest.Key); rank > 0 {
+				view.BreakthroughLevel = breakthroughLevels[rank-2]
+				if !s.progression.canStartBreakthrough(save.PlayerExperience, save.UnlockedWorldLevel, rank) {
+					view.Status = "locked"
+				}
 			}
 			views = append(views, view)
 		}
@@ -117,6 +128,9 @@ func (s *Service) changeQuestAcceptance(w http.ResponseWriter, r *http.Request, 
 			return QuestView{}, err
 		}
 		if err := lockQuestProgress(ctx, tx, user.ID); err != nil {
+			return QuestView{}, err
+		}
+		if err := s.checkBreakthrough(ctx, tx, user.ID, quest.Key); err != nil {
 			return QuestView{}, err
 		}
 		cursors, err := readQuestCursors(ctx, tx, user.ID)
@@ -229,7 +243,8 @@ func (s *Service) changeRoomQuest(w http.ResponseWriter, r *http.Request, user i
 		}
 		return s.applyQuestRoomProjection(ctx, projection)
 	})
-	if err == nil && quest.PlayerXP > 0 && action == completeQuestStep && view.Status == "completed" {
+	if err == nil && (quest.PlayerXP > 0 || s.progression.breakthroughRank(quest.Key) != 0) &&
+		action == completeQuestStep && view.Status == "completed" {
 		s.publishWorldCombatRank(ctx, user.ID)
 	}
 	return httpjson.OK(w, view, err)
@@ -238,7 +253,18 @@ func (s *Service) changeRoomQuest(w http.ResponseWriter, r *http.Request, user i
 func (s *Service) changeRoomQuestTx(ctx context.Context, tx *sql.Tx, account, step string, action questAction,
 	member RoomObservation, quest QuestDefinition, interaction string) (QuestView, combat.ActivityPolicy, error) {
 	var policy combat.ActivityPolicy
+	var writer assets.Writer
+	if action == completeQuestStep && (quest.PlayerXP > 0 || s.progression.breakthroughRank(quest.Key) != 0) {
+		var err error
+		writer, err = lockPlayerBackpack(ctx, tx, account)
+		if err != nil {
+			return QuestView{}, policy, err
+		}
+	}
 	if err := lockQuestProgress(ctx, tx, account); err != nil {
+		return QuestView{}, policy, err
+	}
+	if err := s.checkBreakthrough(ctx, tx, account, quest.Key); err != nil {
 		return QuestView{}, policy, err
 	}
 	cursors, err := readQuestCursors(ctx, tx, account)
@@ -272,7 +298,7 @@ func (s *Service) changeRoomQuestTx(ctx context.Context, tx *sql.Tx, account, st
 			}
 		}
 	}
-	updated, err := s.advanceQuest(ctx, tx, account, step, action, member, quest, cursor, interaction)
+	updated, err := s.advanceQuest(ctx, tx, writer, account, step, action, member, quest, cursor, interaction)
 	if err != nil {
 		return QuestView{}, policy, err
 	}
@@ -300,7 +326,7 @@ func (s *Service) changeRoomQuestTx(ctx context.Context, tx *sql.Tx, account, st
 	return view, policy, err
 }
 
-func (s *Service) advanceQuest(ctx context.Context, tx *sql.Tx, account, step string, action questAction,
+func (s *Service) advanceQuest(ctx context.Context, tx *sql.Tx, writer assets.Writer, account, step string, action questAction,
 	member RoomObservation, quest QuestDefinition, cursor questCursor, interaction string) (questCursor, error) {
 	updated, err := applyQuestAction(ctx, tx, account, step, action, member, quest, cursor, interaction)
 	if err != nil {
@@ -320,7 +346,8 @@ func (s *Service) advanceQuest(ctx context.Context, tx *sql.Tx, account, step st
 		if err := s.finishQuestWorldUnlocks(ctx, tx, account, quest); err != nil {
 			return questCursor{}, err
 		}
-		if err := s.awardPlayerExperience(ctx, tx, account, quest.PlayerXP); err != nil {
+		if err := s.applyPlayerExperience(ctx, tx, writer, account, "quest/"+quest.Key, quest.PlayerXP,
+			s.progression.breakthroughRank(quest.Key)); err != nil {
 			return questCursor{}, err
 		}
 		if err := s.objectives.record(ctx, tx, objectiveEvent{Kind: objectiveQuest, Map: member.Mode, Source: quest.Key,

@@ -31,6 +31,10 @@ func (a *API) operator(pattern, permission string, handler accountEndpoint) {
 	a.mux.Handle(pattern, a.operatorHandler(pattern, permission, handler))
 }
 
+func (a *API) ProtectOperator(pattern, permission string, handler PlayerHandler) {
+	a.operator(pattern, permission, handler)
+}
+
 func (a *API) operatorHandler(pattern, permission string, handler accountEndpoint) http.Handler {
 	if !staff.KnownPermission(permission) {
 		panic("unknown operator permission: " + permission)

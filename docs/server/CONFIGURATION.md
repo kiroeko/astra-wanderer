@@ -278,6 +278,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
           "reward": {
             "delivery": "station",
             "point": { "position": { "x": 3400, "z": 0 }, "radius": 850 },
+            "stamina_cost": 40,
             "grant": { "currencies": { "gold": 10 } }
           }
         }
@@ -302,7 +303,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 | `unlock` | 配置 `quest` 的完成事件、已配置的 `objective`、指定 `entrance` 的交互，或 `cost` 解锁。入口交互可和消耗组合。 |
 | `quota` | `count` 指定同账号在三种入场方式共用的领奖上限。`reset` 支持 UTC 零点的 `daily`、UTC 周一的 `weekly`、按开放时段的 `event`，留空为累计上限。 |
 | `lineup` | `slots` 默认 3。`trials` 每项声明临时角色的 `key`、`template`、`profile`。`fixed` 可按顺序指定试用角色键来锁定编队。 |
-| `reward` | 必填 `delivery: "station"`、`point` 和 `grant`。可选的 `cost` 与发放均可包含一个物品栈和多种货币。 |
+| `reward` | 必填 `delivery: "station"`、`point` 和 `grant`。可选的 `cost` 与发放均可包含一个物品栈和多种货币。`stamina_cost` 指定每人领取时额外消耗的账号体力，默认 0。 |
 
 领奖消耗可写成 `"cost": {"item": {"key": "forest-mark", "quantity": 2}, "currencies": {"gold": 10}}`。 [个人领奖接口](GAMEPLAY_DESIGN.md#秘境通关与个人奖励)
 
@@ -354,23 +355,39 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 ### 玩家等级和世界等级
 
-`gameplay.player_progression.experience_thresholds` 是各玩家等级所需的累计经验，从第 1 级的 `0` 开始递增。`world_unlock_levels` 列出每档世界等级所需的玩家等级，从 `1` 开始递增。例如 `[1,3,5]` 表示在玩家第 1、3、5 级解锁世界第 1、2、3 档。
+`gameplay.player_progression.experience_thresholds` 有 60 个整数，对应等级 1 至 60，从 `0` 开始严格递增。省略时使用内置曲线。`breakthrough_quests` 将 `"10"`、`"20"`、`"30"`、`"40"`、`"45"`、`"50"`、`"55"` 各映射到一个不同的任务键。默认 `level-breakthrough-<等级>` 是初始地图的营地确认任务，策划可提供同名任务，或指定完整的自定义映射。任务需能由玩家接取，每个突破完成一次。
+
+任务、采集节点和地图机关的 `player_xp` 指定权威结果提交时增加的玩家经验。满级后的经验按 `overflow.currency` 和 `overflow.experience_per_credit` 换成账号货币，默认每点经验给 1 点 `player-exchange`。`GET /v1/quests` 标出突破任务的 `breakthrough_level` 和未达门槛时的 `locked` 状态。
+
+`GET /v1/player-save` 提供玩家等级、世界当前档、最高解锁档和下次允许改档的时间。世界等级为 1 至 8。房主通过 `PUT /v1/player-save/world-level` 提交 `{"level":2}` 确认调整。成功手动改档和完成新档突破均重开 24 小时冷却。[等级与突破规则](../gameplay/PLAYER_PROGRESSION.md#玩家等级与经验)
+
+### 玩家资料卡与体力
+
+`gameplay.profiles` 的 `default_avatar`、`default_background` 和 `rename_item` 分别是默认头像键、默认背景键和改名道具键。默认使用 `default-avatar`、`default-background` 和 `rename-card`。`cosmetics` 按 `avatar`、`background`、`frame`、`title` 声明各类可解锁内容的键数组。自定义配置时，所选默认头像和背景须列在各自类别中。[资料卡接口](GAMEPLAY_DESIGN.md#玩家资料卡)
+
+`gameplay.stamina` 的 `natural_cap` 和 `daily_recovery` 默认是 300 和 400。自然上限必须为正数，每日恢复量必须为 10 的正整数倍。`consumables` 将背包道具键映射到单件恢复的点数，默认 `stamina-tonic` 恢复 60 点。显式配置 `gameplay.stamina` 时应填写当前上限、恢复量和所用道具。可选的 `phases` 按 RFC 3339 的 `starts_at` 升序列出后续阶段，每个阶段填写新的 `natural_cap` 和 `daily_recovery`。跨阶段补算体力时，各时段按当时的数值结算。部署时为共用数据库的节点使用相同阶段表。[体力接口](GAMEPLAY_DESIGN.md#账号体力与大世界-boss)
 
 ### 开放世界遭遇强度
 
-`gameplay.world_combat` 为有守卫的永久探索地图设定增幅。策划可用地图的 `encounter_scaling` 覆盖该地图的数值。字段取 `0` 到 `100`，表示每升一档或每多一名在线玩家，在单人一档的基础上增加多少百分点。生命和伤害的等级增幅与人数增幅相加，决定该次遭遇的整数属性。掉落数量随世界等级调整，四舍五入为整数，每份最多 10,000。联机人数另按每场的奖励资格决定有多少人拿到一份。
+`gameplay.world_combat` 为有守卫的永久探索地图设定增幅。策划可用地图的 `encounter_scaling` 覆盖该地图的数值。字段取 `0` 到 `100`，表示每升一档或每多一名在线玩家，在单人一档的基础上增加多少百分点。生命和伤害的等级增幅与人数增幅相加，决定该次遭遇的整数属性。固定 `drop` 的数量随世界等级调整，四舍五入为整数，每份最多 10,000。分档掉落表直接提供各档的数量范围。
 
 | 字段 | 默认值 | 作用 |
 | --- | ---: | --- |
 | `health_per_level` | 25 | 每升一档增加的守卫生命上限 |
 | `damage_per_level` | 15 | 每升一档增加的守卫攻击伤害 |
-| `drop_per_level` | 50 | 每升一档增加的个人掉落数量 |
+| `drop_per_level` | 50 | 固定 `drop` 每升一档增加的个人掉落数量 |
 | `health_per_extra_player` | 30 | 每增加一名已连接玩家增加的守卫生命上限 |
 | `damage_per_extra_player` | 0 | 每增加一名已连接玩家增加的守卫攻击伤害 |
 
 省略整个对象时使用表中的默认值。提供对象时，省略的单项取 `0`。例如默认规则下，二档双人的生命上限为基础值的 155%，伤害为 115%，每份掉落为 150%。[玩法时机](../gameplay/WORLDS_AND_MAPS.md#世界等级与多人战斗)
 
-任务、采集节点和地图机关的 `player_xp` 指定权威结果提交时增加的玩家经验。`GET /v1/player-save` 提供玩家等级、世界当前档、最高解锁档和下次允许改档的时间。房主通过 `PUT /v1/player-save/world-level` 提交 `{"level":2}` 确认调整。成功手动改档和自动解锁均重开 24 小时冷却。
+### 永久地图的奖励
+
+地图的 `world_loot` 可在地图范围内声明八档掉落表，档位键为 `"1"` 至 `"8"`。各档可以是空数组。配置 `world_loot` 时，地图默认奖励由它提供。`guard_loot` 各项用 `guard` 和 `ranks` 为指定守卫覆盖默认表。`guard` 从 1 开始，平面地图按 `guards` 顺序，3D 地图按模拟区域及其中守卫的顺序。每档物品键唯一，`probability` 取 0 至 10000，10000 必出。`min_quantity` 和 `max_quantity` 都包含在抽取范围中，取 1 至 10000。`direct: true` 的条目在战果入账时直接放进背包。
+
+地图的 `boss_rewards` 各项配置 `guard`、交互 `radius`、`items` 和可选的 `stamina_cost`。`items` 由 `item`、`quantity` 组成，至少配置一项。交互半径取 1 至 5000 个地图单位。Boss 从倒下时起提供三分钟的个人兑换机会，使用自己的奖励模板。`ordinary_guard_respawn_seconds` 仍决定该出生点的刷新时刻。[掉落与 Boss 资格](../gameplay/WORLDS_AND_MAPS.md#怪物掉落)
+
+`collection_nodes` 用 `kind: "chest"` 配置房主一次性宝箱，用 `kind: "gather"` 配置共享冷却的采集点。采集点填写 `respawn_seconds`，每次成功固定发放 `reward.item` 的 1 件。宝箱用 `reward.item` 和 `reward.quantity` 指定固定奖励。3D 节点用 `height` 提供高度，平面地图为零。
 
 ### 重生信标
 

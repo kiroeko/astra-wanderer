@@ -17,7 +17,7 @@ public sealed record BackendMapBlocker(uint Id, BackendMapRect Bounds, string? M
 internal sealed record BackendCollisionPage(string Map, string Revision, int X, int Z, int Offset, int NextOffset,
     BackendMapBlocker[] Blockers);
 public sealed record BackendLoot(string Id, Position Position, BackendItem Item,
-    string SourceRoom = "", ulong RoomEpoch = 0, ulong DefeatTick = 0, uint GuardActor = 0);
+    string SourceRoom = "", ulong RoomEpoch = 0, ulong DefeatTick = 0, uint GuardActor = 0, int Height = 0, uint Space = 0);
 public sealed record BackendProgress(int Level, long Experience);
 public sealed record BackendExploration(BackendProgress Progress, BackendLoot[] Drops, BackendCollectionNode[] Nodes,
     BackendHomeDecorations? Home = null, BackendDungeonCompletion? Dungeon = null, BackendDungeonRun? DungeonRun = null);

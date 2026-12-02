@@ -4,9 +4,13 @@ Go 通过 `database/sql` 和 pgx 驱动访问 PostgreSQL。`astra migrate` 先�
 
 ## 玩家存档
 
-Astra 每个玩家账号只有一份存档。`player_saves.account_id` 对应该账号的主角、最近游玩的永久世界、续玩地图 `resume_map_key`、玩家累计经验、世界当前档和最高解锁档、下次可调整时间及最近出场角色。`player_main_worlds` 记录该存档已解锁世界各自的安全落点。注册和运营开通在同一事务建立账号、主角、只有一名角色的默认编队、个人起始世界、出生位置和新手教程记录。初始世界等级为 1。
+Astra 每个玩家账号只有一份存档。`player_saves.account_id` 对应该账号的主角、最近游玩的永久世界、续玩地图 `resume_map_key`、玩家累计经验、满级转换的余数、世界当前档和最高解锁档、下次可调整时间及最近出场角色。`player_main_worlds` 记录该存档已解锁世界各自的安全落点。注册和运营开通在同一事务建立账号、主角、默认编队、起始世界、出生位置、新手教程、默认资料卡和体力。初始世界等级为 1。
 
-`player_formations` 保存同一存档的多套方案。每套有 1 到 3 个有序的自有角色实例，`equipment_presets` 保存成员角色实例 ID 到配装预设 ID 的映射。数据库保证一个账号最多有一套标记为出战。应用在创建和改选时保证始终有一套出战方案。阵容选择、最近出场角色及个人血量随房间检查点或正常离场提交。账号导入会把编队成员与预设映射重新关联到新存档的角色实例。当前秘境入场也读取这里的出战方案。[独立秘境队伍的玩法定义](../gameplay/WORLDS_AND_MAPS.md#秘境队伍)
+`player_formations` 保存同一存档的多套普通编队。每套有 1 到 3 个有序的自有角色实例。`dungeon_lineups` 按账号和秘境键保存各自的队伍。两类队伍各自的 `equipment_overrides` 按角色实例 ID、槽位键索引到装备实例 ID，空字符串表示指定为空，未设置的槽位跟随角色默认配装。数据库保证一个账号最多有一套普通编队标记为出战。阵容选择、最近出场角色及个人血量随房间检查点或正常离场提交。账号导入会将两类队伍的成员和覆盖键重映射到新存档的角色实例。[独立秘境队伍的玩法定义](../gameplay/WORLDS_AND_MAPS.md#秘境队伍)
+
+`player_profiles` 保存资料卡外观、签名与生日月日，`player_profile_unlocks` 保存外观解锁，`player_showcase` 按 1 至 8 号槽位保存角色引用。资料卡用平台账号 ID 和展示名。`player_profile_renames` 保存改名请求键、内容和结果版本，同一事务扣除背包道具。账号档案导入公开外观及解锁，展示位转换为恢复后的角色 ID。
+
+`player_stamina` 保存账号整数余额、不到一点的恢复进度和上次结算时间。`player_stamina_restorations` 保存已提交的道具恢复回执。兑换在同一事务更新体力、发奖与领取记录。账号档案保存余额和结算基准，导入后仍可按经过的时间结算。
 
 `player_character_bonds` 保存每位角色累计的有效操控微秒，以及最近一次入场的计数水位。账号档案保存累计时间，恢复到新账号时按角色 ID 重映射，清除来源房间水位。
 
@@ -102,11 +106,13 @@ PostgreSQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订�
 
 地图目录可配置数千个传送门，按门的交互键查找。每房间的序列化地图初值预算为 16 MiB。整张地图的常驻区域记录预算可以在 `record_grid` 中设置 `max_records`（条数）和 `max_bytes`（字节）。省略或设为零时默认 65,536 条和 32 MiB。扩大地图的常驻预算时，每个席位的可见记录与分包预算独立生效。实时订阅和 PostgreSQL 存档各自有独立生命周期。[区域同步协议](../network/PROTOCOL.md#开放世界的区域订阅)
 
-角色存档中的 `experience` 是非负整数总经验，省略时为 0。养成时消耗已到账的经验材料，同时写入选中角色的 `level`、`experience`、资产流水和 `character_growth_actions` 收据。`growth.duplicate_acquisitions` 保存同一角色模板的重复获取次数，`growth.refinement` 保存已使用材料提升的命座。`growth.owned_equipment` 按装备实例 ID 保存模板与等级，`growth.equipment_presets` 按预设 ID 保存名称和槽位引用。地图位置和其他角色字段由各自的写入入口维护。每件 `exploration_drops` 以房间、epoch、击倒 tick、目标与角色导出的编号作为收据。领取时物品、`loot` 资产流水和 `claimed_at` 同事务提交。重试同一已领取的掉落返回收据与当前的角色成长状态。
+角色存档中的 `experience` 是非负整数总经验，省略时为 0。养成时消耗已到账的经验材料，同时写入选中角色的 `level`、`experience`、资产流水和 `character_growth_actions` 收据。`growth.duplicate_acquisitions` 保存同一角色模板的重复获取次数，`growth.refinement` 保存已使用材料提升的命座。`growth.owned_equipment` 按装备实例 ID 保存模板与等级，`growth.equipment_presets` 保存角色默认及各具名预设的槽位引用。地图位置和其他角色字段由各自的写入入口维护。每件 `exploration_drops` 以房间、epoch、击倒 tick、目标、角色及物品键导出的编号作为收据。领取时物品、`loot` 资产流水和 `claimed_at` 同事务提交。重试同一已领取的掉落返回收据与当前的角色成长状态。
 
 正式林地在公开击倒前将该 tick 的个人掉落意图提交到本节点持久日志，包括房间、地图键、权威位置、已确定的受益角色、奖励内容和到期时间。后台将已就绪的同类意图合批写入 `exploration_drops`。最多 128 行用单条多行 `INSERT` 原子提交，更大批次在显式事务中分段写入。相同编号重试核对角色、位置、物品、数量、来源房间、地图和到期时间，并保留已领取状态。事务完成后才从日志移除。节点在两者之间退出也可安全重试。
 
 个人地面掉落归原房间实例，查询和领取同时检查领取者、房间、epoch、世界、地图和到期时间。重连或原地接管沿用同一个实例和掉落。新实例按当前战斗生成自己的一批掉落。维护任务分批清除已过期且未领取的行，已领取行留作结算证据。[宿主日志配置](CONFIGURATION.md#宿主和传输)
+
+`world_boss_rewards` 用战果 ID 保存原房间实例、三维位置、空间、截止时间和被冻结的奖励模板。`world_boss_reward_claims` 在战果事务登记当场每个账号的资格，以账号和战果为唯一键。领取事务锁定该回执并确认空间、位置与时限，提交扣体力、奖励、流水和领取时间。维护任务分批移除已到期且无人领过的奖励点，有成功记录的奖励点为原请求保留回执。[Boss 兑换接口](GAMEPLAY_DESIGN.md#账号体力与大世界-boss)
 
 `world_states` 以账号和持久玩法作为唯一归属。`id` 是持续世界的编号，`format_version` 为 1。`state_data` 必须是 UTF-8 编码的 JSON 对象，原始 JSON 和 PostgreSQL JSONB 文本的大小上限均为 32 KiB。世界创建时 `revision` 从 1 开始，每次写入须匹配当前修订，并递增一次。创建运行实例时按登记的模式读取当前存档。每个世界有一个顶层房间，个人世界的子地图房间可以共享该世界 ID，并留在同一个宿主。宿主租约过期后，另一节点可以重新打开保存的世界。[世界存档写入归属](ARCHITECTURE.md#持久数据的写入归属)
 

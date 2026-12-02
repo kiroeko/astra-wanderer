@@ -43,6 +43,7 @@ type APIOptions struct {
 	Logger                  *slog.Logger
 	Templates               []CharacterTemplate
 	InitializePlayer        playeraccounts.Initialize
+	UpdatePlayerDisplayName PlayerDisplayNameUpdater
 	DisableAccountSaveSlots bool
 	DisableGuestAccounts    bool
 	GameDeviceTakeover      bool
@@ -82,6 +83,7 @@ type API struct {
 	logger                    *slog.Logger
 	templates                 map[string]CharacterTemplate
 	initializePlayer          playeraccounts.Initialize
+	updatePlayerDisplayName   PlayerDisplayNameUpdater
 	disableAccountSaveSlots   bool
 	collections               map[string]StorageCollection
 	platforms                 map[string]PlatformConfig
@@ -162,6 +164,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		metricsKey:              newMetricsScrapeKey(options.MetricsScrapeToken),
 		applicationMetrics:      options.ApplicationMetrics,
 		initializePlayer:        options.InitializePlayer,
+		updatePlayerDisplayName: options.UpdatePlayerDisplayName,
 		disableAccountSaveSlots: options.DisableAccountSaveSlots,
 		origin:                  options.AdminOrigin, templates: make(map[string]CharacterTemplate, len(options.Templates)),
 		trustedProxyCIDRs:       slices.Clone(options.TrustedProxyCIDRs),

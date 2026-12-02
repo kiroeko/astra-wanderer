@@ -47,14 +47,14 @@ func lockFormationUser(ctx context.Context, tx *sql.Tx, user identity.Identity) 
 
 func (s *Service) saveFormation(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
 	var input struct {
-		Name             string            `json:"name"`
-		Characters       []string          `json:"character_ids"`
-		EquipmentPresets map[string]string `json:"equipment_presets"`
+		Name               string                       `json:"name"`
+		Characters         []string                     `json:"character_ids"`
+		EquipmentOverrides map[string]map[string]string `json:"equipment_overrides"`
 	}
 	if err := httpjson.Read(w, r, &input); err != nil {
 		return err
 	}
-	draft := Formation{ID: r.PathValue("formation"), Name: input.Name, Characters: input.Characters, EquipmentPresets: input.EquipmentPresets}
+	draft := Formation{ID: r.PathValue("formation"), Name: input.Name, Characters: input.Characters, EquipmentOverrides: input.EquipmentOverrides}
 	if draft.ID != "" && !keys.Valid(draft.ID, 64) || validateFormation(draft) != nil {
 		return postgres.ErrInvalid
 	}
@@ -63,12 +63,17 @@ func (s *Service) saveFormation(w http.ResponseWriter, r *http.Request, user ide
 		if err := lockFormationUser(ctx, tx, user); err != nil {
 			return Formation{}, err
 		}
+		if err := s.validateTeamEquipment(ctx, tx, user.ID, draft.Characters, draft.EquipmentOverrides); err != nil {
+			return Formation{}, err
+		}
 		if draft.ID != "" {
 			current, err := readFormation(ctx, tx, user.ID, draft.ID)
 			if err != nil {
 				return Formation{}, err
 			}
-			if !slices.Equal(current.Characters, draft.Characters) || !maps.Equal(current.EquipmentPresets, draft.EquipmentPresets) {
+			sameEquipment := maps.EqualFunc(current.EquipmentOverrides, draft.EquipmentOverrides,
+				func(left, right map[string]string) bool { return maps.Equal(left, right) })
+			if !slices.Equal(current.Characters, draft.Characters) || !sameEquipment {
 				if s.HasFormationSeat != nil {
 					held, err := s.HasFormationSeat(ctx, tx, user.ID)
 					if err != nil {

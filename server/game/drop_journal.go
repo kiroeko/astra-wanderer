@@ -62,7 +62,10 @@ func pendingGuardDrops(rewards exploration.GuardRewards) []pendingDrop {
 	}
 	drops := make([]pendingDrop, 0, len(rewards.Drops))
 	for _, d := range rewards.Drops {
-		drops = append(drops, pendingDrop{Loot: Loot{ID: d.ID, Position: d.Position,
+		if d.Direct {
+			continue
+		}
+		drops = append(drops, pendingDrop{Loot: Loot{ID: d.ID, Position: d.Position, Height: d.Height, Space: d.Space,
 			Item:       assets.ItemStack{Key: d.Reward.Item, Quantity: d.Reward.Quantity},
 			SourceRoom: rewards.Room, RoomEpoch: rewards.Epoch, DefeatTick: rewards.Tick, GuardActor: d.Guard},
 			room: rewards.Room, character: d.Character, mapKey: rewards.MapKey, worldID: rewards.WorldID, expiresAt: rewards.ExpiresAt})

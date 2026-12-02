@@ -94,7 +94,7 @@ func (s *Service) registerDungeonRewards(routes RoomRoutes) {
 			return postgres.ErrInvalid
 		}
 		receipt, err := s.claimDungeonReward(r.Context(), r.PathValue("room"), user, input.Character)
-		if errors.Is(err, assets.ErrBalanceLimit) {
+		if errors.Is(err, assets.ErrBalanceLimit) || errors.Is(err, assets.ErrInventoryLimit) {
 			return errDungeonRewardCapacity
 		}
 		return httpjson.OK(w, receipt, err)

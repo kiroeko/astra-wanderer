@@ -38,7 +38,8 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 	kind uint32, firstGuard netcode.ActorID, layout *exploration.Layout, recordChanges bool) func(context.Context, netcode.RoomEvents) error {
 	persistRefreshes := recordChanges && layout.OrdinaryGuardRespawnSeconds != 0
 	ordinary := guardDropCommitter(submit, kind, layout, source.World)
-	if len(layout.CriticalEncounters) == 0 && len(layout.RevivalPoints) == 0 && !persistRefreshes && !source.Recoverable {
+	settlement := layout.NeedsRewardSettlement()
+	if len(layout.CriticalEncounters) == 0 && len(layout.RevivalPoints) == 0 && !persistRefreshes && !source.Recoverable && !settlement {
 		return ordinary
 	}
 	critical := make(map[netcode.ActorID]exploration.CriticalEncounter, len(layout.CriticalEncounters))
@@ -95,7 +96,7 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 			}
 			completed = append(completed, result)
 		}
-		if !source.Recoverable && len(completed) == 0 && len(refreshes) == 0 && beacon == nil {
+		if !source.Recoverable && !settlement && len(completed) == 0 && len(refreshes) == 0 && beacon == nil {
 			return ordinary(ctx, normalBatch)
 		}
 		return stagePersonalResult(ctx, submit, source, layout, kind, normalBatch, completed, refreshes, beacon)
@@ -111,6 +112,7 @@ func resolveCriticalEncounter(worldID string, encounter exploration.CriticalEnco
 	rules := *layout
 	if encounter.Reward != nil {
 		rules.Drop = encounter.Reward
+		rules.WorldLoot = nil
 	}
 	if encounter.DropAudience != "" {
 		rules.DropAudience = encounter.DropAudience
@@ -121,9 +123,10 @@ func resolveCriticalEncounter(worldID string, encounter exploration.CriticalEnco
 	}
 	rewards.WorldID = worldID
 	for i, drop := range rewards.Drops {
-		key := fmt.Sprintf("encounter/%s/%s/%s/%s", worldID, layout.Key, encounter.Key, drop.Character)
+		key := fmt.Sprintf("encounter/%s/%s/%s/%s/%s", worldID, layout.Key, encounter.Key, drop.Character, drop.Reward.Item)
 		digest := sha256.Sum256([]byte(key))
 		rewards.Drops[i].ID = hex.EncodeToString(digest[:])
+		rewards.Drops[i].Direct = false
 	}
 	return encounterResult{Key: encounter.Key, Guard: defeat.Target, Rewards: rewards, Direct: encounter.Delivery != exploration.EncounterGround}, nil
 }

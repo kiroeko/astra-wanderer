@@ -12,6 +12,10 @@ import (
 
 const accountProfileWritePermission = "accounts.profile.write"
 
+// PlayerDisplayNameUpdater lets a game's account policy apply costs or other
+// domain invariants under the platform's authenticated account transaction.
+type PlayerDisplayNameUpdater func(context.Context, *sql.Tx, identity.Account, string, string, string) (identity.Account, error)
+
 type accountDisplayNameInput struct {
 	DisplayName string `json:"display_name"`
 	Revision    string `json:"revision"`
@@ -69,14 +73,14 @@ func (a *API) updateOwnAccountDisplayName(w http.ResponseWriter, r *http.Request
 				return AccountHookView{}, err
 			}
 			var err error
-			updated, err = a.applyOwnAccountDisplayName(ctx, actor, digest, input)
+			updated, err = a.applyOwnAccountDisplayName(ctx, actor, digest, input, r.Header.Get("Idempotency-Key"))
 			return accountHookView(updated.Account), err
 		})
 	return Respond(w, updated, err)
 }
 
 func (a *API) applyOwnAccountDisplayName(ctx context.Context, actor Identity, digest [32]byte,
-	input accountDisplayNameInput) (Identity, error) {
+	input accountDisplayNameInput, request string) (Identity, error) {
 	return InTx(ctx, a.store, func(tx *sql.Tx) (Identity, error) {
 		user := Identity{SessionID: actor.SessionID, Scope: actor.Scope}
 		err := tx.QueryRowContext(ctx, `SELECT id, email, username, display_name, role, guest, profile_revision::text
@@ -91,6 +95,10 @@ func (a *API) applyOwnAccountDisplayName(ctx context.Context, actor Identity, di
 		}
 		if err := lockAccessSession(ctx, tx, user, digest); err != nil {
 			return Identity{}, err
+		}
+		if a.updatePlayerDisplayName != nil {
+			user.Account, err = a.updatePlayerDisplayName(ctx, tx, user.Account, input.Revision, input.DisplayName, request)
+			return user, err
 		}
 		result, err := compareAndSetDisplayName(ctx, tx, accountDisplayNameResult{
 			AccountID: user.ID, DisplayName: user.DisplayName, ProfileRevision: user.ProfileRevision,

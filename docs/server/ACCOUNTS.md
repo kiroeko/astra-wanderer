@@ -32,16 +32,16 @@
 
 ## 公开资料编辑
 
-当前公开资料字段为 `display_name`。显示名会去掉首尾空白，限 1 至 32 个 Unicode 字符，可以同名。玩法可继续用公开资料存档集合保存自定义字段。
+平台账号上的公开字段为 `display_name`。显示名会去掉首尾空白，限 1 至 32 个 Unicode 字符，可以同名。Astra 的公开资料卡另提供头像、头像框、背景、称号、签名、生日月日、展示柜和角色详情。[Astra 资料卡接口](GAMEPLAY_DESIGN.md#玩家资料卡)
 
 | 请求 | 入参 | 结果 |
 | --- | --- | --- |
 | `GET /v1/accounts/me` | 当前游戏会话 | 返回账号资料和十进制字符串 `profile_revision`。C# SDK 使用 `AccountAsync`。 |
-| `PATCH /v1/accounts/me` | `display_name`、上次读取的 `profile_revision` 作为 `revision` | 返回同一账号的最新资料与修订。C# SDK 使用 `UpdateDisplayNameAsync`。 |
+| `PATCH /v1/accounts/me` | `display_name`、上次读取的 `profile_revision` 作为 `revision`、`Idempotency-Key` 请求头 | Astra 玩家改名扣一件已到账的改名道具，返回账号资料与修订。C# SDK 使用 `UpdateDisplayNameAsync`，重试传入同一请求键。 |
 | `GET /v1/admin/accounts/{account}` | `accounts.read` | 账号详情包含 `profile_revision`。用户名和邮箱验证状态按 `accounts.identity` 授权。 |
 | `PATCH /v1/admin/accounts/{account}/profile` | `accounts.profile.write`、`display_name`、`revision`、`reason` 及 `Idempotency-Key` 请求头 | 返回 `account_id`、`display_name` 和 `profile_revision`，每个操作写入一条审计。已封禁的玩家账号也可以作为目标。 |
 
-玩家编辑、运营编辑和玩法的 `MultiUpdate` 使用同一个资料修订。显示名变化时修订递增，同名写入保持原修订。旧修订返回 409，重新读取后再确认修改。运营可以用原请求键重试并得到原回执。已有游戏和房间会话可以继续使用。[跨宿主并发及审计回归](../../server/platform/backend/account_profile_postgres_test.go)
+玩家编辑、运营编辑和受信的 `MultiUpdate` 使用同一个资料修订。显示名变化时修订递增，同名写入保持原修订。新的请求使用旧修订会返回 409，重新读取后再确认修改。玩家和运营都可用原请求键重试，得到原回执。已有游戏和房间会话可以继续使用。[跨宿主并发及审计回归](../../server/platform/backend/account_profile_postgres_test.go)
 
 ## 游客能力
 

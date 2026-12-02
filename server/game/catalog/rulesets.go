@@ -122,6 +122,8 @@ var rulesets = []rulesetDeclaration{
 		bind: func(mode *backend.Mode, declaration modeDeclaration, _ *backend.RewardQueue, effects *outbox.Journal) {
 			if declaration.dungeon != nil {
 				mode.Options.CommitEvents = game.DungeonClearCommitter(effects.Submit, mode.Key, declaration.dungeon)
+			} else if declaration.layout.HasWorldLoot() || declaration.layout.OrdinaryGuardRespawnSeconds != 0 || declaration.layout.UsesWorldRank() {
+				bindWorldRewards(mode, declaration, effects)
 			}
 		},
 		recoverySetting: "expedition_recovery", requestRecovery: func(s Settings) bool { return s.ExpeditionRecovery },
@@ -244,10 +246,13 @@ func describeExpedition(c *Catalog, _ Settings, declaration modeDeclaration, con
 }
 
 func bindExpeditionEffects(mode *backend.Mode, declaration modeDeclaration, _ *backend.RewardQueue, effects *outbox.Journal) {
+	bindWorldRewards(mode, declaration, effects)
+}
+
+func bindWorldRewards(mode *backend.Mode, declaration modeDeclaration, effects *outbox.Journal) {
 	layout := declaration.layout
-	if declaration.temporary && layout.Drop != nil {
-		copy := *layout
-		copy.Drop = nil
+	if declaration.temporary && layout.HasWorldLoot() {
+		copy := layout.WithoutWorldLoot()
 		layout = &copy
 	}
 	mode.PendingRoomResults = func(room string) (bool, []netcode.Tick) { return game.PendingPersonalExpeditionResults(effects, room) }
@@ -258,7 +263,7 @@ func bindExpeditionEffects(mode *backend.Mode, declaration modeDeclaration, _ *b
 		}
 	}
 	mode.PreparePersonalRoom = func(_ context.Context, personal backend.PersonalRoom, options netcode.RoomOptions) (netcode.RoomOptions, error) {
-		options.CommitEvents = game.PersonalExpeditionResults(personal.ResultSource(), effects.Submit, native.ArenaDefeatedEvent, native.ArenaNPC,
+		options.CommitEvents = game.PersonalExpeditionResults(personal.ResultSource(), effects.Submit, native.ArenaDefeatedEvent, combat.FirstGuardActor,
 			layout, declaration.recordChanges)
 		options.SignalNames = append(slices.Clone(options.SignalNames), declaration.personalSignals...)
 		if options.Recovery != nil {

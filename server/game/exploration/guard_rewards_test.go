@@ -2,11 +2,51 @@ package exploration
 
 import (
 	"bytes"
+	"reflect"
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
+
+func TestRankedGuardLootSharesOneRollAndKeepsPersonalIDs(t *testing.T) {
+	table := make(WorldLootTable)
+	for rank := uint32(1); rank <= MaxWorldLevel; rank++ {
+		table[rank] = []LootEntry{
+			{Item: "material", Probability: DropProbabilityScale, MinQuantity: int64(rank), MaxQuantity: int64(rank) + 2},
+			{Item: "keepsake", Probability: DropProbabilityScale, MinQuantity: 1, MaxQuantity: 1, Direct: true},
+			{Item: "disabled", Probability: 0, MinQuantity: 1, MaxQuantity: 1},
+		}
+	}
+	layout := Layout{Key: "ranked", WorldLoot: table}
+	batch := netcode.RoomEvents{Room: "room", Epoch: 10, Tick: 20, OccurredAt: time.Now(),
+		Members: []netcode.RoomMember{
+			{Actor: 1, Principal: "owner", State: netcode.MemberConnected},
+			{Actor: 2, Principal: "guest", State: netcode.MemberReconnecting},
+			{Principal: "reserved", State: netcode.MemberReserved},
+		},
+		Events: []netcode.WorldEvent{GuardDefeatAt(netcode.WorldEvent{Kind: 4, Target: combat.FirstGuardActor},
+			netcode.SpatialPosition{X: 1, Y: 5, Z: 9}, 3, 1, []netcode.ActorID{1}, 8)}}
+	first, err := layout.ResolveGuardRewards(batch, 4)
+	retry, again := layout.ResolveGuardRewards(batch, 4)
+	if err != nil || again != nil || !reflect.DeepEqual(first, retry) || len(first.Drops) != 4 {
+		t.Fatalf("defeat did not produce replayable personal awards: %+v (%v, %v)", first, err, again)
+	}
+	seen := make(map[string]bool)
+	for i, drop := range first.Drops {
+		if seen[drop.ID] || drop.Space != 3 || drop.Height != 5 {
+			t.Fatalf("expected a unique personal award at the defeat position: %+v", drop)
+		}
+		if other := first.Drops[i%2]; drop.Reward != other.Reward || drop.Direct != other.Direct {
+			t.Fatalf("the kill rolled different item lists: %+v", first.Drops)
+		}
+		seen[drop.ID] = true
+	}
+	if first.Drops[0].Reward.Quantity < 8 || first.Drops[0].Reward.Quantity > 10 || !first.Drops[1].Direct {
+		t.Fatalf("world level eight or direct delivery was ignored: %+v", first.Drops)
+	}
+}
 
 func TestGuardDefeatSeparatesPublicPositionAndPrivateEligibility(t *testing.T) {
 	point := Point{X: 5, Z: -2}

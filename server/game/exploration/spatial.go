@@ -10,8 +10,9 @@ import (
 
 func (m *Layout) prepareSpatial() error {
 	if !validKey(m.Key) || !validLabel(m.Name) || m.Capacity < 1 || m.Capacity > netcode.MaxRoomPlayers ||
-		m.Parent != "" || m.Furnishing != nil || len(m.Portals)+len(m.Guards)+len(m.Blockers)+len(m.WorldObjects)+len(m.CollectionNodes)+
-		len(m.CriticalEncounters)+len(m.CollisionLayers)+len(m.CollisionTransitions)+len(m.RangedSkills) != 0 || m.Drop != nil {
+		m.Parent != "" || m.Furnishing != nil || len(m.Portals)+len(m.Guards)+len(m.Blockers)+len(m.WorldObjects)+
+		len(m.CriticalEncounters)+len(m.CollisionLayers)+len(m.CollisionTransitions)+len(m.RangedSkills) != 0 ||
+		!validGuardDrop(m.Drop) || m.DropAudience != "" {
 		return fmt.Errorf("invalid spatial exploration layout %q", m.Key)
 	}
 	if err := m.InterestGrid().Validate(); err != nil {
@@ -21,6 +22,28 @@ func (m *Layout) prepareSpatial() error {
 	if err := def.Validate(); err != nil {
 		return fmt.Errorf("spatial exploration layout %q: %w", m.Key, err)
 	}
+	if err := m.validateWorldLoot(); err != nil {
+		return err
+	}
+	if m.EncounterScaling != nil {
+		if err := m.EncounterScaling.Validate(); err != nil {
+			return err
+		}
+	}
+	if m.OrdinaryGuardRespawnSeconds > MaxGuardRefreshSeconds {
+		return fmt.Errorf("spatial map %q ordinary_guard_respawn_seconds exceeds one day", m.Key)
+	}
+	if err := m.validateGuardSpawnKeys(); err != nil {
+		return err
+	}
+	collections, err := buildCollectionIndex(m.CollectionNodes, m.InterestGrid(), func(node CollectionNode) (uint32, bool) {
+		point := node.SpatialPoint()
+		return def.Simulation.SpaceAt(point), def.ValidPosition(point)
+	}, nil)
+	if err != nil {
+		return err
+	}
+	m.spatialCollections = collections
 	m.Bounds = Rect{
 		Min: Point{X: def.Bounds.Min.X, Z: def.Bounds.Min.Z},
 		Max: Point{X: def.Bounds.Max.X, Z: def.Bounds.Max.Z},

@@ -1,6 +1,7 @@
 package game
 
 import (
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -82,7 +83,8 @@ func fixtureGameSession(t *testing.T, store *backend.Store, account string) iden
 	t.Helper()
 	ctx := t.Context()
 	session, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (identity.Session, error) {
-		return identity.IssueSession(ctx, tx, identity.Identity{Account: identity.Account{ID: account, Role: identity.Player}, Scope: "game"}, "")
+		return identity.IssueSession(ctx, tx, identity.Identity{Account: identity.Account{ID: account, Role: identity.Player},
+			Scope: "game", SessionID: rand.Text()}, "")
 	})
 	if err != nil {
 		t.Fatal(err)

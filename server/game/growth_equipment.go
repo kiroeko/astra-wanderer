@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -70,16 +71,9 @@ func (g characterGrowth) validateEquipment() error {
 	return nil
 }
 
-func resolveEquipmentPreset(ctx context.Context, tx *sql.Tx, character characters.Profile, growth characterGrowth, id string) (string, equipmentPreset, error) {
+func resolveEquipmentPreset(growth characterGrowth, id string) (string, equipmentPreset, error) {
 	if id == "" {
-		active, err := readFormation(ctx, tx, character.AccountID, "")
-		if err != nil && !postgres.IsMissing(err) {
-			return "", equipmentPreset{}, err
-		}
-		id = active.EquipmentPresets[character.ID]
-		if id == "" {
-			id = defaultEquipmentPreset
-		}
+		id = defaultEquipmentPreset
 	}
 	preset, found := growth.equipmentPreset(id)
 	if !found {
@@ -88,7 +82,82 @@ func resolveEquipmentPreset(ctx context.Context, tx *sql.Tx, character character
 	return id, preset, nil
 }
 
-func (g GrowthRules) projectEquipment(view *growthView, growth characterGrowth, preset equipmentPreset, materials map[string]int64) {
+func (rules GrowthRules) teamEquipment(growth characterGrowth, overrides map[string]string) (equipmentPreset, error) {
+	preset, _ := growth.equipmentPreset(defaultEquipmentPreset)
+	if len(overrides) == 0 {
+		return preset, nil
+	}
+	preset.Slots = maps.Clone(preset.Slots)
+	if preset.Slots == nil {
+		preset.Slots = make(map[string]string)
+	}
+	for slot, instance := range overrides {
+		if instance == "" {
+			if !slices.ContainsFunc(rules.Equipment, func(spec EquipmentSpec) bool { return spec.Slot == slot }) {
+				return equipmentPreset{}, postgres.ErrInvalid
+			}
+			delete(preset.Slots, slot)
+			continue
+		}
+		spec, found := rules.equipment(growth.Owned[instance].Item)
+		if !found || spec.Slot != slot {
+			return equipmentPreset{}, postgres.ErrInvalid
+		}
+		preset.Slots[slot] = instance
+	}
+	return preset, nil
+}
+
+func (s *Service) validateTeamEquipment(ctx context.Context, db worldStateReader, account string, members []string,
+	overrides map[string]map[string]string) error {
+	for id, slots := range overrides {
+		if !slices.Contains(members, id) || len(slots) == 0 {
+			return postgres.ErrInvalid
+		}
+		character, err := characters.ReadOwned(ctx, db, account, id)
+		if err != nil {
+			return err
+		}
+		save, err := readGrowthSave(character)
+		if err != nil {
+			return err
+		}
+		if _, err := s.growth.teamEquipment(save.Growth, slots); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func clearTeamEquipment(ctx context.Context, tx *sql.Tx, character characters.Profile, instance string) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE player_formations f SET equipment_overrides=jsonb_set(equipment_overrides, ARRAY[$2::text],
+		(SELECT jsonb_object_agg(key,CASE WHEN value=$3 THEN '' ELSE value END)
+		 FROM jsonb_each_text(f.equipment_overrides->$2::text)))
+		WHERE account_id=$1 AND EXISTS(SELECT 1 FROM jsonb_each_text(f.equipment_overrides->$2::text) WHERE value=$3)`,
+		character.AccountID, character.ID, instance); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE dungeon_lineups d SET selection=jsonb_set(selection, ARRAY['equipment_overrides',$2::text],
+		(SELECT jsonb_object_agg(key,CASE WHEN value=$3 THEN '' ELSE value END)
+		 FROM jsonb_each_text(d.selection->'equipment_overrides'->$2::text)))
+		WHERE account_id=$1 AND EXISTS(SELECT 1 FROM jsonb_each_text(d.selection->'equipment_overrides'->$2::text) WHERE value=$3)`,
+		character.AccountID, character.ID, instance)
+	return err
+}
+
+func (g GrowthRules) equippedItems(growth characterGrowth, preset equipmentPreset) []growthGear {
+	result := make([]growthGear, 0, len(preset.Slots))
+	for _, spec := range g.Equipment {
+		id := preset.Slots[spec.Slot]
+		item := growth.Owned[id]
+		if id != "" && item.Item == spec.Key {
+			result = append(result, growthGear{Slot: spec.Slot, Item: spec.Key, Name: spec.Name, InstanceID: id, Level: item.Level})
+		}
+	}
+	return result
+}
+
+func (g GrowthRules) projectEquipmentOptions(view *growthView, growth characterGrowth, materials map[string]int64) {
 	byTemplate := make(map[string]string, len(growth.Owned))
 	for id, owned := range growth.Owned {
 		byTemplate[owned.Item] = id
@@ -104,10 +173,6 @@ func (g GrowthRules) projectEquipment(view *growthView, growth characterGrowth, 
 				Available: materials[upgrade.Cost.Key] >= upgrade.Cost.Quantity}
 		}
 		view.Options = append(view.Options, option)
-		if id != "" && preset.Slots[spec.Slot] == id {
-			view.Equipment = append(view.Equipment, growthGear{Slot: spec.Slot, Item: spec.Key, Name: spec.Name,
-				InstanceID: id, Level: owned.Level})
-		}
 	}
 }
 
@@ -117,7 +182,7 @@ func (s *Service) equipGrowth(ctx context.Context, tx *sql.Tx, character charact
 		return growthView{}, err
 	}
 	growth := saved.Growth
-	id, preset, err := resolveEquipmentPreset(ctx, tx, character, growth, request.Preset)
+	id, preset, err := resolveEquipmentPreset(growth, request.Preset)
 	if err != nil {
 		return growthView{}, err
 	}
@@ -188,6 +253,9 @@ func (s *Service) changeOwnedEquipment(ctx context.Context, tx *sql.Tx, characte
 		return growthView{}, postgres.ErrNotFound
 	}
 	if request.Operation == "equipment-destroy" {
+		if err := clearTeamEquipment(ctx, tx, character, request.Item); err != nil {
+			return growthView{}, err
+		}
 		delete(growth.Owned, request.Item)
 		for _, preset := range growth.Presets {
 			for slot, instance := range preset.Slots {

@@ -124,8 +124,7 @@ type CollisionCatalog struct {
 	worldObjectIDs  map[string]string
 	regionFootprint netcode.RegionUpdateCost
 	objectCells     map[netcode.ChunkID][]WorldObject
-	collectionNodes map[string]CollectionNode
-	collectionCells map[netcode.ChunkID][]CollectionNode
+	collections     collectionIndex
 	transitions     []collisionTransitionIndex
 }
 

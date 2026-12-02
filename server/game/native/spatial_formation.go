@@ -48,6 +48,9 @@ func SpatialExpeditionEventBudget(seats, actors int, layout *exploration.Layout)
 	if layout.Dungeon != nil {
 		return seats + actors - SpatialExpeditionBodies(seats, layout) + 1
 	}
+	if layout.HasWorldLoot() || layout.OrdinaryGuardRespawnSeconds != 0 {
+		return seats + actors - SpatialExpeditionBodies(seats, layout)
+	}
 	return seats
 }
 

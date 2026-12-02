@@ -273,11 +273,7 @@ func (s *Service) restoreStamina(ctx context.Context, user identity.Identity, re
 		if amount == 0 {
 			return nil, postgres.ErrInvalid
 		}
-		var backpack string
-		if err := tx.QueryRowContext(ctx, "SELECT protagonist_id FROM player_saves WHERE account_id=$1", user.ID).Scan(&backpack); err != nil {
-			return nil, err
-		}
-		writer, err := assets.LockCharacterTx(ctx, tx, backpack)
+		writer, err := lockPlayerBackpack(ctx, tx, user.ID)
 		if err != nil {
 			return nil, err
 		}

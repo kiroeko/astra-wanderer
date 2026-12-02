@@ -29,10 +29,12 @@ type GameplayRoutes interface {
 func (s *Service) RegisterRoutes(routes GameplayRoutes) {
 	s.registerPlayerSave(routes)
 	s.registerStamina(routes)
+	s.registerProfiles(routes)
 	s.registerWorldVisits(routes)
 	s.registerActivities(routes)
 	s.registerDungeonParties(routes)
 	s.registerDungeonRewards(routes)
+	s.registerBossRewards(routes)
 	s.registerFormations(routes)
 	s.registerQuests(routes)
 	routes.Protect("GET /v1/player-save/objectives", s.listPlayerObjectives)

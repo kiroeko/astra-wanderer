@@ -104,7 +104,7 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller i
 		if err != nil {
 			return nil, err
 		}
-		if err := s.awardPlayerExperience(ctx, tx, caller.ID, object.PlayerXP); err != nil {
+		if err := s.awardPlayerExperience(ctx, tx, caller.ID, "object/"+receipt.ID, object.PlayerXP); err != nil {
 			return nil, err
 		}
 		awardsExperience = object.PlayerXP > 0

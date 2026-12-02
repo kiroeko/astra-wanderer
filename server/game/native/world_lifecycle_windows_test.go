@@ -83,6 +83,11 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 			{Key: "after", Text: "Second scene", Mode: stageMap, Scene: "scene", Dialogue: "after", StageGuards: []string{"after"}},
 		}},
 	}
+	progression := game.DefaultPlayerProgressRules()
+	for i := range progression.ExperienceThresholds {
+		progression.ExperienceThresholds[i] = int64(i)
+	}
+	progression.BreakthroughQuests[20] = "stone-story"
 	payload, err := json.Marshal(map[string]any{
 		"format_version": 1,
 		"database":       map[string]string{"dsn": dsn},
@@ -90,7 +95,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 			"cluster_key": rand.Text() + rand.Text(), "effect_journal_directory": filepath.Join(work, "effects")},
 		"gameplay": map[string]any{"enabled_modes": []string{"arena", "expedition", "forest-chamber", homeMap, stageMap},
 			"worlds": map[string]game.WorldPolicy{"arena": {Lifetime: game.WorldTemporary}}, "quests": quests,
-			"player_progression": game.PlayerProgressRules{ExperienceThresholds: []int64{0, 1, 2}, WorldUnlockLevels: []int{1, 2, 3}}},
+			"player_progression": progression},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -570,6 +575,10 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		ON CONFLICT (character_id) DO UPDATE SET health=EXCLUDED.health`, bSave.ProtagonistID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := store.DB().ExecContext(ctx, `UPDATE player_saves SET player_experience=19,world_level=2,unlocked_world_level=2,
+		world_level_revision=world_level_revision+1 WHERE account_id=$1`, b.ID); err != nil {
+		t.Fatal(err)
+	}
 	var bEntry struct{ Grant admission.Grant }
 	call("/v1/player-save/continue", b.AccessToken, struct{}{}, &bEntry, http.StatusOK)
 	bRootLink, _, bJoined := connect(bEntry.Grant, nil)
@@ -642,7 +651,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	}
 	var ranked game.PlayerSave
 	call("/v1/player-save", b.AccessToken, nil, &ranked, http.StatusOK)
-	if ranked.PlayerExperience != 2 || ranked.PlayerLevel != 3 || ranked.WorldLevel != 3 ||
+	if ranked.PlayerExperience != 21 || ranked.PlayerLevel != 22 || ranked.WorldLevel != 3 ||
 		ranked.UnlockedWorldLevel != 3 || ranked.WorldChangeAfter == nil {
 		t.Fatalf("the completed story did not apply the new rank immediately: %+v", ranked.WorldProgress)
 	}
@@ -860,6 +869,10 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		defer mainLink.Close()
 		if mainWelcome.GetWelcome() == nil {
 			t.Fatalf("the owner could not continue the outdoor map: %v", mainWelcome)
+		}
+		if _, err := store.DB().ExecContext(ctx, `UPDATE player_saves SET player_experience=19,world_level=2,unlocked_world_level=2,
+			world_level_revision=world_level_revision+1 WHERE account_id=$1`, owner.ID); err != nil {
+			t.Fatal(err)
 		}
 		put("/v1/rooms/"+main.Grant.Room.ID+"/quests/stone-story/participation", owner.AccessToken,
 			`{"character_id":"`+ownerSave.ProtagonistID+`","interaction_key":"stone-guide"}`, http.StatusOK)

@@ -131,7 +131,7 @@ func (d DungeonRule) Entrance(key string) (DungeonEntrance, bool) {
 // Compile validates the activity and builds its replayable simulation rules.
 func (d DungeonRule) Compile(layout *exploration.Layout, start PlayerStart, layouts map[string]*exploration.Layout, templates TemplateCatalog) (*exploration.Layout, error) {
 	if layout == nil || layout.Parent != "" || layout.Home ||
-		layout.Drop != nil || len(layout.CriticalEncounters) != 0 || len(layout.CollectionNodes) != 0 ||
+		layout.HasWorldLoot() || len(layout.CriticalEncounters) != 0 || len(layout.CollectionNodes) != 0 ||
 		len(layout.WorldObjects) != 0 || len(layout.RevivalPoints) != 0 || len(layout.Portals) != 0 ||
 		layout.OrdinaryGuardRespawnSeconds != 0 {
 		return nil, fmt.Errorf("a dungeon requires an independent expedition map without open-world rewards or portals")

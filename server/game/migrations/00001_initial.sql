@@ -11,10 +11,11 @@ CREATE TABLE player_saves (
     account_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
     protagonist_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
     world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_main_worlds(world_id) ON DELETE CASCADE,
-    world_level INTEGER NOT NULL DEFAULT 1 CHECK (world_level BETWEEN 1 AND 256),
+    world_level INTEGER NOT NULL DEFAULT 1 CHECK (world_level BETWEEN 1 AND 8),
     world_level_revision BIGINT NOT NULL DEFAULT 1 CHECK (world_level_revision > 0),
-    unlocked_world_level INTEGER NOT NULL DEFAULT 1 CHECK (unlocked_world_level BETWEEN 1 AND 256),
+    unlocked_world_level INTEGER NOT NULL DEFAULT 1 CHECK (unlocked_world_level BETWEEN 1 AND 8),
     player_experience BIGINT NOT NULL DEFAULT 0 CHECK (player_experience BETWEEN 0 AND 1000000000000),
+    overflow_experience BIGINT NOT NULL DEFAULT 0 CHECK (overflow_experience >= 0 AND overflow_experience < 1000000000000),
     world_change_after TIMESTAMPTZ(6),
     resume_character_id VARCHAR(64) COLLATE "C" REFERENCES characters(id) ON DELETE SET NULL,
     resume_map_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (resume_map_key <> ''),
@@ -25,6 +26,42 @@ CREATE TABLE player_saves (
 CREATE INDEX player_saves_protagonist_fk ON player_saves (protagonist_id);
 CREATE INDEX player_saves_world_fk ON player_saves (world_id);
 CREATE INDEX player_saves_resume_character_fk ON player_saves (resume_character_id);
+
+CREATE TABLE player_profiles (
+    account_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES player_saves(account_id) ON DELETE CASCADE,
+    avatar VARCHAR(64) COLLATE "C" NOT NULL,
+    background VARCHAR(64) COLLATE "C" NOT NULL,
+    frame VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
+    title VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
+    signature VARCHAR(160) NOT NULL DEFAULT '',
+    birth_month SMALLINT NOT NULL DEFAULT 0,
+    birth_day SMALLINT NOT NULL DEFAULT 0,
+    CHECK ((birth_month=0 AND birth_day=0) OR (birth_month BETWEEN 1 AND 12 AND birth_day BETWEEN 1 AND 31))
+);
+
+CREATE TABLE player_profile_unlocks (
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_profiles(account_id) ON DELETE CASCADE,
+    kind VARCHAR(12) COLLATE "C" NOT NULL CHECK (kind IN ('avatar','background','frame','title')),
+    item_key VARCHAR(64) COLLATE "C" NOT NULL,
+    PRIMARY KEY (account_id,kind,item_key)
+);
+
+CREATE TABLE player_showcase (
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_profiles(account_id) ON DELETE CASCADE,
+    slot SMALLINT NOT NULL CHECK (slot BETWEEN 1 AND 8),
+    character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    PRIMARY KEY (account_id,slot)
+);
+CREATE INDEX player_showcase_character ON player_showcase(character_id);
+
+CREATE TABLE player_profile_renames (
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_profiles(account_id) ON DELETE CASCADE,
+    request_id VARCHAR(96) COLLATE "C" NOT NULL,
+    requested_name VARCHAR(32) COLLATE "C" NOT NULL,
+    requested_revision VARCHAR(20) COLLATE "C" NOT NULL,
+    result_revision VARCHAR(20) COLLATE "C" NOT NULL,
+    PRIMARY KEY (account_id,request_id)
+);
 
 CREATE TABLE player_stamina (
     account_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES player_saves(account_id) ON DELETE CASCADE,
@@ -48,7 +85,7 @@ CREATE TABLE player_formations (
     first_character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
     second_character_id VARCHAR(64) COLLATE "C" REFERENCES characters(id) ON DELETE CASCADE,
     third_character_id VARCHAR(64) COLLATE "C" REFERENCES characters(id) ON DELETE CASCADE,
-    equipment_presets JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(equipment_presets) = 'object'),
+    equipment_overrides JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(equipment_overrides) = 'object'),
     active BOOLEAN NOT NULL DEFAULT FALSE,
     CHECK (third_character_id IS NULL OR second_character_id IS NOT NULL),
     CHECK (first_character_id <> second_character_id AND first_character_id <> third_character_id AND second_character_id <> third_character_id)
@@ -259,6 +296,8 @@ CREATE TABLE exploration_drops (
     character_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(character_id) = char_length(character_id)),
     position_x INT NOT NULL,
     position_z INT NOT NULL,
+    position_y INT NOT NULL DEFAULT 0,
+    space_id BIGINT NOT NULL DEFAULT 0 CHECK (space_id BETWEEN 0 AND 4294967295),
     item_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(item_key) = char_length(item_key)),
     quantity BIGINT NOT NULL,
     defeat_epoch NUMERIC(20, 0) NOT NULL DEFAULT 0 CHECK (defeat_epoch BETWEEN 0 AND 18446744073709551615),
@@ -271,6 +310,31 @@ CREATE TABLE exploration_drops (
 CREATE INDEX exploration_room_drops ON exploration_drops (room_id, character_id, claimed_at, expires_at);
 CREATE INDEX exploration_world_drops ON exploration_drops (world_id) WHERE world_id IS NOT NULL;
 CREATE INDEX exploration_unclaimed_expiry ON exploration_drops (expires_at,id) WHERE claimed_at IS NULL;
+
+CREATE TABLE world_boss_rewards (
+    id VARCHAR(64) COLLATE "C" PRIMARY KEY,
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
+    map_key VARCHAR(64) COLLATE "C" NOT NULL,
+    room_id VARCHAR(64) COLLATE "C" NOT NULL,
+    room_epoch CHAR(16) COLLATE "C" NOT NULL CHECK (room_epoch ~ '^[0-9a-f]{16}$'),
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    z INTEGER NOT NULL,
+    space_id BIGINT NOT NULL CHECK (space_id BETWEEN 0 AND 4294967295),
+    expires_at TIMESTAMPTZ(6) NOT NULL,
+    reward JSONB NOT NULL CHECK (jsonb_typeof(reward)='object')
+);
+CREATE INDEX world_boss_rewards_room ON world_boss_rewards(room_id,room_epoch,expires_at);
+CREATE INDEX world_boss_rewards_world ON world_boss_rewards(world_id);
+CREATE INDEX world_boss_rewards_expiry ON world_boss_rewards(expires_at,id);
+
+CREATE TABLE world_boss_reward_claims (
+    reward_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_boss_rewards(id) ON DELETE CASCADE,
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,
+    claimed_at TIMESTAMPTZ(6),
+    PRIMARY KEY (reward_id,account_id)
+);
+CREATE INDEX world_boss_reward_claims_account ON world_boss_reward_claims(account_id);
 
 CREATE INDEX exploration_defeat_drops ON exploration_drops (character_id, room_id, defeat_epoch, guard_actor, defeat_tick)
     WHERE guard_actor <> 0;
@@ -350,7 +414,7 @@ CREATE TABLE exploration_encounter_awards (
     item_key VARCHAR(64) COLLATE "C" NOT NULL,
     quantity BIGINT NOT NULL CHECK (quantity > 0),
     FOREIGN KEY (world_id,map_key,encounter_key) REFERENCES exploration_encounter_completions(world_id,map_key,encounter_key) ON DELETE CASCADE,
-    UNIQUE (world_id,map_key,encounter_key,character_id)
+    UNIQUE (world_id,map_key,encounter_key,character_id,item_key)
 );
 CREATE INDEX exploration_encounter_awards_character ON exploration_encounter_awards (character_id);
 

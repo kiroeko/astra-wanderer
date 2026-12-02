@@ -6,6 +6,8 @@ import (
 	"net/http"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -79,7 +81,15 @@ func (s *Service) explorationStatus(ctx context.Context, room string, caller ide
 	if err == nil && place.worldID != "" && s.layouts[place.mapKey].Home {
 		status.Home, err = s.readHomeDecorations(ctx, place, profile)
 	}
+	if err == nil && place.worldID != "" && len(s.layouts[place.mapKey].BossRewards) != 0 {
+		status.BossRewards, err = s.nearbyBossRewards(ctx, place, caller.ID, grid)
+	}
 	return status, err
+}
+
+func withinExplorationHeightView(layout *exploration.Layout, actor netcode.ActorState, point spatial.Point) bool {
+	return layout == nil || layout.Spatial == nil || layout.Spatial.Network.Includes(
+		spatial.Point{X: actor.X, Y: actor.Y, Z: actor.Z}, point)
 }
 
 func (s *Service) collect(ctx context.Context, room string, caller identity.Identity, character, drop string) (PickupReceipt, error) {

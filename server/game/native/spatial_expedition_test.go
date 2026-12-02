@@ -7,12 +7,76 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
+
+func TestSpatialWorldUsesLockedLootRankAndRefreshesOnDemand(t *testing.T) {
+	lib := expeditionLibrary(t)
+	maps, err := exploration.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout := maps[slices.IndexFunc(maps, func(layout exploration.Layout) bool { return layout.Key == "skyway" })]
+	scaling := exploration.DefaultEncounterScaling()
+	layout.EncounterScaling = &scaling
+	layout.OrdinaryGuardRespawnSeconds = 1
+	layout.WorldLoot = make(exploration.WorldLootTable)
+	for rank := uint32(1); rank <= exploration.MaxWorldLevel; rank++ {
+		layout.WorldLoot[rank] = []exploration.LootEntry{{Item: "bridge-material", Probability: exploration.DropProbabilityScale,
+			MinQuantity: int64(rank), MaxQuantity: int64(rank)}}
+	}
+	handle, err := lib.NewSpatialExpedition(&layout, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer handle.Close()
+	world := handle.(*spatialExpedition)
+	user := netcode.PlayerInput{Actor: 1, Observing: true, Position: &netcode.SpatialPosition{X: -400, Y: 4000}}
+	strike := netcode.Command{Actor: 1, Kind: 1, Payload: []byte{1}}
+	step := func(input netcode.TickInput) netcode.Frame {
+		t.Helper()
+		frame, err := world.Step(input, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return frame
+	}
+	initial := exploration.WorldRank{Level: 2, Revision: 1}
+	step(netcode.TickInput{Tick: 1, InitialWorldData: exploration.EncodeRoomStart(initial, nil),
+		Seats: []netcode.SeatChange{{Actor: 1, Join: true}}, Players: []netcode.PlayerInput{user}, Commands: []netcode.Command{strike}})
+	if encounter := world.state.GuardEncounters[1]; encounter.Level != 2 || encounter.MaxHealth <= world.guards[1].Health {
+		t.Fatalf("the upper guard did not lock the owner rank: %+v", encounter)
+	}
+	higher := exploration.WorldRank{Level: 3, Revision: 2}
+	step(netcode.TickInput{Tick: 2, Players: []netcode.PlayerInput{user}, Signals: []netcode.RoomSignal{
+		{Name: exploration.WorldRankSignal, Payload: higher.Encode()},
+	}})
+	var defeated netcode.Tick
+	for tick := netcode.Tick(100); tick <= 1000 && defeated == 0; tick += 100 {
+		frame := step(netcode.TickInput{Tick: tick, Players: []netcode.PlayerInput{user}, Commands: []netcode.Command{strike}})
+		if !slices.ContainsFunc(frame.Events, func(event netcode.WorldEvent) bool { return event.Kind == ArenaDefeatedEvent }) {
+			continue
+		}
+		result, err := layout.ResolveGuardRewards(netcode.RoomEvents{Room: "bridge", Epoch: 44, Tick: tick, OccurredAt: time.Now(),
+			Members: []netcode.RoomMember{{Actor: 1, Principal: "traveler", State: netcode.MemberConnected}}, Events: frame.Events}, ArenaDefeatedEvent)
+		if err != nil || len(result.Drops) != 1 || result.Drops[0].Height != 4000 || result.Drops[0].Reward.Quantity != 2 {
+			t.Fatalf("spatial drop lost height or the encounter rank: %+v (%v)", result, err)
+		}
+		defeated = tick
+	}
+	if defeated == 0 {
+		t.Fatal("spatial guard was never defeated")
+	}
+	step(netcode.TickInput{Tick: defeated + 60, Players: []netcode.PlayerInput{user}, Commands: []netcode.Command{strike}})
+	if encounter := world.state.GuardEncounters[1]; encounter.Level != 3 {
+		t.Fatalf("respawned guard did not use the new world rank: %+v", encounter)
+	}
+}
 
 func TestSpatialExpeditionFlightCombatAndResidency(t *testing.T) {
 	lib := expeditionLibrary(t)

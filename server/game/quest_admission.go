@@ -140,6 +140,9 @@ func (s *Service) prepareQuestVariant(ctx context.Context, account, key string, 
 		if err := lockQuestProgress(ctx, tx, account); err != nil {
 			return nil, err
 		}
+		if err := s.checkBreakthrough(ctx, tx, account, key); err != nil {
+			return nil, err
+		}
 		cursors, err := readQuestCursors(ctx, tx, account)
 		if err != nil {
 			return nil, err

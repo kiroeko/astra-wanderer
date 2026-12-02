@@ -19,8 +19,12 @@ func TestPostgresWorldLevelUnlockAndAdjustment(t *testing.T) {
 	s, profile, save := progressionFixture(t, store)
 	ctx, account := t.Context(), profile.AccountID
 	finishFixtureTutorial(t, store, account)
-	rules := PlayerProgressRules{ExperienceThresholds: []int64{0, 10, 20, 30}, WorldUnlockLevels: []int{1, 2, 3, 4}}
-	start, err := (PlayerStart{}).WithProgression(&rules)
+	rules := DefaultPlayerProgressRules()
+	for i := range rules.ExperienceThresholds {
+		rules.ExperienceThresholds[i] = int64(i)
+	}
+	rules.Overflow.ExperiencePerCredit = 10
+	start, err := (PlayerStart{quests: s.quests}).WithProgression(&rules)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,6 +35,29 @@ func TestPostgresWorldLevelUnlockAndAdjustment(t *testing.T) {
 		t.Helper()
 		if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) { return struct{}{}, work(tx) }); err != nil {
 			t.Fatal(err)
+		}
+	}
+	award := func(id string, amount int64) {
+		t.Helper()
+		commit(func(tx *sql.Tx) error { return s.awardPlayerExperience(ctx, tx, account, id, amount) })
+	}
+	member := RoomObservation{WorldID: save.WorldID, Mode: save.WorldMode, Owner: account, Personal: true, HasActor: true,
+		Actor: combat.WithView(netcode.ActorState{X: save.Position.X, Z: save.Position.Z}, &combat.View{Health: 100})}
+	gate := func(level int, expected error) {
+		t.Helper()
+		quest, _ := s.quests.find(rules.BreakthroughQuests[level])
+		_, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
+			if err := acceptQuest(ctx, tx, account, quest); err != nil {
+				return struct{}{}, err
+			}
+			if _, _, err := s.changeRoomQuestTx(ctx, tx, account, "", enterQuest, member, quest, ""); err != nil {
+				return struct{}{}, err
+			}
+			_, _, err := s.changeRoomQuestTx(ctx, tx, account, "camp", completeQuestStep, member, quest, "")
+			return struct{}{}, err
+		})
+		if !errors.Is(err, expected) {
+			t.Fatalf("breakthrough %d returned %v, wanted %v", level, err, expected)
 		}
 	}
 	read := func(experience int64, player, active, unlocked int) WorldProgress {
@@ -78,6 +105,7 @@ func TestPostgresWorldLevelUnlockAndAdjustment(t *testing.T) {
 
 	read(0, 1, 1, 1)
 	assertWorldStartRank(1, 1)
+	gate(10, errBreakthroughLocked)
 	material := exploration.CollectionNode{Key: "rank-supply", Kind: exploration.CollectionChest, PlayerXP: 9,
 		Reward: exploration.Drop{Item: "rank-material", Quantity: 1}}
 	for range 2 {
@@ -89,11 +117,9 @@ func TestPostgresWorldLevelUnlockAndAdjustment(t *testing.T) {
 			return err
 		})
 	}
-	read(9, 1, 1, 1)
+	read(9, 9, 1, 1)
 	story, _ := s.quests.find("npc-test")
 	story.PlayerXP = 11
-	member := RoomObservation{WorldID: save.WorldID, Mode: save.WorldMode, Owner: account, Personal: true, HasActor: true,
-		Actor: combat.WithView(netcode.ActorState{X: save.Position.X, Z: save.Position.Z}, &combat.View{Health: 100})}
 	for _, op := range []struct {
 		step   string
 		action questAction
@@ -104,8 +130,13 @@ func TestPostgresWorldLevelUnlockAndAdjustment(t *testing.T) {
 			return err
 		})
 	}
-	auto := read(20, 3, 3, 3)
-	assertWorldStartRank(2, 3)
+	read(20, 9, 1, 1)
+	gate(20, errBreakthroughLocked)
+	gate(10, nil)
+	read(20, 19, 2, 2)
+	gate(20, nil)
+	auto := read(20, 21, 3, 3)
+	assertWorldStartRank(3, 3)
 	if auto.WorldChangeAfter == nil {
 		t.Fatal("the automatic upgrade did not start a cooldown")
 	}
@@ -122,17 +153,17 @@ func TestPostgresWorldLevelUnlockAndAdjustment(t *testing.T) {
 	s.HasWorldGuests = directory.HasWorldGuestsTx
 	lower := change(2, nil)
 	retry := change(2, nil)
-	assertWorldStartRank(3, 2)
-	if lower.WorldChangeAfter == nil || lower.PlayerLevel != 3 || lower.UnlockedWorldLevel != 3 ||
+	assertWorldStartRank(4, 2)
+	if lower.WorldChangeAfter == nil || lower.PlayerLevel != 21 || lower.UnlockedWorldLevel != 3 ||
 		retry.WorldChangeAfter == nil || !lower.WorldChangeAfter.Equal(*retry.WorldChangeAfter) {
 		t.Fatalf("lowering the world changed the player level, unlock or repeated-write cooldown: %+v", lower)
 	}
 	change(3, errWorldLevelCooldown)
-	commit(func(tx *sql.Tx) error { return s.awardPlayerExperience(ctx, tx, account, 9) })
-	read(29, 3, 2, 3)
-	commit(func(tx *sql.Tx) error { return s.awardPlayerExperience(ctx, tx, account, 1) })
-	newRank := read(30, 4, 4, 4)
-	assertWorldStartRank(4, 4)
+	award("test-rank", 9)
+	read(29, 29, 2, 3)
+	gate(30, nil)
+	newRank := read(29, 30, 4, 4)
+	assertWorldStartRank(5, 4)
 	if newRank.WorldChangeAfter == nil || newRank.WorldChangeAfter.Before(*lower.WorldChangeAfter) {
 		t.Fatalf("unlocking a new world level did not refresh the cooldown: %+v", newRank)
 	}
@@ -144,5 +175,18 @@ func TestPostgresWorldLevelUnlockAndAdjustment(t *testing.T) {
 		FROM player_saves WHERE account_id=$1`, account).Scan(&seconds); err != nil || seconds < (24*time.Hour-time.Minute).Seconds() ||
 		seconds > (24*time.Hour).Seconds() {
 		t.Fatalf("world level cooldown is not one day: %g seconds, %v", seconds, err)
+	}
+	award("test-bank", 53)
+	read(82, 39, 3, 4)
+	for _, level := range []int{40, 45, 50, 55} {
+		gate(level, nil)
+	}
+	read(59, 60, 8, 8)
+	award("test-overflow", 7)
+	read(59, 60, 8, 8)
+	var credits int64
+	if err := store.DB().QueryRowContext(ctx, "SELECT balance FROM wallets WHERE character_id=$1 AND currency_key=$2",
+		profile.ID, rules.Overflow.Currency).Scan(&credits); err != nil || credits != 3 {
+		t.Fatalf("overflow conversion or its remainder was lost: %d (%v)", credits, err)
 	}
 }

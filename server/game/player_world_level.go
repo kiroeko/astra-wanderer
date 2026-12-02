@@ -4,17 +4,27 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
-const maxPlayerExperience = 1_000_000_000_000
+const (
+	maxPlayerExperience = 1_000_000_000_000
+	maxPlayerLevel      = 60
+	maxWorldLevel       = exploration.MaxWorldLevel
+)
+
+var breakthroughLevels = [...]int{10, 20, 30, 40, 45, 50, 55}
 
 var (
 	errWorldLevelLocked = &httpapi.HTTPError{Status: http.StatusConflict, Code: "world_level_locked",
@@ -23,51 +33,100 @@ var (
 		Message: "the world level can be changed again after the cooldown"}
 	errWorldLevelVisitors = &httpapi.HTTPError{Status: http.StatusConflict, Code: "world_level_visitors_present",
 		Message: "wait for the other players to leave the world"}
+	errBreakthroughLocked = &httpapi.HTTPError{Status: http.StatusConflict, Code: "player_breakthrough_locked",
+		Message: "the account has not reached the prerequisites for this level breakthrough"}
 )
 
 type PlayerProgressRules struct {
-	ExperienceThresholds []int64 `json:"experience_thresholds"`
-	WorldUnlockLevels    []int   `json:"world_unlock_levels"`
+	ExperienceThresholds []int64                  `json:"experience_thresholds"`
+	BreakthroughQuests   map[int]string           `json:"breakthrough_quests"`
+	Overflow             PlayerExperienceOverflow `json:"overflow"`
+}
+
+type PlayerExperienceOverflow struct {
+	Currency            string `json:"currency"`
+	ExperiencePerCredit int64  `json:"experience_per_credit"`
+}
+
+func defaultBreakthroughKey(level int) string {
+	return fmt.Sprintf("level-breakthrough-%d", level)
 }
 
 func DefaultPlayerProgressRules() PlayerProgressRules {
-	return PlayerProgressRules{
-		ExperienceThresholds: []int64{0, 100, 250, 450, 700, 1_000, 1_400, 1_900, 2_500},
-		WorldUnlockLevels:    []int{1, 3, 5, 7, 9},
+	rules := PlayerProgressRules{
+		ExperienceThresholds: make([]int64, maxPlayerLevel),
+		BreakthroughQuests:   make(map[int]string, len(breakthroughLevels)),
+		Overflow:             PlayerExperienceOverflow{Currency: "player-exchange", ExperiencePerCredit: 1},
 	}
+	for i := range rules.ExperienceThresholds {
+		rules.ExperienceThresholds[i] = 25 * int64(i) * int64(i+3)
+	}
+	for _, level := range breakthroughLevels {
+		rules.BreakthroughQuests[level] = defaultBreakthroughKey(level)
+	}
+	return rules
 }
 
 func (rules PlayerProgressRules) clone() PlayerProgressRules {
-	return PlayerProgressRules{ExperienceThresholds: slices.Clone(rules.ExperienceThresholds),
-		WorldUnlockLevels: slices.Clone(rules.WorldUnlockLevels)}
+	rules.ExperienceThresholds = slices.Clone(rules.ExperienceThresholds)
+	rules.BreakthroughQuests = maps.Clone(rules.BreakthroughQuests)
+	return rules
 }
 
 func (start PlayerStart) WithProgression(config *PlayerProgressRules) (PlayerStart, error) {
 	rules := DefaultPlayerProgressRules()
 	if config != nil {
-		rules = config.clone()
+		if config.ExperienceThresholds != nil {
+			rules.ExperienceThresholds = slices.Clone(config.ExperienceThresholds)
+		}
+		if config.BreakthroughQuests != nil {
+			rules.BreakthroughQuests = maps.Clone(config.BreakthroughQuests)
+		}
+		if config.Overflow != (PlayerExperienceOverflow{}) {
+			rules.Overflow = config.Overflow
+		}
 	}
-	thresholds, unlocks := rules.ExperienceThresholds, rules.WorldUnlockLevels
-	if len(thresholds) == 0 || len(thresholds) > 256 || thresholds[0] != 0 || thresholds[len(thresholds)-1] > maxPlayerExperience ||
-		len(unlocks) == 0 || len(unlocks) > len(thresholds) || unlocks[0] != 1 || unlocks[len(unlocks)-1] > len(thresholds) {
-		return PlayerStart{}, fmt.Errorf("invalid player level thresholds or world level unlocks")
+	thresholds := rules.ExperienceThresholds
+	if len(thresholds) != maxPlayerLevel || thresholds[0] != 0 || thresholds[len(thresholds)-1] > maxPlayerExperience ||
+		len(rules.BreakthroughQuests) != len(breakthroughLevels) || !assets.ValidCurrency(rules.Overflow.Currency) ||
+		rules.Overflow.ExperiencePerCredit < 1 || rules.Overflow.ExperiencePerCredit > maxPlayerExperience {
+		return PlayerStart{}, fmt.Errorf("invalid player experience curve, breakthrough quests or overflow conversion")
 	}
 	for i := 1; i < len(thresholds); i++ {
 		if thresholds[i] <= thresholds[i-1] {
 			return PlayerStart{}, fmt.Errorf("player experience thresholds must increase")
 		}
 	}
-	for i := 1; i < len(unlocks); i++ {
-		if unlocks[i] <= unlocks[i-1] {
-			return PlayerStart{}, fmt.Errorf("world unlock levels must increase")
+	seen := make(map[string]bool, len(breakthroughLevels))
+	start.quests = slices.Clone(start.quests)
+	for _, level := range breakthroughLevels {
+		key := rules.BreakthroughQuests[level]
+		if !keys.Valid(key, 64) || seen[key] {
+			return PlayerStart{}, fmt.Errorf("invalid or repeated level %d breakthrough quest", level)
+		}
+		seen[key] = true
+		quest, found := start.quests.find(key)
+		if !found && key == defaultBreakthroughKey(level) && start.mode != "" {
+			quest = QuestDefinition{Key: key, Name: fmt.Sprintf("%d 级突破", level), Kind: "side",
+				Steps: []QuestStep{{Key: "camp", Text: "回到营地确认等级突破", Mode: start.mode,
+					Reach: &QuestReach{Position: exploration.Point{X: start.position.X, Z: start.position.Z}, Radius: 500}}}}
+			start.quests = append(start.quests, quest)
+			found = true
+		}
+		if !found || quest.AutoAccept || quest.Replayable {
+			return PlayerStart{}, fmt.Errorf("level %d breakthrough requires an existing nonautomatic quest", level)
 		}
 	}
 	start.progression = rules
 	return start, nil
 }
 
-func (rules PlayerProgressRules) playerLevel(experience int64) int {
-	return unlockedRank(rules.ExperienceThresholds, experience)
+func (rules PlayerProgressRules) playerLevel(experience int64, unlocked int) int {
+	level := unlockedRank(rules.ExperienceThresholds, experience)
+	if unlocked >= 1 && unlocked < maxWorldLevel {
+		level = min(level, breakthroughLevels[unlocked-1]-1)
+	}
+	return level
 }
 
 func unlockedRank[T ~int | ~int64](thresholds []T, value T) int {
@@ -78,8 +137,35 @@ func unlockedRank[T ~int | ~int64](thresholds []T, value T) int {
 	return max(1, rank)
 }
 
-func (rules PlayerProgressRules) unlockWorldLevel(experience int64) int {
-	return unlockedRank(rules.WorldUnlockLevels, rules.playerLevel(experience))
+func (rules PlayerProgressRules) breakthroughRank(quest string) int {
+	for i, level := range breakthroughLevels {
+		if rules.BreakthroughQuests[level] == quest {
+			return i + 2
+		}
+	}
+	return 0
+}
+
+func (rules PlayerProgressRules) canStartBreakthrough(experience int64, unlocked, target int) bool {
+	return target == 0 || target <= unlocked ||
+		target == unlocked+1 && experience >= rules.ExperienceThresholds[breakthroughLevels[target-2]-1]
+}
+
+func (s *Service) checkBreakthrough(ctx context.Context, tx *sql.Tx, account, quest string) error {
+	target := s.progression.breakthroughRank(quest)
+	if target == 0 {
+		return nil
+	}
+	var experience int64
+	var unlocked int
+	if err := tx.QueryRowContext(ctx, "SELECT player_experience,unlocked_world_level FROM player_saves WHERE account_id=$1",
+		account).Scan(&experience, &unlocked); err != nil {
+		return err
+	}
+	if !s.progression.canStartBreakthrough(experience, unlocked, target) {
+		return errBreakthroughLocked
+	}
+	return nil
 }
 
 type WorldProgress struct {
@@ -92,33 +178,60 @@ type WorldProgress struct {
 
 func validArchivedPlayerRank(progress WorldProgress) bool {
 	return progress.PlayerLevel == 0 && progress.PlayerExperience >= 0 && progress.PlayerExperience <= maxPlayerExperience &&
-		progress.UnlockedWorldLevel >= 1 && progress.UnlockedWorldLevel <= 256 &&
+		progress.UnlockedWorldLevel >= 1 && progress.UnlockedWorldLevel <= maxWorldLevel &&
 		progress.WorldLevel >= max(1, progress.UnlockedWorldLevel-1) && progress.WorldLevel <= progress.UnlockedWorldLevel &&
 		(progress.WorldChangeAfter == nil || !progress.WorldChangeAfter.IsZero())
 }
 
-func (s *Service) awardPlayerExperience(ctx context.Context, tx *sql.Tx, account string, amount int64) error {
+func (s *Service) awardPlayerExperience(ctx context.Context, tx *sql.Tx, account, receipt string, amount int64) error {
 	if amount == 0 {
+		return nil
+	}
+	writer, err := lockPlayerBackpack(ctx, tx, account)
+	if err != nil {
+		return err
+	}
+	return s.applyPlayerExperience(ctx, tx, writer, account, receipt, amount, 0)
+}
+
+func (s *Service) applyPlayerExperience(ctx context.Context, tx *sql.Tx, writer assets.Writer, account, receipt string, amount int64, breakthrough int) error {
+	if amount == 0 && breakthrough == 0 {
 		return nil
 	}
 	if amount < 0 || amount > maxPlayerExperience {
 		return postgres.ErrInvalid
 	}
-	var experience int64
+	var experience, remainder int64
 	var unlocked int
-	err := tx.QueryRowContext(ctx, `SELECT player_experience,unlocked_world_level FROM player_saves
-		WHERE account_id=$1 FOR NO KEY UPDATE`, account).Scan(&experience, &unlocked)
+	err := tx.QueryRowContext(ctx, `SELECT player_experience,unlocked_world_level,overflow_experience FROM player_saves
+		WHERE account_id=$1 FOR NO KEY UPDATE`, account).Scan(&experience, &unlocked, &remainder)
 	if err != nil {
 		return err
 	}
-	experience = min(maxPlayerExperience, experience+amount)
-	latest := s.progression.unlockWorldLevel(experience)
-	_, err = tx.ExecContext(ctx, `UPDATE player_saves SET player_experience=$2,
+	if !s.progression.canStartBreakthrough(experience, unlocked, breakthrough) {
+		return errBreakthroughLocked
+	}
+	latest := max(unlocked, breakthrough)
+	experience += amount
+	cap := s.progression.ExperienceThresholds[maxPlayerLevel-1]
+	if latest == maxWorldLevel && experience >= cap {
+		overflow := s.progression.Overflow
+		extra := experience - cap + remainder
+		credits := extra / overflow.ExperiencePerCredit
+		if credits > 0 {
+			if err := writer.CreditReward(ctx, assets.GoldCurrency, "player-xp", receipt,
+				assets.WalletAmounts{overflow.Currency: credits}, assets.ItemStack{}); err != nil {
+				return err
+			}
+		}
+		experience, remainder = cap, extra%overflow.ExperiencePerCredit
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE player_saves SET player_experience=$2,overflow_experience=$4,
 		unlocked_world_level=GREATEST(unlocked_world_level,$3),
 		world_level=CASE WHEN unlocked_world_level<$3 THEN $3 ELSE world_level END,
 		world_level_revision=world_level_revision+CASE WHEN unlocked_world_level<$3 THEN 1 ELSE 0 END,
 		world_change_after=CASE WHEN unlocked_world_level<$3 THEN clock_timestamp()+interval '24 hours' ELSE world_change_after END
-		WHERE account_id=$1`, account, experience, latest)
+		WHERE account_id=$1`, account, min(maxPlayerExperience, experience), latest, remainder)
 	return err
 }
 
@@ -126,7 +239,7 @@ func (s *Service) putWorldLevel(w http.ResponseWriter, r *http.Request, user ide
 	var input struct {
 		Level int `json:"level"`
 	}
-	if err := httpjson.Read(w, r, &input); err != nil || input.Level < 1 || input.Level > 256 {
+	if err := httpjson.Read(w, r, &input); err != nil || input.Level < 1 || input.Level > maxWorldLevel {
 		return httpjson.ErrInvalid
 	}
 	ctx := r.Context()
@@ -179,7 +292,7 @@ func (s *Service) changeWorldLevelTx(ctx context.Context, tx *sql.Tx, account st
 	if err != nil {
 		return WorldProgress{}, err
 	}
-	progress.PlayerLevel = s.progression.playerLevel(progress.PlayerExperience)
+	progress.PlayerLevel = s.progression.playerLevel(progress.PlayerExperience, progress.UnlockedWorldLevel)
 	if desired == progress.WorldLevel {
 		return progress, nil
 	}

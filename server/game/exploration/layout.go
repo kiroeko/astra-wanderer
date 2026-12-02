@@ -80,11 +80,15 @@ type Layout struct {
 	CollisionIdleGrace          *uint32               `json:"collision_idle_grace_ticks,omitempty"`
 	Drop                        *Drop                 `json:"drop,omitempty"`
 	DropAudience                string                `json:"drop_audience,omitempty"`
+	WorldLoot                   WorldLootTable        `json:"world_loot,omitempty"`
+	GuardLoot                   []GuardLootRule       `json:"guard_loot,omitempty"`
+	BossRewards                 []BossRewardRule      `json:"boss_rewards,omitempty"`
 	RangedSkills                RangedSkills          `json:"ranged_skills,omitzero"`
 	CollisionLayers             []CollisionLayer      `json:"collision_layers,omitempty"`
 	CollisionTransitions        []CollisionTransition `json:"collision_transitions,omitempty"`
 	Spatial                     *spatial.Definition   `json:"spatial,omitempty"`
 	SpatialCampaign             bool                  `json:"spatial_campaign,omitempty"` // compiled for a saved campaign map
+	spatialCollections          collectionIndex
 	portalIndex                 map[string]int
 	collision                   *CollisionCatalog
 	spatialRevision             string
@@ -163,8 +167,11 @@ func (m *Layout) View() (MapView, error) {
 	}
 	if m.Drop != nil {
 		view.PreviewGuardDrop = &GuardDropPreview{Key: m.Drop.Item, Quantity: m.Drop.Quantity}
-		for _, encounter := range m.CriticalEncounters {
-			view.NoGuardLootPreview = append(view.NoGuardLootPreview, combat.FirstGuardActor+netcode.ActorID(encounter.Guard-1))
+		for i := range m.Guards {
+			actor := combat.FirstGuardActor + netcode.ActorID(i)
+			if !m.CanPreviewGuardDrop(actor) {
+				view.NoGuardLootPreview = append(view.NoGuardLootPreview, actor)
+			}
 		}
 	}
 	return view, nil
@@ -329,6 +336,9 @@ func (m Layout) compileCollision() (*CollisionCatalog, error) {
 		}
 	}
 	if err := m.validateCriticalEncounters(); err != nil {
+		return nil, err
+	}
+	if err := m.validateWorldLoot(); err != nil {
 		return nil, err
 	}
 	if m.OrdinaryGuardRespawnSeconds > MaxGuardRefreshSeconds {
