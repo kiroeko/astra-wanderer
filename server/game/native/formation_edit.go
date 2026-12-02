@@ -10,17 +10,11 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
-func (w *formationExpedition) stageFormationSignals(input netcode.TickInput, translated *netcode.TickInput, restart *netcode.Frame) ([]int, []netcode.RoomSignalResult, error) {
+func (w *formationExpedition) stageFormationSignals(input netcode.TickInput, translated *netcode.TickInput) ([]int, []netcode.RoomSignalResult, error) {
 	indices := make([]int, 0, len(input.Signals))
 	results := make([]netcode.RoomSignalResult, len(input.Signals))
 	for index, signal := range input.Signals {
 		switch signal.Name {
-		case combat.DungeonRetrySignal:
-			applied, err := w.applyDungeonRetry(input, translated, signal.Payload, restart)
-			if err != nil {
-				return nil, nil, err
-			}
-			results[index].Rejected = !applied
 		case combat.EditFormationSignal:
 			var edit combat.FormationEdit
 			if err := json.Unmarshal(signal.Payload, &edit); err != nil || edit.Formation.Validate() != nil {

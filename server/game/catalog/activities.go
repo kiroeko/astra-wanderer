@@ -8,7 +8,6 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
 func activityRules(settings Settings) (map[string]game.ActivityRule, bool) {
@@ -20,10 +19,6 @@ func activityRules(settings Settings) (map[string]game.ActivityRule, bool) {
 		"skyway": {Solo: true, Multiplayer: true, Players: 2},
 		"forest-trial": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{
 			Entrances: []game.DungeonEntrance{{Key: "camp", Map: "expedition", Position: exploration.Point{}, Radius: 1_000}},
-			Reward: &game.DungeonReward{Delivery: game.DungeonRewardStation,
-				Point: &game.DungeonRewardPoint{Position: exploration.Point{X: 3_400}, Radius: 850},
-				Grant: game.DungeonAssets{Item: assets.ItemStack{Key: "forest-trial-token", Quantity: 1}}},
-			Retry: &game.DungeonRetry{Cost: assets.ItemStack{Key: "forest-trial-token", Quantity: 1}, Attempts: 1},
 		}},
 	}, true
 }

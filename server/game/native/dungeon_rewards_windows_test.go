@@ -32,12 +32,10 @@ import (
 )
 
 type dungeonRewardFixture struct {
-	ctx            context.Context
-	origin         string
-	work           string
-	store          *backend.Store
-	host           *exec.Cmd
-	binary, config string
+	ctx    context.Context
+	origin string
+	work   string
+	store  *backend.Store
 }
 
 func startDungeonRewardFixture(t *testing.T, ctx context.Context, dsn, dll string) dungeonRewardFixture {
@@ -64,16 +62,15 @@ func startDungeonRewardFixture(t *testing.T, ctx context.Context, dsn, dll strin
 		"host": map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true, "dll": dll,
 			"cluster_key": rand.Text() + rand.Text(), "exploration_config": mapFile, "effect_journal_directory": filepath.Join(work, "effects")},
 		"gameplay": map[string]any{
-			"enabled_modes": []string{"expedition", "trial-direct", "trial-station", "trial-retry"},
+			"enabled_modes": []string{"expedition", "trial-direct", "trial-station", "trial-combat"},
 			"character_templates": []map[string]any{{"key": "vanguard", "name": "Dungeon test",
+				"revival": combat.RevivalSkills{OnDefeat: combat.RevivalEffect{DelayMS: 2_500, HealthPercent: 50}},
 				"initial": map[string]any{"level": 1, "attributes": map[string]int{"max_health": 10_000,
 					"move_units_per_tick": 125, "attack_damage": 250, "attack_range": 1_600}}}},
 			"activities": map[string]game.ActivityRule{
 				"trial-direct":  {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{Guards: []string{"warden"}, Reward: direct}},
 				"trial-station": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{Guards: []string{"warden"}, Reward: station}},
-				"trial-retry": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{
-					Retry: &game.DungeonRetry{Cost: assets.ItemStack{Key: "retry-stone", Quantity: 1}, Attempts: 1},
-				}},
+				"trial-combat":  {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{}},
 			},
 		},
 	})
@@ -83,8 +80,8 @@ func startDungeonRewardFixture(t *testing.T, ctx context.Context, dsn, dll strin
 	if err := os.WriteFile(config, settings, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	origin, host := startProductionRecoveryHost(t, ctx, bin, config, work, rand.Text())
-	return dungeonRewardFixture{ctx: ctx, origin: origin, work: work, store: store, host: host, binary: bin, config: config}
+	origin, _ := startProductionRecoveryHost(t, ctx, bin, config, work, rand.Text())
+	return dungeonRewardFixture{ctx: ctx, origin: origin, work: work, store: store}
 }
 
 func (f dungeonRewardFixture) request(method, path, token string, input, output any) (int, error) {
@@ -361,7 +358,7 @@ const dungeonRewardFixtureMaps = `{"format_version":1,"maps":[
   "camp":{"x":-1600,"z":0},"guards":[{"x":-900,"z":0},{"x":4300,"z":0}],"guard_spawn_keys":["warden","patrol"],"detection_range":600},
  {"key":"trial-station","name":"Exchange Trial","capacity":2,"bounds":{"min":{"x":-5000,"z":-3000},"max":{"x":5000,"z":3000}},
   "camp":{"x":-1600,"z":0},"guards":[{"x":-900,"z":0},{"x":4300,"z":0}],"guard_spawn_keys":["warden","patrol"],"detection_range":600},
- {"key":"trial-retry","name":"Retry Trial","capacity":4,"bounds":{"min":{"x":-5000,"z":-3000},"max":{"x":5000,"z":3000}},
+ {"key":"trial-combat","name":"Combat Trial","capacity":4,"bounds":{"min":{"x":-5000,"z":-3000},"max":{"x":5000,"z":3000}},
   "camp":{"x":0,"z":0},"guards":[{"x":500,"z":0}],"detection_range":2400}]}`
 
 func TestPostgresGodotConfirmsDungeonExchange(t *testing.T) {

@@ -80,7 +80,6 @@ public partial class ArenaClient : Node2D
         _hud.ReclaimFurnitureRequested += ReclaimNearbyFurniture;
         InitializeExpeditionBow();
         InitializeDungeonRewards();
-        InitializeDungeonRetry();
         RegisterInput();
         ReadLaunchArguments();
     }
@@ -721,11 +720,8 @@ public partial class ArenaClient : Node2D
 
     private void RequestRestart()
     {
-        if (_dungeonRun is not null)
-        {
-            OfferDungeonRetry();
+        if (InDungeon)
             return;
-        }
         if (_sessionFinished && !_restartPending && !_lobby.Visible && !_traversing &&
             _managedGrant is { Room.Personal: true, Map.Spatial: null } grant)
         {

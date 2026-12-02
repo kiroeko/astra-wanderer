@@ -290,7 +290,7 @@ public sealed partial class GameClient : IDisposable
     }
 
     /// <summary>Start a local effect and reconcile it with the authoritative action receipt.</summary>
-    /// <remarks>When a remote target is supplied, use the snapshot that supplies its displayed state.</remarks>
+    /// <remarks>When a remote target is supplied, stamp a view containing the current attacker and target.</remarks>
     public bool TryQueuePredictedAction(uint kind, ReadOnlySpan<byte> payload, out ulong sequence, uint targetActorId = 0) =>
         TryQueueAction(kind, payload, predicted: true, reply: null, out sequence, targetActorId);
 
@@ -309,7 +309,7 @@ public sealed partial class GameClient : IDisposable
             Kind = kind,
             IssuedTick = NextActionTick,
             Payload = ByteString.CopyFrom(payload),
-            View = targetActorId != 0 && _latest is { } latest ? _remote.CaptureView(latest, targetActorId) : _remote.CaptureView(),
+            View = _latest is { } latest ? _remote.CaptureView(latest, ActorId, targetActorId) : _remote.CaptureView(),
             ControlledActorId = ActorId == SeatActorId ? 0 : ActorId,
         };
         var pending = new PendingAction(sequence, kind, action.IssuedTick, new Packet { Action = action }.ToByteArray(), predicted, reply);

@@ -75,6 +75,16 @@ static void CheckTimelines()
     timeline.Advance(16);
     Check(!timeline.TrySample(1, out _), "An actor was rendered after leaving view.");
 
+    var guard = Actor(700) with { Id = 10 };
+    timeline.Reset(new SnapshotFrame(10, [Actor(0), guard]));
+    var switched = new SnapshotFrame(13, [Actor(0), Actor(0) with { Id = 2 }, guard]);
+    timeline.Insert(switched);
+    timeline.Advance(11);
+    view = timeline.CaptureView(switched, controlledActorId: 2, targetActorId: guard.Id);
+    Check(view.FromTick == 13 && view.ToTick == 13, "The first attack after switching referenced a view before the new body existed.");
+    view = timeline.CaptureView(switched, controlledActorId: 1, targetActorId: guard.Id);
+    Check(view.FromTick == 10 && view.ToTick == 13, "A continuous fight should retain its delayed target view.");
+
     var wireActor = new Astra.Network.Wire.Actor { Id = 1 };
     var snapshot = new Astra.Network.Wire.Snapshot { Tick = 10, Actors = { wireActor } };
     wireActor.Statuses.Add(new Astra.Network.Wire.ActorStatus { Id = 2, ExpiresAtTick = 12 });

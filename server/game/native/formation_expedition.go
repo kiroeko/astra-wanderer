@@ -58,7 +58,7 @@ func (lib *Library) NewFormationExpedition(layout *exploration.Layout) (netcode.
 	}
 	formations := &formationExpedition{expedition: world.(*expedition), forms: make(map[netcode.ActorID]*formationSeat), next: firstFormationActor}
 	if len(layout.DungeonTargets) != 0 {
-		formations.dungeon = &dungeonCombatState{Defeated: make(map[uint32]struct{}), Phase: combat.DungeonPreparing, Attempt: 1}
+		formations.dungeon = &dungeonCombatState{Defeated: make(map[uint32]struct{}), Phase: combat.DungeonPreparing}
 		formations.dungeonSeats = layout.Capacity
 		formations.guardsHeld = true
 	}
@@ -157,6 +157,9 @@ func (w *formationExpedition) stageSeats(input netcode.TickInput, translated *ne
 			return err
 		}
 		w.forms[change.Actor] = form
+		if w.dungeon != nil && w.dungeon.Entered < w.dungeonSeats {
+			w.dungeon.Entered++
+		}
 	}
 	return nil
 }
@@ -201,7 +204,7 @@ func (w *formationExpedition) hasPendingEffects(actor netcode.ActorID) bool {
 	if index < 0 {
 		return false
 	}
-	if w.absoluteNativeTick(w.fighters[index].impactTick) > w.tick {
+	if w.fighters[index].impactTick > w.tick {
 		return true
 	}
 	for _, states := range w.projectiles.states {
@@ -280,15 +283,14 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 	if err := w.parkBodies(&translated); err != nil {
 		return netcode.Frame{}, err
 	}
-	var restart netcode.Frame
-	signalIndices, results, err := w.stageFormationSignals(input, &translated, &restart)
+	signalIndices, results, err := w.stageFormationSignals(input, &translated)
 	if err != nil {
 		return netcode.Frame{}, err
 	}
 	if err := w.switchDefeatedBodies(&translated, input.Players); err != nil {
 		return netcode.Frame{}, err
 	}
-	started := w.prepareDungeon(input)
+	w.prepareDungeon(input)
 	applied := make([]bool, len(input.Commands))
 	commandIndices := make([]int, 0, len(input.Commands))
 	for i, command := range input.Commands {
@@ -360,10 +362,6 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 		}
 	}
 	frame.SignalResults = results
-	frame.RegionChanges = append(frame.RegionChanges, restart.RegionChanges...)
-	if started != nil {
-		frame.Events = append(frame.Events, *started)
-	}
 	if err := w.recoverAtBeacons(input.Players, &frame); err != nil {
 		return netcode.Frame{}, err
 	}
@@ -371,7 +369,7 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 		return netcode.Frame{}, err
 	}
 	w.sampleControl(input.Players)
-	w.progressDungeon(input.Tick, &frame)
+	w.progressDungeon(input.Tick, input.AdmissionsPending, &frame)
 	w.projectFormation(&frame)
 	return frame, nil
 }
@@ -409,7 +407,7 @@ func (w *formationExpedition) projectFormation(frame *netcode.Frame) {
 		progress := combat.FormationProgress{ID: form.ID, Active: form.Active, Slots: form.Slots,
 			Health: make(map[string]int32, len(form.Fighters))}
 		if w.dungeon != nil {
-			progress.Dungeon = &combat.DungeonProgress{Attempt: w.dungeon.Attempt, Phase: w.dungeon.Phase}
+			progress.Dungeon = &combat.DungeonProgress{Phase: w.dungeon.Phase}
 		}
 		for id, fighter := range form.Fighters {
 			if fighter.ControlTicks != 0 {

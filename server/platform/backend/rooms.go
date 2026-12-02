@@ -291,18 +291,18 @@ func (r *Rooms) Create(ctx context.Context, owner string, request roomdirectory.
 }
 
 func (r *Rooms) create(ctx context.Context, owner string, request roomdirectory.CreateRoom, requestID string, matchRoom bool) (roomdirectory.RoomView, error) {
-	return r.createRoom(ctx, owner, request, requestID, matchRoom, "", "", 0)
+	return r.createRoom(ctx, owner, request, requestID, matchRoom, "", "", activityAllocation{})
 }
 
 func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirectory.CreateRoom, requestID string, matchRoom bool,
-	parent, joinFilterKey string, activitySeats int) (roomdirectory.RoomView, error) {
+	parent, joinFilterKey string, activity activityAllocation) (roomdirectory.RoomView, error) {
 	if r.network == nil {
 		return roomdirectory.RoomView{}, netcode.ErrRoomLocked
 	}
 	request.Name = strings.TrimSpace(request.Name)
 	mode, exists := r.modes[request.Mode]
 	if !exists || !validName(request.Name) || !mode.validLabels(request.Labels) || requestID != "" && !ValidKey(requestID, 96) ||
-		!mode.allowsActivitySeats(request, activitySeats) {
+		!mode.allowsActivitySeats(request, activity.seats) {
 		return roomdirectory.RoomView{}, ErrInvalid
 	}
 	request.Labels = maps.Clone(request.Labels)
@@ -363,8 +363,11 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 		return roomdirectory.RoomView{}, netcode.ErrRoomBusy
 	}
 	options := r.roomOptions(mode)
-	if activitySeats != 0 {
-		options.Config.MaxPlayers = activitySeats
+	if activity.seats != 0 {
+		options.Config.MaxPlayers = activity.seats
+	}
+	if !activity.reserveUntil.IsZero() {
+		options.ReservationDeadline = activity.reserveUntil
 	}
 	if parent != "" || mode.PersonalWorld && !request.Personal {
 		options.Recovery = nil

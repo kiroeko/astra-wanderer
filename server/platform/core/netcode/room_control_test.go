@@ -55,6 +55,35 @@ func TestGroupReservationIsAtomic(t *testing.T) {
 	}
 }
 
+func TestReservationDeadlinePreservesIssuedTickets(t *testing.T) {
+	deadline := time.Now()
+	room, err := newRoom("entry-deadline", RoomOptions{Config: DefaultRoomConfig(), NewWorld: makeTestWorld,
+		ReservationDeadline: deadline})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer room.finish(nil)
+	room.requireReservations = true
+	entrant := []Admission{{Principal: "invited"}}
+	grant, err := room.reserve(entrant, time.Minute, deadline.Add(-time.Second), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeated, err := room.reserve(entrant, time.Minute, deadline, true)
+	if err != nil || repeated[0] != grant[0] {
+		t.Fatalf("entry deadline changed a live reservation: %+v (%v)", repeated, err)
+	}
+	if _, err := room.reserve([]Admission{{Principal: "new"}}, time.Minute, deadline, true); !errors.Is(err, ErrRoomLocked) {
+		t.Fatalf("a fresh reservation was issued after entry closed: %v", err)
+	}
+	peer := newPeer(1, room.config.ReliableQueueSize)
+	enqueue(t, room, peer, "", &wire.Packet{Body: &wire.Packet_Join{Join: &wire.Join{Ticket: grant[0].Ticket[:]}}})
+	advanceTest(t, room, 1)
+	if recvTest(t, peer).GetWelcome() == nil {
+		t.Fatal("an already-issued ticket could not be consumed after entry closed")
+	}
+}
+
 func TestManagedJoinConsumesTicketAndLeaveRevokesResume(t *testing.T) {
 	room, err := newRoom("managed", RoomOptions{Config: DefaultRoomConfig(), NewWorld: makeTestWorld})
 	if err != nil {

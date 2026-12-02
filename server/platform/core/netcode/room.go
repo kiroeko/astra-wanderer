@@ -82,6 +82,9 @@ type RoomOptions struct {
 	// EndWhenVacant ends a played room as soon as its last live link leaves,
 	// before a disconnected seat or unconsumed ticket can join again.
 	EndWhenVacant bool
+	// ReservationDeadline ends issuance of new reservations. Existing tickets
+	// keep their original deadlines and attached seats can still reconnect.
+	ReservationDeadline time.Time
 }
 
 type RoomEvents struct {
@@ -236,6 +239,7 @@ type Room struct {
 	accepting           bool
 	seatLimit           int
 	reservationTTL      time.Duration
+	reservationDeadline time.Time
 	membersChanged      bool
 	membershipDirty     bool
 	terminationTick     Tick
@@ -344,7 +348,7 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 		nextActor: 1, seats: make(map[ActorID]*seat), byPeer: make(map[*peer]*seat),
 		byToken: make(map[[sha256.Size]byte]*seat), identities: make(map[string]*seat),
 		reservations: make(map[[seatTicketBytes]byte]pendingSeat), accepting: true, seatLimit: options.Config.MaxPlayers,
-		reservationTTL: DefaultReservationTTL, membersChanged: true,
+		reservationTTL: DefaultReservationTTL, reservationDeadline: options.ReservationDeadline, membersChanged: true,
 		membership:      roomMembership{changed: make(chan struct{})},
 		terminationWake: make(chan struct{}, 1),
 		recordInterval:  Tick(options.Config.RecordIntervalTicks), nextRecordPublish: Tick(options.Config.RecordIntervalTicks),
@@ -884,6 +888,8 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 		}
 		r.waitingForResume = false
 	}
+	input.AdmissionsPending = len(r.reservations) != 0 ||
+		!r.reservationDeadline.IsZero() && time.Now().Before(r.reservationDeadline)
 	ids := slices.Sorted(maps.Keys(r.seats))
 	for _, id := range ids {
 		s := r.seats[id]

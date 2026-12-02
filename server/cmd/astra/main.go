@@ -440,13 +440,6 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 			}
 		})
 	})
-	workers.Go(func() {
-		jobs.Periodic(runCtx, 3*time.Second, 2*time.Second, nil, func(work context.Context) {
-			if err := gameService.ReconcileDungeonRetries(work); err != nil && runCtx.Err() == nil {
-				logger.Warn("Dungeon retry reconciliation needs another attempt", "error", err)
-			}
-		})
-	})
 	for _, run := range []func(context.Context){
 		api.RunAuthMaintenance, api.RunAccountDeletions, api.RunAccountReceiptExpiry,
 		api.RunChatExpiry, api.RunOnlineNotificationExpiry, api.RunStreamExpiry, api.RunRealtimeDisconnectExpiry,

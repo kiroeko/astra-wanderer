@@ -9,15 +9,19 @@ internal sealed class RemoteTimeline(int capacity, uint extrapolationTicks)
     internal void Insert(SnapshotFrame frame) => _timeline.Insert(frame.Tick, frame);
     internal void Advance(double tick) => _timeline.Advance(tick);
 
-    internal Wire.RenderView CaptureView(SnapshotFrame latest, uint actorId)
+    internal Wire.RenderView CaptureView(SnapshotFrame latest, uint controlledActorId, uint targetActorId = 0)
     {
-        // A newly visible or respawned actor is displayed from the latest
-        // snapshot while the delayed timeline catches up to that incarnation.
-        if (latest.TryActor(actorId, out var current) &&
-            (!TrySample(actorId, out var rendered) || rendered.State.MotionRevision != current.MotionRevision))
+        // A newly controlled body or a newly visible target may be missing
+        // from the delayed view. Use one valid snapshot for both participants.
+        if (NeedsCurrentFrame(latest, controlledActorId) ||
+            targetActorId != 0 && NeedsCurrentFrame(latest, targetActorId))
             return new Wire.RenderView { FromTick = latest.Tick, ToTick = latest.Tick };
         return CaptureView();
     }
+
+    private bool NeedsCurrentFrame(SnapshotFrame latest, uint actorId) =>
+        latest.TryActor(actorId, out var current) &&
+        (!TrySample(actorId, out var earlier) || earlier.State.MotionRevision != current.MotionRevision);
 
     internal Wire.RenderView CaptureView()
     {

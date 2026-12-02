@@ -345,7 +345,7 @@ func (r *Rooms) linkedRoom(ctx context.Context, source roomdirectory.RoomView, m
 	}
 	request := roomdirectory.CreateRoom{Name: mode.Name, Mode: mode.Key, Unlisted: true}
 	if r.directory == nil || source.Node.ID == r.node.ID {
-		return r.createRoom(ctx, source.Owner, request, "", false, source.ID, "", 0)
+		return r.createRoom(ctx, source.Owner, request, "", false, source.ID, "", activityAllocation{})
 	}
 	room, err := r.directory.createOnHost(ctx, source.Node, remoteRoomAllocation{Owner: source.Owner, Request: request,
 		Parent: source.ID, ModeFingerprint: r.roomModeFingerprint(modeKey)})

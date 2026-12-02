@@ -172,12 +172,15 @@ func (c Command) CanDefer(now, ready Tick) bool { return ready > now && ready <=
 // TickInput lists departures, admissions, held movement and one-shot commands.
 // The room orders each list by actor ID and commands by sequence within an actor.
 type TickInput struct {
-	Tick       Tick
-	Seats      []SeatChange
-	Players    []PlayerInput
-	Commands   []Command
-	Inputs     []StepInput      `json:",omitempty"`
-	WorldState *WorldStateInput `json:",omitempty"`
+	Tick     Tick
+	Seats    []SeatChange
+	Players  []PlayerInput
+	Commands []Command
+	// AdmissionsPending covers unexpired reservations and a live entry window.
+	// Replay uses the recorded value so a mode never consults wall time in Step.
+	AdmissionsPending bool             `json:",omitempty"`
+	Inputs            []StepInput      `json:",omitempty"`
+	WorldState        *WorldStateInput `json:",omitempty"`
 	// InitialWorldData is trusted instance data recorded on the first tick.
 	InitialWorldData []byte `json:",omitempty"`
 	// Signals follow server admission order. Replay supplies the same requests.

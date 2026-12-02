@@ -324,7 +324,7 @@ func (r *Room) reserve(admissions []Admission, ttl time.Duration, now time.Time,
 			needed++
 		}
 	}
-	if needed != 0 && !allowNew {
+	if needed != 0 && (!allowNew || !r.reservationDeadline.IsZero() && !now.Before(r.reservationDeadline)) {
 		return nil, ErrRoomLocked
 	}
 	pending := len(r.reservations) + needed

@@ -63,11 +63,8 @@ func (w *formationExpedition) RestoreReplayState(data []byte) error {
 	if err := w.expedition.RestoreReplayState(state.Combat); err != nil {
 		return err
 	}
-	if !state.Dungeon.valid(w.layout.DungeonTargets, w.layout.DungeonRetries, w.tick) {
+	if !state.Dungeon.valid(w.layout.DungeonTargets, w.dungeonSeats, w.tick) {
 		return errors.New("invalid dungeon progress in the formation checkpoint")
-	}
-	if state.Dungeon != nil && state.Dungeon.Attempt != w.guardGeneration+1 {
-		return errors.New("dungeon attempt does not match its native combat checkpoint")
 	}
 	w.dungeon = state.Dungeon
 	w.guardsHeld = w.dungeon.preparing()

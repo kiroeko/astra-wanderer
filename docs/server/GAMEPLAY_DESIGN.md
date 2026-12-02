@@ -113,7 +113,9 @@ Godot 的地面拾取、开箱和采集可在交互时立即显示取得效果�
 
 本世界队伍开局时，入口地图的宿主开一个私有实例。它拥有自己的怪物、位置和模拟状态，独立于永久世界存档。入口和秘境之间用原有过图回执交接一份席位，保留编队及每名角色的生命值，重置即时技能效果和冷却。同一次取票或回程重试可取回原票。实例有人或有待接入的席位时保留入口地图。普通公开队列独立分配实例。
 
-每趟秘境按实际分配的队伍人数开场。首位玩家入场后进入 `preparing`，所有预定席位收到并回报本趟快照后开放移动和战斗。在 20 秒入场宽限期内，角色在起点等待，守卫保持休眠，暂停团灭判定。宽限期满后，有至少一人就绪便可开战，仍持有效票的队友可以正常进入。[迟到队友与宽限期回归](../../server/game/native/dungeon_retry_windows_test.go)
+每趟秘境按实际分配的队伍人数开场。首位玩家入场后进入 `preparing`，所有预定席位收到并回报本趟快照后开放移动和战斗。等待期间角色留在起点，守卫保持休眠。20 秒开战宽限期满后，只要有一人就绪便可开战。[公开匹配验证](../../server/game/native/dungeon_readiness_windows_test.go)
+
+同世界组队的取票期限同时是宿主签发新票的截止时刻。已发票各自保留原有效期。仍有预定队友可以取票或使用有效票时，全员倒下进入 `awaiting_entrants`。健康的迟到队友可以接续战斗。最后一个入场机会结束后按实际存活角色和已触发技能判定团灭。[同世界迟到队友验证](../../server/game/native/dungeon_party_windows_test.go)
 
 结束或主动离开时，同世界队伍返回房主原地图的秘境入口。访客归来时仍要满足原世界来访权限，房主离线或许可失效时回自己的安全位置。单人和公开匹配直接回各自的安全位置。永久地图掉落、机关进度和玩家位置仍按各自的世界存档读取。[真实 PostgreSQL 与 GNS 联测](../../server/game/native/dungeon_party_windows_test.go)
 
@@ -136,15 +138,11 @@ Godot 的地面拾取、开箱和采集可在交互时立即显示取得效果�
 
 场内通过 `GET /v1/rooms/{room}/exploration` 的 `dungeon` 查看已提交的通关结果和个人奖励。有资格时靠近奖励点交互，调用 `PUT /v1/rooms/{room}/dungeon-reward` 并提交 `character_id`。服务端核对原席、生命状态、交互范围和遮挡。在同一事务扣除可选的资源、发奖和确认领取。重复请求返回同一份个人回执。Godot 有价兑换先显示消耗，再单独确认。本地立即显示待确认物品，服务端入账后才能使用。[Godot 兑换验收](../../server/game/native/testdata/godot-dungeon-reward.gd)
 
-## 秘境团灭、原地复活与再战
+## 秘境团灭与技能复活
 
-房间先完成当拍的原生战斗和复活效果，再检查可操作的角色。编队里还有存活角色时继续挑战并自动切换。已经触发的延迟复活结算前，房间保持等待状态。有角色恢复后可在原地继续操作。所有编队均倒下且没有待结算的复活时，本次挑战失败。最后一个守卫和队伍同拍倒下时，也要有人复活才能通关。技能复活按实际的角色目标结算，施放者在技能触发之后倒下，待结算效果仍会完成。[模拟与检查点回归](../../server/game/native/dungeon_restart_test.go)
+房间先完成当拍的战斗和技能复活，再检查可操作的角色。编队里还有存活角色时自动切换。已触发的延迟复活结算前，房间处于 `reviving`。主动救援按实际的角色目标结算，施放者随后倒下时，已触发的效果仍会完成。有角色恢复，就在原地继续挑战。所有编队倒下、已触发的复活效果结算完毕、可用入场机会结束后，挑战判定失败。最后一个守卫和队伍同拍倒下时，队伍恢复控制后才可通关。[模拟与检查点回归](../../server/game/native/dungeon_revival_test.go)
 
-失败后，配置允许再战且背包持有道具的玩家可以确认消耗。原房间和原席位保留，队伍满血回到开局位置，怪物、冷却、即时效果和挑战计数重新开始。默认林地试炼允许消耗一枚先前获得的试炼令牌再战一次。[配置方式](CONFIGURATION.md#活动与特殊玩法入口)
-
-`GET /v1/rooms/{room}/exploration` 的 `dungeon_run` 返回当前 `attempt` 和 `phase`。状态为 `preparing`、`fighting`、`reviving`、`failed` 或 `cleared`。可确认消耗时同时返回 `retry` 物品栈。确认调用 `PUT /v1/rooms/{room}/dungeon-retry`，请求体含 `character_id` 和 `attempt`。同一房间代次和轮次只有一份确认回执，原付款人重试取回同一决定和最新状态。
-
-扣除道具和登记 `pending` 决定用同一事务。房间重置后先发布新一轮的起点快照，至少一条当前席位的连接回报该快照后，才把回执标为 `applied` 并开放战斗。确认请求断开时由维护任务重试投递。临时房间结束时，仍处于 `pending` 的决定在同一事务退还道具并标为 `refunded`。已确认开局后按正常的临时房间规则处理。[数据库回归](../../server/game/dungeon_retry_postgres_test.go) · [强停退款与 Godot 回归](../../server/game/native/dungeon_retry_windows_test.go)
+`GET /v1/rooms/{room}/exploration` 的 `dungeon_run.phase` 返回 `preparing`、`fighting`、`reviving`、`awaiting_entrants`、`failed` 或 `cleared`。倒下的玩家可以等待救援、观战或离开。挑战失败后可安全离场。[Godot 技能复活验收](../../server/game/native/testdata/godot-dungeon-revival.gd)
 
 ## 首轮验收
 

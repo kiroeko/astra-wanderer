@@ -186,7 +186,8 @@ func (s *Service) startDungeonParty(w http.ResponseWriter, r *http.Request, user
 	if err != nil {
 		return err
 	}
-	instance, err := s.ActivityRooms.OpenLinkedActivity(ctx, room, party.Owner, party.Activity, "dungeon-"+party.ID, len(party.Members))
+	instance, err := s.ActivityRooms.OpenLinkedActivity(ctx, room, party.Owner, party.Activity, "dungeon-"+party.ID,
+		len(party.Members), party.ReadyUntil)
 	if err != nil {
 		return err
 	}

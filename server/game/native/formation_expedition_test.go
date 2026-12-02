@@ -70,6 +70,50 @@ func TestActivityRestrictionStaysWithSeatAcrossFighterSwitch(t *testing.T) {
 	}
 }
 
+func TestActivityRestrictionReachesFighterAdmittedInSameTick(t *testing.T) {
+	layout := residencyLayout(0)
+	layout.Blockers = nil
+	world, err := expeditionLibrary(t).NewFormationExpedition(&layout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = world.Close() })
+	w := world.(*formationExpedition)
+	const seat netcode.ActorID = 1
+	encode := func(value any) []byte {
+		t.Helper()
+		payload, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return payload
+	}
+	single := func(id string) combat.FormationAdmission {
+		return combat.FormationAdmission{ID: id, Active: id, Members: []combat.FormationMember{{ID: id, Template: "vanguard"}}}
+	}
+	group := single("alpha")
+	first := dungeonTick(t, w, netcode.TickInput{Seats: []netcode.SeatChange{{Actor: seat, Join: true,
+		Initial: encode(combat.PlayerProfile{Formation: &group})}}})
+	old := dungeonFighter(t, first, seat)
+	policy := combat.ActivityPolicy{Revision: 2, Bounds: &combat.ActivityBounds{
+		Min: combat.SpawnPosition{X: old.X - 200, Z: old.Z - 200},
+		Max: combat.SpawnPosition{X: old.X + 10, Z: old.Z + 200},
+	}}
+	players := []netcode.PlayerInput{{Actor: seat, Observing: true, Move: netcode.Direction{X: 1}}}
+	changed := dungeonTick(t, w, netcode.TickInput{Players: players, Signals: []netcode.RoomSignal{
+		{Name: combat.EditFormationSignal, Payload: encode(combat.FormationEdit{Seat: seat, Formation: single("bravo")})},
+		{Name: combat.ActivitySignal, Payload: encode(combat.ActivityUpdate{Seat: seat, Policy: policy})},
+	}})
+	newBody := dungeonFighter(t, changed, seat)
+	if newBody.ID == old.ID || changed.SignalResults[0].Rejected || changed.SignalResults[1].Rejected {
+		t.Fatalf("formation edit and task restriction must both succeed: %+v", changed.SignalResults)
+	}
+	continued := dungeonFighter(t, dungeonTick(t, w, netcode.TickInput{Players: players}), seat)
+	if newBody.X != old.X || continued.X != old.X {
+		t.Fatalf("newly admitted fighter crossed the task boundary: %d then %d, limit %d", newBody.X, continued.X, policy.Bounds.Max.X)
+	}
+}
+
 func TestExpeditionFormationHandsOffControlWithoutHandingOffCombat(t *testing.T) {
 	lib := expeditionLibrary(t)
 	layout := residencyLayout(0)

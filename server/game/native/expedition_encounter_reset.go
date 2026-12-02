@@ -60,9 +60,9 @@ func (e *expedition) initializeExpeditionStart(data []byte) error {
 	return nil
 }
 
-func (e *expedition) applyGuardResets(input []netcode.RoomSignal) ([]netcode.RoomSignalResult, error) {
+func (e *expedition) applyGuardResets(input *netcode.TickInput) ([]netcode.RoomSignalResult, error) {
 	due := e.guardRespawns[e.tick]
-	if len(input) == 0 && len(due) == 0 {
+	if len(input.Signals) == 0 && len(due) == 0 {
 		return nil, nil
 	}
 	slices.Sort(due)
@@ -72,9 +72,9 @@ func (e *expedition) applyGuardResets(input []netcode.RoomSignal) ([]netcode.Roo
 		}
 	}
 	delete(e.guardRespawns, e.tick)
-	output := make([]netcode.RoomSignalResult, len(input))
+	output := make([]netcode.RoomSignalResult, len(input.Signals))
 	changed := len(due) > 0
-	for index, signal := range input {
+	for index, signal := range input.Signals {
 		if signal.Name == exploration.WorldRankSignal {
 			output[index].Rejected = !e.updateWorldRank(signal.Payload)
 			continue
@@ -89,7 +89,7 @@ func (e *expedition) applyGuardResets(input []netcode.RoomSignal) ([]netcode.Roo
 			continue
 		}
 		if signal.Name == combat.ActivitySignal {
-			updated, err := e.updateActivity(signal.Payload)
+			updated, err := e.updateActivity(signal.Payload, &input.Seats)
 			if err != nil {
 				return nil, err
 			}

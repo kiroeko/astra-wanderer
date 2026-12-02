@@ -244,7 +244,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 角色模板可配置 `skill_growth`。每项填写稳定的 `key`、显示名 `name`、`action`、`max_level`、每级的材料 `cost` 和伤害增量 `damage_per_level`。动作 `1` 对应近战，投射物动作与地图 `ranged_skills` 中的编号对应。技能从 1 级起算，等级和效果独立保存。配置升级项后，投射物仍沿用地图和角色原有的使用条件。
 
-角色模板的 `revival.on_defeat` 定义倒下后自动触发的原地复活，每次房间挑战中该角色可触发一次。`revival.ally` 授予主动救援技能。两项都定义 `delay_ms` 和 `health_percent`。主动救援还定义 `range` 和 `cooldown_ms`。权威模拟只接受当前仍存活的施放者，并核对目标已倒下、距离和遮挡。Godot 试玩按 H 选择最近可见的倒下队友。此技能接入使用编队的战斗地图。[运行顺序](GAMEPLAY_DESIGN.md#秘境团灭原地复活与再战)
+角色模板的 `revival.on_defeat` 定义倒下后自动触发的原地复活，每个角色在同一场秘境里可触发一次。`revival.ally` 授予主动救援技能。两项都定义 `delay_ms` 和 `health_percent`。主动救援还定义 `range` 和 `cooldown_ms`。权威模拟只接受当前仍存活的施放者，并核对目标已倒下、距离和遮挡。Godot 试玩按 H 选择最近可见的倒下队友。此技能接入使用编队的战斗地图。[运行顺序](GAMEPLAY_DESIGN.md#秘境团灭与技能复活)
 
 省略 `gameplay.character_templates` 时，海军先锋（`vanguard`）可直接创建，远射手（`farshot`）消耗两枚 `forest-mark` 获取。两者初始等级为 1，生命 200、移速 80、攻击 10、范围 1000，远射手拥有探索远射蓄力技能。演练胜利默认发放 25 金币和 1 枚 `arena-medal`。多节点部署时，同一玩法的规则、模板、成长和奖励应随同一批配置部署。客户端访问的入口节点决定它可以看到和申请的模式，分配器跳过未启用该模式的候选宿主。
 
@@ -271,7 +271,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
           "reward": {
             "delivery": "station",
             "point": { "position": { "x": 3400, "z": 0 }, "radius": 850 },
-            "grant": { "item": { "key": "forest-trial-token", "quantity": 1 } }
+            "grant": { "currencies": { "gold": 10 } }
           }
         }
       }
@@ -282,9 +282,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 `dungeon` 选择独立的临时战斗地图。它用 `entrances` 配置本世界的入场位置和交互半径，入口地图必须启用且属于永久世界。公开匹配按 `players` 开局，本世界组队采用该秘境的生效房间容量。配置启用宿主分组时，把同一个秘境和它的入口地图交给同一组宿主。[秘境组队与回程](GAMEPLAY_DESIGN.md#秘境组队和回程)
 
-`dungeon.guards` 可指定一组稳定的守卫出生键。省略时需要击败所有守卫。`reward.delivery` 用 `on_clear` 直接发奖，或用 `station` 在指定位置领取。后者须配置 `point`。可选的 `cost` 说明交互确认后消耗什么。消耗与发放都可包含一个物品栈和按键列出的多种货币。例如 `"cost": {"item": {"key": "forest-mark", "quantity": 2}, "currencies": {"gold": 10}}`。直接发放只有奖励内容。内置林地试炼用免费奖励点发一枚 `forest-trial-token`。[发放与兑换规则](GAMEPLAY_DESIGN.md#秘境通关与个人奖励)
-
-`dungeon.retry` 可配置本次房间内允许的再战次数 `attempts` 和每次消耗的物品栈 `cost`。例如 `"retry": {"attempts": 1, "cost": {"key": "forest-trial-token", "quantity": 1}}`。玩家确认前仅展示价格。省略时本次失败后可直接离开。[再战结算](GAMEPLAY_DESIGN.md#秘境团灭原地复活与再战)
+`dungeon.guards` 可指定一组稳定的守卫出生键。省略时需要击败所有守卫。`reward.delivery` 用 `on_clear` 直接发奖，或用 `station` 在指定位置领取。后者须配置 `point`。可选的 `cost` 说明交互确认后消耗什么。消耗与发放都可包含一个物品栈和按键列出的多种货币。例如 `"cost": {"item": {"key": "forest-mark", "quantity": 2}, "currencies": {"gold": 10}}`。直接发放只需要奖励内容。[发放与兑换规则](GAMEPLAY_DESIGN.md#秘境通关与个人奖励)
 
 自定义活动以 `players` 指定联机开局人数，范围为 2 至该玩法的 `max_players`，省略时使用容量上限。等待时限、确认和匹配偏好沿用对应配置。秘境和小游戏活动必须是独立临时玩法，不可同时声明为私人持久世界、任务变体或子地图。最后一位在线玩家离开后回收实例。
 

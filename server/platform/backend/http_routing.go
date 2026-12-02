@@ -170,7 +170,7 @@ func (a *API) registerHostRoutes() {
 			return netcode.ErrRoomLocked
 		}
 		room, err := a.rooms.createRoom(r.Context(), input.Owner, input.Request, input.RequestID, input.Match,
-			input.Parent, input.JoinFilterKey, input.ActivitySeats)
+			input.Parent, input.JoinFilterKey, activityAllocation{seats: input.ActivitySeats})
 		return Respond(w, room, err)
 	})
 	a.handle("DELETE /internal/v1/rooms/{room}", func(w http.ResponseWriter, r *http.Request) error {
@@ -258,7 +258,7 @@ func (r *Rooms) allocateRoom(ctx context.Context, owner string, request roomdire
 	joinFilterKey, preferredRegion string, activitySeats int) (roomdirectory.RoomView, error) {
 	d := r.directory
 	if d == nil {
-		return r.createRoom(ctx, owner, request, requestID, match, "", "", activitySeats)
+		return r.createRoom(ctx, owner, request, requestID, match, "", "", activityAllocation{seats: activitySeats})
 	}
 	if requestID == "" {
 		requestID = rand.Text()
@@ -300,7 +300,7 @@ func (r *Rooms) allocateRoom(ctx context.Context, owner string, request roomdire
 		var room roomdirectory.RoomView
 		var createErr error
 		if host.ID == r.node.ID {
-			room, createErr = r.createRoom(ctx, owner, request, requestID, match, "", joinFilterKey, activitySeats)
+			room, createErr = r.createRoom(ctx, owner, request, requestID, match, "", joinFilterKey, activityAllocation{seats: activitySeats})
 		} else {
 			room, createErr = d.createOnHost(ctx, host,
 				remoteRoomAllocation{Owner: owner, Request: request, RequestID: requestID, Match: match,

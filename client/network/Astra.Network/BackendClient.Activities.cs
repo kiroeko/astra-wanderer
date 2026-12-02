@@ -2,8 +2,7 @@ namespace Astra.Network;
 
 public sealed record BackendActivity(string Key, string Name, int Players, bool Solo, bool Multiplayer,
     BackendDungeon? Dungeon = null, int WorldPartyCapacity = 0);
-public sealed record BackendDungeon(BackendDungeonEntrance[]? Entrances, string[]? Guards = null, BackendDungeonRewardRule? Reward = null,
-    BackendDungeonRetryRule? Retry = null);
+public sealed record BackendDungeon(BackendDungeonEntrance[]? Entrances, string[]? Guards = null, BackendDungeonRewardRule? Reward = null);
 public sealed record BackendDungeonRewardPoint(Position Position, int Radius);
 public sealed record BackendDungeonAssets(Dictionary<string, long>? Currencies, BackendItem? Item);
 public sealed record BackendDungeonRewardRule(string Delivery, BackendDungeonAssets Grant, BackendDungeonAssets? Cost,
@@ -11,9 +10,7 @@ public sealed record BackendDungeonRewardRule(string Delivery, BackendDungeonAss
 public sealed record BackendDungeonRewardReceipt(string Id, BackendDungeonAssets Grant, BackendDungeonAssets? Cost, DateTimeOffset ClaimedAt);
 public sealed record BackendDungeonReward(BackendDungeonRewardRule Rule, BackendDungeonRewardReceipt? Receipt);
 public sealed record BackendDungeonCompletion(DateTimeOffset ClearedAt, BackendDungeonReward? Reward);
-public sealed record BackendDungeonRetryRule(BackendItem Cost, ushort Attempts);
-public sealed record BackendDungeonRun(uint Attempt, string Phase, BackendItem? Retry);
-public sealed record BackendDungeonRetryReceipt(string Id, uint Attempt, BackendItem Cost, string State);
+public sealed record BackendDungeonRun(string Phase);
 public sealed record BackendDungeonEntrance(string Key, string Map, Position Position, int Radius);
 public sealed record BackendDungeonPartyMember(string AccountId, string? CharacterId);
 public sealed record BackendDungeonParty(string Id, string OwnerId, string WorldId, string SourceRoom, string SourceMap,
@@ -59,10 +56,6 @@ public sealed partial class BackendClient
     public Task<BackendDungeonRewardReceipt> ClaimDungeonRewardAsync(BackendGrant current, CancellationToken stop = default) =>
         AuthorizedAsync<BackendDungeonRewardReceipt>(HttpMethod.Put,
             $"v1/rooms/{Uri.EscapeDataString(current.Room.Id)}/dungeon-reward", new { current.CharacterId }, stop);
-
-    public Task<BackendDungeonRetryReceipt> ConfirmDungeonRetryAsync(BackendGrant current, uint attempt, CancellationToken stop = default) =>
-        AuthorizedAsync<BackendDungeonRetryReceipt>(HttpMethod.Put,
-            $"v1/rooms/{Uri.EscapeDataString(current.Room.Id)}/dungeon-retry", new { current.CharacterId, Attempt = attempt }, stop);
 
     private static string DungeonPartyPath(string room, string? party = null, string action = "")
     {

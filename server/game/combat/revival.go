@@ -20,7 +20,7 @@ type AllyRevival struct {
 }
 
 // RevivalSkills are authored with the character template. OnDefeat triggers
-// once per character per room attempt. An ally cast survives the caster's defeat.
+// once per character per room. An ally cast survives the caster's defeat.
 type RevivalSkills struct {
 	OnDefeat RevivalEffect `json:"on_defeat,omitzero"`
 	Ally     AllyRevival   `json:"ally,omitzero"`

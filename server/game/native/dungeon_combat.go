@@ -3,7 +3,6 @@
 package native
 
 import (
-	"encoding/json"
 	"slices"
 	"time"
 
@@ -18,12 +17,11 @@ type dungeonCombatState struct {
 	ClearedAt  netcode.Tick
 	Finisher   netcode.ActorID
 	Phase      combat.DungeonPhase
-	Attempt    uint32
-	LastRetry  string `json:",omitempty"`
+	Entered    int
 }
 
 func validDungeonTargets(layout *exploration.Layout) bool {
-	if layout == nil || len(layout.DungeonTargets) == 0 && layout.DungeonRetries != 0 {
+	if layout == nil {
 		return false
 	}
 	var previous uint32
@@ -36,15 +34,12 @@ func validDungeonTargets(layout *exploration.Layout) bool {
 	return true
 }
 
-func (state *dungeonCombatState) valid(targets []uint32, retries uint16, tick netcode.Tick) bool {
+func (state *dungeonCombatState) valid(targets []uint32, seats int, tick netcode.Tick) bool {
 	if len(targets) == 0 {
 		return state == nil
 	}
 	if state == nil || state.Defeated == nil || state.ClearedAt > tick || state.PreparedAt > tick ||
-		state.Attempt == 0 || state.Attempt > uint32(retries)+1 ||
-		state.Attempt == 1 && state.LastRetry != "" ||
-		state.Attempt > 1 && (state.PreparedAt == 0 || !validDungeonDecisionID(state.LastRetry)) ||
-		!state.preparing() && state.PreparedAt == 0 {
+		state.Entered < 0 || state.Entered > seats || !state.preparing() && (state.PreparedAt == 0 || state.Entered == 0) {
 		return false
 	}
 	allDefeated := len(targets) == len(state.Defeated)
@@ -54,14 +49,14 @@ func (state *dungeonCombatState) valid(targets []uint32, retries uint16, tick ne
 			return false
 		}
 	case combat.DungeonCleared:
-		if state.ClearedAt == 0 || !allDefeated {
+		if state.ClearedAt <= state.PreparedAt || !allDefeated {
 			return false
 		}
 	case combat.DungeonFighting:
 		if state.ClearedAt != 0 || allDefeated {
 			return false
 		}
-	case combat.DungeonFailed, combat.DungeonReviving:
+	case combat.DungeonFailed, combat.DungeonReviving, combat.DungeonAwaitingEntrants:
 		if state.ClearedAt != 0 {
 			return false
 		}
@@ -80,10 +75,10 @@ func (state *dungeonCombatState) preparing() bool {
 	return state != nil && state.Phase == combat.DungeonPreparing
 }
 
-func (w *formationExpedition) prepareDungeon(input netcode.TickInput) *netcode.WorldEvent {
+func (w *formationExpedition) prepareDungeon(input netcode.TickInput) {
 	state := w.dungeon
 	if !state.preparing() {
-		return nil
+		return
 	}
 	ready := 0
 	for _, player := range input.Players {
@@ -98,28 +93,21 @@ func (w *formationExpedition) prepareDungeon(input netcode.TickInput) *netcode.W
 		}
 	}
 	if ready == 0 {
-		return nil
+		return
 	}
-	// Give all selected seats time to finish their first connection. A paid
-	// retry restarts an existing group and needs one observer of the new run.
+	// Give all selected seats time to finish their first connection.
 	entryGrace := netcode.Tick(netcode.DefaultReservationTTL / time.Second * time.Duration(w.rate))
-	if state.Attempt == 1 && ready < w.dungeonSeats && input.Tick-state.PreparedAt < entryGrace {
-		return nil
+	if ready < w.dungeonSeats && input.Tick-state.PreparedAt < entryGrace {
+		return
 	}
 	state.Phase = combat.DungeonFighting
 	w.guardsHeld = false
 	for cell := range w.residency.simulated {
 		w.residency.pendingGuards[cell] |= criticalGuard | ordinaryGuard
 	}
-	if state.Attempt == 1 {
-		return nil
-	}
-	payload, _ := json.Marshal(combat.DungeonRetryDecision{Attempt: state.Attempt - 1, ID: state.LastRetry})
-	return &netcode.WorldEvent{Kind: combat.DungeonRetriedEvent, ServerData: payload,
-		Recipients: &netcode.EventRecipients{Only: []netcode.ActorID{}}}
 }
 
-func (w *formationExpedition) progressDungeon(tick netcode.Tick, frame *netcode.Frame) {
+func (w *formationExpedition) progressDungeon(tick netcode.Tick, admissionsPending bool, frame *netcode.Frame) {
 	state := w.dungeon
 	if state == nil || state.frozen() || state.Phase == combat.DungeonCleared {
 		return
@@ -139,9 +127,13 @@ func (w *formationExpedition) progressDungeon(tick netcode.Tick, frame *netcode.
 		}
 	}
 	if present, alive, revival := w.dungeonRecovery(); present && !alive {
-		state.Phase = combat.DungeonFailed
-		if revival {
+		switch {
+		case revival:
 			state.Phase = combat.DungeonReviving
+		case admissionsPending && state.Entered < w.dungeonSeats:
+			state.Phase = combat.DungeonAwaitingEntrants
+		default:
+			state.Phase = combat.DungeonFailed
 		}
 		return
 	}

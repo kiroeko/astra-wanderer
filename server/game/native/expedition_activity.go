@@ -15,14 +15,14 @@ func (e *expedition) validActivity(policy combat.ActivityPolicy) bool {
 	return (policy.Bounds == nil || policy.Bounds.Valid()) && e.validGuardStage(policy.GuardStage)
 }
 
-func (e *expedition) updateActivity(payload []byte) (bool, error) {
+func (e *expedition) updateActivity(payload []byte, admissions *[]netcode.SeatChange) (bool, error) {
 	var update combat.ActivityUpdate
 	if err := json.Unmarshal(payload, &update); err != nil || update.Seat == 0 || !e.validActivity(update.Policy) {
 		return false, nil
 	}
 	seat := slices.Index(e.players, update.Seat)
 	if seat < 0 {
-		return false, nil
+		return e.updatePendingActivity(update, admissions)
 	}
 	if update.Policy.Revision >= e.activities[seat].Revision {
 		if err := e.setGuardStage(update.Policy.GuardStage, update.Policy.Revision); err != nil {
@@ -30,6 +30,36 @@ func (e *expedition) updateActivity(payload []byte) (bool, error) {
 		}
 		e.activities[seat] = update.Policy
 	}
+	return true, nil
+}
+
+func (e *expedition) updatePendingActivity(update combat.ActivityUpdate, admissions *[]netcode.SeatChange) (bool, error) {
+	index := slices.IndexFunc(*admissions, func(change netcode.SeatChange) bool {
+		return change.Join && change.Actor == update.Seat
+	})
+	if index < 0 {
+		return false, nil
+	}
+	var profile combat.PlayerProfile
+	if initial := (*admissions)[index].Initial; len(initial) != 0 {
+		if err := json.Unmarshal(initial, &profile); err != nil {
+			return false, err
+		}
+	}
+	if profile.Activity != nil && profile.Activity.Revision > update.Policy.Revision {
+		return true, nil
+	}
+	profile.Activity = &update.Policy
+	initial, err := json.Marshal(profile)
+	if err != nil {
+		return false, err
+	}
+	if err := e.setGuardStage(update.Policy.GuardStage, update.Policy.Revision); err != nil {
+		return false, err
+	}
+	// The signal and original admission are recorded separately for replay.
+	*admissions = slices.Clone(*admissions)
+	(*admissions)[index].Initial = initial
 	return true, nil
 }
 

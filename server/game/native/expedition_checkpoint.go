@@ -28,8 +28,6 @@ type expeditionCheckpoint struct {
 	Map                string
 	Rate               uint32
 	Tick               netcode.Tick
-	NativeOrigin       netcode.Tick `json:",omitempty"`
-	GuardGeneration    uint32       `json:",omitempty"`
 	Seats              []expeditionCheckpointSeat
 	Completed          []uint32           `json:",omitempty"`
 	Loaded             bool               `json:",omitempty"`
@@ -68,7 +66,6 @@ var _ netcode.ReplayCheckpointWorld = (*expedition)(nil)
 
 func (e *expedition) SaveReplayState() ([]byte, error) {
 	saved := expeditionCheckpoint{Format: 1, Map: e.layout.Key, Rate: e.rate, Tick: e.tick,
-		NativeOrigin: e.nativeOrigin, GuardGeneration: e.guardGeneration,
 		Seats: make([]expeditionCheckpointSeat, len(e.players)), Loaded: e.worldEncounterStateLoaded,
 		GuardStage: e.guardStage, GuardStageRevision: e.guardStageRevision,
 		WorldRank: e.worldRank,
@@ -151,8 +148,6 @@ func (e *expedition) RestoreReplayState(data []byte) error {
 		return err
 	}
 	if saved.Map != e.layout.Key || saved.Rate != e.rate || len(saved.Seats) != len(e.players) ||
-		saved.NativeOrigin > saved.Tick || saved.NativeOrigin != 0 && saved.NativeOrigin == saved.Tick ||
-		(saved.GuardGeneration == 0) != (saved.NativeOrigin == 0) || saved.GuardGeneration > uint32(e.layout.DungeonRetries) ||
 		!saved.WorldRank.Valid() || !e.layout.UsesWorldRank() && saved.WorldRank.Level != 1 {
 		return errors.New("expedition checkpoint belongs to a different map or runtime")
 	}
@@ -162,7 +157,6 @@ func (e *expedition) RestoreReplayState(data []byte) error {
 	}
 	defer next.Close()
 	next.tick, next.worldEncounterStateLoaded = saved.Tick, saved.Loaded
-	next.nativeOrigin, next.guardGeneration = saved.NativeOrigin, saved.GuardGeneration
 	if !next.validGuardStage(saved.GuardStage) {
 		return errors.New("invalid guard stage in expedition checkpoint")
 	}

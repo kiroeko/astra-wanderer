@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
@@ -45,9 +46,9 @@ func (r *Rooms) ConnectedAccounts(room string) ([]string, error) {
 // OpenLinkedActivity allocates a private activity alongside the originating
 // saved map. The activity has its own unsaved state and only accepts transfers
 // from that map. Its host and return map stay together for the run.
-func (r *Rooms) OpenLinkedActivity(ctx context.Context, origin, owner, modeKey, request string, members int) (directory.RoomView, error) {
+func (r *Rooms) OpenLinkedActivity(ctx context.Context, origin, owner, modeKey, request string, members int, enterUntil time.Time) (directory.RoomView, error) {
 	mode, found := r.modes[modeKey]
-	if !found || !mode.acceptsLinkedActivity() || !ValidKey(request, 96) {
+	if !found || !mode.acceptsLinkedActivity() || !ValidKey(request, 96) || enterUntil.IsZero() {
 		return directory.RoomView{}, ErrInvalid
 	}
 	source, err := r.Get(origin)
@@ -58,7 +59,12 @@ func (r *Rooms) OpenLinkedActivity(ctx context.Context, origin, owner, modeKey, 
 		return directory.RoomView{}, ErrForbidden
 	}
 	return r.createRoom(ctx, owner, directory.CreateRoom{Name: mode.Name, Mode: modeKey, Unlisted: true},
-		request, false, origin, "", mode.activitySeats(members))
+		request, false, origin, "", activityAllocation{seats: mode.activitySeats(members), reserveUntil: enterUntil})
+}
+
+type activityAllocation struct {
+	seats        int
+	reserveUntil time.Time
 }
 
 func (m Mode) acceptsLinkedActivity() bool {

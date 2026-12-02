@@ -226,9 +226,6 @@ func describeExpedition(c *Catalog, _ Settings, declaration modeDeclaration, con
 	if len(layout.DungeonTargets) != 0 {
 		actions = slices.DeleteFunc(actions, func(action netcode.ActionRegistration) bool { return action.Kind == native.ArenaRestart })
 	}
-	if layout.DungeonRetries != 0 {
-		signals = append(signals, combat.DungeonRetrySignal)
-	}
 	return backend.Mode{Name: layout.Name, Parent: layout.Parent, PublicMap: public,
 		AdmissionData: admit, Checkpoint: checkpoint,
 		PersonalWorld: true, PersonalAdmission: func(character backend.Character, point *backend.PersonalPosition) ([]byte, error) {

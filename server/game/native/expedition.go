@@ -40,8 +40,6 @@ type expedition struct {
 	lib                       *Library
 	rate                      uint32
 	tick                      netcode.Tick
-	nativeOrigin              netcode.Tick
-	guardGeneration           uint32
 	layout                    *exploration.Layout
 	catalog                   *exploration.CollisionCatalog
 	handle                    uintptr
@@ -201,15 +199,8 @@ func (e *expedition) SetTickRate(rate uint32) error {
 
 func (e *expedition) TickRate() uint32 { return e.rate }
 
-func (e *expedition) absoluteNativeTick(tick netcode.Tick) netcode.Tick {
-	if tick == 0 {
-		return 0
-	}
-	return e.nativeOrigin + tick
-}
-
 func (e *expedition) guardRevision(guard netcode.ActorID) uint32 {
-	return e.guardGeneration + e.guardInstances[guard].Revision
+	return e.guardInstances[guard].Revision
 }
 
 func (e *expedition) Close() error {
@@ -315,7 +306,7 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 	if err := e.stageGuardAdmissions(input.Seats); err != nil {
 		return netcode.Frame{}, err
 	}
-	signals, err := e.applyGuardResets(input.Signals)
+	signals, err := e.applyGuardResets(&input)
 	if err != nil {
 		return netcode.Frame{}, err
 	}
@@ -395,7 +386,7 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 			binary.LittleEndian.Uint32(command.Payload) != e.revisions[seat] {
 			continue
 		}
-		ready := e.absoluteNativeTick(e.fighters[seat].readyTick)
+		ready := e.fighters[seat].readyTick
 		if command.CanDefer(input.Tick, ready) && e.aim(history, command, seat, &expeditionCommand{}) {
 			deferCombatCommand(&deferred, len(input.Commands), index, ready)
 		}
@@ -501,7 +492,7 @@ func (e *expedition) frameActors() []netcode.ActorState {
 						ReadyTick: uint64(state.ready), ReleaseTick: uint64(state.charge.releaseTick), Damage: e.projectileDamage(seat, action)})
 				}
 			}
-			actors = append(actors, fighterState(id, e.fighters[seat], e.revisions[seat], e.nativeOrigin, e.tick, view))
+			actors = append(actors, fighterState(id, e.fighters[seat], e.revisions[seat], 0, e.tick, view))
 		}
 	}
 	for _, npc := range e.npcs[:e.last.npcCount] {
@@ -510,7 +501,7 @@ func (e *expedition) frameActors() []netcode.ActorState {
 		if e.layout.Drop != nil && !e.isCriticalGuard(guard) {
 			view.GuardDropQuantity = uint32(e.layout.GuardRewardAtLevel(*e.layout.Drop, e.guardWorldLevel(npc)).Quantity)
 		}
-		actors = append(actors, fighterState(guard, npc.fighter, e.guardRevision(guard), e.nativeOrigin, e.tick, view))
+		actors = append(actors, fighterState(guard, npc.fighter, e.guardRevision(guard), 0, e.tick, view))
 	}
 	return actors
 }

@@ -3,6 +3,7 @@
 package native
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -37,7 +38,7 @@ func TestDungeonGuardProgressSurvivesReplayCheckpoint(t *testing.T) {
 		{Kind: ArenaDefeatedEvent, Target: ArenaNPC + 1},
 		{Kind: ArenaDefeatedEvent, Target: ArenaNPC},
 	}}
-	first.progressDungeon(first.tick, &part)
+	first.progressDungeon(first.tick, false, &part)
 	if len(part.Events) != 3 || first.dungeon.ClearedAt != 0 || len(first.dungeon.Defeated) != 1 {
 		t.Fatal("a duplicate or off-objective guard cleared the dungeon")
 	}
@@ -51,11 +52,11 @@ func TestDungeonGuardProgressSurvivesReplayCheckpoint(t *testing.T) {
 	}
 	last := netcode.Frame{Events: []netcode.WorldEvent{{Kind: ArenaDefeatedEvent, Target: ArenaNPC + 2}}}
 	cleared := second.tick + 1
-	second.progressDungeon(cleared, &last)
+	second.progressDungeon(cleared, false, &last)
 	if len(last.Events) != 2 || last.Events[1].Kind != combat.DungeonClearedEvent || second.dungeon.ClearedAt != cleared {
 		t.Fatal("the remaining objective did not clear the restored dungeon")
 	}
-	second.progressDungeon(cleared+1, &last)
+	second.progressDungeon(cleared+1, false, &last)
 	if len(last.Events) != 2 {
 		t.Fatal("a completed dungeon emitted another completion")
 	}
@@ -77,5 +78,17 @@ func TestDungeonStartsWithReadySeatsWhenEntryGraceEnds(t *testing.T) {
 	frame = dungeonTick(t, world, netcode.TickInput{Players: []netcode.PlayerInput{player}})
 	if world.dungeon.Phase != combat.DungeonFighting || dungeonFighter(t, frame, 1).MoveUnitsPerTick == 0 || dungeonGuard(t, frame).ID != ArenaNPC {
 		t.Fatal("the dungeon did not start for the ready player after the entry grace")
+	}
+	seat := slices.Index(world.players, dungeonFighter(t, frame, 1).ID)
+	if seat < 0 || world.lib.restoreExpeditionPlayer(world.handle, seat, 0, 0) != 0 {
+		t.Fatal("could not defeat the first player for the fixture")
+	}
+	dungeonTick(t, world, netcode.TickInput{Players: []netcode.PlayerInput{player}, AdmissionsPending: true})
+	if world.dungeon.Phase != combat.DungeonAwaitingEntrants {
+		t.Fatal("the dungeon settled a wipe while an allocated teammate could still enter")
+	}
+	dungeonTick(t, world, netcode.TickInput{Players: []netcode.PlayerInput{player}})
+	if world.dungeon.Phase != combat.DungeonFailed {
+		t.Fatal("the dungeon did not settle the wipe after the last entry opportunity ended")
 	}
 }
