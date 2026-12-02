@@ -7,7 +7,6 @@ public sealed record BackendEquippedItem(string Slot, string Item, string Name, 
 public sealed record BackendEquipmentUpgrade(string Material, long Quantity, bool Available);
 public sealed record BackendEquipmentOption(string Slot, string Item, string Name, string Material, long Quantity, bool Owned,
     bool Available, string? InstanceId, int Level, BackendEquipmentUpgrade? Upgrade);
-public sealed record BackendEquipmentPreset(string Key, string Name);
 public sealed record BackendCharacterAcquisition(string Template, string Name, string Material, long Quantity, bool Available,
     long CopiesReceived);
 public sealed record BackendExperienceMaterial(string Key, long Experience, long Quantity);
@@ -15,7 +14,7 @@ public sealed record BackendGrowthSkill(string Key, string Name, uint Action, in
     BackendItem Cost, bool Available);
 public sealed record BackendConstellation(string Material, long Quantity, bool Available);
 public sealed record BackendGrowth(string CharacterId, int Level, long Experience, int Refinement, long CopiesReceived,
-    long Favor, long ControlledSeconds, BackendConstellation? Constellation, string EquipmentPreset, BackendEquipmentPreset[] EquipmentPresets,
+    long Favor, long ControlledSeconds, BackendConstellation? Constellation,
     BackendEquippedItem[] Equipment, BackendEquipmentOption[] Options, BackendGrowthStats Stats, bool ChargedBow,
     BackendCharacterAcquisition[] Acquisitions, BackendExperienceMaterial[] ExperienceMaterials, BackendGrowthSkill[] Skills);
 public sealed record BackendAcquiredCharacter(string CharacterId, string Template, long CopiesReceived, bool Created,
@@ -24,25 +23,20 @@ public sealed record BackendAcquiredCharacter(string CharacterId, string Templat
 public sealed partial class BackendClient
 {
     private static string GrowthPath(string character) => $"v1/characters/{Uri.EscapeDataString(character)}/growth";
-    private static string EquipmentPresetQuery(string? preset) => preset is null ? "" : $"?equipment_preset={Uri.EscapeDataString(preset)}";
-
-    public Task<BackendGrowth> GrowthAsync(string character, CancellationToken stop = default, string? preset = null) =>
-        AuthorizedAsync<BackendGrowth>(HttpMethod.Get, GrowthPath(character) + EquipmentPresetQuery(preset), null, stop);
+    public Task<BackendGrowth> GrowthAsync(string character, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendGrowth>(HttpMethod.Get, GrowthPath(character), null, stop);
 
     public Task<BackendGrowth> EquipAsync(string character, string slot, string item, string requestId,
-        CancellationToken stop = default, string? preset = null) => AuthorizedAsync<BackendGrowth>(HttpMethod.Post, GrowthPath(character) + "/equipment",
-        new { slot, item, equipment_preset = preset }, stop, requestId);
-
-    public Task<BackendGrowth> CreateEquipmentPresetAsync(string character, string name, string requestId, CancellationToken stop = default) =>
-        AuthorizedAsync<BackendGrowth>(HttpMethod.Post, GrowthPath(character) + "/equipment/presets", new { name }, stop, requestId);
+        CancellationToken stop = default) => AuthorizedAsync<BackendGrowth>(HttpMethod.Post, GrowthPath(character) + "/equipment",
+        new { slot, item }, stop, requestId);
 
     public Task<BackendGrowth> UpgradeEquipmentAsync(string character, string instance, string requestId,
-        CancellationToken stop = default, string? preset = null) => AuthorizedAsync<BackendGrowth>(HttpMethod.Post,
-        GrowthPath(character) + $"/equipment/{Uri.EscapeDataString(instance)}/upgrade" + EquipmentPresetQuery(preset), null, stop, requestId);
+        CancellationToken stop = default) => AuthorizedAsync<BackendGrowth>(HttpMethod.Post,
+        GrowthPath(character) + $"/equipment/{Uri.EscapeDataString(instance)}/upgrade", null, stop, requestId);
 
     public Task<BackendGrowth> DestroyEquipmentAsync(string character, string instance, string requestId,
-        CancellationToken stop = default, string? preset = null) => AuthorizedAsync<BackendGrowth>(HttpMethod.Post,
-        GrowthPath(character) + $"/equipment/{Uri.EscapeDataString(instance)}/destroy" + EquipmentPresetQuery(preset), null, stop, requestId);
+        CancellationToken stop = default) => AuthorizedAsync<BackendGrowth>(HttpMethod.Post,
+        GrowthPath(character) + $"/equipment/{Uri.EscapeDataString(instance)}/destroy", null, stop, requestId);
 
     public Task<BackendGrowth> ApplyExperienceMaterialAsync(string character, string item, long quantity, string requestId,
         CancellationToken stop = default) => AuthorizedAsync<BackendGrowth>(HttpMethod.Post, GrowthPath(character) + "/experience",

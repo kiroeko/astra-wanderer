@@ -114,38 +114,15 @@ func (b GrowthBonus) valid() bool {
 	return b.Health >= 0 && b.Health <= 1_000_000 && b.Damage >= 0 && b.Damage <= 1_000_000
 }
 
-type equipmentInstance struct {
-	Item  string `json:"item"`
-	Level int    `json:"level"`
-}
-
-const defaultEquipmentPreset = "default"
-
-type equipmentPreset struct {
-	Name  string            `json:"name"`
-	Slots map[string]string `json:"slots,omitempty"` // Slot to owned equipment instance ID.
-}
-
 type characterGrowth struct {
-	Refinement            int                          `json:"refinement,omitempty"`
-	DuplicateAcquisitions int64                        `json:"duplicate_acquisitions,omitempty"`
-	Owned                 map[string]equipmentInstance `json:"-"` // Read from the account backpack when evaluating equipment.
-	Presets               map[string]equipmentPreset   `json:"equipment_presets,omitempty"`
-	SkillLevels           map[string]int               `json:"skill_levels,omitempty"`
+	Refinement            int                         `json:"refinement,omitempty"`
+	DuplicateAcquisitions int64                       `json:"duplicate_acquisitions,omitempty"`
+	Equipment             map[string]string           `json:"equipment,omitempty"` // Slot to backpack equipment instance ID.
+	Owned                 map[string]assets.Equipment `json:"-"`
+	SkillLevels           map[string]int              `json:"skill_levels,omitempty"`
 }
 
 func (g characterGrowth) copiesReceived() int64 { return 1 + g.DuplicateAcquisitions }
-
-func (g characterGrowth) equipmentPreset(key string) (equipmentPreset, bool) {
-	if key == "" || key == defaultEquipmentPreset {
-		if preset, found := g.Presets[defaultEquipmentPreset]; found {
-			return preset, true
-		}
-		return equipmentPreset{Name: "默认"}, true
-	}
-	preset, found := g.Presets[key]
-	return preset, found
-}
 
 type growthSave struct {
 	Level      *int                               `json:"level"`
@@ -162,12 +139,12 @@ func (s growthSave) level() int {
 	return 1
 }
 
-func (g GrowthRules) profile(saved growthSave, preset equipmentPreset) combat.PlayerProfile {
+func (g GrowthRules) profile(saved growthSave) combat.PlayerProfile {
 	level := int64(saved.level() - 1)
 	refinement := int64(saved.Growth.Refinement)
 	health := level*int64(g.PerLevel.Health) + refinement*int64(g.PerRefinement.Health)
 	damage := level*int64(g.PerLevel.Damage) + refinement*int64(g.PerRefinement.Damage)
-	for slot, instance := range preset.Slots {
+	for slot, instance := range saved.Growth.Equipment {
 		owned := saved.Growth.Owned[instance]
 		if spec, found := g.equipment(owned.Item); found && spec.Slot == slot {
 			levels := int64(min(owned.Level, max(1, spec.Upgrade.MaxLevel)) - 1)

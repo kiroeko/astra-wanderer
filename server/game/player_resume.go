@@ -134,19 +134,18 @@ func (s *Service) restorePlayerActor(ctx context.Context, room directory.RoomVie
 		if len(raw) == 0 {
 			return raw, nil
 		}
-		saved, err := readGrowthEquipment(ctx, s.Store.DB(), profile, false, nil)
+		saved, err := readGrowthEquipment(ctx, s.Store.DB(), profile, false)
 		if err != nil {
 			return nil, err
 		}
-		preset, _ := saved.Growth.equipmentPreset(defaultEquipmentPreset)
-		if len(preset.Slots) == 0 {
+		if len(saved.Growth.Equipment) == 0 {
 			return raw, nil
 		}
 		var current combat.PlayerProfile
 		if err := json.Unmarshal(raw, &current); err != nil {
 			return nil, err
 		}
-		withEquipment := s.growth.profile(saved, preset)
+		withEquipment := s.growth.profile(saved)
 		template, _ := s.templates.lookup(profile.Template)
 		template.addSkillBonuses(&withEquipment, saved.Growth)
 		current.Attributes = withEquipment.Attributes

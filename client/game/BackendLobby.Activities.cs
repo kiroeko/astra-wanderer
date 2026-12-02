@@ -31,6 +31,7 @@ public partial class BackendLobby
         _activityMultiplayer = GetNode<Button>("%ActivityMultiplayer");
         _confirmActivityMatch = GetNode<Button>("%ConfirmActivityMatch");
         _cancelActivityMatch = GetNode<Button>("%CancelActivityMatch");
+        InitializeDungeonLineup();
         _buttons = [.. _buttons, _activitySolo, _activityMultiplayer, _confirmActivityMatch, _cancelActivityMatch];
         _activityPicker.ItemSelected += _ => UpdateActivityActions();
         _activitySolo.Pressed += () => Run(stop => StartSelectedActivityAsync(false, stop));
@@ -56,15 +57,21 @@ public partial class BackendLobby
     private void UpdateActivityActions()
     {
         var activity = SelectedActivity;
+        var confirming = _activityMatch is { State: "confirming", Confirmation: { } };
+        var confirmed = _activityMatch?.Confirmation?.Confirmed == true;
+        var selectedMode = MatchingActivity ? _activities.FirstOrDefault(item => item.Key == _activityMatch?.Mode) : activity;
+        var validLineup = UpdateDungeonLineup(selectedMode, !confirmed, !MatchingActivity || confirming);
         _activitySolo.Visible = !MatchingActivity && activity?.Solo == true;
         _activityMultiplayer.Visible = !MatchingActivity && activity?.Multiplayer == true;
+        _activitySolo.Disabled = _busy || !validLineup;
         if (activity?.Multiplayer == true)
             _activityMultiplayer.Text = $"匹配联机（至少 {activity.Players} 人）";
         _cancelActivityMatch.Visible = MatchingActivity;
         var canWithdraw = _activities.Any(item => item.Key == _activityMatch?.Mode && item.Dungeon is not null);
         _confirmActivityMatch.Visible = _activityMatch is { State: "confirming", Confirmation: { } ready } &&
             (!ready.Confirmed || canWithdraw);
-        _confirmActivityMatch.Text = _activityMatch?.Confirmation?.Confirmed == true ? "取消准备" : "准备";
+        _confirmActivityMatch.Text = confirmed ? "取消准备" : "准备";
+        _confirmActivityMatch.Disabled = _busy || !confirmed && !validLineup;
     }
 
     private Task StartSelectedActivityAsync(bool multiplayer, CancellationToken stop) =>
@@ -72,7 +79,8 @@ public partial class BackendLobby
 
     private async Task EnterActivityAsync(string key, bool multiplayer, string? party, CancellationToken stop)
     {
-        var entry = await _backend!.EnterActivityAsync(key, multiplayer, party, stop);
+        var lineup = !multiplayer && SelectedActivity?.Dungeon is not null ? SelectedDungeonLineup() : null;
+        var entry = await _backend!.EnterActivityAsync(key, multiplayer, party, stop, lineup);
         stop.ThrowIfCancellationRequested();
         if (entry.Grant is { } grant)
             EnterActivity(grant);
@@ -84,7 +92,9 @@ public partial class BackendLobby
     {
         if (_activityMatch is not { Id: { } ticket, Confirmation: { } confirmation })
             return;
-        PresentMatch(await _backend!.DecideMatchConfirmationAsync(ticket, confirmation.Id, !confirmation.Confirmed, stop));
+        var lineup = !confirmation.Confirmed && _activities.Any(item => item.Key == _activityMatch.Mode && item.Dungeon is not null)
+            ? SelectedDungeonLineup() : null;
+        PresentMatch(await _backend!.DecideMatchConfirmationAsync(ticket, confirmation.Id, !confirmation.Confirmed, stop, lineup));
     }
 
     private static async Task<BackendMatch?> CurrentActivityMatchAsync(BackendClient backend, CancellationToken stop)
@@ -122,6 +132,7 @@ public partial class BackendLobby
 
     private void EnterActivity(BackendGrant grant)
     {
+        _lineupActivity = null;
         var name = _characterList.FirstOrDefault(character => character.Id == grant.CharacterId)?.Name ?? "玩家";
         Hide();
         RoomRequested?.Invoke(grant, name);
@@ -131,6 +142,7 @@ public partial class BackendLobby
     {
         _activityMatch = null;
         _lastMatchedTicket = null;
+        _lineupActivity = null;
         UpdateActivityActions();
     }
 }

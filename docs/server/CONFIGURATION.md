@@ -301,7 +301,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 | `schedule` | `opens_at` 和 `ends_at` 使用 RFC 3339 时间。结束后给已确认的场次 `grace_seconds` 的宽限，默认 180 秒，随后统一回程。 |
 | `unlock` | 配置 `quest` 的完成事件、已配置的 `objective`、指定 `entrance` 的交互，或 `cost` 解锁。入口交互可和消耗组合。 |
 | `quota` | `count` 指定同账号在三种入场方式共用的领奖上限。`reset` 支持 UTC 零点的 `daily`、UTC 周一的 `weekly`、按开放时段的 `event`，留空为累计上限。 |
-| `lineup` | `slots` 默认 3。`trials` 每项声明临时角色的 `key`、`template`、`profile`。`fixed` 可按顺序指定试用角色键来锁定编队。 |
+| `lineup` | `slots` 默认 3。`trials` 每项声明试用角色的 `key`、`template`、`profile`。`locked_slots` 按位置填写必须上场的试用角色键。空字符串和省略的位置开放选择。例如 `slots: 3`、`locked_slots: ["guide"]` 固定首位，另两位由玩家配置。 |
 | `reward` | 必填 `delivery: "station"`、`point` 和 `grant`。可选的 `cost` 与发放均可包含一个物品栈和多种货币。`stamina_cost` 指定每人领取时额外消耗的账号体力，默认 0。 |
 
 领奖消耗可写成 `"cost": {"item": {"key": "forest-mark", "quantity": 2}, "currencies": {"gold": 10}}`。 [个人领奖接口](GAMEPLAY_DESIGN.md#秘境通关与个人奖励)

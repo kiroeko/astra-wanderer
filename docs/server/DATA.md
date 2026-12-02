@@ -6,7 +6,7 @@ Go 通过 `database/sql` 和 pgx 访问 PostgreSQL。Astra 首次连接空库时
 
 Astra 每个玩家账号只有一份存档。`player_saves.account_id` 对应该账号的主角、最近游玩的永久世界、续玩地图 `resume_map_key`、玩家累计经验、满级转换的余数、世界当前档和最高解锁档、下次可调整时间及最近出场角色。`player_main_worlds` 记录该存档已解锁世界各自的安全落点。注册和运营开通在同一事务建立账号、主角、默认编队、起始世界、出生位置、新手教程、默认资料卡和体力。初始世界等级为 1。
 
-`player_formations` 保存同一存档的多套普通编队。每套有 1 到 3 个有序的自有角色实例。`dungeon_lineups` 按账号和秘境键保存各自的队伍。两类队伍各自的 `equipment_overrides` 按角色实例 ID、槽位键索引到装备实例 ID，空字符串表示指定为空，未设置的槽位跟随角色默认配装。数据库保证一个账号最多有一套普通编队标记为出战。阵容选择、最近出场角色及个人血量随房间检查点或正常离场提交。账号导入会将两类队伍的成员和覆盖键重映射到新存档的角色实例。[独立秘境队伍的玩法定义](../requirements/DUNGEONS.md#秘境队伍)
+`player_formations` 为每份存档保存 1 至 8 套常用配队。每套有 1 至 3 个有序的自有角色实例。写入在存档行锁内限制总数，并保留一个出战队。装备槽只由角色存档持有。秘境的临时选人在入场或准备时解析到本趟的战斗数据，并随该次席位、准备队伍或匹配提案保存。阵容选择、最近出场角色及个人血量随房间检查点或正常离场提交。账号导入把常用配队成员映射到新存档的角色实例。[秘境队伍规则](../requirements/DUNGEONS.md#秘境队伍)
 
 `player_profiles` 保存资料卡外观、签名与生日月日，`player_profile_unlocks` 保存外观解锁，`player_showcase` 按 1 至 8 号槽位保存角色引用。资料卡用平台账号 ID 和展示名。`player_profile_renames` 保存改名请求键、内容和结果版本，同一事务扣除背包道具。账号档案导入公开外观及解锁，展示位转换为恢复后的角色 ID。
 
@@ -106,7 +106,7 @@ PostgreSQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订�
 
 地图目录可配置数千个传送门，按门的交互键查找。每房间的序列化地图初值预算为 16 MiB。整张地图的常驻区域记录预算可以在 `record_grid` 中设置 `max_records`（条数）和 `max_bytes`（字节）。省略或设为零时默认 65,536 条和 32 MiB。扩大地图的常驻预算时，每个席位的可见记录与分包预算独立生效。实时订阅和 PostgreSQL 存档各自有独立生命周期。[区域同步协议](../network/PROTOCOL.md#开放世界的区域订阅)
 
-角色存档中的 `experience` 是非负整数总经验，省略时为 0。养成时消耗已到账的经验材料，同时写入选中角色的 `level`、`experience`、资产流水和 `character_growth_actions` 收据。`growth.duplicate_acquisitions` 保存同一角色模板的重复获取次数，`growth.refinement` 保存已使用材料提升的命座。`growth.owned_equipment` 按装备实例 ID 保存模板与等级，`growth.equipment_presets` 保存角色默认及各具名预设的槽位引用。地图位置和其他角色字段由各自的写入入口维护。每件 `exploration_drops` 以房间、epoch、击倒 tick、目标、角色及物品键导出的编号作为收据。领取时物品、`loot` 资产流水和 `claimed_at` 同事务提交。重试同一已领取的掉落返回收据与当前的角色成长状态。
+角色存档中的 `experience` 是非负整数总经验，省略时为 0。养成时消耗已到账的经验材料，同时写入选中角色的 `level`、`experience`、资产流水和 `character_growth_actions` 收据。`growth.duplicate_acquisitions` 保存同一角色模板的重复获取次数，`growth.refinement` 保存已使用材料提升的命座。`growth.equipment` 以槽位键引用账号背包中的装备实例，装备模板和等级由实例保存。导入档案时在同一事务校验槽位引用的实例。地图位置和其他角色字段由各自的写入入口维护。每件 `exploration_drops` 以房间、epoch、击倒 tick、目标、角色及物品键导出的编号作为收据。领取时物品、`loot` 资产流水和 `claimed_at` 同事务提交。重试同一已领取的掉落返回收据与当前的角色成长状态。
 
 正式林地在公开击倒前将该 tick 的个人掉落意图提交到本节点持久日志，包括房间、地图键、权威位置、已确定的受益角色、奖励内容和到期时间。后台将已就绪的同类意图合批写入 `exploration_drops`。最多 128 行用单条多行 `INSERT` 原子提交，更大批次在显式事务中分段写入。相同编号重试核对角色、位置、物品、数量、来源房间、地图和到期时间，并保留已领取状态。事务完成后才从日志移除。节点在两者之间退出也可安全重试。
 

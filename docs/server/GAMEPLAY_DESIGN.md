@@ -112,7 +112,7 @@ Godot 收到服务端发来的掉落后提供拾取操作。按拾取后显示�
 
 ## 玩家资料卡
 
-玩家资料以账号 ID 为公开索引。登录用户名和邮箱存放于平台身份模块。下面的资料卡读取使用公开展示名、外观、签名、生日月日和展示柜。自己的编辑视图另返回已解锁外观列表。角色详情复用自身成长视图中的角色数据和属性计算，并按普通出战编队解析该角色的实际配装。[玩家资料卡需求](../requirements/PLAYER_PROFILE.md)
+玩家资料以账号 ID 为公开索引。登录用户名和邮箱存放于平台身份模块。下面的资料卡读取使用公开展示名、外观、签名、生日月日和展示柜。自己的编辑视图另返回已解锁外观列表。角色详情复用自身成长视图中的角色数据、装备和属性计算。[玩家资料卡需求](../requirements/PLAYER_PROFILE.md)
 
 | 方法与路径 | 规则 |
 | --- | --- |
@@ -142,7 +142,7 @@ Godot 收到服务端发来的掉落后提供拾取操作。按拾取后显示�
 
 角色获取根据同一模板的累计次数处理。首次创建 1 级实例，后续六次各发一份专用命座材料，从第八次开始发出一次抽取所需道具和指定积分。获取与命座提升各有独立回执。第八次的故障注入验证了扣费、次数、到账和回执一起回滚，并发同键重试只发一次。[角色获取与命座回归](../../server/game/growth_postgres_test.go)
 
-装备实例和默认配装属于角色。普通编队与每个秘境分别保存 `equipment_overrides`。键依次为角色实例 ID 和槽位键，值是已拥有的装备实例 ID，或表示指定为空的 `""`。省略槽位时跟随角色默认值。保存编队时提交该编队当前全部覆盖，删去某个键即恢复跟随。在正式入场及读公开角色资料时解析相应槽位。销毁装备在同一事务清空角色配装与显式覆盖的引用，导入按角色 ID 重映射编队。[配装、材料与档案回归](../../server/game/growth_equipment_postgres_test.go)
+每个角色在存档的 `growth.equipment` 保存自己的一套装备槽。值引用账号背包中的装备实例。角色成长、正式入场和公开详情读取这套装备。销毁装备与清空角色槽位共用一笔事务。常用配队只保存名单，在存档行锁内限制最多八套，并要求有一套出战。[配装、材料与档案回归](../../server/game/growth_equipment_postgres_test.go) · [配队上限回归](../../server/game/formation_lineups_postgres_test.go)
 
 好感度按权威模拟的实际操控时间计算。每个 tick 只为在线席位当前操控且存活的角色累计，退场中的角色和断线保留的席位暂停。一段入场内的累计随模拟检查点保存，持久事务只消费超过上次水位的部分。换地图或释放后重新入场获得新计数段，账号档案保存总时间。[切人与断线回归](../../server/game/native/formation_expedition_test.go) · [事务与恢复回归](../../server/game/character_bonds_postgres_test.go)
 
@@ -162,7 +162,9 @@ Godot 收到服务端发来的掉落后提供拾取操作。按拾取后显示�
 
 本世界组队由房主在永久地图的秘境入口发起。队员在入口附近各自准备，准备成功后锁定自己的秘境编队。房主确认入场前可以移出队员，确认后保留本趟名单。公开匹配在同一个提案内收集每名玩家的准备确认，全员确认提交后分配场次。提案接受确认期间，可以用 `accept: false` 撤回自己的准备，修改编队后重新确认。退出排队仍走现有取消接口。单人、本世界组队和公开匹配统一校验解锁、领奖额度和编队。[秘境玩法定义](../requirements/DUNGEONS.md) · [配置](CONFIGURATION.md#活动与特殊玩法入口)
 
-准备事务按人解析本趟出战角色的默认装备与逐槽覆盖，并随本世界队伍成员或公开匹配提案保存战斗属性。重复确认沿用已保存的结果，撤回准备后再确认时重新解析。房主开局在取得队伍锁后读取名单，已提交的撤回会阻止开局。分房跨宿主时，房间节点用匹配批次、秘境及账号精确读取准备结果。入场单独读取自有角色的当前血量，同世界过图优先使用源房间的权威血量。单人场次在签发新入场票时解析配装。
+准备事务按人解析本趟出战角色，读取自有角色身上的装备或试用角色的策划属性。本世界队伍和公开匹配分别保存本趟已确认的战斗属性。重复确认沿用第一次的结果，撤回准备后再确认时重新解析。房主开局在取得队伍锁后读取名单，已提交的撤回会阻止开局。分房跨宿主时，房间节点用匹配批次、秘境及账号精确读取准备结果。入场单独读取自有角色的当前血量，同世界过图优先使用源房间的权威血量。单人场次在预留席位时把已解析的阵容传给宿主。
+
+单次队伍选择省略时使用当前出战队。传 `formation_id` 可选一套常用队，或传 `slots` 临时选人。每项用 `character_id` 选择自有角色或用 `trial` 选择开放的试用角色。服务端把名单按顺序填入开放的位置，并插入秘境的 `locked_slots`。可传 `active` 指定最终名单中从零起算的初始操控角色。选队只影响这次秘境，常用配队仍从玩家存档读取。[秘境队伍配置](CONFIGURATION.md#活动与特殊玩法入口)
 
 入场确认后共享一份加载期限，默认三分钟。席位接入并回报基线后计为已加载。全员就绪才允许移动和开打，等待期间敌人休眠。超时取消并送回已入场的队员。活动开放截止时关闭新入场和未确认的排队、准备，已确认的场次继续加载，直到本趟入场期限或活动统一清场期限。[同世界联测](../../server/game/native/dungeon_party_windows_test.go) · [公开匹配联测](../../server/game/native/dungeon_readiness_windows_test.go)
 
@@ -171,14 +173,13 @@ Godot 收到服务端发来的掉落后提供拾取操作。按拾取后显示�
 | 玩家接口 | 用途 |
 | --- | --- |
 | `GET /v1/activities` | 返回活动、秘境配置和本世界队伍人数上限。 |
-| `POST /v1/activities/{activity}/enter` | 提交 `play: "solo"` 开始单人，或用 `"multiplayer"` 排公开队列。公开匹配使用已有的确认接口。 |
+| `POST /v1/activities/{activity}/enter` | 提交 `play: "solo"` 开始单人，可附 `lineup` 选队。用 `"multiplayer"` 排公开队列，在匹配确认时选队。 |
 | `PUT /v1/activities/{activity}/unlock` | 消耗确认到账的资源解锁，或读已解锁的任务／事件条件。 |
 | `PUT /v1/rooms/{room}/dungeons/{activity}/unlock` | 在配置的永久地图入口交互解锁，可同时消耗资源。 |
-| `GET /v1/activities/{activity}/lineup` | 读取该玩家的秘境编队。 |
-| `PUT /v1/activities/{activity}/lineup` | 更新编队。提交 `slots` 和从 0 开始的 `active`，每槽指定 `character_id` 或 `trial`。 |
+| `POST /v1/matchmaking/tickets/{ticket}/confirmations/{confirmation}` | 提交 `accept: true` 确认匹配，可附 `selection` 选队。秘境确认期间可用 `accept: false` 取消准备。 |
 | `GET /v1/dungeon-parties` | 查看当前玩家参与的本世界邀请和开局状态。 |
 | `POST /v1/rooms/{room}/dungeon-parties` | 提交 `character_id`、`activity`、`entrance` 和 `guests`。用 `Idempotency-Key` 重试邀请。 |
-| `PUT /v1/rooms/{room}/dungeon-parties/{party}/ready` | 提交 `character_id` 和 `ready`。取消准备后可改队伍。 |
+| `PUT /v1/rooms/{room}/dungeon-parties/{party}/ready` | 提交 `character_id` 和 `ready`。准备时可附 `lineup` 选队。取消准备后可重新选择。 |
 | `DELETE /v1/rooms/{room}/dungeon-parties/{party}/members/{account}` | 房主在准备阶段移出队员。 |
 | `POST /v1/rooms/{room}/dungeon-parties/{party}/start` | 全员准备后，房主提交 `character_id` 确认入场。 |
 | `PUT /v1/rooms/{room}/dungeon-parties/{party}/enter` | 本趟已确认的玩家提交 `character_id` 取各自的入场票。 |
@@ -228,8 +229,8 @@ python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --nativ
 
 ## 玩家资料、进度与奖励验收
 
-- 真实 PostgreSQL 回归覆盖默认资料与公开字段、外观解锁、生日只设一次、运营审计、改名耗材与重试。逐槽配装回归同时查普通编队、秘境选择和公开详情，并核对销毁和档案角色 ID 映射。[资料卡验证](../../server/game/player_profiles_postgres_test.go) · [逐槽配装验证](../../server/game/growth_equipment_postgres_test.go)
+- 真实 PostgreSQL 回归覆盖默认资料与公开字段、外观解锁、生日只设一次、运营审计、改名耗材与重试。装备回归核对不同编队、秘境和公开详情的属性，以及销毁和档案导入。[资料卡验证](../../server/game/player_profiles_postgres_test.go) · [角色配装验证](../../server/game/growth_equipment_postgres_test.go)
 - 等级门槛验证涵盖保留经验、按顺序完成七项突破、八档世界等级、改档冷却和满级货币折算。体力和奖励回归覆盖分阶段积攒体力、奖励入账失败后整笔回滚、重复扣费防护，以及 Boss 资格到期和未参战玩家的资格。[等级验证](../../server/game/player_world_level_postgres_test.go) · [体力验证](../../server/game/player_stamina_test.go) · [Boss 验证](../../server/game/world_boss_rewards_postgres_test.go)
-- 正式宿主与 GNS 验收使用两名世界玩家。开战后调整世界等级，原守卫继续按锁定档为两人生成等量奖励，直发条目各入一次背包。Boss 兑换在不同宿主读到同一体力余额，后进房者领不到旧场奖励。C# 跨宿主用例验证当前 v1 的逐槽 JSON、改名收据及改名时保留原 GNS 席位。[世界战斗联测](../../server/game/native/world_combat_windows_test.go) · [C# 跨宿主联测](../../client/network/Astra.Network.Tests/AccountProfileChecks.cs)
+- 正式宿主与 GNS 验收使用两名世界玩家。开战后调整世界等级，原守卫继续按锁定档为两人生成等量奖励，直发条目各入一次背包。Boss 兑换在不同宿主读到同一体力余额，后进房者领不到旧场奖励。C# 跨宿主用例验证配队读写、改名收据及改名时保留原 GNS 席位。[世界战斗联测](../../server/game/native/world_combat_windows_test.go) · [C# 跨宿主联测](../../client/network/Astra.Network.Tests/AccountProfileChecks.cs)
 
 正式验收脚本要求新增 PostgreSQL 回归实际报告通过。新资料卡、体力和 Boss 奖励点提供服务端接口，游戏内专用界面与正式怪物掉落表随之后的客户端及内容接入。[验收脚本](../../server/scripts/test_postgresql.py) · [启动配置](CONFIGURATION.md#玩家等级和世界等级)

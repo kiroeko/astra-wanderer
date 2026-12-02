@@ -5,6 +5,7 @@ package native
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"net/http"
 	"os"
 	"testing"
@@ -38,20 +39,15 @@ func TestPostgresDungeonMatchCanWithdrawReady(t *testing.T) {
 	})
 	batch := match.Confirmation.ID
 	decision := "/v1/matchmaking/tickets/" + match.ID + "/confirmations/" + batch
-	lineup := game.DungeonSelection{Slots: []game.DungeonSlot{{Character: first.character}}}
-	edit := func(want int) {
-		t.Helper()
-		fixture.call(t, http.MethodPut, "/v1/activities/trial-free/lineup", first.session.AccessToken, lineup, nil, want)
-	}
 	fixture.call(t, http.MethodPost, decision, first.session.AccessToken, map[string]bool{"accept": true}, nil, http.StatusOK)
-	edit(http.StatusConflict)
 	for range 2 {
 		fixture.call(t, http.MethodPost, decision, first.session.AccessToken, map[string]bool{"accept": false}, &match, http.StatusOK)
 		if match.State != "confirming" || match.Confirmation == nil || match.Confirmation.ID != batch || match.Confirmation.Confirmed {
 			t.Fatalf("the first player did not keep the same proposal while withdrawing ready: %+v", match)
 		}
 	}
-	edit(http.StatusOK)
+	fixture.call(t, http.MethodPost, decision, first.session.AccessToken, map[string]any{"accept": true,
+		"selection": game.DungeonSelection{Slots: []game.DungeonSlot{{Character: second.character}}}}, nil, http.StatusNotFound)
 	bag, err := assets.NewRepository(fixture.store.DB(), assets.GoldCurrency)
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +58,8 @@ func TestPostgresDungeonMatchCanWithdrawReady(t *testing.T) {
 	equipment := "/v1/characters/" + first.character + "/growth/equipment"
 	fixture.call(t, http.MethodPost, equipment, first.session.AccessToken,
 		map[string]string{"slot": "badge", "item": "trail-emblem"}, nil, http.StatusOK, "equip-ready-badge")
-	fixture.readyMatch(t, first)
+	fixture.call(t, http.MethodPost, decision, first.session.AccessToken, map[string]any{"accept": true,
+		"selection": game.DungeonSelection{Slots: []game.DungeonSlot{{Character: first.character}}}}, nil, http.StatusOK)
 	fixture.call(t, http.MethodPost, equipment, first.session.AccessToken,
 		map[string]string{"slot": "badge", "item": ""}, nil, http.StatusOK, "unequip-ready-badge")
 	if _, err := fixture.store.DB().ExecContext(ctx, `INSERT INTO player_character_vitals(character_id,health) VALUES($1,137)
@@ -86,6 +83,38 @@ func TestPostgresDungeonMatchCanWithdrawReady(t *testing.T) {
 	actor := controlledFixtureActor(welcome.Baseline)
 	if view := combat.ReadView(netcode.ActorState{Data: actor.GetData()}); view.GetAttackDamage() != 255 || view.GetHealth() != 137 {
 		t.Fatalf("the room did not use the confirmed equipment and current health: %v", view)
+	}
+}
+
+func TestPostgresDungeonSoloUsesSelectedFormationAcrossHosts(t *testing.T) {
+	dsn, dll := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
+	if dsn == "" || dll == "" {
+		t.Skip("requires PostgreSQL and the combined C++ and GNS bridge")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	fixture := startDungeonRewardFixture(t, ctx, dsn, dll, dungeonRewardSetup{splitHosts: true})
+	pilot := fixture.createPilot(t)
+	partner, err := fixture.store.CreateCharacter(ctx, pilot.session.ID, "Support pilot", "vanguard",
+		json.RawMessage(`{"attributes":{"attack_damage":77}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved game.Formation
+	fixture.call(t, http.MethodPost, "/v1/player-save/formations", pilot.session.AccessToken,
+		map[string]any{"name": "Support", "character_ids": []string{partner.ID}}, &saved, http.StatusOK)
+	var opened struct{ Grant admission.Grant }
+	fixture.call(t, http.MethodPost, "/v1/activities/trial-free/enter", pilot.session.AccessToken,
+		map[string]any{"play": "solo", "lineup": game.DungeonSelection{FormationID: saved.ID}}, &opened, http.StatusOK)
+	_, _, welcome := joinCampaignFixture(t, ctx, testSockets(t), opened.Grant, nil)
+	view := combat.ReadView(netcode.ActorState{Data: controlledFixtureActor(welcome.Baseline).GetData()})
+	if opened.Grant.Room.Node.API == fixture.origin || view.GetCharacterId() != partner.ID || view.GetAttackDamage() != 77 {
+		t.Fatalf("the room host lost the selected solo formation: %v", view)
+	}
+	var teams []game.Formation
+	fixture.call(t, http.MethodGet, "/v1/player-save/formations", pilot.session.AccessToken, nil, &teams, http.StatusOK)
+	if len(teams) != 2 || !teams[0].Active || teams[0].Characters[0] != pilot.character || teams[1].ID != saved.ID {
+		t.Fatalf("selecting a dungeon team changed the world formation: %+v", teams)
 	}
 }
 

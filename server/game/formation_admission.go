@@ -17,7 +17,11 @@ import (
 func (s *Service) formationAdmission(ctx context.Context, db worldStateReader, account string, selected Formation, active string) (combat.FormationAdmission, error) {
 	formation := combat.FormationAdmission{ID: selected.ID, Active: active, Members: make([]combat.FormationMember, 0, len(selected.Characters))}
 	for _, id := range selected.Characters {
-		member, err := s.ownedFormationMember(ctx, db, account, id, selected.EquipmentOverrides[id])
+		member, err := s.ownedFormationProfile(ctx, db, account, id)
+		if err != nil {
+			return combat.FormationAdmission{}, err
+		}
+		member.Profile.Health, err = readFormationHealth(ctx, db, account, id)
 		if err != nil {
 			return combat.FormationAdmission{}, err
 		}
@@ -26,25 +30,16 @@ func (s *Service) formationAdmission(ctx context.Context, db worldStateReader, a
 	return formation, formation.Validate()
 }
 
-func (s *Service) ownedFormationMember(ctx context.Context, db worldStateReader, account, id string, overrides map[string]string) (combat.FormationMember, error) {
-	member, err := s.ownedFormationProfile(ctx, db, account, id, overrides)
-	if err != nil {
-		return combat.FormationMember{}, err
-	}
-	member.Profile.Health, err = readFormationHealth(ctx, db, account, id)
-	return member, err
-}
-
-func (s *Service) ownedFormationProfile(ctx context.Context, db worldStateReader, account, id string, overrides map[string]string) (combat.FormationMember, error) {
+func (s *Service) ownedFormationProfile(ctx context.Context, db worldStateReader, account, id string) (combat.FormationMember, error) {
 	character, err := characters.ReadOwned(ctx, db, account, id)
 	if err != nil {
 		return combat.FormationMember{}, err
 	}
-	saved, err := readGrowthEquipment(ctx, db, character, false, overrides)
+	saved, err := readGrowthEquipment(ctx, db, character, false)
 	if err != nil {
 		return combat.FormationMember{}, err
 	}
-	raw, err := encodeCharacterAdmission(character, s.templates, s.growth, saved, "", overrides, nil)
+	raw, err := encodeCharacterAdmission(character, s.templates, s.growth, saved, "", nil)
 	if err != nil {
 		return combat.FormationMember{}, err
 	}
@@ -81,12 +76,11 @@ func chooseLivingFighter(formation *combat.FormationAdmission) {
 
 // Campaign rooms reserve the protagonist as the stable principal. Character
 // control is represented inside the simulation and survives a change of body.
-func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.RoomView, anchor characters.Profile, raw []byte, matchBatch string) ([]byte, error) {
+func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.RoomView, anchor characters.Profile, raw []byte, matchBatch string, prepared json.RawMessage) ([]byte, error) {
 	if !s.hasCampaignVitals(room) {
 		return raw, nil
 	}
-	// The formation's equipment references and character saves must come
-	// from the same snapshot, including when a slot is being cleared.
+	// Read the formation, character saves and equipment in the same snapshot.
 	tx, err := s.Store.DB().BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return nil, err
@@ -104,7 +98,6 @@ func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.
 		return nil, err
 	}
 	if activity, found := s.activity(room.Mode); found && activity.Dungeon != nil {
-		var prepared json.RawMessage
 		switch {
 		case room.ParentRoom != "":
 			prepared, err = dungeonPartyFormation(ctx, tx, room, anchor)

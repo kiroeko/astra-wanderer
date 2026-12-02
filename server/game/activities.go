@@ -2,6 +2,8 @@ package game
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"net/http"
 	"slices"
 	"time"
@@ -68,14 +70,13 @@ func (s *Service) registerActivities(routes PlayerRoutes) {
 	})
 	routes.Protect("POST /v1/activities/{activity}/enter", s.enterActivity)
 	routes.Protect("PUT /v1/activities/{activity}/unlock", s.unlockDungeon)
-	routes.Protect("GET /v1/activities/{activity}/lineup", s.getDungeonLineup)
-	routes.Protect("PUT /v1/activities/{activity}/lineup", s.editDungeonLineup)
 }
 
 func (s *Service) enterActivity(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
 	var input struct {
-		Play  string `json:"play"`
-		Party string `json:"party_id,omitempty"`
+		Play   string            `json:"play"`
+		Party  string            `json:"party_id,omitempty"`
+		Lineup *DungeonSelection `json:"lineup,omitempty"`
 	}
 	if err := httpjson.Read(w, r, &input); err != nil {
 		return err
@@ -83,6 +84,9 @@ func (s *Service) enterActivity(w http.ResponseWriter, r *http.Request, user ide
 	activity, found := s.activity(r.PathValue("activity"))
 	if !found {
 		return postgres.ErrNotFound
+	}
+	if input.Lineup != nil && (activity.Dungeon == nil || input.Play != "solo") {
+		return postgres.ErrInvalid
 	}
 	switch input.Play {
 	case "solo":
@@ -108,13 +112,27 @@ func (s *Service) enterActivity(w http.ResponseWriter, r *http.Request, user ide
 		if input.Party != "" {
 			return postgres.ErrInvalid
 		}
+	}
+	if input.Play == "solo" {
+		var prepared json.RawMessage
+		if activity.Dungeon != nil {
+			prepared, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (json.RawMessage, error) {
+				if err := lockFormationUser(ctx, tx, user); err != nil {
+					return nil, err
+				}
+				return s.captureDungeonFormation(ctx, tx, activity, user.ID, input.Lineup)
+			})
+			if err != nil {
+				return err
+			}
+		}
+		grant, err := s.OpenActivityRoom(ctx, user, save.ProtagonistID, activity.Key, prepared)
+		return httpjson.OK(w, activityEntry{Grant: &grant}, err)
+	}
+	if activity.Dungeon != nil {
 		if err := s.checkDungeonMember(ctx, s.Store.DB(), activity, user.ID, time.Now()); err != nil {
 			return err
 		}
-	}
-	if input.Play == "solo" {
-		grant, err := s.OpenActivityRoom(ctx, user, save.ProtagonistID, activity.Key)
-		return httpjson.OK(w, activityEntry{Grant: &grant}, err)
 	}
 	match, err := s.queueActivity(ctx, user, activity, save.ProtagonistID, input.Party)
 	if err == nil && match.Grant != nil && !admission.AllowsSession(match.GrantSession, user.SessionID) {
@@ -129,4 +147,11 @@ func (s *Service) queueActivity(ctx context.Context, user identity.Identity, act
 		request.CharacterID = character
 	}
 	return s.MatchActivity(ctx, user, request)
+}
+
+func (s *Service) openUnlistedActivity(ctx context.Context, user identity.Identity, character, mode string) (admission.Grant, error) {
+	if s.OpenActivityRoom == nil {
+		return admission.Grant{}, postgres.ErrNotFound
+	}
+	return s.OpenActivityRoom(ctx, user, character, mode, nil)
 }

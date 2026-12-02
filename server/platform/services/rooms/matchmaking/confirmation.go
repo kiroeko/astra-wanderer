@@ -74,18 +74,6 @@ func (r Repository) WithdrawConfirmation(ctx context.Context, account string, ti
 	return err
 }
 
-// AccountReadyTx is a read-only projection for an application that locks its
-// own draft while accepting a matchmaking confirmation in the same transaction.
-func AccountReadyTx(ctx context.Context, tx *sql.Tx, account, mode string) (bool, error) {
-	var ready bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM match_ticket_members m JOIN match_tickets t ON t.id=m.ticket_id
-		WHERE m.account_id=$1 AND t.mode_key=$2 AND m.confirmed_at IS NOT NULL
-		AND t.match_state IN ('confirming','preparing','allocating')
-		AND t.expires_at>clock_timestamp())`, account, mode).Scan(&ready)
-	return ready, err
-}
-
 func (r Repository) ExpireConfirmations(ctx context.Context) error {
 	rows, err := r.db.QueryContext(ctx, `SELECT DISTINCT confirm_until, batch_id FROM match_tickets
 		WHERE match_state = 'confirming' AND confirm_until <= statement_timestamp()

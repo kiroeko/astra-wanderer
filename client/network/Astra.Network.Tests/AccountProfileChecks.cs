@@ -42,14 +42,9 @@ internal static class AccountProfileChecks
 
         var character = (await first.CharactersAsync(stop)).Single();
         var activeTeam = (await first.FormationsAsync(stop)).Single(team => team.Active);
-        var overrideBadge = new Dictionary<string, IReadOnlyDictionary<string, string>>
-        {
-            [character.Id] = new Dictionary<string, string> { ["badge"] = "" },
-        };
-        var configured = await first.SaveFormationAsync(activeTeam.Id, activeTeam.Name, activeTeam.CharacterIds, stop, overrideBadge);
-        if (configured.EquipmentOverrides is null || !configured.EquipmentOverrides.TryGetValue(character.Id, out var slots) ||
-            !slots.TryGetValue("badge", out var badge) || badge != "")
-            throw new InvalidOperationException("The current v1 formation lost its explicitly empty equipment slot.");
+        var configured = await first.SaveFormationAsync(activeTeam.Id, activeTeam.Name, activeTeam.CharacterIds, stop);
+        if (!configured.Active || configured.Id != activeTeam.Id || !configured.CharacterIds.SequenceEqual(activeTeam.CharacterIds))
+            throw new InvalidOperationException("Saving the formation changed the active lineup.");
         var save = await first.WriteStorageAsync("preferences", "profile-rename",
             JsonSerializer.SerializeToElement(new { page = 13 }), stop: stop);
         await ExpectStatusAsync(first.UpdateDisplayNameAsync("bad\tname", original.ProfileRevision, "invalid-name", stop), HttpStatusCode.BadRequest);

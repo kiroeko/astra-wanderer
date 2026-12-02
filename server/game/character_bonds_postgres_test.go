@@ -53,7 +53,7 @@ func TestPostgresCharacterBondsUseAuthorityCheckpointsAndSurviveArchive(t *testi
 	}
 	check := func(account, character string, seconds, points int64) {
 		t.Helper()
-		view, err := s.characterGrowth(ctx, account, character, "")
+		view, err := s.characterGrowth(ctx, account, character)
 		if err != nil || view.ControlledSeconds != seconds || view.Favor != points || view.Experience != 0 {
 			t.Fatalf("wrong favor or experience for %s: %+v (%v)", character, view, err)
 		}

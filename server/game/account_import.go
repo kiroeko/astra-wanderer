@@ -17,6 +17,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
@@ -57,7 +58,7 @@ func prepareAccountImportData(raw json.RawMessage, sourceCharacters []string, st
 			!validArchivedPlayerRank(player.WorldProgress) || !player.Stamina.valid() || !player.Backpack.Valid() || player.Health != nil ||
 			player.OverflowExperience < 0 || player.OverflowExperience >= maxPlayerExperience ||
 			player.OverflowExperience > 0 && player.UnlockedWorldLevel != maxWorldLevel ||
-			!player.Profile.valid(sourceCharacters) || !validArchivedDungeonLineups(player.DungeonLineups, sourceCharacters) ||
+			!player.Profile.valid(sourceCharacters) ||
 			player.RequiredQuest != nil || player.MainQuest != nil || len(player.ActiveQuests) != 0 || player.Dialogue != nil ||
 			!validImportedQuests(start.quests, player.Quests) ||
 			!validImportedContinuity(*player, sourceCharacters) || !validImportedWorlds(start, *player, sourceCharacters) {
@@ -135,6 +136,9 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 	if err := writer.RestoreBackpack(ctx, archive.Backpack); err != nil {
 		return inventoryError(err)
 	}
+	if err := validateRestoredEquipment(ctx, tx, account, archive.Backpack.Equipment); err != nil {
+		return err
+	}
 	if err := writeStamina(ctx, tx, account, archive.Stamina); err != nil {
 		return err
 	}
@@ -158,13 +162,9 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 		return err
 	}
 	for _, saved := range archive.Formations {
-		formation := Formation{Name: saved.Name, Active: saved.Active, Characters: make([]string, len(saved.Characters)),
-			EquipmentOverrides: make(map[string]map[string]string, len(saved.EquipmentOverrides))}
+		formation := Formation{Name: saved.Name, Active: saved.Active, Characters: make([]string, len(saved.Characters))}
 		for i, character := range saved.Characters {
 			formation.Characters[i] = mapping[character]
-			if overrides, found := saved.EquipmentOverrides[character]; found {
-				formation.EquipmentOverrides[mapping[character]] = overrides
-			}
 		}
 		if _, err := writeFormation(ctx, tx, account, formation); err != nil {
 			return err
@@ -199,8 +199,31 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 	return restoreAccountContinuity(ctx, tx, account, archive, mapping)
 }
 
+func validateRestoredEquipment(ctx context.Context, tx *sql.Tx, account string, items []assets.Equipment) error {
+	roster, err := characters.List(ctx, tx, account)
+	if err != nil {
+		return err
+	}
+	owned := make(map[string]bool, len(items))
+	for _, item := range items {
+		owned[item.ID] = true
+	}
+	for _, character := range roster {
+		saved, err := readGrowthSave(character)
+		if err != nil {
+			return errors.Join(postgres.ErrInvalid, err)
+		}
+		for _, instance := range saved.Growth.Equipment {
+			if !owned[instance] {
+				return postgres.ErrInvalid
+			}
+		}
+	}
+	return nil
+}
+
 func validImportedContinuity(archive accountPlayerSaveExport, sourceCharacters []string) bool {
-	if len(archive.Vitals) > len(sourceCharacters) || len(archive.BondMicros) > len(sourceCharacters) ||
+	if len(archive.Formations) > maxSavedFormations || len(archive.Vitals) > len(sourceCharacters) || len(archive.BondMicros) > len(sourceCharacters) ||
 		len(archive.Objectives)+len(archive.Statistics) > 100_000 {
 		return false
 	}

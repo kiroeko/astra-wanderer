@@ -15,7 +15,7 @@
 | 方法和路径 | 行为 |
 | --- | --- |
 | `GET /v1/player-save/inventory` | 返回 `items`、`equipment`、各类 `categories` 的已用格和上限、以及 `currencies` 余额。装备列表按实例返回 ID、物品键、类别和等级。 |
-| `POST /v1/player-save/inventory/destroy` | 提交 `item` 和 `quantity` 销毁指定数量，或提交 `equipment` 销毁单件实例。必填 `Idempotency-Key`。销毁装备时在同一事务清空默认配装、编队与秘境队伍的相关引用。 |
+| `POST /v1/player-save/inventory/destroy` | 提交 `item` 和 `quantity` 销毁指定数量，或提交 `equipment` 销毁单件实例。必填 `Idempotency-Key`。销毁装备时在同一事务清空引用它的角色装备槽。 |
 | `GET /v1/player-save/mail` | 每页至多 50 封，按最新先返回。使用上一页最后的邮件 ID 作 `before` 查询更早的邮件。 |
 | `POST /v1/player-save/mail/{mail}/claim` | 按当时容量领取可到账部分，返回 `items`、`currencies` 和 `remaining`。必填 `Idempotency-Key`，重复提交沿用首次成功的分配。 |
 | `DELETE /v1/player-save/mail/{mail}` | 剩余有效附件全部领完后可删除，成功返回 204。 |

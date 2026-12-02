@@ -18,7 +18,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
-func TestPostgresEquipmentSlotsFollowFormationsAndDestroyedInstances(t *testing.T) {
+func TestPostgresCharacterEquipmentIsSharedByFormations(t *testing.T) {
 	store := testStore(t)
 	s, owner, save := progressionFixture(t, store)
 	ctx := t.Context()
@@ -39,43 +39,30 @@ func TestPostgresEquipmentSlotsFollowFormationsAndDestroyedInstances(t *testing.
 		}
 		return view
 	}
-	view := func(id string) growthView {
+	view := func() growthView {
 		t.Helper()
-		result, err := s.characterGrowth(ctx, owner.AccountID, owner.ID, id)
+		result, err := s.characterGrowth(ctx, owner.AccountID, owner.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return result
 	}
-	field := mutate("field", growthRequest{Operation: "equipment-preset", Name: "Field"}).EquipmentPreset
-	if again := mutate("field", growthRequest{Operation: "equipment-preset", Name: "Field"}); again.EquipmentPreset != field {
-		t.Fatalf("preset replay changed its identity: %+v", again)
-	}
-	rest := mutate("rest", growthRequest{Operation: "equipment-preset", Name: "Rest"}).EquipmentPreset
 	equip := growthRequest{Operation: "equipment", Slot: "badge", Item: "trail-emblem"}
 	crafted := mutate("craft-emblem", equip)
-	if len(crafted.Equipment) != 1 || crafted.Equipment[0].Level != 1 || crafted.EquipmentPreset != defaultEquipmentPreset ||
-		field == rest || field == defaultEquipmentPreset || rest == defaultEquipmentPreset {
-		t.Fatalf("missing empty presets or crafted instance: %+v", crafted)
+	if len(crafted.Equipment) != 1 || crafted.Equipment[0].Level != 1 || crafted.Stats.AttackDamage != 15 {
+		t.Fatalf("crafting did not equip the character: %+v", crafted)
 	}
 	instance := crafted.Equipment[0].InstanceID
-	makeFormation := func(name, item string) (Formation, error) {
-		return postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (Formation, error) {
-			if err := lockFormationSave(ctx, tx, owner.AccountID); err != nil {
-				return Formation{}, err
-			}
-			return writeFormation(ctx, tx, owner.AccountID, Formation{Name: name, Characters: []string{owner.ID},
-				EquipmentOverrides: map[string]map[string]string{owner.ID: {"badge": item}}})
-		})
-	}
-	if _, err := makeFormation("Invalid", "unowned"); !errors.Is(err, postgres.ErrInvalid) {
-		t.Fatalf("a team accepted an unowned instance: %v", err)
-	}
-	fieldTeam, err := makeFormation("Field team", instance)
+	fieldTeam, err := readFormation(ctx, store.DB(), owner.AccountID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	restTeam, err := makeFormation("Rest team", "")
+	restTeam, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (Formation, error) {
+		if err := lockFormationSave(ctx, tx, owner.AccountID); err != nil {
+			return Formation{}, err
+		}
+		return writeFormation(ctx, tx, owner.AccountID, Formation{Name: "Rest team", Characters: []string{owner.ID}})
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,12 +77,11 @@ func TestPostgresEquipmentSlotsFollowFormationsAndDestroyedInstances(t *testing.
 			t.Fatal(err)
 		}
 	}
-	selectTeam(fieldTeam)
-	if current := view(""); current.EquipmentPreset != defaultEquipmentPreset || len(current.Equipment) != 1 {
-		t.Fatalf("the selected team overrode the character's own default editor: %+v", current)
+	if removed := mutate("remove-emblem", growthRequest{Operation: "equipment", Slot: "badge"}); len(removed.Equipment) != 0 || !removed.Options[0].Owned {
+		t.Fatalf("unequipping removed the owned equipment: %+v", removed)
 	}
-	if fitted := mutate("fit-field", growthRequest{Operation: "equipment", Slot: "badge", Item: "trail-emblem", Preset: field}); fitted.EquipmentPreset != field || len(fitted.Equipment) != 1 || fitted.Equipment[0].InstanceID != instance {
-		t.Fatalf("equipping a named preset did not reuse the instance: %+v", fitted)
+	if fitted := mutate("equip-instance", growthRequest{Operation: "equipment", Slot: "badge", Item: instance}); len(fitted.Equipment) != 1 || fitted.Equipment[0].InstanceID != instance {
+		t.Fatalf("equipping did not reuse the owned instance: %+v", fitted)
 	}
 	upgrade := growthRequest{Character: owner.ID, Operation: "equipment-upgrade", Item: instance}
 	for range 2 {
@@ -107,17 +93,10 @@ func TestPostgresEquipmentSlotsFollowFormationsAndDestroyedInstances(t *testing.
 	if _, err := s.mutateGrowth(ctx, owner.AccountID, "upgrade-without-materials", upgrade); !errors.Is(err, errGrowthMaterial) {
 		t.Fatalf("upgrade used unavailable materials: %v", err)
 	}
-	if other := view(defaultEquipmentPreset); len(other.Equipment) != 1 || other.Stats.AttackDamage != 16 || other.Equipment[0].Level != 2 {
-		t.Fatalf("an instance upgrade was not visible from both presets: %+v", other)
-	}
 	finishFixtureTutorial(t, store, owner.AccountID)
 	dungeon := Activity{Key: "forest-trial", ActivityRule: ActivityRule{Dungeon: &DungeonRule{}}}
 	_, err = postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
-		if err := writeShowcase(ctx, tx, owner.AccountID, []string{owner.ID}); err != nil {
-			return struct{}{}, err
-		}
-		selection := DungeonSelection{Slots: []DungeonSlot{{Character: owner.ID}}, EquipmentOverrides: fieldTeam.EquipmentOverrides}
-		return struct{}{}, storeDungeonSelection(ctx, tx, dungeon, owner.AccountID, selection)
+		return struct{}{}, writeShowcase(ctx, tx, owner.AccountID, []string{owner.ID})
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +113,7 @@ func TestPostgresEquipmentSlotsFollowFormationsAndDestroyedInstances(t *testing.
 	assertAdmission := func(player characters.Profile, want int32) {
 		t.Helper()
 		room := directory.RoomView{CreateRoom: directory.CreateRoom{Mode: save.WorldMode, Personal: true}}
-		data, err := s.PrepareFormationAdmission(ctx, room, player, []byte(`{}`), "")
+		data, err := s.PrepareFormationAdmission(ctx, room, player, []byte(`{}`), "", nil)
 		var profile combat.PlayerProfile
 		if err != nil || json.Unmarshal(data, &profile) != nil || profile.Formation == nil || len(profile.Formation.Members) != 1 ||
 			profile.Formation.Members[0].Profile.Attributes.Damage == nil || *profile.Formation.Members[0].Profile.Attributes.Damage != want {
@@ -143,17 +122,12 @@ func TestPostgresEquipmentSlotsFollowFormationsAndDestroyedInstances(t *testing.
 	}
 	assertAdmission(owner, 16)
 	selectTeam(restTeam)
-	assertAdmission(owner, 10)
+	assertAdmission(owner, 16)
 	assertDungeonDamage(16)
-	if err := bag.CreditReward(ctx, owner.ID, "test", "charm-material", nil, assets.ItemStack{Key: "ruins-token", Quantity: 1}); err != nil {
-		t.Fatal(err)
-	}
-	mutate("craft-charm", growthRequest{Operation: "equipment", Slot: "accessory", Item: "ruin-charm"})
 	public, err := s.showcasedCharacter(ctx, owner.AccountID, owner.ID)
-	if err != nil || public.Stats.AttackDamage != 10 || len(public.Equipment) != 1 || public.Equipment[0].Slot != "accessory" {
-		t.Fatalf("showcase did not combine the active team's empty badge and the updated default accessory: %+v (%v)", public, err)
+	if err != nil || public.Stats.AttackDamage != 16 || len(public.Equipment) != 1 || public.Equipment[0].InstanceID != instance {
+		t.Fatalf("showcase did not use the character's actual equipment: %+v (%v)", public, err)
 	}
-	mutate("remove-charm", growthRequest{Operation: "equipment", Slot: "accessory"})
 	selectTeam(fieldTeam)
 	archive, err := store.ExportAccount(ctx, owner.AccountID, ExportAccountData)
 	if err != nil {
@@ -162,7 +136,7 @@ func TestPostgresEquipmentSlotsFollowFormationsAndDestroyedInstances(t *testing.
 	start := PlayerStart{mode: save.WorldMode, quests: s.quests, worldPolicies: s.worldPolicies}
 	plan, err := start.PrepareAccountImportData(archive.GameData, []string{owner.ID})
 	if err != nil || plan.Apply == nil {
-		t.Fatalf("cannot prepare team archive: %v", err)
+		t.Fatalf("cannot prepare player archive: %v", err)
 	}
 	importAccount, err := store.CreateAccount(ctx, identity.PasswordRegistration{
 		Username: strings.ToLower(rand.Text()), Password: rand.Text(), DisplayName: "Imported loadout",
@@ -188,10 +162,9 @@ func TestPostgresEquipmentSlotsFollowFormationsAndDestroyedInstances(t *testing.
 	if err != nil || len(importedCard.Showcase) != showcaseSize || importedCard.Showcase[0] != imported.ID {
 		t.Fatalf("archive did not remap the showcase character: %+v (%v)", importedCard, err)
 	}
-	importedDungeon, err := s.dungeonSelection(ctx, store.DB(), dungeon, importAccount.ID)
-	if err != nil || len(importedDungeon.Slots) != 1 || importedDungeon.Slots[0].Character != imported.ID ||
-		importedDungeon.EquipmentOverrides[imported.ID]["badge"] != instance {
-		t.Fatalf("archive did not remap the independent dungeon equipment: %+v (%v)", importedDungeon, err)
+	importedGrowth, err := s.characterGrowth(ctx, importAccount.ID, imported.ID)
+	if err != nil || len(importedGrowth.Equipment) != 1 || importedGrowth.Equipment[0].InstanceID != instance {
+		t.Fatalf("archive did not restore the character's equipment: %+v (%v)", importedGrowth, err)
 	}
 	destroy := growthRequest{Character: owner.ID, Operation: "equipment-destroy", Item: instance}
 	func() {
@@ -214,16 +187,13 @@ func TestPostgresEquipmentSlotsFollowFormationsAndDestroyedInstances(t *testing.
 			t.Fatalf("destroy left the selected slot populated: %+v", result)
 		}
 	}
-	for _, preset := range []string{defaultEquipmentPreset, field, rest} {
-		if result := view(preset); result.EquipmentPreset != preset || len(result.Equipment) != 0 || result.Options[0].Owned {
-			t.Fatalf("destroy left a stale reference in %s: %+v", preset, result)
-		}
+	if result := view(); len(result.Equipment) != 0 || result.Options[0].Owned {
+		t.Fatalf("destroy left equipment in the character or backpack: %+v", result)
 	}
 	assertAdmission(owner, 10)
 	assertDungeonDamage(10)
-	updatedTeam, err := readFormation(ctx, store.DB(), owner.AccountID, fieldTeam.ID)
-	if value, found := updatedTeam.EquipmentOverrides[owner.ID]["badge"]; err != nil || !found || value != "" {
-		t.Fatalf("destroy did not retain an explicitly empty team slot: %+v (%v)", updatedTeam, err)
+	if actual, err := store.Character(ctx, owner.AccountID, owner.ID); err != nil || strings.Contains(string(actual.Save.Data), instance) {
+		t.Fatalf("destroy left a saved slot reference: %s (%v)", actual.Save.Data, err)
 	}
 	if _, err := s.mutateGrowth(ctx, owner.AccountID, "upgrade-destroyed", upgrade); !errors.Is(err, postgres.ErrNotFound) {
 		t.Fatalf("the destroyed equipment still accepted a mutation: %v", err)

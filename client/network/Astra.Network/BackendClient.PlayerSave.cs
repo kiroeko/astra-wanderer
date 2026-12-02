@@ -44,8 +44,7 @@ public sealed record BackendPlayerObjective(string Key, string Name, string Kind
 
 public sealed record BackendQuestReach(BackendPlayerPosition Position, int Radius);
 
-public sealed record BackendFormation(string Id, string Name, string[] CharacterIds, bool Active,
-    IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? EquipmentOverrides = null);
+public sealed record BackendFormation(string Id, string Name, string[] CharacterIds, bool Active);
 
 public sealed partial class BackendClient
 {
@@ -53,10 +52,10 @@ public sealed partial class BackendClient
         AuthorizedAsync<BackendFormation[]>(HttpMethod.Get, "v1/player-save/formations", null, stop);
 
     public Task<BackendFormation> SaveFormationAsync(string? id, string name, IReadOnlyList<string> characters,
-        CancellationToken stop = default, IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? equipmentOverrides = null) =>
+        CancellationToken stop = default) =>
         AuthorizedAsync<BackendFormation>(id is null ? HttpMethod.Post : HttpMethod.Put,
             id is null ? "v1/player-save/formations" : $"v1/player-save/formations/{Uri.EscapeDataString(id)}",
-            new { Name = name, CharacterIds = characters, EquipmentOverrides = equipmentOverrides }, stop);
+            new { Name = name, CharacterIds = characters }, stop);
 
     public async Task DeleteFormationAsync(string id, CancellationToken stop = default) =>
         await AuthorizedAsync<object?>(HttpMethod.Delete, $"v1/player-save/formations/{Uri.EscapeDataString(id)}", null, stop);

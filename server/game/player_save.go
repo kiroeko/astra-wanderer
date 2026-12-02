@@ -240,7 +240,7 @@ func (s *Service) continuePlayer(w http.ResponseWriter, r *http.Request, user id
 		} else if layout := s.layouts[mode]; layout != nil && layout.Parent != "" {
 			enter = s.OpenOwnedWorldMap
 		} else if mode != save.WorldMode && !s.worldPolicies[mode].UsesSavedWorld() {
-			enter = s.OpenActivityRoom
+			enter = s.openUnlistedActivity
 		}
 	}
 	if enter == nil {

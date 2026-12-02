@@ -382,7 +382,7 @@ func (r *Rooms) beginPassage(ctx context.Context, source placement, destination 
 		data, err = mode.actorData(profile)
 	}
 	if err == nil && mode.PrepareAdmission != nil {
-		data, err = mode.PrepareAdmission(ctx, destination, profile, data, "")
+		data, err = mode.PrepareAdmission(ctx, destination, profile, data, "", nil)
 	}
 	if err != nil {
 		return admission.Grant{}, err

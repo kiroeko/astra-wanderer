@@ -138,10 +138,11 @@ public sealed partial class BackendClient
     public Task<BackendMatchQueueReport> MatchQueuesAsync(CancellationToken stop = default) =>
         AuthorizedAsync<BackendMatchQueueReport>(HttpMethod.Get, "v1/matchmaking/queues", null, stop);
 
-    public Task<BackendMatch> DecideMatchConfirmationAsync(string ticket, string confirmation, bool accept, CancellationToken stop = default) =>
+    public Task<BackendMatch> DecideMatchConfirmationAsync(string ticket, string confirmation, bool accept, CancellationToken stop = default,
+        BackendDungeonSelection? selection = null) =>
         AuthorizedAsync<BackendMatch>(HttpMethod.Post,
             $"v1/matchmaking/tickets/{Uri.EscapeDataString(ticket)}/confirmations/{Uri.EscapeDataString(confirmation)}",
-            new { Accept = accept }, stop);
+            new { Accept = accept, Selection = selection }, stop);
 
     public async Task CancelMatchAsync(CancellationToken stop = default) =>
         await AuthorizedAsync<object>(HttpMethod.Delete, "v1/matchmaking/current", null, stop);

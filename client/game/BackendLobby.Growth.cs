@@ -137,10 +137,9 @@ public partial class BackendLobby
         var charged = growth.ChargedBow ? "　远射蓄力" : "";
         _growthSummary.Text = $"{characterName}　等级 {growth.Level}　经验 {growth.Experience}　命座 {growth.Refinement}/6　好感度 {growth.Favor}\n" +
             $"生命 {stats.MaxHealth}　近战 {stats.AttackDamage}　远程伤害 +{stats.RangedDamageBonus}{charged}";
-        var preset = growth.EquipmentPresets.First(item => item.Key == growth.EquipmentPreset);
         var equipped = growth.Equipment.Length == 0 ? "无装备" : string.Join("　",
             growth.Equipment.Select(item => $"{SlotName(item.Slot)} · {item.Name} Lv.{item.Level}"));
-        _growthEquipment.Text = $"{preset.Name}配装　{equipped}";
+        _growthEquipment.Text = $"装备　{equipped}";
 
         _growthSlots = growth.Options.Select(option => option.Slot).Concat(growth.Equipment.Select(item => item.Slot))
             .Distinct(StringComparer.Ordinal).ToArray();

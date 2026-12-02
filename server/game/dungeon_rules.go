@@ -358,9 +358,9 @@ func (d DungeonReward) validate() error {
 }
 
 type DungeonLineup struct {
-	Slots  int            `json:"slots,omitempty"`
-	Trials []DungeonTrial `json:"trials,omitempty"`
-	Fixed  []string       `json:"fixed,omitempty"`
+	Slots       int            `json:"slots,omitempty"`
+	Trials      []DungeonTrial `json:"trials,omitempty"`
+	LockedSlots []string       `json:"locked_slots,omitempty"`
 }
 
 type DungeonTrial struct {
@@ -385,7 +385,7 @@ func (l *DungeonLineup) clone() *DungeonLineup {
 	for i := range copy.Trials {
 		copy.Trials[i].Profile = slices.Clone(l.Trials[i].Profile)
 	}
-	copy.Fixed = slices.Clone(l.Fixed)
+	copy.LockedSlots = slices.Clone(l.LockedSlots)
 	return &copy
 }
 
@@ -393,7 +393,7 @@ func (l *DungeonLineup) validate(templates TemplateCatalog) error {
 	if l == nil {
 		return nil
 	}
-	if l.size() < 1 || l.size() > combat.FormationSize || len(l.Fixed) > l.size() {
+	if l.size() < 1 || l.size() > combat.FormationSize || len(l.LockedSlots) > l.size() {
 		return fmt.Errorf("invalid dungeon lineup size")
 	}
 	trials := make(map[string]bool, len(l.Trials))
@@ -407,9 +407,12 @@ func (l *DungeonLineup) validate(templates TemplateCatalog) error {
 		}
 		trials[trial.Key] = true
 	}
-	for _, key := range l.Fixed {
+	for _, key := range l.LockedSlots {
+		if key == "" {
+			continue
+		}
 		if !trials[key] {
-			return fmt.Errorf("unknown or repeated fixed trial character %q", key)
+			return fmt.Errorf("unknown or repeated locked trial character %q", key)
 		}
 		delete(trials, key)
 	}

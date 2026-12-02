@@ -178,10 +178,6 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 			t.Fatalf("missing crafted badge: %+v", growth)
 		}
 		badge = growth.Equipment[0].Instance
-		request(http.MethodPut, "/v1/activities/trial/lineup", guest.AccessToken, "", game.DungeonSelection{
-			Slots:              []game.DungeonSlot{{Character: guestSave.ProtagonistID}},
-			EquipmentOverrides: map[string]map[string]string{guestSave.ProtagonistID: {"badge": badge}},
-		}, nil, http.StatusOK)
 	}
 
 	parties := "/v1/rooms/" + hall.Room.ID + "/dungeon-parties"
@@ -209,7 +205,12 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 		request(http.MethodPost, partyPath+"/start", owner.AccessToken, "", ownerInput, nil, http.StatusConflict)
 		request(http.MethodPut, partyPath+"/ready", outsider.AccessToken, "", map[string]any{
 			"ready": true, "character_id": outsiderSave.ProtagonistID}, nil, http.StatusNotFound)
-		guestReady := map[string]any{"ready": true, "character_id": guestSave.ProtagonistID}
+		request(http.MethodPut, partyPath+"/ready", guest.AccessToken, "", map[string]any{
+			"ready": true, "character_id": guestSave.ProtagonistID,
+			"lineup": game.DungeonSelection{Slots: []game.DungeonSlot{{Character: ownerSave.ProtagonistID}}},
+		}, nil, http.StatusNotFound)
+		guestReady := map[string]any{"ready": true, "character_id": guestSave.ProtagonistID,
+			"lineup": game.DungeonSelection{Slots: []game.DungeonSlot{{Character: guestSave.ProtagonistID}}}}
 		request(http.MethodPut, partyPath+"/ready", guest.AccessToken, "", guestReady, nil, http.StatusOK)
 		if badge != "" && key == "first-visit-trial" {
 			request(http.MethodPost, "/v1/characters/"+guestSave.ProtagonistID+"/growth/equipment/"+badge+"/destroy",
@@ -218,13 +219,11 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 		}
 		request(http.MethodPut, partyPath+"/ready", owner.AccessToken, "", map[string]any{
 			"ready": true, "character_id": ownerSave.ProtagonistID}, nil, http.StatusOK)
-		lineup := game.DungeonSelection{Slots: []game.DungeonSlot{{Character: ownerSave.ProtagonistID}}}
-		request(http.MethodPut, "/v1/activities/trial/lineup", owner.AccessToken, "", lineup, nil, http.StatusConflict)
 		request(http.MethodPut, partyPath+"/ready", owner.AccessToken, "", map[string]any{
 			"ready": false, "character_id": ownerSave.ProtagonistID}, nil, http.StatusOK)
-		request(http.MethodPut, "/v1/activities/trial/lineup", owner.AccessToken, "", lineup, nil, http.StatusOK)
 		request(http.MethodPut, partyPath+"/ready", owner.AccessToken, "", map[string]any{
-			"ready": true, "character_id": ownerSave.ProtagonistID}, nil, http.StatusOK)
+			"ready": true, "character_id": ownerSave.ProtagonistID,
+			"lineup": game.DungeonSelection{Slots: []game.DungeonSlot{{Character: ownerSave.ProtagonistID}}}}, nil, http.StatusOK)
 		request(http.MethodPost, partyPath+"/start", owner.AccessToken, "", ownerInput, &party, http.StatusOK)
 		var a, b, repeated admission.Grant
 		request(http.MethodPut, partyPath+"/enter", owner.AccessToken, "", ownerInput, &a, http.StatusOK)

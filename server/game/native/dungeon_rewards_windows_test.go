@@ -103,7 +103,7 @@ func startDungeonRewardFixture(t *testing.T, ctx context.Context, dsn, dll strin
 						Grant: game.DungeonAssets{Item: assets.ItemStack{Key: "story-medal", Quantity: 1}}},
 					Unlock: &game.DungeonUnlock{Cost: &game.DungeonAssets{Item: assets.ItemStack{Key: "story-key", Quantity: 1}}},
 					Quota:  &game.DungeonQuota{Count: 1, Reset: "daily"},
-					Lineup: &game.DungeonLineup{Slots: 1, Fixed: []string{"scribe"}, Trials: []game.DungeonTrial{
+					Lineup: &game.DungeonLineup{Slots: 1, LockedSlots: []string{"scribe"}, Trials: []game.DungeonTrial{
 						{Key: "scribe", Template: "vanguard", Profile: json.RawMessage(`{"attributes":{"max_health":300}}`)},
 					}},
 				}},
@@ -268,12 +268,8 @@ func TestPostgresDungeonStoryUnlockTrialAndQuota(t *testing.T) {
 	for range 2 {
 		fixture.call(t, http.MethodPut, unlock, token, struct{}{}, nil, http.StatusOK)
 	}
-	var lineup game.DungeonSelection
-	fixture.call(t, http.MethodGet, "/v1/activities/trial-story/lineup", token, nil, &lineup, http.StatusOK)
-	if len(lineup.Slots) != 1 || lineup.Slots[0].Trial != "scribe" {
-		t.Fatalf("the authored lineup was lost: %+v", lineup)
-	}
-	fixture.call(t, http.MethodPut, "/v1/activities/trial-story/lineup", token, lineup, nil, http.StatusConflict)
+	fixture.call(t, http.MethodPost, entry, token, map[string]any{"play": "solo",
+		"lineup": game.DungeonSelection{Slots: []game.DungeonSlot{{Character: pilot.character}}}}, nil, http.StatusConflict)
 	var opened struct{ Grant admission.Grant }
 	fixture.call(t, http.MethodPost, entry, token, input, &opened, http.StatusOK)
 	_, _, welcome := joinCampaignFixture(t, ctx, testSockets(t), opened.Grant, nil)

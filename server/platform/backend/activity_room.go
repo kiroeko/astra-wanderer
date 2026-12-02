@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -172,14 +173,18 @@ func (r *Rooms) LeaveActivity(ctx context.Context, room string, caller Identity,
 
 // OpenUnlistedRoom reserves a seat in a caller-owned transient instance.
 // Request keys let a repeated entry reuse the same instance while it is live.
-func (r *Rooms) OpenUnlistedRoom(ctx context.Context, user Identity, character, mode string) (admission.Grant, error) {
+func (r *Rooms) OpenUnlistedRoom(ctx context.Context, user Identity, character, mode string, prepared json.RawMessage) (admission.Grant, error) {
+	definition := r.modes[mode]
+	if len(prepared) != 0 && definition.PrepareAdmission == nil {
+		return admission.Grant{}, ErrInvalid
+	}
 	profile, err := r.store.Character(ctx, user.ID, character)
 	if err != nil {
 		return admission.Grant{}, err
 	}
 	profile.roomAccess = roomAccessFor(user)
+	profile.prepared = prepared
 	key := fmt.Sprintf("resume-%x", sha256.Sum256([]byte(character+"/"+mode)))
-	definition := r.modes[mode]
 	name := definition.Name
 	if !validName(name) {
 		name = mode

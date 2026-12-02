@@ -42,11 +42,11 @@ func (s *Service) enterQuestWorld(w http.ResponseWriter, r *http.Request, user i
 
 func (s *Service) openQuestWorld(ctx context.Context, user identity.Identity, character, key, mode string, attempt int64) (admission.Grant, error) {
 	recorded := s.worldPolicies[mode].RecordChanges
-	enter := s.OpenActivityRoom
+	enter := s.openUnlistedActivity
 	if recorded {
 		enter = s.OpenOwnedWorld
 	}
-	if enter == nil {
+	if enter == nil || !recorded && s.OpenActivityRoom == nil {
 		return admission.Grant{}, postgres.ErrNotFound
 	}
 	cursors, err := s.prepareQuestVariant(ctx, user.ID, key, attempt, false)

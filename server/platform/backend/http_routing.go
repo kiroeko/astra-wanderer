@@ -124,6 +124,7 @@ type remotePartyAdmission struct {
 	ModeFingerprint string               `json:"mode_fingerprint,omitempty"`
 	Members         []admission.Member   `json:"members"`
 	MatchBatch      string               `json:"match_batch,omitempty"`
+	Prepared        json.RawMessage      `json:"prepared,omitempty"`
 	Filter          *JoinRoomFilter      `json:"filter,omitempty"`
 	Personal        *personalReservation `json:"personal,omitempty"`
 }
@@ -235,6 +236,10 @@ func (a *API) registerHostRoutes() {
 			input.MatchBatch != "" && (!ValidKey(input.MatchBatch, 64) || input.Filter != nil || input.Personal != nil || mode.ConfirmMatchMember == nil) {
 			return ErrInvalid
 		}
+		if len(input.Prepared) != 0 && (len(input.Members) != 1 || input.Members[0].Account != view.Owner || !view.Unlisted ||
+			view.Personal || view.ParentRoom != "" || input.MatchBatch != "" || input.Filter != nil || input.Personal != nil || mode.PrepareAdmission == nil) {
+			return ErrInvalid
+		}
 		if a.rooms.roomModeFingerprint(view.Mode) != input.ModeFingerprint {
 			return netcode.ErrRoomLocked
 		}
@@ -246,6 +251,7 @@ func (a *API) registerHostRoutes() {
 			}
 			member.roomAccess = ref.RoomAccess
 			member.matchBatch = input.MatchBatch
+			member.prepared = input.Prepared
 			members = append(members, member)
 		}
 		grants, err := a.rooms.reservePersonal(r.Context(), view.ID, members, input.Filter, input.Personal)
@@ -385,12 +391,14 @@ func (r *Rooms) reserveHostedPersonal(ctx context.Context, room roomdirectory.Ro
 		members = append(members, admissionMember(character))
 	}
 	var matchBatch string
+	var prepared json.RawMessage
 	if len(characters) > 0 {
 		matchBatch = characters[0].matchBatch
+		prepared = characters[0].prepared
 	}
 	grants, err := hostCall[[]admission.Grant](ctx, d, room.Node, http.MethodPost, "/internal/v1/rooms/"+room.ID+"/reservations",
 		remotePartyAdmission{Mode: room.Mode, ModeFingerprint: r.roomModeFingerprint(room.Mode), Members: members,
-			MatchBatch: matchBatch, Filter: filter, Personal: personal})
+			MatchBatch: matchBatch, Prepared: prepared, Filter: filter, Personal: personal})
 	if err != nil {
 		return nil, err
 	}

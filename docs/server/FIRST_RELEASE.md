@@ -24,7 +24,7 @@
 
 ## 角色成长
 
-在大厅创建海军先锋，进林地打怪、拾取或开启营地补给箱，再从大厅的「角色成长」使用已到账的材料。默认每累积 100 经验提升一级，每个等级增量带来 5 点生命上限和 1 点攻击。巡林徽章消耗 1 份补给材料，装上后增加 5 点攻击。遗迹护符消耗 1 枚遗迹信物，装上后增加 25 点生命上限。装备首次制作会绑定在该角色实例上，换装或卸下后可以再次装备。角色手持的武器由模板定义。
+在大厅创建海军先锋，进林地打怪、拾取或开启营地补给箱，再从大厅的「角色成长」使用已到账的材料。默认每累积 100 经验提升一级，每个等级增量带来 5 点生命上限和 1 点攻击。巡林徽章消耗 1 份补给材料，装上后增加 5 点攻击。遗迹护符消耗 1 枚遗迹信物，装上后增加 25 点生命上限。装备首次制作后进入账号背包并装到选定角色的槽位。换装或卸下后可以再次装备。角色手持的武器由模板定义。
 
 `gameplay.growth.experience_materials` 按道具键配置每份材料提供的角色经验。默认林地补给提供 25 点，遗迹信物提供 40 点。先选择角色，再在「角色成长」里使用材料。接口是 `POST /v1/characters/{character}/growth/experience`，提交 `item`、`quantity` 和请求头 `Idempotency-Key`。
 
@@ -38,21 +38,20 @@
 
 角色获取使用 `POST /v1/characters/{character}/growth/acquire`，请求体为 `{"template":"farshot"}`。返回角色实例 ID、获得次数和此次到账的物品或积分。命座提升使用 `POST /v1/characters/{character}/growth/constellation`，路径指定要培养的角色，返回该角色的最新成长视图。两条接口和装备、经验材料操作均要求 `Idempotency-Key`。扣费、设置、发放、资产流水和回执在同一 PostgreSQL 事务内提交。同一账号用同键重试同一请求会得到原回执。[成长接口](../../server/game/growth.go)
 
-### 配装预设与装备等级
+### 角色配装与装备等级
 
-角色默认配装和具名预设引用该角色拥有的装备实例。装备升级后，所有引用它的配装读取同一等级。每个大世界编队与各秘境队伍保存自己的 `equipment_overrides`，按角色和槽位指定装备实例。未覆盖的槽位一直跟随角色的默认值。销毁装备会在同一事务清空所有引用。装备升级消耗已确认材料，返回成长视图。[逐槽配装规则](../requirements/FORMATIONS.md#默认配装与队伍覆盖)
+每个角色的一套装备槽引用账号背包里的实例。出战编队、秘境和公开角色详情共用配装。装备升级消耗已确认材料并返回成长视图。销毁装备会在同一事务清空对应的角色槽位。[角色装备规则](../requirements/CHARACTERS.md#角色装备)
 
 以下路径相对于 `/v1/characters/{character}/growth`。写入接口使用 `Idempotency-Key`。
 
 | 方法与路径 | 请求及效果 |
 | --- | --- |
-| `GET ?equipment_preset={id}` | 查询指定预设的槽位、属性和可用材料。省略查询参数查看角色的默认配装。 |
-| `POST /equipment/presets` | 传 `name`，新建一套空槽预设并返回其视图。 |
-| `POST /equipment` | 传 `slot` 和装备模板 `item` 而装备或制作。将 `item` 留空可卸下。可加 `equipment_preset` 指定预设。 |
+| `GET` | 查询角色装备、属性和可用材料。 |
+| `POST /equipment` | 提交 `slot` 和 `item`。`item` 支持背包实例 ID 或装备模板键。用模板键时优先使用现有实例，缺少实例时尝试制作。将 `item` 留空可卸下。 |
 | `POST /equipment/{instance}/upgrade` | 消耗一次材料并将装备实例升一级。 |
-| `POST /equipment/{instance}/destroy` | 销毁装备实例并清空它在各预设里的引用。 |
+| `POST /equipment/{instance}/destroy` | 销毁装备实例并清空引用它的角色槽位。 |
 
-编队用 `POST /v1/player-save/formations` 新建，用 `PUT /v1/player-save/formations/{formation}` 更新。[配装与销毁回归](../../server/game/growth_equipment_postgres_test.go)
+大厅「常用配队」支持保存、选择出战和删除，数量上限为八套。编队用 `POST /v1/player-save/formations` 新建，用 `PUT /v1/player-save/formations/{formation}` 更新。[装备回归](../../server/game/growth_equipment_postgres_test.go) · [常用配队规则](../requirements/FORMATIONS.md)
 
 ## 发行验收
 

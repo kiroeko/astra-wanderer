@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net/http"
 	"slices"
 
@@ -58,11 +57,6 @@ type growthGearUpgrade struct {
 	Available bool   `json:"available"`
 }
 
-type growthPreset struct {
-	Key  string `json:"key"`
-	Name string `json:"name"`
-}
-
 type growthAcquisition struct {
 	Template       string `json:"template"`
 	Name           string `json:"name"`
@@ -97,8 +91,6 @@ type characterDetails struct {
 type growthView struct {
 	characterDetails
 	Constellation       *growthConstellation `json:"constellation,omitempty"`
-	EquipmentPreset     string               `json:"equipment_preset"`
-	EquipmentPresets    []growthPreset       `json:"equipment_presets"`
 	Options             []growthGearOption   `json:"options"`
 	Acquisitions        []growthAcquisition  `json:"acquisitions"`
 	ExperienceMaterials []growthMaterial     `json:"experience_materials"`
@@ -115,8 +107,6 @@ type growthRequest struct {
 	Slot      string `json:"slot,omitempty"`
 	Item      string `json:"item,omitempty"`
 	Template  string `json:"template,omitempty"`
-	Preset    string `json:"equipment_preset,omitempty"`
-	Name      string `json:"name,omitempty"`
 	Skill     string `json:"skill,omitempty"`
 	Quantity  int64  `json:"quantity,omitempty"`
 }
@@ -124,21 +114,20 @@ type growthRequest struct {
 func (s *Service) RegisterGrowthRoutes(a PlayerRoutes) {
 	const path = "/v1/characters/{character}/growth"
 	a.Protect("GET "+path, func(w http.ResponseWriter, r *http.Request, caller identity.Identity) error {
-		view, err := s.characterGrowth(r.Context(), caller.ID, r.PathValue("character"), r.URL.Query().Get("equipment_preset"))
+		view, err := s.characterGrowth(r.Context(), caller.ID, r.PathValue("character"))
 		return httpjson.OK(w, view, err)
 	})
 	a.Protect("POST "+path+"/equipment", func(w http.ResponseWriter, r *http.Request, caller identity.Identity) error {
 		var input struct {
-			Slot   string `json:"slot"`
-			Item   string `json:"item"`
-			Preset string `json:"equipment_preset"`
+			Slot string `json:"slot"`
+			Item string `json:"item"`
 		}
 		if err := httpjson.Read(w, r, &input); err != nil || !keys.Valid(input.Slot, 32) ||
-			input.Item != "" && !keys.Valid(input.Item, 64) || input.Preset != "" && !keys.Valid(input.Preset, 64) {
+			input.Item != "" && !keys.Valid(input.Item, 64) {
 			return postgres.ErrInvalid
 		}
 		result, err := s.mutateGrowth(r.Context(), caller.ID, r.Header.Get("Idempotency-Key"), growthRequest{
-			Character: r.PathValue("character"), Operation: "equipment", Slot: input.Slot, Item: input.Item, Preset: input.Preset,
+			Character: r.PathValue("character"), Operation: "equipment", Slot: input.Slot, Item: input.Item,
 		})
 		return httpjson.OK(w, result, err)
 	})
@@ -184,8 +173,8 @@ func (s *Service) RegisterGrowthRoutes(a PlayerRoutes) {
 	})
 }
 
-func (s *Service) characterGrowth(ctx context.Context, account, id, preset string) (growthView, error) {
-	if !keys.Valid(id, 64) || preset != "" && !keys.Valid(preset, 64) {
+func (s *Service) characterGrowth(ctx context.Context, account, id string) (growthView, error) {
+	if !keys.Valid(id, 64) {
 		return growthView{}, postgres.ErrInvalid
 	}
 	tx, err := s.Store.DB().BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
@@ -197,35 +186,24 @@ func (s *Service) characterGrowth(ctx context.Context, account, id, preset strin
 	if err != nil {
 		return growthView{}, err
 	}
-	view, err := s.growthView(ctx, tx, character, preset)
+	view, err := s.growthView(ctx, tx, character)
 	if err != nil {
 		return growthView{}, err
 	}
 	return view, tx.Commit()
 }
 
-func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characters.Profile, selected string) (growthView, error) {
-	saved, err := readGrowthEquipment(ctx, tx, character, true, nil)
+func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characters.Profile) (growthView, error) {
+	saved, err := readGrowthEquipment(ctx, tx, character, true)
 	if err != nil {
 		return growthView{}, err
 	}
-	selected, preset, err := resolveEquipmentPreset(saved.Growth, selected)
+	detail, err := s.describeCharacter(ctx, tx, character, saved)
 	if err != nil {
 		return growthView{}, err
-	}
-	detail, err := s.describeCharacter(ctx, tx, character, saved, preset)
-	if err != nil {
-		return growthView{}, err
-	}
-	defaultPreset, _ := saved.Growth.equipmentPreset(defaultEquipmentPreset)
-	presets := []growthPreset{{Key: defaultEquipmentPreset, Name: defaultPreset.Name}}
-	for _, key := range slices.Sorted(maps.Keys(saved.Growth.Presets)) {
-		if key != defaultEquipmentPreset {
-			presets = append(presets, growthPreset{Key: key, Name: saved.Growth.Presets[key].Name})
-		}
 	}
 	template, _ := s.templates.lookup(character.Template)
-	view := growthView{characterDetails: detail, EquipmentPreset: selected, EquipmentPresets: presets,
+	view := growthView{characterDetails: detail,
 		Options:             make([]growthGearOption, 0, len(s.growth.Equipment)),
 		Acquisitions:        make([]growthAcquisition, 0, len(s.templates.entries)),
 		ExperienceMaterials: make([]growthMaterial, 0, len(s.growth.ExperienceMaterials))}
@@ -274,14 +252,13 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characte
 	return view, nil
 }
 
-func (s *Service) describeCharacter(ctx context.Context, db worldStateReader, character characters.Profile, saved growthSave,
-	preset equipmentPreset) (characterDetails, error) {
-	profile := s.growth.profile(saved, preset)
+func (s *Service) describeCharacter(ctx context.Context, db worldStateReader, character characters.Profile, saved growthSave) (characterDetails, error) {
+	profile := s.growth.profile(saved)
 	template, _ := s.templates.lookup(character.Template)
 	template.addSkillBonuses(&profile, saved.Growth)
 	detail := characterDetails{CharacterID: character.ID, Name: character.Name, Template: character.Template,
 		Level: saved.level(), Experience: saved.Experience, Refinement: saved.Growth.Refinement, CopiesReceived: saved.Growth.copiesReceived(),
-		Skills: template.skillGrowthView(saved.Growth, nil), Equipment: s.growth.equippedItems(saved.Growth, preset),
+		Skills: template.skillGrowthView(saved.Growth, nil), Equipment: s.growth.equippedItems(saved.Growth),
 		ChargedBow: slices.Contains(template.ProjectileActions, exploration.ChargedArrowAction),
 		Stats: growthStats{MaxHealth: *profile.Attributes.MaxHealth, AttackDamage: *profile.Attributes.Damage,
 			AttackRange: *profile.Attributes.Range, MoveSpeed: *profile.Attributes.MoveSpeed, RangedDamageBonus: profile.RangedDamageBonus}}
@@ -328,8 +305,6 @@ func (s *Service) mutateGrowth(ctx context.Context, account, key string, request
 		switch request.Operation {
 		case "equipment":
 			result, err = s.equipGrowth(ctx, tx, character, key, request)
-		case "equipment-preset":
-			result, err = s.createEquipmentPreset(ctx, tx, character, request.Name)
 		case "equipment-destroy", "equipment-upgrade":
 			result, err = s.changeOwnedEquipment(ctx, tx, character, key, request)
 		case "acquire":
@@ -413,7 +388,7 @@ func (s *Service) applyExperienceMaterial(ctx context.Context, tx *sql.Tx, chara
 	if err != nil {
 		return growthView{}, err
 	}
-	return s.growthView(ctx, tx, updated, "")
+	return s.growthView(ctx, tx, updated)
 }
 
 func writeGrowthSave(ctx context.Context, tx *sql.Tx, character characters.Profile, growth characterGrowth) (characters.Profile, error) {

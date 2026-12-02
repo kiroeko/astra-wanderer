@@ -18,7 +18,8 @@ type CharacterSave = characters.Save
 type Character struct {
 	characters.Profile
 	roomAccess *admission.AccessRef
-	matchBatch string // set only while allocating a confirmed match
+	matchBatch string          // set only while allocating a confirmed match
+	prepared   json.RawMessage // trusted data prepared by the activity opener
 }
 
 type rowScanner interface{ Scan(...any) error }

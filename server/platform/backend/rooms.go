@@ -63,14 +63,14 @@ type Mode struct {
 	OnVoluntaryLeave    func(context.Context, string, Identity, string) error
 	ValidateMatchMember func(context.Context, Character) error
 	// ConfirmMatchMember resolves game admission data to save with the confirmation.
-	ConfirmMatchMember func(context.Context, *sql.Tx, string) (json.RawMessage, error)
+	ConfirmMatchMember func(context.Context, *sql.Tx, string, json.RawMessage) (json.RawMessage, error)
 	// PreferFilledRooms ranks available public quick-join rooms by held seats.
 	PreferFilledRooms bool
 	AdmissionData     func(Character) ([]byte, error)
 	// PrepareAdmission applies game policy to the computed actor data before
 	// a new seat or linked passage receives its ticket. The batch is set when
 	// assigning a match with game-specific confirmation data.
-	PrepareAdmission func(ctx context.Context, view roomdirectory.RoomView, character Character, data []byte, matchBatch string) ([]byte, error)
+	PrepareAdmission func(ctx context.Context, view roomdirectory.RoomView, character Character, data []byte, matchBatch string, prepared json.RawMessage) ([]byte, error)
 	// HideRoomMember is a trusted admission policy. A hidden seat still
 	// participates in gameplay but other players do not see it in the roster.
 	HideRoomMember func(Character) bool
@@ -911,6 +911,7 @@ func (r *Rooms) reservationGrants(roomID string, mode Mode, characters []Charact
 func (r *Rooms) admission(ctx context.Context, view roomdirectory.RoomView, mode Mode, character Character, personal *personalReservation) (netcode.Admission, error) {
 	admission := netcode.Admission{Principal: character.ID}
 	matchBatch := character.matchBatch
+	prepared := character.prepared
 	if mode.Checkpoint != nil || mode.SaveActor != nil {
 		placed := r.placementOf(character.ID)
 		if placed.progress == nil {
@@ -946,7 +947,7 @@ func (r *Rooms) admission(ctx context.Context, view roomdirectory.RoomView, mode
 		}
 	}
 	if err == nil && mode.PrepareAdmission != nil {
-		admission.ActorData, err = mode.PrepareAdmission(ctx, view, character, admission.ActorData, matchBatch)
+		admission.ActorData, err = mode.PrepareAdmission(ctx, view, character, admission.ActorData, matchBatch, prepared)
 	}
 	admission.Reconnect = mode.reconnectRetention(character)
 	admission.HideMembership = mode.HideRoomMember != nil && mode.HideRoomMember(character)

@@ -21,24 +21,20 @@ func CharacterLevel(character characters.Profile) int {
 
 func PersonalPositionAdmission(templates TemplateCatalog, growth GrowthRules) func(characters.Profile, *worlds.PersonalPosition) ([]byte, error) {
 	return func(character characters.Profile, point *worlds.PersonalPosition) ([]byte, error) {
-		return characterAdmission(character, templates, growth, "", nil, point)
+		return characterAdmission(character, templates, growth, "", point)
 	}
 }
 
-func characterAdmission(character characters.Profile, templates TemplateCatalog, growth GrowthRules, mapID string, overrides map[string]string, spawn *netcode.SpatialPosition) ([]byte, error) {
+func characterAdmission(character characters.Profile, templates TemplateCatalog, growth GrowthRules, mapID string, spawn *netcode.SpatialPosition) ([]byte, error) {
 	saved, err := readGrowthSave(character)
 	if err != nil {
 		return nil, errors.Join(postgres.ErrInvalid, err)
 	}
-	return encodeCharacterAdmission(character, templates, growth, saved, mapID, overrides, spawn)
+	return encodeCharacterAdmission(character, templates, growth, saved, mapID, spawn)
 }
 
-func encodeCharacterAdmission(character characters.Profile, templates TemplateCatalog, growth GrowthRules, saved growthSave, mapID string, overrides map[string]string, spawn *netcode.SpatialPosition) ([]byte, error) {
-	preset, err := growth.teamEquipment(saved.Growth, overrides)
-	if err != nil {
-		return nil, err
-	}
-	profile := growth.profile(saved, preset)
+func encodeCharacterAdmission(character characters.Profile, templates TemplateCatalog, growth GrowthRules, saved growthSave, mapID string, spawn *netcode.SpatialPosition) ([]byte, error) {
+	profile := growth.profile(saved)
 	spec, _ := templates.lookup(character.Template)
 	profile.ProjectileActions = spec.ProjectileActions
 	spec.addSkillBonuses(&profile, saved.Growth)
@@ -60,7 +56,7 @@ func encodeCharacterAdmission(character characters.Profile, templates TemplateCa
 // simulation owns current health, timed buffs and attack cooldowns.
 func PositionProgress(mapID string, templates TemplateCatalog, growth GrowthRules) (func(characters.Profile) ([]byte, error), func(characters.Profile, netcode.ActorState) (json.RawMessage, error)) {
 	admission := func(character characters.Profile) ([]byte, error) {
-		return characterAdmission(character, templates, growth, mapID, nil, nil)
+		return characterAdmission(character, templates, growth, mapID, nil)
 	}
 	checkpoint := func(character characters.Profile, actor netcode.ActorState) (json.RawMessage, error) {
 		var data map[string]json.RawMessage

@@ -27,18 +27,17 @@ type accountGameExport struct {
 
 type accountPlayerSaveExport struct {
 	PlayerSave
-	Profile            accountPlayerProfile        `json:"profile"`
-	DungeonLineups     map[string]DungeonSelection `json:"dungeon_lineups,omitempty"`
-	OverflowExperience int64                       `json:"overflow_experience,omitempty"`
-	Stamina            staminaBalance              `json:"stamina"`
-	Worlds             []accountWorldExport        `json:"worlds"`
-	Quests             []questCursor               `json:"quests"`
-	Objectives         []objectiveTally            `json:"objectives,omitempty"`
-	Statistics         []playerStatistic           `json:"statistics,omitempty"`
-	Vitals             map[string]int32            `json:"vitals"`
-	BondMicros         map[string]int64            `json:"bond_control_micros,omitempty"`
-	Formations         []Formation                 `json:"formations"`
-	Backpack           assets.BackpackArchive      `json:"backpack"`
+	Profile            accountPlayerProfile   `json:"profile"`
+	OverflowExperience int64                  `json:"overflow_experience,omitempty"`
+	Stamina            staminaBalance         `json:"stamina"`
+	Worlds             []accountWorldExport   `json:"worlds"`
+	Quests             []questCursor          `json:"quests"`
+	Objectives         []objectiveTally       `json:"objectives,omitempty"`
+	Statistics         []playerStatistic      `json:"statistics,omitempty"`
+	Vitals             map[string]int32       `json:"vitals"`
+	BondMicros         map[string]int64       `json:"bond_control_micros,omitempty"`
+	Formations         []Formation            `json:"formations"`
+	Backpack           assets.BackpackArchive `json:"backpack"`
 }
 
 type accountFarmExport struct {

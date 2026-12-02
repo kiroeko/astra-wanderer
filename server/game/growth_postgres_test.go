@@ -175,7 +175,7 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 		if err != nil {
 			t.Fatal(err)
 		}
-		member, err := service.ownedFormationProfile(ctx, store.DB(), account, id, nil)
+		member, err := service.ownedFormationProfile(ctx, store.DB(), account, id)
 		profile := member.Profile
 		if err != nil || profile.Validate() != nil || profile.Attributes.Damage == nil ||
 			*profile.Attributes.Damage != expectedDamage || profile.RangedDamageBonus != expectedRanged ||
@@ -278,7 +278,7 @@ func TestPostgresCharacterCopiesGrantMaterialsThenOverflow(t *testing.T) {
 	}
 	assertGrowth := func(copies int64, rank int, materials int64) {
 		t.Helper()
-		view, err := s.characterGrowth(ctx, account, first.CharacterID, "")
+		view, err := s.characterGrowth(ctx, account, first.CharacterID)
 		if err != nil || view.Level != 1 || view.CopiesReceived != copies || view.Refinement != rank ||
 			view.Stats.AttackDamage != 10+int32(2*rank) || view.Constellation == nil || view.Constellation.Quantity != materials ||
 			view.Constellation.Available != (materials > 0 && rank < maxRefinement) {
@@ -381,7 +381,7 @@ func TestPostgresExperienceMaterialUsesCampaignBackpack(t *testing.T) {
 	if _, err := s.mutateGrowth(ctx, owner.AccountID, "training", request); !errors.Is(err, backend.ErrConflict) {
 		t.Fatalf("the training receipt was reused on a different character: %v", err)
 	}
-	before, err := s.characterGrowth(ctx, owner.AccountID, owner.ID, "")
+	before, err := s.characterGrowth(ctx, owner.AccountID, owner.ID)
 	if err != nil || before.Experience != 0 || before.ExperienceMaterials[0].Quantity != 0 {
 		t.Fatalf("the shared backpack or the protagonist's experience changed incorrectly: %+v, %v", before, err)
 	}

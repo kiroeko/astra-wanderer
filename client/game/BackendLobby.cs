@@ -72,6 +72,7 @@ public partial class BackendLobby : Control
         InitializePasswordRecovery();
         InitializePersonalWorlds();
         InitializeGrowth();
+        InitializeFormations();
     }
 
     public override void _ExitTree()
@@ -139,7 +140,7 @@ public partial class BackendLobby : Control
         _recovery.Visible = session is null && _showRecovery;
         _logout.Visible = session is not null && _roomCommunity is null;
         _back.Text = _roomCommunity is null ? "返回本地试玩" : "返回游戏";
-        _worlds.Visible = session is not null && !_showParty && !_showCommunity && !_showPersonalWorlds && !_showGrowth;
+        _worlds.Visible = session is not null && !_showParty && !_showCommunity && !_showPersonalWorlds && !_showGrowth && !_showFormations;
         _partyPanel.Visible = session is not null && _showParty && !_showCommunity;
         _community.Visible = session is not null && _showCommunity;
         _communityBack.Visible = session is not null && _showCommunity && _roomCommunity is null;
@@ -147,6 +148,7 @@ public partial class BackendLobby : Control
         _openMyWorld.Visible = _enterKnownWorld.Visible = _roomCommunity is null;
         _personalWorldPanel.Visible = session is not null && _showPersonalWorlds && !_showCommunity;
         UpdateGrowthPanel(session is not null);
+        UpdateFormationPanel(session is not null);
         _identity.Text = session is null ? "" : session.DisplayName;
         ShowPendingInventory();
         UpdateActivityActions();
@@ -201,6 +203,8 @@ public partial class BackendLobby : Control
         ResetCommunity();
         ResetPersonalWorlds();
         ResetGrowth();
+        _showFormations = false;
+        SetFormations([]);
         var username = _username.Text.Trim();
         var password = _password.Text;
         var displayName = _displayName.Text;
@@ -224,10 +228,12 @@ public partial class BackendLobby : Control
         var characters = await _backend.CharactersAsync(stop);
         var modes = await _backend.ModesAsync(stop);
         var activities = await _backend.ActivitiesAsync(stop);
+        var formations = await _backend.FormationsAsync(stop);
         stop.ThrowIfCancellationRequested();
         _playerSave = save;
         _modeList = modes;
         SetCharacters(characters, selectedCharacter ?? save.ResumeCharacterId);
+        SetFormations(formations);
         SetActivities(activities);
     }
 
@@ -244,6 +250,7 @@ public partial class BackendLobby : Control
     private void SetCharacters(BackendCharacter[] characters, string? selected)
     {
         _characterList = characters;
+        _lineupActivity = null;
         SetOptions(_characters, characters.Select(item => item.Name), Array.FindIndex(characters, item => item.Id == selected), "暂无角色");
     }
 
@@ -260,6 +267,8 @@ public partial class BackendLobby : Control
         _characterList = [];
         _playerSave = null;
         _modeList = [];
+        _showFormations = false;
+        SetFormations([]);
         ResetActivityMatch();
         SetActivities([]);
         _showParty = false;
@@ -297,6 +306,10 @@ public partial class BackendLobby : Control
         BackendException { Code: "dungeon_reward_pending" } => "正在结算挑战，请稍后再试。",
         BackendException { Code: "dungeon_reward_cost_missing" } => "已入账的兑换资源不足。",
         BackendException { Code: "dungeon_party_not_ready" } => "队友都需要在秘境入口确认。",
+        BackendException { Code: "dungeon_lineup_locked" } => "本秘境使用固定阵容。",
+        BackendException { Code: "formation_limit" } => "最多保存八套常用配队。",
+        BackendException { Code: "formation_active" } => "请先将另一套配队设为出战。",
+        BackendException { Code: "formation_locked" } => "请在离开当前活动后调整出战队。",
         BackendException { Code: "main_quest_guests_present" } => "请等访客离开后再进入主线。",
         BackendException { Code: "portal_reentry_required" } => "传送已结束。请从大厅重新进入探索，角色将从最近保存的位置继续。",
         BackendException { Code: "client_release_mismatch" } => "客户端版本与服务器不同，请下载当前版本。",

@@ -4,33 +4,37 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"encoding/json"
+	"net/http"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
+const maxSavedFormations = 8
+
+var errFormationLimit = &httpapi.HTTPError{Status: http.StatusConflict, Code: "formation_limit",
+	Message: "the player already has the maximum number of saved formations"}
+
 type Formation struct {
-	ID                 string                       `json:"id"`
-	Name               string                       `json:"name"`
-	Characters         []string                     `json:"character_ids"`
-	EquipmentOverrides map[string]map[string]string `json:"equipment_overrides"`
-	Active             bool                         `json:"active"`
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Characters []string `json:"character_ids"`
+	Active     bool     `json:"active"`
 }
 
-const formationRows = `SELECT id,name,first_character_id,second_character_id,third_character_id,equipment_overrides,active
+const formationRows = `SELECT id,name,first_character_id,second_character_id,third_character_id,active
 	FROM player_formations WHERE account_id=$1`
 
 func scanFormation(row interface{ Scan(...any) error }) (Formation, error) {
 	var formation Formation
 	var first string
 	var second, third sql.NullString
-	var equipment json.RawMessage
-	if err := row.Scan(&formation.ID, &formation.Name, &first, &second, &third, &equipment, &formation.Active); err != nil {
+	if err := row.Scan(&formation.ID, &formation.Name, &first, &second, &third, &formation.Active); err != nil {
 		return Formation{}, err
 	}
 	formation.Characters = []string{first}
@@ -39,7 +43,7 @@ func scanFormation(row interface{ Scan(...any) error }) (Formation, error) {
 			formation.Characters = append(formation.Characters, slot.String)
 		}
 	}
-	return formation, json.Unmarshal(equipment, &formation.EquipmentOverrides)
+	return formation, nil
 }
 
 func readFormations(ctx context.Context, db interface {
@@ -72,22 +76,12 @@ func readFormation(ctx context.Context, db interface {
 
 func validateFormation(f Formation) error {
 	if f.Name == "" || f.Name != strings.TrimSpace(f.Name) || utf8.RuneCountInString(f.Name) > 64 ||
-		!utf8.ValidString(f.Name) || len(f.Characters) < 1 || len(f.Characters) > 3 {
+		!utf8.ValidString(f.Name) || len(f.Characters) < 1 || len(f.Characters) > combat.FormationSize {
 		return postgres.ErrInvalid
 	}
 	for i, character := range f.Characters {
 		if !keys.Valid(character, 64) || slices.Contains(f.Characters[:i], character) {
 			return postgres.ErrInvalid
-		}
-	}
-	for character, slots := range f.EquipmentOverrides {
-		if !slices.Contains(f.Characters, character) || len(slots) == 0 {
-			return postgres.ErrInvalid
-		}
-		for slot, instance := range slots {
-			if !keys.Valid(slot, 32) || instance != "" && !keys.Valid(instance, 64) {
-				return postgres.ErrInvalid
-			}
 		}
 	}
 	return nil
@@ -99,43 +93,28 @@ func writeFormation(ctx context.Context, tx *sql.Tx, account string, f Formation
 	if err := validateFormation(f); err != nil {
 		return Formation{}, err
 	}
-	if f.EquipmentOverrides == nil {
-		f.EquipmentOverrides = map[string]map[string]string{}
-	}
-	for id, slots := range f.EquipmentOverrides {
-		character, err := characters.ReadOwned(ctx, tx, account, id)
-		if err != nil {
-			return Formation{}, err
-		}
-		saved, err := readGrowthEquipment(ctx, tx, character, false, slots)
-		if err != nil {
-			return Formation{}, err
-		}
-		for _, instance := range slots {
-			if instance != "" && saved.Growth.Owned[instance].Item == "" {
-				return Formation{}, postgres.ErrInvalid
-			}
-		}
-	}
-	overrides, err := json.Marshal(f.EquipmentOverrides)
-	if err != nil {
-		return Formation{}, err
-	}
-	var slots [3]string
+	var slots [combat.FormationSize]string
 	copy(slots[:], f.Characters)
 	if f.ID == "" {
+		var count int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM player_formations WHERE account_id=$1`, account).Scan(&count); err != nil {
+			return Formation{}, err
+		}
+		if count >= maxSavedFormations {
+			return Formation{}, errFormationLimit
+		}
 		f.ID = rand.Text()
 		result, err := tx.ExecContext(ctx, `INSERT INTO player_formations
-			(id,account_id,name,first_character_id,second_character_id,third_character_id,active,equipment_overrides)
-			SELECT $2::varchar,$1::varchar,$3::varchar,$4::varchar,NULLIF($5::varchar,''),NULLIF($6::varchar,''),$7::boolean,$8::jsonb
-			WHERE (SELECT count(*) FROM characters WHERE account_id=$1 AND id IN ($4,$5,$6))=$9::bigint`,
-			account, f.ID, f.Name, slots[0], slots[1], slots[2], f.Active, string(overrides), len(f.Characters))
+			(id,account_id,name,first_character_id,second_character_id,third_character_id,active)
+			SELECT $2::varchar,$1::varchar,$3::varchar,$4::varchar,NULLIF($5::varchar,''),NULLIF($6::varchar,''),$7::boolean
+			WHERE (SELECT count(*) FROM characters WHERE account_id=$1 AND id IN ($4,$5,$6))=$8::bigint`,
+			account, f.ID, f.Name, slots[0], slots[1], slots[2], f.Active, len(f.Characters))
 		return f, postgres.ChangedRevision(result, err)
 	}
 	updated, err := tx.ExecContext(ctx, `UPDATE player_formations SET name=$3,first_character_id=$4,
-		second_character_id=NULLIF($5::varchar,''),third_character_id=NULLIF($6::varchar,''),equipment_overrides=$7::jsonb WHERE account_id=$1 AND id=$2
-		AND (SELECT count(*) FROM characters WHERE account_id=$1 AND id IN ($4,$5,$6))=$8::bigint`,
-		account, f.ID, f.Name, slots[0], slots[1], slots[2], string(overrides), len(f.Characters))
+		second_character_id=NULLIF($5::varchar,''),third_character_id=NULLIF($6::varchar,'') WHERE account_id=$1 AND id=$2
+		AND (SELECT count(*) FROM characters WHERE account_id=$1 AND id IN ($4,$5,$6))=$7::bigint`,
+		account, f.ID, f.Name, slots[0], slots[1], slots[2], len(f.Characters))
 	if err := postgres.ChangedRevision(updated, err); err != nil {
 		return Formation{}, err
 	}

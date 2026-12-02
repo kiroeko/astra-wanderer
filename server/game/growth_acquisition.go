@@ -107,5 +107,5 @@ func (s *Service) increaseConstellation(ctx context.Context, tx *sql.Tx, charact
 	if err != nil {
 		return growthView{}, err
 	}
-	return s.growthView(ctx, tx, updated, "")
+	return s.growthView(ctx, tx, updated)
 }

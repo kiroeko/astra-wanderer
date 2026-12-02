@@ -2,6 +2,7 @@ package game
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -27,7 +28,9 @@ func TestPostgresQuestEntryUsesCommittedRoomPosition(t *testing.T) {
 	ctx := t.Context()
 	finishFixtureTutorial(t, store, character.AccountID)
 	session, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (identity.Session, error) {
-		return identity.IssueSession(ctx, tx, identity.Identity{Account: identity.Account{ID: character.AccountID}, Scope: "game"}, "")
+		return identity.IssueSession(ctx, tx, identity.Identity{
+			Account: identity.Account{ID: character.AccountID}, Scope: "game", SessionID: rand.Text(),
+		}, "")
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +75,7 @@ func TestPostgresQuestEntryUsesCommittedRoomPosition(t *testing.T) {
 			t.Fatalf("enter variant: %v, want %v", err, want)
 		}
 	}
-	s.OpenActivityRoom = func(_ context.Context, _ identity.Identity, _, mode string) (admission.Grant, error) {
+	s.OpenActivityRoom = func(_ context.Context, _ identity.Identity, _, mode string, _ json.RawMessage) (admission.Grant, error) {
 		return admission.Grant{Room: directory.RoomView{CreateRoom: directory.CreateRoom{Mode: mode}}}, nil
 	}
 	tryWorld(errQuestEntry)

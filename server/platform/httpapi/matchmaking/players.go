@@ -3,6 +3,7 @@ package matchmaking
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -20,7 +21,7 @@ type Tickets interface {
 	Submit(context.Context, identity.Identity, matchmaking.Request) (matchmaking.Status, error)
 	Cancel(ctx context.Context, account string) error
 	CancelTicket(ctx context.Context, account, ticket string) error
-	DecideConfirmation(ctx context.Context, account, ticket, confirmation string, accept bool) (matchmaking.Status, error)
+	DecideConfirmation(ctx context.Context, account, ticket, confirmation string, accept bool, selection json.RawMessage) (matchmaking.Status, error)
 }
 
 func RegisterTickets(player httpapi.Player, tickets Tickets) error {
@@ -57,12 +58,17 @@ func RegisterTickets(player httpapi.Player, tickets Tickets) error {
 	})
 	player("POST /v1/matchmaking/tickets/{ticket}/confirmations/{confirmation}", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
 		var body struct {
-			Accept *bool `json:"accept"`
+			Accept    *bool            `json:"accept"`
+			Selection *json.RawMessage `json:"selection"`
 		}
 		if err := httpjson.Read(w, r, &body); err != nil || body.Accept == nil {
 			return httpjson.ErrInvalid
 		}
-		result, err := tickets.DecideConfirmation(r.Context(), user.ID, r.PathValue("ticket"), r.PathValue("confirmation"), *body.Accept)
+		var selection json.RawMessage
+		if body.Selection != nil {
+			selection = *body.Selection
+		}
+		result, err := tickets.DecideConfirmation(r.Context(), user.ID, r.PathValue("ticket"), r.PathValue("confirmation"), *body.Accept, selection)
 		result, err = matchGrantForSession(result, err, user.SessionID)
 		return httpjson.OK(w, result, err)
 	})

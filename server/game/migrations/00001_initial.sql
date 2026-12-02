@@ -85,7 +85,6 @@ CREATE TABLE player_formations (
     first_character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
     second_character_id VARCHAR(64) COLLATE "C" REFERENCES characters(id) ON DELETE CASCADE,
     third_character_id VARCHAR(64) COLLATE "C" REFERENCES characters(id) ON DELETE CASCADE,
-    equipment_overrides JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(equipment_overrides) = 'object'),
     active BOOLEAN NOT NULL DEFAULT FALSE,
     CHECK (third_character_id IS NULL OR second_character_id IS NOT NULL),
     CHECK (first_character_id <> second_character_id AND first_character_id <> third_character_id AND second_character_id <> third_character_id)
@@ -163,12 +162,6 @@ CREATE TABLE dungeon_unlocks (
     PRIMARY KEY (account_id, activity_key)
 );
 
-CREATE TABLE dungeon_lineups (
-    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,
-    activity_key VARCHAR(64) COLLATE "C" NOT NULL,
-    selection JSONB NOT NULL CHECK (jsonb_typeof(selection) = 'object'),
-    PRIMARY KEY (account_id, activity_key)
-);
 
 CREATE TABLE dungeon_parties (
     id VARCHAR(64) COLLATE "C" PRIMARY KEY,

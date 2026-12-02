@@ -15,8 +15,8 @@ var errMatchConfirmationExpired = &HTTPError{Status: http.StatusGone, Code: "con
 
 // DecideConfirmation records a game account's decision on its exact ticket
 // and proposed batch. A party ticket still requires every member's consent.
-func (m *Matchmaker) DecideConfirmation(ctx context.Context, account, id, batch string, accept bool) (matchmaking.Status, error) {
-	if !ValidKey(account, 64) || !ValidKey(id, 64) || !ValidKey(batch, 64) {
+func (m *Matchmaker) DecideConfirmation(ctx context.Context, account, id, batch string, accept bool, selection json.RawMessage) (matchmaking.Status, error) {
+	if !ValidKey(account, 64) || !ValidKey(id, 64) || !ValidKey(batch, 64) || !accept && len(selection) != 0 {
 		return matchmaking.Status{}, ErrInvalid
 	}
 	var status matchmaking.Status
@@ -28,6 +28,10 @@ func (m *Matchmaker) DecideConfirmation(ctx context.Context, account, id, batch 
 		}
 		if ticket == nil || ticket.ID != id || ticket.Batch != batch || !ticket.ConfirmUntil.Valid {
 			return ErrNotFound
+		}
+		mode := m.rooms.modes[ticket.Data.Request.Mode]
+		if len(selection) != 0 && mode.ConfirmMatchMember == nil {
+			return ErrInvalid
 		}
 		if ticket.State != "confirming" {
 			if accept && ticket.Confirmation.Confirmed ||
@@ -41,7 +45,6 @@ func (m *Matchmaker) DecideConfirmation(ctx context.Context, account, id, batch 
 			}
 			return ErrConflict
 		}
-		mode := m.rooms.modes[ticket.Data.Request.Mode]
 		if !mode.activityOpenAt(time.Now()) {
 			return ErrActivityClosed
 		}
@@ -74,7 +77,7 @@ func (m *Matchmaker) DecideConfirmation(ctx context.Context, account, id, batch 
 		} else {
 			var prepare func(*sql.Tx) (json.RawMessage, error)
 			if confirm := mode.ConfirmMatchMember; confirm != nil {
-				prepare = func(tx *sql.Tx) (json.RawMessage, error) { return confirm(ctx, tx, account) }
+				prepare = func(tx *sql.Tx) (json.RawMessage, error) { return confirm(ctx, tx, account, selection) }
 			}
 			ready, err := m.queue().AgreeConfirmation(ctx, account, ticket, prepare)
 			if errors.Is(err, matchmaking.ErrConfirmationExpired) {

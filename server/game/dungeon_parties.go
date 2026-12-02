@@ -112,13 +112,14 @@ func (s *Service) inviteDungeonParty(w http.ResponseWriter, r *http.Request, use
 }
 
 type dungeonReadyInput struct {
-	Character string `json:"character_id"`
-	Ready     *bool  `json:"ready"`
+	Character string            `json:"character_id"`
+	Ready     *bool             `json:"ready"`
+	Lineup    *DungeonSelection `json:"lineup,omitempty"`
 }
 
 func (s *Service) readyDungeonParty(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
 	var input dungeonReadyInput
-	if err := httpjson.Read(w, r, &input); err != nil || input.Ready == nil || !keys.Valid(input.Character, 64) {
+	if err := httpjson.Read(w, r, &input); err != nil || input.Ready == nil || !keys.Valid(input.Character, 64) || !*input.Ready && input.Lineup != nil {
 		return postgres.ErrInvalid
 	}
 	ctx, room := r.Context(), r.PathValue("room")
@@ -149,7 +150,10 @@ func (s *Service) readyDungeonParty(w http.ResponseWriter, r *http.Request, user
 				updated = current
 				return nil
 			}
-			formation, err = s.captureDungeonFormation(ctx, tx, activity, user.ID)
+			if err := lockFormationSave(ctx, tx, user.ID); err != nil {
+				return err
+			}
+			formation, err = s.captureDungeonFormation(ctx, tx, activity, user.ID, input.Lineup)
 			if err != nil {
 				return err
 			}
