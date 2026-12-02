@@ -56,6 +56,7 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/game", "TestPostgresQuestGuardStageFollowsPersistedNodeAndFiltersDefeats"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestRoomProjectionRecoversAfterInterruptedDelivery"),
     (f"{SERVER_MODULE}/game", "TestPostgresStableDefeatAndPassiveObjectives"),
+    (f"{SERVER_MODULE}/game", "TestPostgresAchievementClaimsAreAtomicAndReplayable"),
     (f"{SERVER_MODULE}/game", "TestPostgresGroundDropsStayInOriginalInstance"),
     (f"{SERVER_MODULE}/game", "TestPostgresWorldLevelUnlockAndAdjustment"),
     (f"{SERVER_MODULE}/game", "TestPostgresExperienceMaterialUsesCampaignBackpack"),

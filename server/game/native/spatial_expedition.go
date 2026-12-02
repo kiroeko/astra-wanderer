@@ -431,7 +431,6 @@ func (w *spatialExpedition) attack(command netcode.Command, seat *spatialSeat, e
 	// Preserve the action event before any resulting defeat notifications.
 	actionEvent := len(*events)
 	*events = append(*events, netcode.WorldEvent{})
-	reportDefeats := w.layout.ReportsSpatialGuardDefeats()
 	var hit map[uint32]struct{}
 	if len(attack.Boxes) > 1 {
 		hit = make(map[uint32]struct{})
@@ -456,14 +455,10 @@ func (w *spatialExpedition) attack(command netcode.Command, seat *spatialSeat, e
 				hit[target] = struct{}{}
 			}
 			w.damageGuard(target, attack.Damage)
-			if reportDefeats {
-				w.addGuardContributor(target, command.Actor)
-			}
+			w.addGuardContributor(target, command.Actor)
 			if w.health(target) == 0 {
 				w.state.Dungeon.recordDefeat(w.layout.Dungeon, target+1, fighter.Actor)
-				if reportDefeats {
-					w.recordSpatialGuardDefeat(target, command.Actor, fighter.Actor, events)
-				}
+				w.recordSpatialGuardDefeat(target, command.Actor, fighter.Actor, events)
 			}
 		}
 	}
@@ -519,9 +514,13 @@ func (w *spatialExpedition) recordSpatialGuardDefeat(id uint32, seat, fighter ne
 		level = encounter.Level
 	}
 	position := w.guards[id].Position
-	*events = append(*events, exploration.GuardDefeatAt(netcode.WorldEvent{Kind: ArenaDefeatedEvent, Source: fighter,
+	event := exploration.GuardDefeatAt(netcode.WorldEvent{Kind: ArenaDefeatedEvent, Source: fighter,
 		Target: spatialGuardBase + netcode.ActorID(id)}, netcode.SpatialPosition{X: position.X, Y: position.Y, Z: position.Z},
-		w.regionSpaces[w.guardRegion[id]], seat, contributors, level))
+		w.regionSpaces[w.guardRegion[id]], seat, contributors, level)
+	if !w.layout.PublishesSpatialGuardDefeats() {
+		event.Recipients = &netcode.EventRecipients{Only: []netcode.ActorID{}}
+	}
+	*events = append(*events, event)
 	if seconds := w.layout.OrdinaryGuardRespawnSeconds; seconds != 0 {
 		w.startGuardCooldown(id, netcode.Tick(seconds)*netcode.Tick(w.config.TicksPerSecond))
 	}
@@ -632,7 +631,7 @@ func (w *spatialExpedition) RestoreReplayState(data []byte) error {
 		}
 	}
 	for id, contributors := range state.GuardContributors {
-		if !w.layout.ReportsSpatialGuardDefeats() || int(id) >= len(w.guards) || state.GuardHealth[id] <= 0 || len(contributors) == 0 {
+		if int(id) >= len(w.guards) || state.GuardHealth[id] <= 0 || len(contributors) == 0 {
 			return fmt.Errorf("invalid spatial guard contributions %d", id)
 		}
 		for i, seat := range contributors {

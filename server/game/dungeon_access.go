@@ -49,7 +49,7 @@ func (s *Service) checkDungeonMember(ctx context.Context, db dungeonReader, acti
 	if err := s.requireDungeonQuestProgress(ctx, db, account); err != nil {
 		return err
 	}
-	allowed, err := dungeonUnlocked(ctx, db, activity, account)
+	allowed, err := s.dungeonUnlocked(ctx, db, activity, account)
 	if err != nil {
 		return err
 	}
@@ -70,7 +70,7 @@ func (s *Service) checkDungeonMember(ctx context.Context, db dungeonReader, acti
 	return nil
 }
 
-func dungeonUnlocked(ctx context.Context, db worldStateReader, activity Activity, account string) (bool, error) {
+func (s *Service) dungeonUnlocked(ctx context.Context, db dungeonReader, activity Activity, account string) (bool, error) {
 	rule := activity.Dungeon.Unlock
 	if rule == nil {
 		return true, nil
@@ -82,9 +82,15 @@ func dungeonUnlocked(ctx context.Context, db worldStateReader, activity Activity
 		return unlocked, err
 	}
 	if rule.Objective != "" {
-		err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM player_objective_progress
-			WHERE account_id=$1 AND objective_key=$2 AND completed_at IS NOT NULL)`, account, rule.Objective).Scan(&unlocked)
-		return unlocked, err
+		objective, found := s.objectives.find(rule.Objective)
+		if !found {
+			return false, nil
+		}
+		tally, err := readObjectiveTally(ctx, db, account, objective.Key)
+		if err != nil {
+			return false, err
+		}
+		return s.objectiveCompleted(ctx, db, account, objective, tally)
 	}
 	err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM dungeon_unlocks WHERE account_id=$1 AND activity_key=$2)`,
 		account, activity.Key).Scan(&unlocked)
@@ -132,7 +138,7 @@ func (s *Service) unlockDungeon(w http.ResponseWriter, r *http.Request, user ide
 	}
 	rule := activity.Dungeon.Unlock
 	if rule == nil || rule.Quest != "" || rule.Objective != "" {
-		unlocked, err := dungeonUnlocked(ctx, s.Store.DB(), activity, user.ID)
+		unlocked, err := s.dungeonUnlocked(ctx, s.Store.DB(), activity, user.ID)
 		return httpjson.OK(w, map[string]bool{"unlocked": unlocked}, err)
 	}
 	run := func(tx *sql.Tx) error {

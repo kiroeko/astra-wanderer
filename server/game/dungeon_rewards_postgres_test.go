@@ -47,6 +47,16 @@ func TestPostgresDungeonClaimsAreAtomicAndIdempotent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	rules := objectiveCatalog{{Kind: objectiveAchievement, Event: objectiveDungeonClear, Map: activity.Key, Target: 1000}}
+	for _, member := range []struct {
+		account string
+		count   int
+	}{{player.AccountID, 1}, {ghost.AccountID, 0}, {returning.AccountID, 1}} {
+		facts, err := service.readObjectiveFacts(ctx, store.DB(), member.account, rules)
+		if err != nil || facts.count(rules[0]) != member.count {
+			t.Fatalf("unexpected clear count for %s: %d (%v)", member.account, facts.count(rules[0]), err)
+		}
+	}
 	if view, err := readDungeonCompletion(ctx, store.DB(), batch.Room, activity.Key, batch.Epoch, returning.ID); err != nil ||
 		view == nil || view.Reward == nil || view.Reward.Receipt != nil {
 		t.Fatalf("clear did not grant the reconnecting seat a claim: %+v (%v)", view, err)

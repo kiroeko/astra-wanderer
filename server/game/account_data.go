@@ -33,6 +33,7 @@ type accountPlayerSaveExport struct {
 	Worlds             []accountWorldExport        `json:"worlds"`
 	Quests             []questCursor               `json:"quests"`
 	Objectives         []objectiveTally            `json:"objectives,omitempty"`
+	Statistics         []playerStatistic           `json:"statistics,omitempty"`
 	Vitals             map[string]int32            `json:"vitals"`
 	BondMicros         map[string]int64            `json:"bond_control_micros,omitempty"`
 	Formations         []Formation                 `json:"formations"`
@@ -84,6 +85,15 @@ func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.Ra
 			return nil, fmt.Errorf("export formations: %w", err)
 		}
 		if err := readAccountContinuity(ctx, tx, account, archive.PlayerSave); err != nil {
+			return nil, err
+		}
+		statistics, err := exportGameRows(ctx, tx, account, &rows, &bytes, `SELECT
+			event_kind AS event,map_key AS map,source_key AS source,total FROM player_stat_counts
+			WHERE account_id=$1 ORDER BY event_kind,map_key,source_key`)
+		if err != nil {
+			return nil, fmt.Errorf("export player statistics: %w", err)
+		}
+		if err := json.Unmarshal(statistics, &archive.PlayerSave.Statistics); err != nil {
 			return nil, err
 		}
 		if err := exportPlayerPresentation(ctx, tx, account, archive.PlayerSave); err != nil {

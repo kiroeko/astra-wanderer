@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
@@ -151,10 +152,34 @@ func (m Layout) ResolveGuardRewards(batch netcode.RoomEvents, defeated uint32) (
 }
 
 func (m Layout) guardSpawn(actor netcode.ActorID) string {
-	if ordinal := m.guardOrdinal(actor); ordinal > 0 && ordinal <= len(m.GuardSpawnKeys) {
-		return m.GuardSpawnKeys[ordinal-1]
+	index := m.guardOrdinal(actor) - 1
+	if index < 0 {
+		return ""
+	}
+	if len(m.GuardSpawnKeys) != 0 || m.Spatial == nil {
+		if index < len(m.GuardSpawnKeys) {
+			return m.GuardSpawnKeys[index]
+		}
+		return ""
+	}
+	for _, region := range m.Spatial.Simulation.Regions {
+		if index < len(region.Guards) {
+			if key := region.Guards[index].Key; keys.Valid(key, 64) {
+				return key
+			}
+			return ""
+		}
+		index -= len(region.Guards)
 	}
 	return ""
+}
+
+// HasGuardRewardSource checks the same authored name used on defeat receipts.
+func (m Layout) HasGuardRewardSource(key string) bool {
+	if len(m.GuardSpawnKeys) != 0 || m.Spatial == nil {
+		return slices.Contains(m.GuardSpawnKeys, key)
+	}
+	return slices.Contains(m.DungeonGuardKeys(), key)
 }
 
 func (m Layout) CanPreviewGuardDrop(actor netcode.ActorID) bool {

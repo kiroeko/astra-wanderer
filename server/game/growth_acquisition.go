@@ -37,7 +37,19 @@ func (s *Service) acquireGrowth(ctx context.Context, tx *sql.Tx, source characte
 	if target.ID == "" {
 		name := []rune(spec.Name)
 		target, err = characters.Create(ctx, tx, source.AccountID, string(name[:min(24, len(name))])+"-"+rand.Text()[:6], template, spec.Initial)
-		return acquisitionReceipt{CharacterID: target.ID, Template: template, Created: true, CopiesReceived: 1}, err
+		if err != nil {
+			return acquisitionReceipt{}, err
+		}
+		if s.objectives.tracksState(objectiveOwnedCharacters) {
+			var owned int
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM characters WHERE account_id=$1`, source.AccountID).Scan(&owned); err != nil {
+				return acquisitionReceipt{}, err
+			}
+			if err := s.objectives.recordState(ctx, tx, source.AccountID, objectiveOwnedCharacters, owned); err != nil {
+				return acquisitionReceipt{}, err
+			}
+		}
+		return acquisitionReceipt{CharacterID: target.ID, Template: template, Created: true, CopiesReceived: 1}, nil
 	}
 	saved, err := readGrowthSave(target)
 	if err != nil {

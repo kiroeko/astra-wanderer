@@ -22,7 +22,7 @@ Astra 每个玩家账号只有一份存档。`player_saves.account_id` 对应该
 | 角色位置 | 以世界、角色、地图为索引，保存三个坐标。进房时读取该角色在对应世界的保存位置。 |
 | 续玩和复活 | `player_character_vitals` 保存角色实例的当前血量，`player_revival_unlocks` 按世界、地图和信标保存首次解锁时间及最近到访时间。玩家存档的最近信标从这些记录得出。 |
 | 任务 | `player_quests` 按玩家和任务保存接取、进入资格、参与、节点、目标计数和完成记录。可保存变化的临时任务世界通过 `world_id` 关联。`player_main_quest_runs` 保存主线所属的永久世界和参与时间段，每个账号最多有一段尚未结束。`player_quest_defeats` 按事件对当前目标去重，并用战斗发生时间检查支线是否暂停。 |
-| 通行证与成就 | `player_objective_progress` 按账号和目标记录计数及完成时间。`player_objective_events` 按账号、目标和权威事件编号去重。目标结束后的历史进度继续保存在账号档案中。 |
+| 通行证与成就 | `player_stat_counts` 按账号、事件种类、地图和来源保存累计值。`player_stat_events` 通过账号、事件种类和权威事件编号的摘要去重。`player_objective_progress` 保存通行证和限时目标的进度、已达成目标的完成时间，以及成就的实际奖励领取回执。账号档案保留累计值、目标进度和领取回执。 |
 | 秘境组队 | `dungeon_parties` 保存入口世界、地图、房间代次和本趟实例编号。`dungeon_party_members` 记录被邀请账号和实际确认入场的角色。运行中的怪物与场景变化留在挑战实例。后台核对实例退役，临时组队记录在结束一天后清理。 |
 | 秘境奖励 | `dungeon_completions` 保存本趟通关的权威代次、tick、时间、当时的发放配置和结果摘要。`dungeon_reward_claims` 按房间和角色保存领取资格及入账时间。兑换消耗、奖励和个人回执共用一笔事务，资产流水用同一回执 ID 对应。 |
 | 好友关系 | 社交模块按账号保存好友与请求。 |

@@ -24,7 +24,7 @@ func (s *Service) PersistGuardDrops(ctx context.Context, m outbox.Message) error
 
 func (s *Service) PersistGuardDropBatch(ctx context.Context, messages []outbox.Message) error {
 	var pending []pendingDrop
-	var objectives []exploration.GuardRewards
+	var defeats []exploration.GuardRewards
 	for _, m := range messages {
 		if m.Kind != GuardDropKind || m.Version != 1 {
 			return fmt.Errorf("unsupported guard-drop kind %q or format %d", m.Kind, m.Version)
@@ -38,15 +38,15 @@ func (s *Service) PersistGuardDropBatch(ctx context.Context, messages []outbox.M
 			return errors.New("invalid guard-drop delivery")
 		}
 		pending = append(pending, pendingGuardDrops(rewards)...)
-		if s.hasDefeatProgress(rewards.MapKey) {
-			objectives = append(objectives, rewards)
+		if len(rewards.Defeats) != 0 {
+			defeats = append(defeats, rewards)
 		}
 	}
-	if err := s.stageDrops(ctx, pending); err != nil || len(objectives) == 0 {
+	if err := s.stageDrops(ctx, pending); err != nil || len(defeats) == 0 {
 		return err
 	}
 	_, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
-		for _, rewards := range objectives {
+		for _, rewards := range defeats {
 			if err := s.recordDefeatProgress(ctx, tx, rewards); err != nil {
 				return struct{}{}, err
 			}

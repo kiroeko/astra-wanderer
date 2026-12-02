@@ -45,13 +45,11 @@ func SpatialExpeditionBodies(seats int, layout *exploration.Layout) int {
 }
 
 func SpatialExpeditionEventBudget(seats, actors int, layout *exploration.Layout) int {
+	events := seats + actors - SpatialExpeditionBodies(seats, layout)
 	if layout.Dungeon != nil {
-		return seats + actors - SpatialExpeditionBodies(seats, layout) + 1
+		events++
 	}
-	if layout.ReportsSpatialGuardDefeats() {
-		return seats + actors - SpatialExpeditionBodies(seats, layout)
-	}
-	return seats
+	return events
 }
 
 func newSpatialFighter(profile combat.PlayerProfile, actor netcode.ActorID) spatialFighter {

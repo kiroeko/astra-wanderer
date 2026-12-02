@@ -65,7 +65,7 @@ func (m Layout) UsesSpatialFormation() bool {
 	return m.Spatial != nil && (m.SpatialCampaign || m.Dungeon != nil)
 }
 
-func (m *Layout) ReportsSpatialGuardDefeats() bool {
+func (m *Layout) PublishesSpatialGuardDefeats() bool {
 	return m.Dungeon == nil && (m.UsesWorldRank() || m.HasWorldLoot() || m.OrdinaryGuardRespawnSeconds != 0)
 }
 

@@ -336,7 +336,33 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 具有 `room_variant` 的专用探索任务可用 `stage_guard_spawns` 明确各节点启用的出生点，取值来自该地图的 `guard_spawn_keys`。任一节点配置出生点后，全任务启用阶段筛选。省略列表的节点为空场景。配置了击杀目标的节点需要启用相应出生点，若再使用 `guard_spawns`，取值应包含在该节点启用的出生点里。[任务阶段与模拟](GAMEPLAY_DESIGN.md#任务来源和玩家目标)
 
-`gameplay.objectives` 配置通行证和成就。`kind` 支持 `battle_pass` 和 `achievement`。`event` 支持 `guard_defeat`、`collection_claim`、`world_object_activate` 和 `quest_complete`，`map` 和 `source` 可筛选地图和出生点、资源点、机关或任务键。`starts_at` 和 `ends_at` 采用 RFC 3339，开始时间包含在区间里，结束时间排除。新赛季使用新目标键。客户端从 `GET /v1/player-save/objectives` 读取条件、计数及是否处于生效期。
+### 成就与通行证
+
+`gameplay.objectives` 是账号目标的启动配置。`kind` 取 `achievement` 或 `battle_pass`。每个目标有独立的 `key`、显示 `name` 和正整数门槛 `target`。同一成就只能配置一个条件，用 `event` 累计行为，或者用 `stat` 检查存档数据。
+
+| 条件 | 统计口径 | 可选筛选 |
+| --- | --- | --- |
+| `event: guard_defeat` | 服务器确认的探索及秘境守卫击杀。每个有贡献的账号一份计数。 | `map` 地图键。要按 `source` 选出生点时，同时指定地图。出生点用 `guard_spawn_keys`，3D 地图未设显式出生键时用守卫的 `key`。 |
+| `event: collection_claim` | 成功开箱或采集一次。 | `map` 和该地图的节点键 `source`。 |
+| `event: chest_open` | 成功开启一个宝箱。 | `map` 和该地图的宝箱键 `source`。 |
+| `event: world_object_activate` | 成功激活一个世界机关。 | `map` 和该地图的机关键 `source`。 |
+| `event: quest_complete` | 一次任务完成。 | `map` 为完成节点的地图键，`source` 为任务键。 |
+| `event: dungeon_clear` | 秘境通关名单内的账号各记一次。 | `map` 为秘境键。 |
+| `stat: player_level` | 存档当前的玩家等级，应用已完成的等级突破。 | `target` 为 1 至 60。 |
+| `stat: owned_characters` | 账号已获得且拥有的角色数。 | `target` 为所需角色数。 |
+
+事件条件可选填 RFC 3339 的 `starts_at` 和 `ends_at`。行为发生时间落在包含起点、排除终点的区间才计入。永久事件成就可读已保存的历史累计。换赛季或更换目标条件时使用新键。成就的 `reward` 必填，为 1 至 16 种物品及各自数量。同一物品用一条记录填写总数量。通行证仍配置事件条件。
+
+```json
+{
+  "key": "first-chest",
+  "name": "初次寻宝",
+  "kind": "achievement",
+  "event": "chest_open",
+  "target": 1,
+  "reward": [{"key": "forest-mint", "quantity": 3}]
+}
+```
 
 ```json
 {

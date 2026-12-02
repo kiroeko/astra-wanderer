@@ -181,7 +181,8 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 }
 
 func validImportedContinuity(archive accountPlayerSaveExport, sourceCharacters []string) bool {
-	if len(archive.Vitals) > len(sourceCharacters) || len(archive.BondMicros) > len(sourceCharacters) || len(archive.Objectives) > 100_000 {
+	if len(archive.Vitals) > len(sourceCharacters) || len(archive.BondMicros) > len(sourceCharacters) ||
+		len(archive.Objectives)+len(archive.Statistics) > 100_000 {
 		return false
 	}
 	for character, health := range archive.Vitals {
@@ -200,7 +201,18 @@ func validImportedContinuity(archive accountPlayerSaveExport, sourceCharacters [
 			tally.CompletedAt != nil && tally.CompletedAt.IsZero() {
 			return false
 		}
+		if claim := tally.Claim; claim != nil && (claim.Key != tally.Key || claim.ClaimedAt.IsZero() ||
+			tally.CompletedAt == nil || claim.ClaimedAt.Before(*tally.CompletedAt) || !validAchievementReward(claim.Reward)) {
+			return false
+		}
 		objectives[tally.Key] = true
+	}
+	statistics := make(map[statisticScope]bool, len(archive.Statistics))
+	for _, stat := range archive.Statistics {
+		if stat.Total < 1 || !stat.statisticScope.valid() || statistics[stat.statisticScope] {
+			return false
+		}
+		statistics[stat.statisticScope] = true
 	}
 	active := false
 	ids := make(map[string]bool, len(archive.Formations))
@@ -229,6 +241,7 @@ func restoreAccountContinuity(ctx context.Context, tx *sql.Tx, account string, a
 		`DELETE FROM player_character_vitals v USING characters c WHERE v.character_id=c.id AND c.account_id=$1`,
 		`DELETE FROM player_character_bonds b USING characters c WHERE b.character_id=c.id AND c.account_id=$1`,
 		`DELETE FROM player_objective_progress WHERE account_id=$1`,
+		`DELETE FROM player_stat_counts WHERE account_id=$1`,
 	} {
 		if _, err := tx.ExecContext(ctx, query, account); err != nil {
 			return err
@@ -246,8 +259,22 @@ func restoreAccountContinuity(ctx context.Context, tx *sql.Tx, account string, a
 		}
 	}
 	for _, tally := range archive.Objectives {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO player_objective_progress (account_id,objective_key,progress,completed_at)
-			VALUES ($1,$2,$3,$4)`, account, tally.Key, tally.Count, tally.CompletedAt); err != nil {
+		var claim []byte
+		if tally.Claim != nil {
+			var err error
+			claim, err = json.Marshal(tally.Claim)
+			if err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO player_objective_progress (account_id,objective_key,progress,completed_at,claim_receipt)
+			VALUES ($1,$2,$3,$4,$5::jsonb)`, account, tally.Key, tally.Count, tally.CompletedAt, claim); err != nil {
+			return err
+		}
+	}
+	for _, stat := range archive.Statistics {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO player_stat_counts (account_id,event_kind,map_key,source_key,total)
+			VALUES ($1,$2,$3,$4,$5)`, account, stat.Event, stat.Map, stat.Source, stat.Total); err != nil {
 			return err
 		}
 	}

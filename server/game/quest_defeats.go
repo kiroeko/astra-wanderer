@@ -73,14 +73,8 @@ func (catalog questCatalog) recordDefeats(ctx context.Context, tx *sql.Tx, rewar
 	return nil
 }
 
-func (s *Service) hasDefeatProgress(mapKey string) bool {
-	return s.quests.hasDefeatObjective(mapKey) || slices.ContainsFunc(s.objectives, func(rule ObjectiveDefinition) bool {
-		return rule.Event == objectiveGuardDefeat && (rule.Map == "" || rule.Map == mapKey)
-	})
-}
-
 func (s *Service) recordDefeatProgress(ctx context.Context, tx *sql.Tx, rewards exploration.GuardRewards) error {
-	if err := s.quests.recordDefeats(ctx, tx, rewards); err != nil || len(s.objectives) == 0 {
+	if err := s.quests.recordDefeats(ctx, tx, rewards); err != nil {
 		return err
 	}
 	for _, defeat := range rewards.Defeats {

@@ -136,6 +136,13 @@ func TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration(t *testing.T) {
 	if replay := claimOK(firstWorld, winner.character, mint, 1, false); !reflect.DeepEqual(replay, minted) {
 		t.Fatalf("gathering retry changed the original award: %+v", replay)
 	}
+	chestStatistic := ObjectiveDefinition{Kind: objectiveAchievement, Event: objectiveChest, Target: 5}
+	for _, character := range []backend.Character{owner, visitor} {
+		facts, err := service.readObjectiveFacts(ctx, store.DB(), character.AccountID, objectiveCatalog{chestStatistic})
+		if err != nil || facts.count(chestStatistic) != 1 {
+			t.Fatalf("only the fresh chest should count toward chest achievements: %d (%v)", facts.count(chestStatistic), err)
+		}
+	}
 	if _, err := claim(firstWorld, owner, mint, 2, true); !errors.Is(err, errCollectionUnavailable) {
 		t.Fatalf("gathering before cooldown: %v", err)
 	}

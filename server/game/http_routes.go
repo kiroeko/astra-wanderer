@@ -37,7 +37,7 @@ func (s *Service) RegisterRoutes(routes GameplayRoutes) {
 	s.registerBossRewards(routes)
 	s.registerFormations(routes)
 	s.registerQuests(routes)
-	routes.Protect("GET /v1/player-save/objectives", s.listPlayerObjectives)
+	s.registerPlayerObjectives(routes)
 	s.registerRevival(routes)
 	s.RegisterFarmRoutes(routes)
 	s.RegisterExplorationRoutes(routes)

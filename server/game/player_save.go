@@ -119,6 +119,12 @@ func (start PlayerStart) Initialize(ctx context.Context, tx *sql.Tx, account ide
 	if err := start.profiles.initialize(ctx, tx, account.ID); err != nil {
 		return characters.Profile{}, err
 	}
+	if err := start.objectives.recordState(ctx, tx, account.ID, objectivePlayerLevel, 1); err != nil {
+		return characters.Profile{}, err
+	}
+	if err := start.objectives.recordState(ctx, tx, account.ID, objectiveOwnedCharacters, 1); err != nil {
+		return characters.Profile{}, err
+	}
 	if _, err := writeFormation(ctx, tx, account.ID, Formation{Name: "编队 1", Characters: []string{character.ID}, Active: true}); err != nil {
 		return characters.Profile{}, err
 	}

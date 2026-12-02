@@ -65,7 +65,21 @@
 
 任务的活动范围和换人限制绑定房间席位。主动或阵亡切换角色时，新的受控角色继续遵循该席的最新任务修订。[切人交错回归](../../server/game/native/formation_expedition_test.go)
 
-通行证和成就从权威的击杀、采集或开箱、机关激活和任务完成事件读进度。目标按开始和结束时间、地图及内容来源筛选，按发生时间判断有效性。每个账号在同一个目标下只消费一次同一事件，多名出战角色的贡献合为一份。剧情期间照常消费符合条件的事件。服务端在一个事务写入目标计数和去重记录，账号档案保留计数及完成时间。[目标配置](CONFIGURATION.md#世界与任务) · [真实数据库回归](../../server/game/player_objectives_postgres_test.go)
+## 成就与通行证
+
+玩法在确认探索及秘境击杀、采集或开箱、机关激活、任务完成和秘境通关时记录账号统计。统计和事件去重在同一笔数据库事务提交。同一账号的多名出战角色在一次击杀中共享一份贡献进度。击杀使用战斗贡献名单，秘境通关使用成功当时的可领奖名单，彼此独立。房间通过持久效果队列交付战果，数据库暂时不可写时由队列重试。剧情期间照常消费符合条件的事件。[事件回归](../../server/game/player_objectives_postgres_test.go) · [3D 联机回归](../../server/game/native/spatial_dungeon_windows_test.go)
+
+永久成就直接读取历史累计值、玩家等级或已拥有角色数。等级与角色数使用已经提交的存档。活动目标以事件发生时间和配置窗口决定是否累计。新增永久成就可立即用已保存的数据判断资格。配置前已经达标的成就可以显示为可领取，领取时登记完成时间。若秘境把成就设为解锁条件，达标即可进入。[目标配置](CONFIGURATION.md#成就与通行证)
+
+以下接口需要当前玩家会话。
+
+| 接口 | 结果 |
+| --- | --- |
+| `GET /v1/player-save/achievements` | 返回成就条件、当前计数、奖励及 `in_progress`、`claimable` 或 `claimed` 状态。 |
+| `POST /v1/player-save/achievements/{achievement}/claim` | 成就键从路径取得。成功返回 `key`、实际发放的 `reward` 和 `claimed_at`。同一账号重试同一成就会收到已提交的回执。 |
+| `GET /v1/player-save/objectives` | 同时读成就和通行证目标。 |
+
+领取在事务里锁定账号、会话和共享背包。库存、资产流水和成就回执一起提交。未达标返回 `409 achievement_not_unlocked`。容量不足返回 `409 achievement_inventory_full`，仍可重试。已领取的成就保留发放时的奖励内容，账号导出和导入保留该回执及累计统计。[并发领取、回滚与档案验收](../../server/game/player_achievements_postgres_test.go)
 
 ## 本地拾取与背包确认
 

@@ -120,9 +120,7 @@ var rulesets = []rulesetDeclaration{
 			return lib.NewSpatialExpedition(layout, initial)
 		},
 		bind: func(mode *backend.Mode, declaration modeDeclaration, _ *backend.RewardQueue, effects *outbox.Journal) {
-			if declaration.dungeon != nil {
-				mode.Options.CommitEvents = game.DungeonClearCommitter(effects.Submit, mode.Key, declaration.dungeon)
-			} else if declaration.layout.ReportsSpatialGuardDefeats() {
+			if declaration.dungeon != nil || declaration.layout.DungeonGuardCount() != 0 || declaration.layout.PublishesSpatialGuardDefeats() {
 				bindWorldRewards(mode, declaration, effects)
 			}
 		},

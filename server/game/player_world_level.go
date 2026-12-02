@@ -232,7 +232,10 @@ func (s *Service) applyPlayerExperience(ctx context.Context, tx *sql.Tx, writer 
 		world_level_revision=world_level_revision+CASE WHEN unlocked_world_level<$3 THEN 1 ELSE 0 END,
 		world_change_after=CASE WHEN unlocked_world_level<$3 THEN clock_timestamp()+interval '24 hours' ELSE world_change_after END
 		WHERE account_id=$1`, account, min(maxPlayerExperience, experience), latest, remainder)
-	return err
+	if err != nil {
+		return err
+	}
+	return s.objectives.recordState(ctx, tx, account, objectivePlayerLevel, s.progression.playerLevel(experience, latest))
 }
 
 func (s *Service) putWorldLevel(w http.ResponseWriter, r *http.Request, user identity.Identity) error {

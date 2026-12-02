@@ -272,14 +272,24 @@ CREATE TABLE player_objective_progress (
     objective_key VARCHAR(64) COLLATE "C" NOT NULL,
     progress INT NOT NULL CHECK (progress BETWEEN 1 AND 10000),
     completed_at TIMESTAMPTZ(6),
+    claim_receipt JSONB CHECK (claim_receipt IS NULL OR (completed_at IS NOT NULL AND jsonb_typeof(claim_receipt) = 'object')),
     PRIMARY KEY (account_id,objective_key)
 );
 
-CREATE TABLE player_objective_events (
+CREATE TABLE player_stat_counts (
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-    objective_key VARCHAR(64) COLLATE "C" NOT NULL,
-    event_key VARCHAR(96) COLLATE "C" NOT NULL,
-    PRIMARY KEY (account_id,objective_key,event_key)
+    event_kind VARCHAR(32) COLLATE "C" NOT NULL,
+    map_key VARCHAR(64) COLLATE "C" NOT NULL,
+    source_key VARCHAR(64) COLLATE "C" NOT NULL,
+    total BIGINT NOT NULL CHECK (total > 0),
+    PRIMARY KEY (account_id,event_kind,map_key,source_key)
+);
+
+CREATE TABLE player_stat_events (
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    event_kind VARCHAR(32) COLLATE "C" NOT NULL,
+    event_digest BYTEA NOT NULL CHECK (octet_length(event_digest) = 32),
+    PRIMARY KEY (account_id,event_kind,event_digest)
 );
 
 CREATE TABLE character_growth_actions (

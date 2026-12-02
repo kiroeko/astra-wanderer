@@ -252,6 +252,16 @@ func (s *Service) claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootL
 	if err := s.awardPlayerExperience(ctx, tx, profile.AccountID, "collection/"+receipt.ID, node.PlayerXP); err != nil {
 		return CollectionReceipt{}, err
 	}
-	return receipt, s.objectives.record(ctx, tx, objectiveEvent{Kind: objectiveCollection, Map: place.mapKey, Source: node.Key,
-		Key: receipt.ID, At: claimedAt.UTC(), Account: profile.AccountID})
+	event := objectiveEvent{Kind: objectiveCollection, Map: place.mapKey, Source: node.Key,
+		Key: receipt.ID, At: claimedAt.UTC(), Account: profile.AccountID}
+	if err := s.objectives.record(ctx, tx, event); err != nil {
+		return CollectionReceipt{}, err
+	}
+	if node.Kind == exploration.CollectionChest {
+		event.Kind = objectiveChest
+		if err := s.objectives.record(ctx, tx, event); err != nil {
+			return CollectionReceipt{}, err
+		}
+	}
+	return receipt, nil
 }

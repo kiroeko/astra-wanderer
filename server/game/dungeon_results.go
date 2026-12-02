@@ -92,7 +92,11 @@ func (s *Service) PersistDungeonClear(ctx context.Context, message outbox.Messag
 	}
 	digest := sha256.Sum256(message.Payload)
 	_, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
-		return struct{}{}, stageDungeonClear(ctx, tx, clear, digest[:])
+		if err := stageDungeonClear(ctx, tx, clear, digest[:]); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, s.objectives.record(ctx, tx, objectiveEvent{Kind: objectiveDungeonClear, Map: clear.Mode,
+			Key: clear.key(), At: clear.At, Characters: clear.Recipients})
 	})
 	return err
 }

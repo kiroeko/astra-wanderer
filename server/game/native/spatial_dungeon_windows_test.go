@@ -75,6 +75,12 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 			"cluster_key": rand.Text() + rand.Text(), "exploration_config": mapFile, "effect_journal_directory": filepath.Join(work, "effects")},
 		"gameplay": map[string]any{"enabled_modes": []string{"expedition", "forest-chamber", sourceLayout.Key, trial.Key, puzzle.Key},
 			"worlds": map[string]game.WorldPolicy{sourceLayout.Key: {Lifetime: game.WorldPermanent}},
+			"objectives": []game.ObjectiveDefinition{
+				{Key: "warden-guard", Name: "Bridge warden", Kind: "achievement", Event: "guard_defeat",
+					Map: trial.Key, Source: "bridge-warden", Target: 1, Reward: []assets.ItemStack{{Key: "warden-achievement", Quantity: 1}}},
+				{Key: "warden-clear", Name: "Bridge trial", Kind: "achievement", Event: "dungeon_clear",
+					Map: trial.Key, Target: 1, Reward: []assets.ItemStack{{Key: "bridge-achievement", Quantity: 1}}},
+			},
 			"activities": map[string]game.ActivityRule{
 				trial.Key: {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{
 					Entrances: []game.DungeonEntrance{{Key: "bridge", Map: sourceLayout.Key, Position: upper, Radius: 800}},
@@ -170,6 +176,30 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 		status := awaitSpatialDungeonReward(t, fixture, guest, base)
 		if status.DungeonRun.Phase != combat.DungeonCleared || !status.Dungeon.Reward.Rule.Point.Position.Near(upper, 0) {
 			t.Fatalf("the upper warden did not open its 3D reward: %+v", status)
+		}
+		const achievements = "/v1/player-save/achievements"
+		type achievement struct{ Key, Status string }
+		readAchievements := func(pilot dungeonRewardPilot) map[string]string {
+			var views []achievement
+			fixture.call(t, http.MethodGet, achievements, pilot.session.AccessToken, nil, &views, http.StatusOK)
+			byKey := make(map[string]string, len(views))
+			for _, view := range views {
+				byKey[view.Key] = view.Status
+			}
+			return byKey
+		}
+		awaitRecovery(t, ctx, func() bool {
+			views := readAchievements(guest)
+			return views["warden-guard"] == "claimable" && views["warden-clear"] == "claimable"
+		})
+		if views := readAchievements(owner); views["warden-guard"] != "in_progress" || views["warden-clear"] != "claimable" {
+			t.Fatalf("guard contribution and living clear roster should have different eligibility: %+v", views)
+		}
+		var medal game.AchievementClaimReceipt
+		fixture.call(t, http.MethodPost, achievements+"/warden-guard/claim", guest.session.AccessToken, nil, &medal, http.StatusOK)
+		if medal.Key != "warden-guard" || !slices.Equal(medal.Reward, []assets.ItemStack{{Key: "warden-achievement", Quantity: 1}}) ||
+			readAchievements(guest)["warden-guard"] != "claimed" {
+			t.Fatalf("3D guard achievement did not settle: %+v", medal)
 		}
 		moveDungeonSpatial(t, ctx, link, connection, welcome, 1, lower)
 		fixture.call(t, http.MethodPut, base+"/dungeon-reward", guest.session.AccessToken, guestInput, nil, http.StatusConflict)
