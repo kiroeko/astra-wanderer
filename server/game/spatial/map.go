@@ -14,21 +14,29 @@ import (
 
 // Definition describes the room and its separately partitioned terrain and simulation.
 type Definition struct {
-	Scenes     string               `json:"scenes"`
-	Bounds     Box                  `json:"bounds"`
-	Camp       Point                `json:"camp"`
-	Body       Cylinder             `json:"body"`
-	Network    Reach                `json:"network_interest"`
-	Terrain    TerrainDefinition    `json:"terrain"`
-	Simulation SimulationDefinition `json:"simulation"`
-	Vaults     []Vault              `json:"vaults,omitempty"`
-	Attacks    []Attack             `json:"attacks"`
+	Scenes             string               `json:"scenes"`
+	Bounds             Box                  `json:"bounds"`
+	Camp               Point                `json:"camp"`
+	Body               Cylinder             `json:"body"`
+	Network            Reach                `json:"network_interest"`
+	Terrain            TerrainDefinition    `json:"terrain"`
+	Simulation         SimulationDefinition `json:"simulation"`
+	Vaults             []Vault              `json:"vaults,omitempty"`
+	ProjectileBlockers []Box                `json:"projectile_blockers,omitempty"`
+	Attacks            []Attack             `json:"attacks"`
 }
 
 type Guard struct {
-	Key      string `json:"key,omitempty"`
-	Position Point  `json:"position"`
-	Health   int32  `json:"health"`
+	Key      string       `json:"key,omitempty"`
+	Position Point        `json:"position"`
+	Health   int32        `json:"health"`
+	Strike   *GuardStrike `json:"strike,omitempty"`
+}
+
+type GuardStrike struct {
+	Damage     int32  `json:"damage"`
+	Range      int32  `json:"range"`
+	CooldownMS uint32 `json:"cooldown_ms"`
 }
 
 // A key grants access to one protected volume for the current seat.
@@ -73,7 +81,7 @@ func (d Definition) Validate() error {
 		d.Body.Radius < 100 || d.Body.Radius > 4_000 || d.Body.Height < 2*d.Body.Radius || d.Body.Height > 8_000 ||
 		!d.ValidPosition(d.Camp) ||
 		!d.Network.valid() || d.Network.Horizontal == 0 ||
-		len(d.Vaults) > 32 || len(d.Attacks) == 0 || len(d.Attacks) > 32 {
+		len(d.Vaults) > 32 || len(d.Attacks) == 0 || len(d.Attacks) > combat.MaxSpatialMeleeActions {
 		return fmt.Errorf("invalid spatial map bounds, body, interest or content counts")
 	}
 	if err := d.Terrain.validate(d.Bounds); err != nil {
@@ -87,6 +95,14 @@ func (d Definition) Validate() error {
 			!d.Bounds.Contains(vault.Key) || vault.Volume.Intersects(d.Body.Bounds(vault.Key)) ||
 			vault.Volume.Intersects(d.Body.Bounds(d.Camp)) || !vault.Volume.Contains(vault.Chest) {
 			return fmt.Errorf("invalid protected volume, key or chest for vault %d", i)
+		}
+	}
+	if len(d.ProjectileBlockers) > 32_768 {
+		return fmt.Errorf("too many spatial projectile blockers")
+	}
+	for _, box := range d.ProjectileBlockers {
+		if !box.Valid() || !d.Bounds.ContainsBox(box) {
+			return fmt.Errorf("invalid spatial projectile blocker")
 		}
 	}
 	attacks := map[uint32]bool{InspectVaultAction: true, combat.SwitchFighterAction: true}

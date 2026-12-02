@@ -37,6 +37,7 @@ func (s *Service) RegisterRoutes(routes GameplayRoutes) {
 	s.registerDungeonRewards(routes)
 	s.registerBossRewards(routes)
 	s.registerFormations(routes)
+	s.registerShop(routes)
 	s.registerQuests(routes)
 	s.registerPlayerObjectives(routes)
 	s.registerRevival(routes)

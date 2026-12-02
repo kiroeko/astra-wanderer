@@ -1,6 +1,8 @@
 // Package spatial defines game volumes in the shared simulation's coordinate system.
 package spatial
 
+import "math"
+
 // Point is measured in simulation units (1,000 units per meter).
 type Point struct {
 	X int32 `json:"x"`
@@ -61,22 +63,54 @@ func (b Box) Intersects(other Box) bool {
 }
 
 func (b Box) Crosses(from, to Point) bool {
+	_, _, hit := b.SegmentInterval(from, to)
+	return hit
+}
+
+func (b Box) SegmentInterval(from, to Point) (entry, exit float64, hit bool) {
 	low, high := 0.0, 1.0
 	for _, axis := range [][4]int32{{from.X, to.X, b.Min.X, b.Max.X}, {from.Y, to.Y, b.Min.Y, b.Max.Y}, {from.Z, to.Z, b.Min.Z, b.Max.Z}} {
 		start, end, lower, upper := float64(axis[0]), float64(axis[1]), float64(axis[2]), float64(axis[3])
 		if start == end {
 			if start < lower || start > upper {
-				return false
+				return 0, 0, false
 			}
 			continue
 		}
 		a, z := (lower-start)/(end-start), (upper-start)/(end-start)
 		low, high = max(low, min(a, z)), min(high, max(a, z))
 		if low > high {
-			return false
+			return 0, 0, false
 		}
 	}
-	return true
+	return low, high, true
+}
+
+// SegmentEntry resolves the first contact with a standing cylinder, including
+// its top and bottom. The broad phase can use Bounds before this narrow test.
+func (c Cylinder) SegmentEntry(feet, from, to Point) (float64, bool) {
+	entry, exit, inside := c.Bounds(feet).SegmentInterval(from, to)
+	if !inside {
+		return 0, false
+	}
+	x, z := int64(from.X)-int64(feet.X), int64(from.Z)-int64(feet.Z)
+	dx, dz := int64(to.X)-int64(from.X), int64(to.Z)-int64(from.Z)
+	radius := int64(c.Radius)
+	a := float64(dx*dx + dz*dz)
+	offset := float64(x*x + z*z - radius*radius)
+	if a == 0 {
+		return entry, offset <= 0
+	}
+	b := float64(x*dx + z*dz)
+	// Round each product before subtraction so FMA availability cannot
+	// change which side of a tangency a replay sees.
+	discriminant := float64(b*b) - float64(a*offset)
+	if discriminant < 0 {
+		return 0, false
+	}
+	root := math.Sqrt(discriminant)
+	entry, exit = max(entry, (-b-root)/a), min(exit, (-b+root)/a)
+	return entry, entry <= exit
 }
 
 func Between(a, b Point) Box {

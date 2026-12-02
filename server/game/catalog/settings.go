@@ -58,6 +58,7 @@ type Settings struct {
 	Stamina             *game.StaminaRules            `json:"stamina,omitempty"`
 	Profiles            *game.ProfileRules            `json:"profiles,omitempty"`
 	Inventory           *assets.InventoryRules        `json:"inventory,omitempty"`
+	Shop                []game.ShopOffer              `json:"shop,omitempty"`
 	WorldCombat         *exploration.EncounterScaling `json:"world_combat,omitempty"`
 	Worlds              map[string]game.WorldPolicy   `json:"worlds,omitempty"`
 	Growth              *game.GrowthRules             `json:"growth,omitempty"`

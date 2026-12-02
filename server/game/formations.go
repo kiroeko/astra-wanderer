@@ -130,6 +130,48 @@ func lockFormationSave(ctx context.Context, tx *sql.Tx, account string) error {
 	}
 }
 
+func readFormationRevision(ctx context.Context, db worldStateReader, account string) (uint64, error) {
+	var revision uint64
+	err := db.QueryRowContext(ctx, `SELECT formation_revision FROM player_saves WHERE account_id=$1`, account).Scan(&revision)
+	return revision, err
+}
+
+func nextFormationRevision(ctx context.Context, tx *sql.Tx) (uint64, error) {
+	var revision uint64
+	err := tx.QueryRowContext(ctx, `SELECT nextval('player_formation_revision')`).Scan(&revision)
+	return revision, err
+}
+
+// The room publishes its confirmed lineup with a save revision. An older
+// checkpoint cannot select a formation or overwrite the new lineup's vitals.
+func saveRoomFormation(ctx context.Context, tx *sql.Tx, account string, progress combat.FormationProgress) (bool, error) {
+	revision, err := readFormationRevision(ctx, tx, account)
+	if err != nil || progress.Revision < revision {
+		return false, err
+	}
+	formation, err := readFormation(ctx, tx, account, progress.ID)
+	if err != nil {
+		return false, err
+	}
+	if !slices.Contains(progress.Slots, progress.Active) {
+		return false, postgres.ErrConflict
+	}
+	if progress.Revision > revision {
+		if !slices.Equal(formation.Characters, progress.Slots) {
+			formation.Characters = progress.Slots
+			if _, err := writeFormation(ctx, tx, account, formation); err != nil {
+				return false, err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET formation_revision=$2 WHERE account_id=$1`, account, progress.Revision); err != nil {
+			return false, err
+		}
+	} else if !formation.Active || !slices.Equal(formation.Characters, progress.Slots) {
+		return false, postgres.ErrConflict
+	}
+	return true, selectFormation(ctx, tx, account, progress.ID, progress.Active)
+}
+
 func selectFormation(ctx context.Context, tx *sql.Tx, account, id, character string) error {
 	var current bool
 	if err := tx.QueryRowContext(ctx, `SELECT active FROM player_formations WHERE account_id=$1 AND id=$2`, account, id).Scan(&current); err != nil {

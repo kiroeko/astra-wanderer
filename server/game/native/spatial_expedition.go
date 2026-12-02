@@ -30,10 +30,14 @@ type spatialSeat struct {
 	Position             spatial.Point
 	Space                uint32 `json:",omitempty"`
 	DefaultFighter       spatialFighter
+	DefaultProfile       combat.PlayerProfile
 	Formation            *spatialFormation      `json:",omitempty"`
 	Activity             *combat.ActivityPolicy `json:",omitempty"`
 	Vaults               map[uint32]uint8
-	NextProtectionSample netcode.Tick `json:",omitempty"`
+	LastCombat           netcode.Tick     `json:",omitempty"`
+	NextProtectionSample netcode.Tick     `json:",omitempty"`
+	BeaconPrincipal      string           `json:",omitempty"`
+	Recovery             *formationBeacon `json:",omitempty"`
 }
 
 type protectionDenial struct {
@@ -64,11 +68,17 @@ type spatialState struct {
 	GuardUntil        map[uint32]netcode.Tick
 	GuardReady        map[uint32]netcode.Tick `json:",omitempty"`
 	Resident          map[uint32]spatialResident
+	NextShot          uint64                    `json:",omitempty"`
+	Flights           []spatialFlight           `json:",omitempty"`
+	Charges           []spatialCharge           `json:",omitempty"`
+	Mechanisms        *expeditionMechanismImage `json:",omitempty"`
+	MechanismCells    []netcode.ChunkID         `json:",omitempty"`
 }
 
 type spatialGuardEncounter struct {
 	Level     uint32
 	MaxHealth int32
+	Damage    int32
 }
 
 type spatialExpedition struct {
@@ -78,26 +88,36 @@ type spatialExpedition struct {
 	config netcode.RoomConfig
 	state  spatialState
 
-	regions, vaults, targets, areas, prewarm octree
-	guards                                   []spatial.Guard
-	guardCombat                              []spatialGuardCombat
-	guardRegion                              []uint32
-	regionGuards                             [][]uint32
-	regionSpaces                             []uint32
-	links                                    []spatialPrewarm
-	attacks                                  map[uint32]spatial.Attack
-	active                                   map[uint32]struct{}
-	warmActors                               map[uint32]netcode.ActorState
-	wanted                                   map[uint32]bool
-	wantedGuards                             map[uint32]struct{}
-	scratch                                  []uint32
-	connectedPlayers                         uint32
+	regions, vaults, targets, areas, prewarm, projectileBlockers octree
+	doors                                                        octree
+	doorValues                                                   []exploration.WorldObject
+	worldObjects                                                 expeditionWorldObjects
+	doorScratch                                                  []uint32
+	guards                                                       []spatial.Guard
+	guardCombat                                                  []spatial.GuardStrike
+	guardRegion                                                  []uint32
+	regionGuards                                                 [][]uint32
+	regionSpaces                                                 []uint32
+	links                                                        []spatialPrewarm
+	attacks                                                      map[uint32]spatial.Attack
+	rangedActions                                                []uint32
+	active                                                       map[uint32]struct{}
+	warmActors                                                   map[uint32]netcode.ActorState
+	wanted                                                       map[uint32]bool
+	wantedGuards                                                 map[uint32]struct{}
+	scratch                                                      []uint32
+	connectedPlayers                                             uint32
 }
 
-func SpatialExpeditionActions(def *spatial.Definition) []netcode.ActionRegistration {
-	actions := make([]netcode.ActionRegistration, 0, len(def.Attacks)+1)
-	for _, attack := range def.Attacks {
-		actions = append(actions, netcode.ActionRegistration{Kind: attack.Kind, Name: attack.Name, PayloadBytes: []int{1}})
+func SpatialExpeditionActions(layout *exploration.Layout) []netcode.ActionRegistration {
+	actions := make([]netcode.ActionRegistration, 0, len(layout.Spatial.Attacks)+len(layout.RangedSkills)+1)
+	for _, attack := range layout.Spatial.Attacks {
+		actions = append(actions, netcode.ActionRegistration{Kind: attack.Kind, Name: attack.Name,
+			PayloadBytes: []int{1}, BufferTime: attackBufferTime})
+	}
+	for _, action := range slices.Sorted(maps.Keys(layout.RangedSkills)) {
+		actions = append(actions, netcode.ActionRegistration{Kind: action, Name: layout.RangedSkills[action].Key,
+			PayloadBytes: []int{spatialProjectileCastBytes}, BufferTime: attackBufferTime})
 	}
 	return append(actions, netcode.ActionRegistration{Kind: spatial.InspectVaultAction, Name: "inspect-vault", PayloadBytes: []int{4}})
 }
@@ -116,22 +136,26 @@ func (lib *Library) NewSpatialExpedition(layout *exploration.Layout, initial []b
 	if !validDungeonScenario(layout) {
 		return nil, errors.New("invalid spatial dungeon scenario")
 	}
-	if err := def.Validate(); err != nil {
+	compiled := *layout
+	if err := compiled.PrepareSpatial(); err != nil {
 		return nil, err
 	}
+	layout = &compiled
 	simulation := &def.Simulation
 	w := &spatialExpedition{lib: lib, layout: layout, mapDef: def,
 		attacks: make(map[uint32]spatial.Attack, len(def.Attacks)), config: netcode.DefaultRoomConfig(),
-		active: make(map[uint32]struct{}), wanted: make(map[uint32]bool),
+		rangedActions: slices.Sorted(maps.Keys(layout.RangedSkills)),
+		active:        make(map[uint32]struct{}), wanted: make(map[uint32]bool),
 		wantedGuards: make(map[uint32]struct{}), warmActors: make(map[uint32]netcode.ActorState),
 		regionGuards: make([][]uint32, len(simulation.Regions)), regionSpaces: make([]uint32, len(simulation.Regions))}
 	w.config.MaxPlayers = layout.Capacity
 	w.config.MaxActors = max(w.config.MaxActors, SpatialExpeditionBodies(layout.Capacity, layout)+layout.MinimumGuardSlots())
+	w.config.MaxEventsPerTick = max(w.config.MaxEventsPerTick, SpatialExpeditionEventBudget(layout.Capacity, w.config.MaxActors, layout))
 	w.state = spatialState{Revision: def.Revision(), Seats: make(map[netcode.ActorID]*spatialSeat), NextFighter: firstFormationActor,
 		WorldRank:   exploration.WorldRank{Revision: 1, Level: 1},
 		GuardHealth: make(map[uint32]int32), GuardUntil: make(map[uint32]netcode.Tick), Resident: make(map[uint32]spatialResident)}
 	w.state.Dungeon = newDungeonCombat(layout.Dungeon, w.config.TicksPerSecond)
-	if w.state.Dungeon != nil {
+	if w.state.Dungeon != nil || layout.SpatialCampaign {
 		w.state.GuardReady = make(map[uint32]netcode.Tick)
 	}
 	for _, attack := range def.Attacks {
@@ -152,9 +176,7 @@ func (lib *Library) NewSpatialExpedition(layout *exploration.Layout, initial []b
 		regions[i] = octreeEntry{region.Bounds, uint32(i)}
 		for _, guard := range region.Guards {
 			id := uint32(len(w.guards))
-			if rule := layout.Dungeon; rule != nil {
-				w.guardCombat = append(w.guardCombat, spatialDungeonGuard(rule, rule.GuardProfiles[id+1], &guard))
-			}
+			w.guardCombat = append(w.guardCombat, spatialGuardTuning(layout, id, &guard))
 			w.guards = append(w.guards, guard)
 			w.guardRegion = append(w.guardRegion, uint32(i))
 			w.regionGuards[i] = append(w.regionGuards[i], id)
@@ -175,10 +197,22 @@ func (lib *Library) NewSpatialExpedition(layout *exploration.Layout, initial []b
 	for i, vault := range def.Vaults {
 		vaults[i] = octreeEntry{vault.Volume, uint32(i)}
 	}
+	blockers := make([]octreeEntry, len(def.ProjectileBlockers))
+	for i, box := range def.ProjectileBlockers {
+		blockers[i] = octreeEntry{box, uint32(i)}
+	}
+	var doors []octreeEntry
+	for _, object := range layout.WorldObjects {
+		if object.OpensVolume != nil {
+			doors = append(doors, octreeEntry{*object.OpensVolume, uint32(len(w.doorValues))})
+			w.doorValues = append(w.doorValues, object)
+		}
+	}
 	for _, index := range []struct {
 		tree    *octree
 		entries []octreeEntry
-	}{{&w.regions, regions}, {&w.vaults, vaults}, {&w.targets, targets}, {&w.areas, areas}, {&w.prewarm, triggers}} {
+	}{{&w.regions, regions}, {&w.vaults, vaults}, {&w.targets, targets}, {&w.areas, areas}, {&w.prewarm, triggers},
+		{&w.projectileBlockers, blockers}, {&w.doors, doors}} {
 		tree, err := lib.openOctree(def.Bounds, index.entries)
 		if err != nil {
 			_ = w.Close()
@@ -197,6 +231,9 @@ func (w *spatialExpedition) ConfigureRoom(config netcode.RoomConfig) error {
 		config.MaxEventsPerTick < SpatialExpeditionEventBudget(config.MaxPlayers, config.MaxActors, w.layout) {
 		return errors.New("spatial room cannot fit its player bodies, guards or events")
 	}
+	if err := w.layout.CheckSpatialProjectileCapacity(config.MaxPlayers); err != nil {
+		return err
+	}
 	w.config = config
 	if w.state.Dungeon.preparing() {
 		w.state.Dungeon.Deadline = netcode.Tick(w.layout.Dungeon.LoadSeconds) * netcode.Tick(config.TicksPerSecond)
@@ -212,13 +249,25 @@ func (w *spatialExpedition) Close() error {
 	w.targets.close()
 	w.areas.close()
 	w.prewarm.close()
+	w.projectileBlockers.close()
+	w.doors.close()
 	w.vaults.close()
 	w.regions.close()
 	return nil
 }
 
 func (w *spatialExpedition) InitialFrame() (netcode.Frame, error) {
-	return netcode.Frame{Actors: w.actors()}, nil
+	changes, err := w.layout.PortalRecords()
+	if err != nil {
+		return netcode.Frame{}, err
+	}
+	for _, mechanism := range w.worldObjects.resident {
+		changes = mechanism.binder.AppendRegionSeed(changes)
+	}
+	for _, flight := range w.state.Flights {
+		changes = append(changes, flight.region())
+	}
+	return netcode.Frame{Actors: w.actors(), RegionChanges: changes}, nil
 }
 
 func (w *spatialExpedition) join(change netcode.SeatChange) error {
@@ -238,14 +287,15 @@ func (w *spatialExpedition) join(change netcode.SeatChange) error {
 	if !w.validSpatialActivity(profile.Activity) {
 		return netcode.ErrInvalidAdmission
 	}
-	seat := &spatialSeat{Position: w.mapDef.Camp, Activity: profile.Activity}
+	seat := &spatialSeat{Position: w.mapDef.Camp, Activity: profile.Activity, BeaconPrincipal: profile.BeaconPrincipal}
 	if w.layout.UsesSpatialFormation() {
 		if profile.Formation == nil || w.state.NextFighter >= spatialGuardBase {
 			return errors.New("spatial campaign admission requires a formation and an available body identity")
 		}
 		seat.Formation = w.createFormation(profile.Formation, w.state.Tick)
 	} else {
-		seat.DefaultFighter = newSpatialFighter(profile, change.Actor)
+		seat.DefaultProfile = profile
+		seat.DefaultFighter = w.newSpatialFighter(profile, change.Actor)
 	}
 	if profile.Spawn != nil {
 		point := spatial.Point{X: profile.Spawn.X, Y: profile.SpawnY, Z: profile.Spawn.Z}
@@ -267,11 +317,11 @@ func (w *spatialExpedition) join(change netcode.SeatChange) error {
 }
 
 func (w *spatialExpedition) allowsPosition(from, to spatial.Point, seat *spatialSeat) bool {
-	allowed, _ := w.positionVerdict(from, to, seat)
+	allowed, _ := w.positionVerdict(from, to, seat, w.worldObjects.active)
 	return allowed
 }
 
-func (w *spatialExpedition) positionVerdict(from, to spatial.Point, seat *spatialSeat) (allowed bool, blockedVault int) {
+func (w *spatialExpedition) positionVerdict(from, to spatial.Point, seat *spatialSeat, opened map[string]bool) (allowed bool, blockedVault int) {
 	if !w.mapDef.ValidPosition(to) {
 		return false, noBlockedVault
 	}
@@ -282,11 +332,15 @@ func (w *spatialExpedition) positionVerdict(from, to spatial.Point, seat *spatia
 			return false, int(index)
 		}
 	}
-	return true, noBlockedVault
+	return !w.crossesSpatialDoor(from, to, body, opened), noBlockedVault
 }
 
 func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (netcode.Frame, error) {
 	w.state.Tick = input.Tick
+	mechanisms, _, err := w.worldObjects.applyState(w.layout, nil, input.WorldState)
+	if err != nil {
+		return netcode.Frame{}, err
+	}
 	if len(input.InitialWorldData) != 0 {
 		rank, cooldowns, err := w.layout.DecodeRoomStart(input.InitialWorldData, w.config.TicksPerSecond)
 		if err != nil || input.Tick != 1 {
@@ -337,7 +391,7 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 		if player.Position != nil && seat.fighter().Health > 0 {
 			point := spatial.Point{X: player.Position.X, Y: player.Position.Y, Z: player.Position.Z}
 			if point != previous && seat.allowsActivity(point) {
-				allowed, vault := w.positionVerdict(previous, point, seat)
+				allowed, vault := w.positionVerdict(previous, point, seat, w.worldObjects.active)
 				switch {
 				case allowed:
 					seat.Position = point
@@ -362,6 +416,7 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 		w.activateWholeDungeon()
 	}
 	frame := netcode.Frame{CommandApplied: make([]bool, len(input.Commands)), SignalResults: results}
+	w.advanceSpatialProjectiles(input.Tick, &frame, fighting)
 	for i, command := range input.Commands {
 		seat := w.state.Seats[command.Actor]
 		if seat == nil || seat.fighter().Health <= 0 || dungeon.frozen() ||
@@ -369,10 +424,9 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 			continue
 		}
 		if command.Kind == combat.SwitchFighterAction {
-			if !w.layout.ForbidCharacterSwitch && len(command.Payload) == 1 {
-				if !w.layout.ForbidCharacterSwitch && (seat.Activity == nil || !seat.Activity.LockCharacterSwitch) {
-					frame.CommandApplied[i] = w.switchFighter(seat, int(command.Payload[0]))
-				}
+			if !w.layout.ForbidCharacterSwitch && len(command.Payload) == 1 &&
+				(seat.Activity == nil || !seat.Activity.LockCharacterSwitch) {
+				frame.CommandApplied[i] = w.switchFighter(seat, int(command.Payload[0]))
 			}
 			continue
 		}
@@ -388,11 +442,20 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 				frame.CommandResponses[i] = []byte{result}
 				frame.CommandApplied[i] = true
 			}
-		} else if w.attack(command, seat, &frame.Events) {
-			frame.CommandApplied[i] = true
+		} else if attack, found := w.attacks[command.Kind]; found {
+			if len(command.Payload) == 1 && command.Payload[0] <= 3 && w.actionReady(command, seat, i, &frame) {
+				w.attack(command, seat, attack, &frame.Events)
+				frame.CommandApplied[i] = true
+			}
+		} else {
+			frame.CommandApplied[i] = w.castSpatialProjectile(command, seat, i, &frame)
 		}
 	}
 	if err := w.advanceDungeon(input, &frame); err != nil {
+		return netcode.Frame{}, err
+	}
+	w.recoverSpatialBeacons(input.Players, &frame)
+	if err := w.publishSpatialMechanisms(input, mechanisms, &frame); err != nil {
 		return netcode.Frame{}, err
 	}
 	if dungeon != nil && dungeon.Phase == combat.DungeonReturning && !wasReturning {
@@ -434,14 +497,28 @@ func (w *spatialExpedition) inspectVault(seat *spatialSeat, payload []byte) byte
 	return 0
 }
 
-func (w *spatialExpedition) attack(command netcode.Command, seat *spatialSeat, events *[]netcode.WorldEvent) bool {
-	attack, found := w.attacks[command.Kind]
-	fighter := seat.fighter()
-	if !found || w.state.Tick < fighter.Ready || len(command.Payload) != 1 || command.Payload[0] > 3 {
-		return false
+func (w *spatialExpedition) actionReady(command netcode.Command, seat *spatialSeat, index int, frame *netcode.Frame) bool {
+	ready := seat.fighter().Ready[command.Kind]
+	if w.state.Tick >= ready {
+		return true
 	}
-	fighter.Ready = w.state.Tick + w.residencyTicks(attack.CooldownMS)
+	if command.CanDefer(w.state.Tick, ready) {
+		deferCombatCommand(&frame.CommandDeferredUntil, len(frame.CommandApplied), index, ready)
+	}
+	return false
+}
+
+func (w *spatialExpedition) attack(command netcode.Command, seat *spatialSeat, attack spatial.Attack, events *[]netcode.WorldEvent) {
+	fighter := seat.fighter()
+	fighter.setReady(command.Kind, w.state.Tick+w.residencyTicks(attack.CooldownMS))
+	seat.LastCombat = w.state.Tick
+	base := (combat.FighterAttributes{}).Effective()
+	stats := seat.profile().Attributes.Effective()
+	damage := int32(min(1_000_000, (int64(attack.Damage)*int64(*stats.Damage)+int64(*base.Damage)/2)/int64(*base.Damage)))
 	event := netcode.WorldEvent{Kind: 3, Source: fighter.Actor}
+	if command.Sequence != 0 {
+		event.Origin = command.PredictionOrigin(0)
+	}
 	// Preserve the action event before any resulting defeat notifications.
 	actionEvent := len(*events)
 	*events = append(*events, netcode.WorldEvent{})
@@ -449,7 +526,15 @@ func (w *spatialExpedition) attack(command netcode.Command, seat *spatialSeat, e
 	if len(attack.Boxes) > 1 {
 		hit = make(map[uint32]struct{})
 	}
+	scale := func(length int32) int32 {
+		return int32(max(-int64(spatial.CoordinateLimit), min(int64(spatial.CoordinateLimit),
+			int64(length)*int64(*stats.Range)/int64(*base.Range))))
+	}
 	for _, shape := range attack.Boxes {
+		if damage == 0 || *stats.Range == 0 {
+			break
+		}
+		shape.Min.Z, shape.Max.Z = scale(shape.Min.Z), scale(shape.Max.Z)
 		box := attack.WorldBox(shape, seat.Position, command.Payload[0])
 		w.scratch = w.targets.query(box, w.scratch)
 		slices.Sort(w.scratch)
@@ -460,25 +545,30 @@ func (w *spatialExpedition) attack(command netcode.Command, seat *spatialSeat, e
 				w.attackOccluded(seat, w.guards[target].Position) {
 				continue
 			}
-			w.lockSpatialGuardEncounter(target)
+			dealt := w.hitSpatialGuard(target, command.Actor, fighter.Actor, damage, events)
 			// A cast applies once to each guard even if several authored boxes overlap.
 			if event.Kind == 3 {
-				event.Kind, event.Target, event.Value = 2, spatialGuardBase+netcode.ActorID(target), min(w.health(target), attack.Damage)
+				event.Kind, event.Target, event.Value = ArenaHitEvent, spatialGuardBase+netcode.ActorID(target), dealt
 			}
 			if hit != nil {
 				hit[target] = struct{}{}
-			}
-			w.damageGuard(target, attack.Damage)
-			w.addGuardContributor(target, command.Actor)
-			if w.health(target) == 0 {
-				w.state.Dungeon.recordDefeat(w.layout.Dungeon, target+1, fighter.Actor)
-				w.recordSpatialGuardDefeat(target, command.Actor, fighter.Actor, events)
 			}
 		}
 	}
 	event.Recipients = &netcode.EventRecipients{Only: []netcode.ActorID{command.Actor}}
 	(*events)[actionEvent] = event
-	return true
+}
+
+func (w *spatialExpedition) hitSpatialGuard(target uint32, seat, fighter netcode.ActorID, damage int32, events *[]netcode.WorldEvent) int32 {
+	w.lockSpatialGuardEncounter(target)
+	damage = min(w.health(target), damage)
+	w.damageGuard(target, damage)
+	w.addGuardContributor(target, seat)
+	if w.health(target) == 0 {
+		w.state.Dungeon.recordDefeat(w.layout.Dungeon, target+1, fighter)
+		w.recordSpatialGuardDefeat(target, seat, fighter, events)
+	}
+	return damage
 }
 
 func (w *spatialExpedition) lockSpatialGuardEncounter(id uint32) {
@@ -486,12 +576,13 @@ func (w *spatialExpedition) lockSpatialGuardEncounter(id uint32) {
 		return
 	}
 	rank := w.state.WorldRank.Level
-	percent, _ := w.layout.EncounterScaling.CombatPercent(rank, max(1, w.connectedPlayers))
+	percent, damagePercent := w.layout.EncounterScaling.CombatPercent(rank, max(1, w.connectedPlayers))
 	maximum := int32(min(1_000_000, (int64(w.guards[id].Health)*int64(percent)+50)/100))
+	damage := int32(min(1_000_000, (int64(w.guardCombat[id].Damage)*int64(damagePercent)+50)/100))
 	if w.state.GuardEncounters == nil {
 		w.state.GuardEncounters = make(map[uint32]spatialGuardEncounter)
 	}
-	w.state.GuardEncounters[id] = spatialGuardEncounter{Level: rank, MaxHealth: maximum}
+	w.state.GuardEncounters[id] = spatialGuardEncounter{Level: rank, MaxHealth: maximum, Damage: damage}
 	w.state.GuardHealth[id] = maximum
 }
 
@@ -555,11 +646,15 @@ func (w *spatialExpedition) refreshSpatialGuard(id uint32) bool {
 	}
 	delete(w.state.GuardCooldowns, id)
 	delete(w.state.GuardEncounters, id)
+	delete(w.state.GuardReady, id)
 	delete(w.state.GuardHealth, id)
 	return true
 }
 
 func (w *spatialExpedition) attackOccluded(seat *spatialSeat, target spatial.Point) bool {
+	if w.crossesSpatialDoor(seat.Position, target, spatial.Cylinder{Radius: 1, Height: 1}, w.worldObjects.active) {
+		return true
+	}
 	// Restricted volumes are also gameplay barriers when attacked without
 	// the key. This scratch is separate from the outer target iteration.
 	var scratch [8]uint32
@@ -578,7 +673,9 @@ func (w *spatialExpedition) health(id uint32) int32 {
 
 func (w *spatialExpedition) damageGuard(id uint32, damage int32) {
 	w.state.GuardHealth[id] = max(0, w.health(id)-damage)
-	w.warmActors[id] = w.guardState(id)
+	if _, resident := w.warmActors[id]; resident {
+		w.warmActors[id] = w.guardState(id)
+	}
 }
 
 func (w *spatialExpedition) guardState(id uint32) netcode.ActorState {
@@ -604,7 +701,14 @@ func spatialActor(id netcode.ActorID, point spatial.Point, space uint32, speed i
 	return netcode.ActorState{ID: id, X: point.X, Y: point.Y, Z: point.Z, Space: space, MoveUnitsPerTick: speed}
 }
 
-func (w *spatialExpedition) SaveReplayState() ([]byte, error) { return json.Marshal(w.state) }
+func (w *spatialExpedition) SaveReplayState() ([]byte, error) {
+	state := w.state
+	state.Mechanisms = w.worldObjects.checkpoint()
+	state.MechanismCells = slices.SortedFunc(maps.Keys(w.worldObjects.visible), func(a, b netcode.ChunkID) int {
+		return cmp.Or(cmp.Compare(a.Space, b.Space), cmp.Compare(a.X, b.X), cmp.Compare(a.Z, b.Z))
+	})
+	return json.Marshal(state)
+}
 
 func (w *spatialExpedition) RestoreReplayState(data []byte) error {
 	var state spatialState
@@ -617,13 +721,20 @@ func (w *spatialExpedition) RestoreReplayState(data []byte) error {
 		!state.Dungeon.valid(w.layout.Dungeon, state.Tick) || !state.WorldRank.Valid() || !state.GuardStage.ValidFor(len(w.guards)) {
 		return errors.New("spatial checkpoint belongs to a different map or room configuration")
 	}
+	objects, err := w.restoreSpatialMechanisms(state)
+	if err != nil {
+		return err
+	}
 	used := make(map[netcode.ActorID]bool)
 	for id, seat := range state.Seats {
 		if id == 0 || id >= firstFormationActor || seat == nil ||
 			!w.validSpatialActivity(seat.Activity) ||
 			(seat.Formation != nil) != w.layout.UsesSpatialFormation() ||
-			w.spaceAt(seat.Position) != seat.Space || !w.allowsPosition(seat.Position, seat.Position, seat) {
+			w.spaceAt(seat.Position) != seat.Space {
 			return fmt.Errorf("invalid spatial checkpoint seat %d", id)
+		}
+		if allowed, _ := w.positionVerdict(seat.Position, seat.Position, seat, objects.active); !allowed {
+			return fmt.Errorf("invalid spatial checkpoint seat position %d", id)
 		}
 		if err := seat.validFormation(state.NextFighter, state.Tick, used); err != nil {
 			return err
@@ -641,7 +752,8 @@ func (w *spatialExpedition) RestoreReplayState(data []byte) error {
 	}
 	for id, encounter := range state.GuardEncounters {
 		if int(id) >= len(w.guards) || !exploration.ValidWorldLevel(encounter.Level) ||
-			encounter.MaxHealth < w.guards[id].Health || encounter.MaxHealth > 1_000_000 {
+			encounter.MaxHealth < w.guards[id].Health || encounter.MaxHealth > 1_000_000 ||
+			encounter.Damage < w.guardCombat[id].Damage || encounter.Damage > 1_000_000 {
 			return fmt.Errorf("invalid spatial guard encounter %d", id)
 		}
 	}
@@ -675,14 +787,19 @@ func (w *spatialExpedition) RestoreReplayState(data []byte) error {
 		}
 	}
 	for id := range state.GuardReady {
-		if state.Dungeon == nil || int(id) >= len(w.guards) {
+		if state.Dungeon == nil && !w.layout.SpatialCampaign || int(id) >= len(w.guards) {
 			return fmt.Errorf("invalid spatial checkpoint guard attack %d", id)
 		}
 	}
-	if state.Dungeon != nil && state.GuardReady == nil {
+	if err := w.validateSpatialProjectiles(state); err != nil {
+		return err
+	}
+	if (state.Dungeon != nil || w.layout.SpatialCampaign) && state.GuardReady == nil {
 		state.GuardReady = make(map[uint32]netcode.Tick)
 	}
 	w.state = state
+	w.state.Mechanisms, w.state.MechanismCells = nil, nil
+	w.worldObjects = objects
 	clear(w.warmActors)
 	for id := range state.Resident {
 		w.loadRegion(id)

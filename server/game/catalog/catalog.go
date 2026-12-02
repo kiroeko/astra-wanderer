@@ -69,6 +69,10 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	for i := range layouts {
 		questLayouts[layouts[i].Key] = &layouts[i]
 	}
+	start, err = start.WithInventory(settings.Inventory, growth)
+	if err != nil {
+		return nil, fmt.Errorf("gameplay.inventory: %w", err)
+	}
 	start, err = start.WithQuests(settings.Quests, questLayouts)
 	if err != nil {
 		return nil, fmt.Errorf("gameplay.quests: %w", err)
@@ -89,9 +93,9 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	if err != nil {
 		return nil, fmt.Errorf("gameplay.profiles: %w", err)
 	}
-	start, err = start.WithInventory(settings.Inventory, growth)
+	start, err = start.WithShop(settings.Shop)
 	if err != nil {
-		return nil, fmt.Errorf("gameplay.inventory: %w", err)
+		return nil, fmt.Errorf("gameplay.shop: %w", err)
 	}
 	knownModes := make(map[string]bool, len(declarations))
 	for _, declaration := range declarations {
@@ -138,7 +142,11 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	for i := range declarations {
 		declaration := &declarations[i]
 		if layout := declaration.layout; layout != nil && layout.Spatial != nil {
-			policy, _ := start.WorldPolicy(declaration.key)
+			root := declaration.key
+			if layout.Parent != "" {
+				root = layout.Parent
+			}
+			policy, _ := start.WorldPolicy(root)
 			compiled := *layout
 			compiled.SpatialCampaign = policy.UsesSavedWorld()
 			declaration.layout = &compiled
@@ -217,8 +225,14 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			if err := validateGroundInventory(declaration.layout, inventoryRules); err != nil {
 				return nil, err
 			}
-			if len(layout.RevivalPoints) != 0 && (!defined || policy.Lifetime != game.WorldPermanent || layout.Spatial != nil) {
+			if len(layout.RevivalPoints) != 0 && (!defined || policy.Lifetime != game.WorldPermanent) {
 				return nil, fmt.Errorf("map %q requires a permanent exploration world for revival points", layout.Key)
+			}
+			if layout.Spatial != nil && len(layout.WorldObjects) != 0 && (!defined || !policy.RecordChanges) {
+				return nil, fmt.Errorf("spatial map %q requires a world that records mechanism changes", layout.Key)
+			}
+			if layout.Spatial != nil && len(layout.Portals) != 0 && (!defined || policy.Lifetime != game.WorldPermanent) {
+				return nil, fmt.Errorf("linked spatial map %q requires a permanent world", layout.Key)
 			}
 			if declaration.layout.UsesWorldRank() {
 				declaration.personalSignals = append(declaration.personalSignals, exploration.WorldRankSignal)

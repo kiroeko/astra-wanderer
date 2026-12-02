@@ -1,0 +1,177 @@
+package game
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"math"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+)
+
+func TestPostgresShopUsesExactBalanceAndAtomicReceipt(t *testing.T) {
+	store := testStore(t)
+	service, profile, _ := progressionFixture(t, store)
+	ctx := t.Context()
+	user := fixtureGameSession(t, store, profile.AccountID).Identity
+	const credit = "duplicate-credit"
+	const reward = "shop-bundle"
+	start, err := (PlayerStart{}).WithShop([]ShopOffer{
+		{Key: "bundle", Name: "Bundle", Currency: credit, Price: math.MaxUint64 - 3,
+			Reward: assets.RewardBundle{Items: []assets.ItemStack{{Key: reward, Quantity: 1000}}}},
+		{Key: "voucher", Name: "Voucher", Currency: credit, Price: 3,
+			Reward: assets.RewardBundle{Items: []assets.ItemStack{{Key: "market-voucher", Quantity: 1}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.shop = start.shop
+	grantBackpackForTest(t, service, profile.AccountID, "shop-funds", assets.RewardBundle{Currencies: assets.WalletBalances{credit: math.MaxUint64}})
+
+	type outcome struct {
+		receipt ShopExchange
+		err     error
+	}
+	replies := make(chan outcome, 2)
+	for range 2 {
+		go func() {
+			receipt, err := service.exchangeShopOffer(ctx, user, "bundle", "same-purchase")
+			replies <- outcome{receipt, err}
+		}()
+	}
+	first, repeat := <-replies, <-replies
+	if first.err != nil || repeat.err != nil || !reflect.DeepEqual(first.receipt, repeat.receipt) ||
+		first.receipt.Delivery.MailID == 0 || len(first.receipt.Delivery.Mailed) != 1 || first.receipt.Delivery.Mailed[0].Quantity != 1 {
+		t.Fatalf("exchange did not replay one full-precision purchase and overflow: %+v / %+v", first, repeat)
+	}
+	if _, err := service.exchangeShopOffer(ctx, user, "voucher", "same-purchase"); !errors.Is(err, postgres.ErrConflict) {
+		t.Fatalf("a different offer reused the receipt: %v", err)
+	}
+	if _, err := service.exchangeShopOffer(ctx, user, "bundle", "insufficient"); !errors.Is(err, errShopFunds) {
+		t.Fatalf("purchase accepted with insufficient currency: %v", err)
+	}
+
+	if _, err := store.DB().ExecContext(ctx, `ALTER TABLE player_shop_exchanges ADD CONSTRAINT test_reject_shop_receipt
+		CHECK (request_id<>'forced-shop-rollback')`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := store.DB().ExecContext(context.Background(), `ALTER TABLE player_shop_exchanges DROP CONSTRAINT test_reject_shop_receipt`); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := service.exchangeShopOffer(ctx, user, "voucher", "forced-shop-rollback"); err == nil {
+		t.Fatal("purchase succeeded after the receipt was rejected")
+	}
+	backpack, err := service.readBackpack(ctx, profile.AccountID)
+	if err != nil || backpack.Currencies[credit] != 3 || len(backpack.Items) != 1 ||
+		backpack.Items[0].Key != reward || backpack.Items[0].Quantity != assets.StackLimit {
+		t.Fatalf("failed purchase left balances or stock changed: %+v (%v)", backpack, err)
+	}
+	closed := time.Now().Add(-time.Minute)
+	service.shop[0].EndsAt = &closed
+	if receipt, err := service.exchangeShopOffer(ctx, user, "bundle", "same-purchase"); err != nil || !reflect.DeepEqual(first.receipt, receipt) {
+		t.Fatalf("closing the offer changed its saved receipt: %+v (%v)", receipt, err)
+	}
+	if _, err := service.exchangeShopOffer(ctx, user, "bundle", "after-close"); !errors.Is(err, errShopClosed) {
+		t.Fatalf("closed offer accepted an exchange: %v", err)
+	}
+}
+
+func TestPostgresQuestItemChecksConsumptionAndRetry(t *testing.T) {
+	store := testStore(t)
+	service, player, save := progressionFixture(t, store)
+	ctx := t.Context()
+	finishFixtureTutorial(t, store, player.AccountID)
+	quest := QuestDefinition{Key: "bridge-supplies", Name: "Bridge supplies", Kind: "side",
+		Reward: &QuestReward{Items: []assets.ItemStack{{Key: "quest-completion-prize", Quantity: 1}}},
+		Steps: []QuestStep{
+			{Key: "present", Mode: save.WorldMode, RequiredItems: []QuestStepItem{
+				{Key: "quest-rope", Quantity: 2, Consume: true}, {Key: "quest-pass", Quantity: 1}}},
+			{Key: "submit", Mode: save.WorldMode, RequiredItems: []QuestStepItem{{Key: "quest-pass", Quantity: 1, Consume: true}}},
+		}}
+	service.quests = append(service.quests, quest)
+	_, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
+		if err := acceptQuest(ctx, tx, player.AccountID, quest); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, setQuestParticipation(ctx, tx, player.AccountID, quest.Key, true)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt := questAttemptForTest(t, ctx, store.DB(), player.AccountID, quest.Key)
+	member := RoomObservation{ID: "item-quest-room", WorldID: save.WorldID, Owner: player.AccountID,
+		Mode: save.WorldMode, Personal: true, HasActor: true,
+		Actor: combat.WithView(netcode.ActorState{ID: 1}, &combat.View{Health: 10, MaxHealth: 10})}
+	complete := func(step string, abort error) (QuestView, error) {
+		return postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (QuestView, error) {
+			view, _, err := service.changeRoomQuestTx(ctx, tx, player.AccountID, step, completeQuestStep, member, quest, "", attempt)
+			if err != nil {
+				return view, err
+			}
+			return view, abort
+		})
+	}
+	assertStock := func(ropes, pass, prize int64) {
+		t.Helper()
+		items, err := assets.ReadItems(ctx, store.DB(), player.ID)
+		if err != nil || quantityForTest(items, "quest-rope") != ropes || quantityForTest(items, "quest-pass") != pass ||
+			quantityForTest(items, "quest-completion-prize") != prize {
+			t.Fatalf("wrong quest stock: %+v (%v)", items, err)
+		}
+	}
+	grantBackpackForTest(t, service, player.AccountID, "rope", assets.RewardBundle{Items: []assets.ItemStack{{Key: "quest-rope", Quantity: 2}}})
+	if _, err := complete("present", nil); !errors.Is(err, errQuestItemsMissing) {
+		t.Fatalf("missing condition item: %v", err)
+	}
+	assertStock(2, 0, 0)
+	grantBackpackForTest(t, service, player.AccountID, "pass", assets.RewardBundle{Items: []assets.ItemStack{{Key: "quest-pass", Quantity: 1}}})
+	for range 2 {
+		if view, err := complete("present", nil); err != nil || view.Current == nil || view.Current.Key != "submit" {
+			t.Fatalf("consumption or step retry failed: %+v (%v)", view, err)
+		}
+	}
+	assertStock(0, 1, 0)
+	rollback := errors.New("abort after fulfillment")
+	if _, err := complete("submit", rollback); !errors.Is(err, rollback) {
+		t.Fatalf("abort did not reach the transaction boundary: %v", err)
+	}
+	assertStock(0, 1, 0)
+	for range 2 {
+		if view, err := complete("submit", nil); err != nil || view.Status != "completed" || view.RewardReceipt == nil {
+			t.Fatalf("quest reward and item did not commit together: %+v (%v)", view, err)
+		}
+	}
+	assertStock(0, 0, 1)
+}
+
+func grantBackpackForTest(t *testing.T, service *Service, account, key string, reward assets.RewardBundle) {
+	t.Helper()
+	ctx := t.Context()
+	_, err := postgres.InTx(ctx, service.Store.DB(), func(tx *sql.Tx) (assets.Delivery, error) {
+		writer, err := lockPlayerBackpack(ctx, tx, account)
+		if err != nil {
+			return assets.Delivery{}, err
+		}
+		return writer.Deliver(ctx, assets.GoldCurrency, "gameplay-test", key, reward)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func quantityForTest(items []assets.ItemStack, key string) int64 {
+	for _, item := range items {
+		if item.Key == key {
+			return item.Quantity
+		}
+	}
+	return 0
+}

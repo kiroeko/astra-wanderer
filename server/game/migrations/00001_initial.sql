@@ -21,6 +21,7 @@ CREATE TABLE player_saves (
     resume_map_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (resume_map_key <> ''),
     away BOOLEAN NOT NULL DEFAULT FALSE,
     quest_revision BIGINT NOT NULL DEFAULT 0 CHECK (quest_revision >= 0),
+    formation_revision BIGINT NOT NULL DEFAULT 0 CHECK (formation_revision >= 0),
     CHECK (world_level<=unlocked_world_level AND world_level>=unlocked_world_level-1)
 );
 CREATE INDEX player_saves_protagonist_fk ON player_saves (protagonist_id);
@@ -74,6 +75,16 @@ CREATE TABLE player_stamina_restorations (
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_stamina(account_id) ON DELETE CASCADE,
     request_id VARCHAR(96) COLLATE "C" NOT NULL,
     item_key VARCHAR(64) COLLATE "C" NOT NULL,
+    response JSONB NOT NULL CHECK (jsonb_typeof(response) = 'object'),
+    PRIMARY KEY (account_id, request_id)
+);
+
+CREATE SEQUENCE player_formation_revision;
+
+CREATE TABLE player_shop_exchanges (
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,
+    request_id VARCHAR(96) COLLATE "C" NOT NULL,
+    offer_key VARCHAR(64) COLLATE "C" NOT NULL,
     response JSONB NOT NULL CHECK (jsonb_typeof(response) = 'object'),
     PRIMARY KEY (account_id, request_id)
 );

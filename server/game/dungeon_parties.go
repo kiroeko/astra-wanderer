@@ -372,17 +372,12 @@ func (s *Service) dungeonPointReach(ctx context.Context, layout *exploration.Lay
 	if layout == nil {
 		return nil, postgres.ErrNotFound
 	}
-	if layout.Spatial != nil {
-		return func(actor netcode.ActorState, point spatial.Point, radius int32) bool {
-			return withinDungeonPoint(layout, actor, point, radius)
-		}, nil
-	}
-	reachable, err := s.interactionReachability(ctx, layout, member)
+	reachable, err := interactionReachability(ctx, s.Store.DB(), layout, member)
 	if err != nil {
 		return nil, err
 	}
 	return func(actor netcode.ActorState, point spatial.Point, radius int32) bool {
-		return withinDungeonPoint(layout, actor, point, radius) && reachable(actor, exploration.Point{X: point.X, Z: point.Z})
+		return withinDungeonPoint(layout, actor, point, radius) && reachable(actor, point)
 	}, nil
 }
 

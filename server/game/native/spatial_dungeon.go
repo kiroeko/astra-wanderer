@@ -12,12 +12,16 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
-type spatialGuardCombat struct {
-	Damage, Range int32
-}
-
-func spatialDungeonGuard(rule *exploration.DungeonScenario, profile combat.FighterAttributes, guard *spatial.Guard) spatialGuardCombat {
-	tuning := spatialGuardCombat{Damage: 8, Range: 900}
+func spatialGuardTuning(layout *exploration.Layout, id uint32, guard *spatial.Guard) spatial.GuardStrike {
+	tuning := spatial.GuardStrike{Damage: 8, Range: 900, CooldownMS: 1000}
+	if guard.Strike != nil {
+		tuning = *guard.Strike
+	}
+	rule := layout.Dungeon
+	if rule == nil {
+		return tuning
+	}
+	profile := rule.GuardProfiles[id+1]
 	if profile.MaxHealth != nil {
 		guard.Health = *profile.MaxHealth
 	}
@@ -53,6 +57,8 @@ func (w *spatialExpedition) applySpatialSignals(input netcode.TickInput) []netco
 			results[i].Rejected = !w.spatialDungeonInteraction(signal.Payload, input.Players)
 		case combat.ReviveInPlaceSignal:
 			results[i].Rejected = !w.reviveSpatialFormation(signal.Payload)
+		case combat.EditFormationSignal:
+			results[i] = w.editSpatialFormation(signal.Payload)
 		case combat.DungeonReturnSignal:
 			reason := string(signal.Payload)
 			if !state.mayReturn(reason) {
@@ -85,11 +91,14 @@ func (w *spatialExpedition) spatialDungeonInteraction(payload []byte, players []
 func (w *spatialExpedition) advanceDungeon(input netcode.TickInput, frame *netcode.Frame) error {
 	state := w.state.Dungeon
 	if state == nil {
+		if w.layout.SpatialCampaign {
+			w.strikeSpatialGuards(frame)
+		}
 		return nil
 	}
 	var alive []netcode.ActorID
 	if state.Phase == combat.DungeonFighting {
-		w.strikeSpatialDungeonGuards(frame)
+		w.strikeSpatialGuards(frame)
 		for _, id := range slices.Sorted(maps.Keys(w.state.Seats)) {
 			if w.state.Seats[id].alive() {
 				alive = append(alive, id)
@@ -113,24 +122,25 @@ func (w *spatialExpedition) stopSpatialDungeonGuards() {
 
 type spatialGuardTarget struct {
 	body     *spatialFighter
+	seat     *spatialSeat
 	position spatial.Point
 	space    uint32
 }
 
-func (w *spatialExpedition) strikeSpatialDungeonGuards(frame *netcode.Frame) {
+func (w *spatialExpedition) strikeSpatialGuards(frame *netcode.Frame) {
 	if len(w.active) == 0 {
 		return
 	}
 	var targets []spatialGuardTarget
 	for _, seat := range w.state.Seats {
 		if active := seat.fighter(); active.Health > 0 {
-			targets = append(targets, spatialGuardTarget{active, seat.Position, seat.Space})
+			targets = append(targets, spatialGuardTarget{active, seat, seat.Position, seat.Space})
 		}
 		if seat.Formation != nil {
 			for i := range seat.Formation.Bodies {
 				body := &seat.Formation.Bodies[i]
 				if body.WithdrawUntil != 0 && body.Health > 0 {
-					targets = append(targets, spatialGuardTarget{&body.spatialFighter, body.LastPosition, body.LastSpace})
+					targets = append(targets, spatialGuardTarget{&body.spatialFighter, seat, body.LastPosition, body.LastSpace})
 				}
 			}
 		}
@@ -148,29 +158,40 @@ func (w *spatialExpedition) strikeSpatialDungeonGuards(frame *netcode.Frame) {
 		if closest == nil {
 			continue
 		}
-		damage := min(closest.Health, tuning.Damage)
-		closest.Health -= damage
-		w.state.GuardReady[id] = w.state.Tick + netcode.Tick(w.config.TicksPerSecond)
+		w.lockSpatialGuardEncounter(id)
+		power := tuning.Damage
+		if encounter, locked := w.state.GuardEncounters[id]; locked {
+			power = encounter.Damage
+		}
+		damage := min(closest.body.Health, power)
+		closest.body.Health -= damage
+		closest.seat.LastCombat = w.state.Tick
+		w.state.GuardReady[id] = w.state.Tick + w.residencyTicks(tuning.CooldownMS)
 		frame.Events = append(frame.Events, netcode.WorldEvent{Kind: ArenaHitEvent, Source: spatialGuardBase + netcode.ActorID(id),
-			Target: closest.Actor, Value: damage})
+			Target: closest.body.Actor, Value: damage})
 	}
 }
 
 func closestSpatialGuardTarget(w *spatialExpedition, targets []spatialGuardTarget, point spatial.Point, hitbox spatial.Box,
-	space uint32) *spatialFighter {
-	var closest *spatialFighter
+	space uint32) *spatialGuardTarget {
+	var closest *spatialGuardTarget
 	var distance int64
-	for _, target := range targets {
+	for i := range targets {
+		target := &targets[i]
 		if target.body.Health == 0 || target.space != space || !w.lib.cylinderOverlaps(target.position, w.mapDef.Body, hitbox) ||
+			w.crossesSpatialDoor(point, target.position, spatial.Cylinder{Radius: 1, Height: 1}, w.worldObjects.active) ||
 			slices.ContainsFunc(w.mapDef.Vaults, func(vault spatial.Vault) bool {
 				return !(vault.Volume.Contains(point) && vault.Volume.Contains(target.position)) && vault.Volume.Crosses(point, target.position)
 			}) {
 			continue
 		}
+		if _, safe := w.layout.RevivalAtSpatial(target.position, space, w.worldObjects.active); safe {
+			continue
+		}
 		delta := target.position.Sub(point)
 		squared := int64(delta.X)*int64(delta.X) + int64(delta.Y)*int64(delta.Y) + int64(delta.Z)*int64(delta.Z)
-		if closest == nil || squared < distance || squared == distance && target.body.Actor < closest.Actor {
-			closest, distance = target.body, squared
+		if closest == nil || squared < distance || squared == distance && target.body.Actor < closest.body.Actor {
+			closest, distance = target, squared
 		}
 	}
 	return closest

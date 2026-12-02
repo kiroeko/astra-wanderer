@@ -8,10 +8,12 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
-func (m *Layout) prepareSpatial() error {
+// PrepareSpatial compiles static indexes for a map or a replay's room data.
+func (m *Layout) PrepareSpatial() error {
 	if !validKey(m.Key) || !validLabel(m.Name) || m.Capacity < 1 || m.Capacity > netcode.MaxRoomPlayers ||
-		m.Parent != "" || m.Furnishing != nil || len(m.Portals)+len(m.Guards)+len(m.Blockers)+len(m.WorldObjects)+
-		len(m.CriticalEncounters)+len(m.CollisionLayers)+len(m.CollisionTransitions)+len(m.RangedSkills) != 0 ||
+		m.Spatial == nil || m.Furnishing != nil || m.Home || m.PlayerStart != nil ||
+		len(m.SafeReturns)+len(m.Guards)+len(m.Blockers)+
+			len(m.CriticalEncounters)+len(m.CollisionLayers)+len(m.CollisionTransitions) != 0 ||
 		!validGuardDrop(m.Drop) || m.DropAudience != "" {
 		return fmt.Errorf("invalid spatial exploration layout %q", m.Key)
 	}
@@ -21,6 +23,25 @@ func (m *Layout) prepareSpatial() error {
 	def := m.Spatial
 	if err := def.Validate(); err != nil {
 		return fmt.Errorf("spatial exploration layout %q: %w", m.Key, err)
+	}
+	if err := m.indexSpatialObjects(); err != nil {
+		return err
+	}
+	portals := make(map[string]int, len(m.Portals))
+	for i, portal := range m.Portals {
+		if _, duplicate := portals[portal.Key]; duplicate || !validKey(portal.Key) || !validLabel(portal.Name) ||
+			!validKey(portal.Destination) || portal.Radius < 1 || portal.Radius > 3_000 ||
+			!m.SpatialLandingClear(portal.SpatialPoint(), nil) {
+			return fmt.Errorf("invalid portal %q in %q", portal.Key, m.Key)
+		}
+		portals[portal.Key] = i
+	}
+	m.portalIndex = portals
+	if err := m.CheckSpatialProjectileCapacity(m.Capacity); err != nil {
+		return err
+	}
+	if err := m.validateSpatialRecovery(); err != nil {
+		return err
 	}
 	if err := m.validateWorldLoot(); err != nil {
 		return err
@@ -39,7 +60,10 @@ func (m *Layout) prepareSpatial() error {
 	collections, err := buildCollectionIndex(m.CollectionNodes, m.InterestGrid(), func(node CollectionNode) (uint32, bool) {
 		point := node.SpatialPoint()
 		return def.Simulation.SpaceAt(point), def.ValidPosition(point)
-	}, nil)
+	}, func(key string) bool {
+		_, found := m.spatialObjects.objects[key]
+		return found
+	})
 	if err != nil {
 		return err
 	}
@@ -51,6 +75,42 @@ func (m *Layout) prepareSpatial() error {
 	m.Camp = Point{X: def.Camp.X, Z: def.Camp.Z}
 	m.spatialRevision = def.Revision()
 	return nil
+}
+
+func (m Layout) validPortalArrival(p Portal) bool {
+	if m.Spatial == nil {
+		return p.ArrivalHeight == 0 && m.Walkable(p.Arrival)
+	}
+	return m.SpatialLandingClear(spatial.Point{X: p.Arrival.X, Y: p.ArrivalHeight, Z: p.Arrival.Z}, nil)
+}
+
+// SpatialLandingClear checks only authored gameplay volumes. Vault keys are
+// seat-local. They do not authorize a saved position in a newly admitted seat.
+func (m Layout) SpatialLandingClear(point spatial.Point, opened map[string]bool) bool {
+	if !m.Spatial.ValidPosition(point) {
+		return false
+	}
+	body := m.Spatial.Body.Bounds(point)
+	for _, vault := range m.Spatial.Vaults {
+		if vault.Volume.Intersects(body) {
+			return false
+		}
+	}
+	for _, door := range m.spatialObjects.doors {
+		if !opened[door.Key] && door.OpensVolume.Intersects(body) {
+			return false
+		}
+	}
+	return true
+}
+
+func (m Layout) SpatialInteractionClear(from, to spatial.Point, opened map[string]bool) bool {
+	for _, door := range m.spatialObjects.doors {
+		if !opened[door.Key] && door.OpensVolume.Crosses(from, to) {
+			return false
+		}
+	}
+	return true
 }
 
 type SceneIndex struct {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/projectile"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
@@ -30,10 +31,41 @@ type RangedSkill struct {
 type RangedSkills map[uint32]RangedSkill
 
 func (m Layout) ProjectileSkills() RangedSkills {
-	if m.RangedSkills != nil {
+	if m.RangedSkills != nil || m.Spatial != nil {
 		return m.RangedSkills
 	}
 	return DefaultRangedSkills()
+}
+
+func (m Layout) CheckSpatialProjectileCapacity(seats int) error {
+	skills := m.RangedSkills
+	if err := skills.validate(); err != nil {
+		return err
+	}
+	for _, attack := range m.Spatial.Attacks {
+		if skills[attack.Kind].Key != "" {
+			return fmt.Errorf("spatial attack %q reuses ranged action %d", attack.Name, attack.Kind)
+		}
+	}
+	fighters := seats
+	if m.UsesSpatialFormation() {
+		fighters *= combat.FormationSize
+	}
+	flights := skills.ProjectileCapacity(fighters)
+	grid := m.InterestGrid()
+	portals, err := m.PortalRecords()
+	if err != nil {
+		return err
+	}
+	base := netcode.MeasureRegionUpdate(portals)
+	cost := netcode.MeasureRegionUpdate([]netcode.RegionChange{{Record: netcode.RoomRecord{
+		Collection: spatial.ProjectileCollection, ID: "18446744073709551615", Data: make([]byte, spatial.ProjectileRecordBytes)}}})
+	if base.Records+m.spatialObjects.cost.Records+flights > grid.RecordLimit() ||
+		base.Bytes+m.spatialObjects.cost.Bytes+int64(flights)*cost.Bytes > grid.ByteLimit() ||
+		skills.ProjectileChanges(fighters) > netcode.MaxRegionChangesPerTick-WorldObjectRecordsPerTick {
+		return fmt.Errorf("spatial ranged skills cannot fit regional records for %d fighters", fighters)
+	}
+	return nil
 }
 
 func DefaultRangedSkills() RangedSkills {

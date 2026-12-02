@@ -31,7 +31,7 @@ func TestExpeditionWorldObjectProjectionUsesPersistedStateAndAOI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		changes, err := projection.publish(catalog, cells, dirty)
+		changes, err := projection.publish(catalog, catalog, catalog.Grid(), cells, dirty)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -118,7 +118,7 @@ func TestExpeditionWorldObjectGraphDrainsWholeRootsInDenseCells(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		changes, err := projection.publish(catalog, cells, dirty)
+		changes, err := projection.publish(catalog, catalog, catalog.Grid(), cells, dirty)
 		if err != nil {
 			t.Fatal(err)
 		}

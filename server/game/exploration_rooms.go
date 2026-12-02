@@ -117,15 +117,15 @@ func (s *Service) traverse(ctx context.Context, from string, caller identity.Ide
 		if !layout.CanEnter(portal, member.Actor) {
 			return admission.LinkedTransfer{}, errInteractionOutOfRange
 		}
-		reachable, err := s.interactionReachability(ctx, layout, member)
+		reachable, err := interactionReachability(ctx, s.Store.DB(), layout, member)
 		if err != nil {
 			return admission.LinkedTransfer{}, err
 		}
-		if !reachable(member.Actor, portal.Position) {
+		if !reachable(member.Actor, portal.SpatialPoint()) {
 			return admission.LinkedTransfer{}, errInteractionOutOfRange
 		}
 		return admission.LinkedTransfer{Mode: portal.Destination, PrepareAdmission: func(actor netcode.ActorState, transfer, data []byte) ([]byte, error) {
-			if !layout.CanEnter(portal, actor) || !reachable(actor, portal.Position) {
+			if !layout.CanEnter(portal, actor) || !reachable(actor, portal.SpatialPoint()) {
 				return nil, errInteractionOutOfRange
 			}
 			var vitals combat.FormationPassage
@@ -139,7 +139,7 @@ func (s *Service) traverse(ctx context.Context, from string, caller identity.Ide
 			if err := json.Unmarshal(data, &profile); err != nil {
 				return nil, err
 			}
-			profile.Spawn = &portal.Arrival
+			profile.Spawn, profile.SpawnY = &portal.Arrival, portal.ArrivalHeight
 			profile.Passage = &vitals.PassageCombat
 			if vitals.Formation != nil {
 				if err := vitals.Formation.Validate(); err != nil || vitals.Formation.Active != combat.ReadView(actor).GetCharacterId() {

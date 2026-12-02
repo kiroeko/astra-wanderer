@@ -3,6 +3,7 @@ package game
 import (
 	"context"
 	"database/sql"
+	"errors"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
@@ -86,7 +87,13 @@ func (s *Service) applyQuestDungeonOutcome(ctx context.Context, tx *sql.Tx, save
 		return false, nil
 	}
 	member := RoomObservation{ID: event.Room, Mode: event.MapKey, WorldID: saved.ID, Owner: owner, Personal: true}
-	if result.Character == "" {
+	if result.Character != "" {
+		_, err = s.advanceQuest(ctx, tx, writer, owner, cursor.Step, completeQuestDungeon, member, quest, cursor, "")
+		if err != nil && !errors.Is(err, errQuestItemsMissing) {
+			return false, err
+		}
+	}
+	if result.Character == "" || errors.Is(err, errQuestItemsMissing) {
 		if err := retireQuestWorld(ctx, tx, owner, cursor); err != nil {
 			return false, err
 		}
@@ -94,9 +101,6 @@ func (s *Service) applyQuestDungeonOutcome(ctx context.Context, tx *sql.Tx, save
 			return false, err
 		}
 	} else {
-		if _, err := s.advanceQuest(ctx, tx, writer, owner, cursor.Step, completeQuestDungeon, member, quest, cursor, ""); err != nil {
-			return false, err
-		}
 		if err := s.objectives.record(ctx, tx, objectiveEvent{Kind: objectiveDungeonClear, Map: member.Mode,
 			Key: event.DefeatKey(0), At: event.OccurredAt, Account: owner}); err != nil {
 			return false, err

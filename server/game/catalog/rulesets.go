@@ -120,7 +120,8 @@ var rulesets = []rulesetDeclaration{
 			return lib.NewSpatialExpedition(layout, initial)
 		},
 		bind: func(mode *backend.Mode, declaration modeDeclaration, _ *backend.RewardQueue, effects *outbox.Journal) {
-			if declaration.layout.Dungeon != nil || declaration.layout.DungeonGuardCount() != 0 || declaration.layout.PublishesSpatialGuardDefeats() {
+			if declaration.layout.Dungeon != nil || declaration.layout.DungeonGuardCount() != 0 ||
+				declaration.layout.PublishesSpatialGuardDefeats() || len(declaration.layout.RevivalPoints) != 0 {
 				bindWorldRewards(mode, declaration, effects)
 			}
 		},
@@ -300,7 +301,7 @@ func describeSpatialExpedition(c *Catalog, _ Settings, declaration modeDeclarati
 	}
 	admit, checkpoint := roomProgress(layout.Key, c.templates, c.growth)
 	personalAdmission := game.PersonalPositionAdmission(c.templates, c.growth)
-	actions := native.SpatialExpeditionActions(layout.Spatial)
+	actions := native.SpatialExpeditionActions(layout)
 	signals := []string{combat.ActivitySignal}
 	if layout.UsesSpatialFormation() {
 		actions = append(actions, netcode.ActionRegistration{Kind: combat.SwitchFighterAction, Name: "switch-character", PayloadBytes: []int{1}})
@@ -309,12 +310,13 @@ func describeSpatialExpedition(c *Catalog, _ Settings, declaration modeDeclarati
 		signals = append(signals, combat.DungeonInteractSignal, combat.DungeonReturnSignal)
 		checkpoint = nil
 	} else if layout.SpatialCampaign {
-		signals = append(signals, combat.ReviveInPlaceSignal)
+		signals = append(signals, combat.ReviveInPlaceSignal, combat.EditFormationSignal)
 	}
-	return backend.Mode{Name: layout.Name, PublicMap: public, AdmissionData: admit, Checkpoint: checkpoint,
+	return backend.Mode{Name: layout.Name, Parent: layout.Parent, PublicMap: public, AdmissionData: admit, Checkpoint: checkpoint,
+		PersonalWorld: layout.SpatialCampaign,
 		PersonalAdmission: func(character backend.Character, point *backend.PersonalPosition) ([]byte, error) {
 			return personalAdmission(character.Profile, point)
 		},
 		Options: netcode.RoomOptions{Initial: initial, Actions: actions, SignalNames: signals,
-			VisibleActor: layout.SpatialActorsVisible}}, nil
+			VisibleActor: layout.SpatialActorsVisible, StateGraphs: []*netcode.StateGraph{exploration.WorldObjectsGraphSchema()}}}, nil
 }

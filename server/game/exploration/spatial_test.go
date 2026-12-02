@@ -53,7 +53,7 @@ func TestSpatialSceneIndexUsesOnlyTerrainRules(t *testing.T) {
 	changed.Simulation.PrewarmLinks = nil
 	changed.Simulation.Residency.ActiveGraceMS = 3000
 	layout.Spatial = &changed
-	if err := layout.prepareSpatial(); err != nil {
+	if err := layout.PrepareSpatial(); err != nil {
 		t.Fatal(err)
 	}
 	after, ok := layout.SceneIndex(layout.spatialRevision)

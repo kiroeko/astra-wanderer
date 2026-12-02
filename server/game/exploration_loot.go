@@ -279,27 +279,28 @@ func (s *Service) pickUp(ctx context.Context, place lootLocation, dropID string,
 	if place.seat == nil {
 		return PickupReceipt{}, identity.ErrForbidden
 	}
-	var reachable func(netcode.ActorState, exploration.Point) bool
-	layout := s.layouts[place.mapKey]
-	if layout != nil && layout.Spatial == nil {
-		var err error
-		reachable, err = s.interactionReachability(ctx, layout, place.member)
-		if err != nil {
-			return PickupReceipt{}, err
-		}
-	}
 	return postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (PickupReceipt, error) {
 		profile, err := place.seat.LockCharacter(ctx, tx)
 		if err != nil {
 			return PickupReceipt{}, err
 		}
-		if layout != nil && layout.Spatial != nil {
+		layout := s.layouts[place.mapKey]
+		if layout == nil {
+			return claimNearbyLoot(ctx, tx, place, profile, dropID, actor, grid, nil)
+		}
+		reachable, err := interactionReachability(ctx, tx, layout, place.member)
+		if err != nil {
+			return PickupReceipt{}, err
+		}
+		if layout.Spatial != nil {
 			return claimLoot(ctx, tx, place, profile, dropID, func(drop Loot) bool {
-				return drop.Space == actor.Space && withinDungeonPoint(layout, actor,
-					spatial.Point{X: drop.Position.X, Y: drop.Height, Z: drop.Position.Z}, pickupRange)
+				target := spatial.Point{X: drop.Position.X, Y: drop.Height, Z: drop.Position.Z}
+				return drop.Space == actor.Space && withinDungeonPoint(layout, actor, target, pickupRange) && reachable(actor, target)
 			})
 		}
-		return claimNearbyLoot(ctx, tx, place, profile, dropID, actor, grid, reachable)
+		return claimNearbyLoot(ctx, tx, place, profile, dropID, actor, grid, func(actor netcode.ActorState, point exploration.Point) bool {
+			return reachable(actor, spatial.Point{X: point.X, Z: point.Z})
+		})
 	})
 }
 

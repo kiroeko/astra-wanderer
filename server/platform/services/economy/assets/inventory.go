@@ -62,6 +62,21 @@ func ReadItems(ctx context.Context, query assetReader, character string) ([]Item
 	return items, rows.Err()
 }
 
+// StockQuantity reads this writer's locked stock. Equipment and pending mail
+// are held separately.
+func (w Writer) StockQuantity(ctx context.Context, key string) (int64, error) {
+	if w.tx == nil || !keys.Valid(key, 64) {
+		return 0, ErrInvalid
+	}
+	var quantity int64
+	err := w.tx.QueryRowContext(ctx, `SELECT quantity FROM item_stacks WHERE character_id=$1 AND item_key=$2`,
+		w.character, key).Scan(&quantity)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return quantity, err
+}
+
 // ReadItemQuantity treats a missing stack as zero.
 func ReadItemQuantity(ctx context.Context, query interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row

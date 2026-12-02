@@ -69,11 +69,12 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 	if err := os.WriteFile(mapFile, rawMaps, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	health, damage, off := int32(11), int32(0), false
+	health, damage, off := int32(20), int32(0), false
 	reward := &game.DungeonReward{Delivery: game.DungeonRewardStation, Point: &game.DungeonRewardPoint{Position: upper, Radius: 800},
 		Grant: game.DungeonAssets{Item: assets.ItemStack{Key: "skyway-medal", Quantity: 1}}}
 	questRewards := []assets.ItemStack{{Key: "bridge-quest-keepsake", Quantity: 1}}
 	const questKey = "bridge-quest"
+	const questPass = "bridge-quest-pass"
 	quests := []game.QuestDefinition{
 		{Key: "first-steps", Name: "Tutorial", Kind: "main", AutoAccept: true, Required: true,
 			Area: &game.QuestArea{Mode: "expedition", Bounds: combat.ActivityBounds{
@@ -87,7 +88,8 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 				Interactions: []exploration.DungeonInteraction{{Key: "bridge", Position: upper, Radius: 800}}},
 			Steps: []game.QuestStep{
 				{Key: "meet", Text: "Meet by camp", Mode: "expedition", Reach: &game.QuestReach{Position: spatial.Point{X: -1500, Z: -10600}, Radius: 800}},
-				{Key: "solve", Text: "Inspect the upper bridge", Mode: questMap.Key, DungeonClear: true},
+				{Key: "solve", Text: "Inspect the upper bridge", Mode: questMap.Key, DungeonClear: true,
+					RequiredItems: []game.QuestStepItem{{Key: questPass, Quantity: 1, Consume: true}}},
 			}},
 	}
 	settings, err := json.Marshal(map[string]any{"format_version": 1, "database": map[string]string{"dsn": dsn},
@@ -107,6 +109,9 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 					Entrances: []game.DungeonEntrance{{Key: "bridge", Map: sourceLayout.Key, Position: upper, Radius: 800}},
 					Guards:    []string{"bridge-warden"}, Reward: reward,
 					GuardProfiles: map[string]combat.FighterAttributes{"bridge-warden": {MaxHealth: &health, Damage: &damage}},
+					Lineup: &game.DungeonLineup{Slots: 1, LockedSlots: []string{"cloud-trial"}, Trials: []game.DungeonTrial{
+						{Key: "cloud-trial", Template: "vanguard", Profile: json.RawMessage(`{"attributes":{"max_health":123,"attack_damage":17}}`)},
+					}},
 				}},
 				puzzle.Key: {Solo: true, Dungeon: &game.DungeonRule{StreamMap: true, Reward: reward,
 					Mechanisms: []exploration.DungeonMechanism{
@@ -180,13 +185,15 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 		}
 		joinCampaignFixture(t, ctx, client, first, nil)
 		link, connection, welcome := joinCampaignFixture(t, ctx, client, second, nil)
-		if actor := controlledFixtureActor(welcome.Baseline); actor.GetY() != upper.Y {
+		actor := controlledFixtureActor(welcome.Baseline)
+		fighter := combat.ReadView(netcode.ActorState{Data: actor.GetData()})
+		if actor.GetY() != upper.Y || fighter.GetCharacterId() != "trial.cloud-trial" || fighter.GetMaxHealth() != 123 {
 			t.Fatalf("expected the authored 3D spawn: %+v", actor)
 		}
 		snapshot := waitForUDP(t, ctx, link, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message },
 			func(packet *wire.Packet) bool {
 				return slices.ContainsFunc(packet.GetSnapshot().GetActors(), func(actor *wire.Actor) bool {
-					return actor.Id == uint32(spatialGuardBase)+1 && combat.ReadView(netcode.ActorState{Data: actor.Data}).GetMaxHealth() == 11
+					return actor.Id == uint32(spatialGuardBase)+1 && combat.ReadView(netcode.ActorState{Data: actor.Data}).GetMaxHealth() == health
 				})
 			}).GetSnapshot()
 		sendUDP(t, link, connection, &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
@@ -282,6 +289,17 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 		fixture.call(t, http.MethodDelete, "/v1/personal-worlds/"+entry.Grant.Room.WorldID+"/presence/"+pilot.character, token, nil, nil, http.StatusNoContent)
 		mainLink.Close()
 		var grant admission.Grant
+		fixture.call(t, http.MethodPost, questPath+"/enter-world", token, character, nil, http.StatusConflict)
+		if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (assets.Delivery, error) {
+			writer, err := assets.LockOwnedActiveCharacterTx(ctx, tx, pilot.session.ID, pilot.character)
+			if err != nil {
+				return assets.Delivery{}, err
+			}
+			return writer.Deliver(ctx, assets.GoldCurrency, "fixture", "bridge-quest-pass",
+				assets.RewardBundle{Items: []assets.ItemStack{{Key: questPass, Quantity: 1}}})
+		}); err != nil {
+			t.Fatal(err)
+		}
 		fixture.call(t, http.MethodPost, questPath+"/enter-world", token, character, &grant, http.StatusOK)
 		if !grant.Room.Personal || !grant.Room.Unlisted || grant.Room.Capacity != 1 {
 			t.Fatalf("quest entered a non-private or multi-seat dungeon: %+v", grant.Room)
@@ -316,16 +334,16 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 			view := readQuest()
 			return view.Status == "entered" && view.Current.Key == "solve" && view.WorldID == "" && view.RewardReceipt == nil
 		})
-		quantity := func() int64 {
+		quantity := func(key string) int64 {
 			var items int64
 			if err := store.DB().QueryRowContext(ctx, `SELECT COALESCE((SELECT quantity FROM item_stacks
-				WHERE character_id=$1 AND item_key=$2),0)`, pilot.character, questRewards[0].Key).Scan(&items); err != nil {
+				WHERE character_id=$1 AND item_key=$2),0)`, pilot.character, key).Scan(&items); err != nil {
 				t.Fatal(err)
 			}
 			return items
 		}
-		if quantity() != 0 {
-			t.Fatal("failed attempt awarded an item")
+		if quantity(questRewards[0].Key) != 0 || quantity(questPass) != 1 {
+			t.Fatal("failed attempt changed the reward or requirement items")
 		}
 		fixture.call(t, http.MethodPost, questPath+"/enter-world", token, character, &grant, http.StatusOK)
 		if grant.Room.WorldID == failedWorld {
@@ -344,8 +362,8 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 			view := readQuest()
 			return view.Status == "completed" && view.RewardReceipt != nil && slices.Equal(view.RewardReceipt.Items, questRewards)
 		})
-		if quantity() != 1 {
-			t.Fatal("the quest dungeon's completion did not credit the backpack")
+		if quantity(questRewards[0].Key) != 1 || quantity(questPass) != 0 {
+			t.Fatal("the quest dungeon's completion did not consume the pass and credit the reward")
 		}
 		var available []game.Activity
 		fixture.call(t, http.MethodGet, "/v1/activities", token, nil, &available, http.StatusOK)

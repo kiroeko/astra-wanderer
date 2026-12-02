@@ -20,6 +20,8 @@ type RewardBundle struct {
 	Currencies WalletBalances `json:"currencies,omitempty"`
 }
 
+func (reward RewardBundle) Valid() bool { return validReward(reward) }
+
 type Delivery struct {
 	RewardBundle
 	MailID int64        `json:"mail_id,string,omitempty"`

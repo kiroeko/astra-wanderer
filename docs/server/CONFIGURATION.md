@@ -316,7 +316,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 `gameplay.worlds` 按顶层地图或玩法键配置 `record_changes` 和 `lifetime`。`lifetime` 取 `permanent` 或 `temporary`。副地图沿用父地图的世界策略。起始地图默认保存变化且永久存在。其他永久世界须在 `gameplay.worlds` 声明，再由任务的 `unlock_worlds` 解锁。配置为不保存变化的临时秘境每次新开使用同一份地图定义，最后一条玩家连接断开后结束，适用于单地图模式。
 
-`room_variant` 引用任务独占的一张独立顶层地图。主线的平行场景和任务秘境默认使用 `record_changes: true`、`lifetime: "temporary"`。普通支线可配置是否保存临时场景的变化。通过地图目录配置该场景的怪物、机关、碰撞和外观。任务可用 `unlock_gates` 指定 `{ "world": "expedition", "map": "expedition", "gate": "ruins-gate" }`。对应的 `world_objects` 项应开启 `quest_only` 并定义 `opens_door`，供任务完成时解除永久地图的阻挡。
+`room_variant` 引用任务独占的一张独立顶层地图。主线的平行场景和任务秘境默认使用 `record_changes: true`、`lifetime: "temporary"`。普通支线可配置是否保存临时场景的变化。通过地图目录配置该场景的怪物、机关、碰撞和外观。任务可用 `unlock_gates` 指定 `{ "world": "expedition", "map": "expedition", "gate": "ruins-gate" }`。对应的 `world_objects` 项开启 `quest_only`，并按地图维度填写 `opens_door` 或 `opens_volume`。任务完成时解除对应的阻挡。
 
 `gameplay.quests` 声明 `main` 与 `side` 两类任务。普通主线须配置 `interact`，入口使用玩家自己的永久地图，节点沿用该世界及其副地图，或使用主线专用场景。支线可用 `manual` 在领取后手动进入、`on_accept` 在领取时开始参与，或用 `interact` 指定交互入口。支线省略 `entry` 时默认手动进入。内置林地巡查采用领取即进入。新手教程随账号创建接取并进入，节点使用起始地图。[任务流程](../requirements/QUESTS.md#任务与参与) · [世界与地图](../requirements/WORLDS.md)
 
@@ -343,12 +343,15 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
   "reward": { "items": [{ "key": "ruins-token", "quantity": 2 }], "currencies": { "gold": 50 } },
   "steps": [
     { "key": "report", "mode": "expedition", "text": "向遗迹向导回报",
-      "interaction": { "key": "ruins-guide", "position": { "x": -1500, "z": -10500 }, "radius": 500 } }
+      "interaction": { "key": "ruins-guide", "position": { "x": -1500, "z": -10500 }, "radius": 500 },
+      "required_items": [{ "key": "ruins-pass", "quantity": 1, "consume": true }] }
   ]
 }
 ```
 
-每个节点配置一类目标。对话填写 `scene` 与 `dialogue`，到达位置用 `reach`，交互用 `interaction`，击杀数量用 `defeats`，持久机关目标用 `world_objects`。服务端会检查交互键、位置和可达条件。位置和半径使用地图坐标单位，省略 `y` 时取零。`area.bounds` 使用 `min`、`max` 的 X/Z 范围，3D 地图同时填写 `min_y` 与 `max_y`。
+每个节点可以配置一类目标。对话填写 `scene` 与 `dialogue`，到达位置用 `reach`，交互用 `interaction`，击杀数量用 `defeats`，持久机关目标用 `world_objects`。服务端核对交互键、位置和可达条件。位置和半径使用地图坐标单位，省略 `y` 时取零。`area.bounds` 使用 `min`、`max` 的 X/Z 范围，3D 地图同时填写 `min_y` 与 `max_y`。
+
+`required_items` 可以独立作为节点条件，也可以与上述目标并用。每项使用背包物品键 `key` 和正整数 `quantity`，最多 16 项且键各异。重要物品的数量为 1，材料和食物可填写 1 至 999。默认核对背包实存，填写 `consume: true` 时在节点推进事务内消耗对应数量。任务秘境在入场前核对，通关结算时再核对并应用消耗。[任务道具和事务](GAMEPLAY_DESIGN.md#任务来源和玩家目标)
 
 `guard_spawns` 可筛选击杀目标，使用 2D 地图的 `guard_spawn_keys` 或 3D 地图的 `simulation.regions[].guards[].key`。专用探索任务也可用 `stage_guard_spawns` 指定每个节点启用哪些出生点。任一节点填写后，全任务启用阶段筛选，省略名单的节点为空场景。击杀节点需要启用相应出生点。若另填 `guard_spawns`，目标应包含在本节点启用的出生点中。[任务阶段与模拟](GAMEPLAY_DESIGN.md#任务来源和玩家目标)
 
@@ -428,6 +431,24 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 在 `gameplay.inventory.limits` 中设置背包的分类格数，在 `gameplay.inventory.items` 中按物品键声明类别和重要物品的销毁保护。未填写时使用首发默认上限。各节点使用相同内容。地图的普通地面掉落和采集物配置为材料。[完整配置与接口](INVENTORY.md#配置)
 
+### 商城兑换
+
+`gameplay.shop` 配置可用账号货币兑换的商品。每项填写唯一 `key`、显示 `name`、币种 `currency`、十进制字符串 `price` 和奖励 `reward`。可以提供一个或多个道具或币种。道具数量为正整数，货币数量也写成十进制字符串。可选的 `starts_at` 和 `ends_at` 使用带时区的 RFC 3339 时间，开始时刻可兑换，结束时刻起关闭。
+
+```json
+{
+  "key": "traveler-supply",
+  "name": "旅人补给",
+  "currency": "duplicate-credit",
+  "price": "20",
+  "reward": { "items": [{ "key": "enhancement-ore", "quantity": 5 }] },
+  "starts_at": "2027-01-01T00:00:00+08:00",
+  "ends_at": "2027-01-08T00:00:00+08:00"
+}
+```
+
+商品的币种键与重复获取角色或满级溢出经验实际发放的币种一致即可。各宿主读取相同的启动配置。已提交的兑换保留当时的价格和到账明细，供同一请求重试。[商城接口](GAMEPLAY_DESIGN.md#商城兑换) · [商城需求](../requirements/SHOP.md)
+
 ### 永久地图的奖励
 
 地图的 `world_loot` 可在地图范围内声明八档掉落表，档位键为 `"1"` 至 `"8"`。各档可以是空数组。配置 `world_loot` 时，地图默认奖励由它提供。`guard_loot` 各项用 `guard` 和 `ranks` 为指定守卫覆盖默认表。`guard` 从 1 开始，平面地图按 `guards` 顺序，3D 地图按模拟区域及其中守卫的顺序。每档物品键唯一，`probability` 取 0 至 10000，10000 必出。`min_quantity` 和 `max_quantity` 都包含在抽取范围中，取 1 至 10000。`direct: true` 的条目在战果入账时直接放进背包。
@@ -438,7 +459,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 ### 重生信标
 
-永久探索地图的 `revival_points` 定义信标。每项配置 `key`、`position` 和 `radius`。半径是圆形范围，单位与地图坐标相同，取值 1 到 5,000。守卫出生点须在范围外。配置 `automatic: true` 后房主首次进圈即可解锁，默认由房主在圈内交互解锁。圈子重叠时，到访按最近的圆心判定，等距按地图配置顺序。
+永久探索地图的 `revival_points` 定义信标。每项配置 `key`、`position` 和 `radius`，三维地图用 `height` 给出 Y。半径取 1 到 5,000，单位与地图相同。守卫出生点须在安全区外。配置 `automatic: true` 后房主首次进入即可解锁，默认由房主在范围内交互解锁。范围重叠时按最近的中心判定，等距按地图配置顺序。[三维地图与落点](../network/SPATIAL_WORLD.md#永久地图与安全落点)
 
 队伍在范围内每满一秒模拟时间获得一次恢复。可选的 `recovery` 对象包含 `first_level_percent` 和 `per_level_percent`，分别是世界一档时每次恢复的最大生命百分比，以及世界每升一档增加的百分点。默认 10% 和 2 个百分点。每次至少恢复 1 点，至多回到该角色的生命上限。
 

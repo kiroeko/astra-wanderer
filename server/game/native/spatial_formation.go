@@ -17,7 +17,7 @@ type spatialFighter struct {
 	Actor             netcode.ActorID
 	Health, MaxHealth int32
 	Speed             int32
-	Ready             netcode.Tick
+	Ready             map[uint32]netcode.Tick `json:",omitempty"`
 }
 
 type spatialFormationBody struct {
@@ -32,9 +32,11 @@ type spatialFormationBody struct {
 
 type spatialFormation struct {
 	ID           string
+	Revision     uint64
 	Active       int
 	ControlSince netcode.Tick
 	Bodies       []spatialFormationBody
+	Benched      map[string]spatialFormationBody `json:",omitempty"`
 }
 
 func SpatialExpeditionBodies(seats int, layout *exploration.Layout) int {
@@ -45,20 +47,52 @@ func SpatialExpeditionBodies(seats int, layout *exploration.Layout) int {
 }
 
 func SpatialExpeditionEventBudget(seats, actors int, layout *exploration.Layout) int {
-	events := seats + actors - SpatialExpeditionBodies(seats, layout)
+	fighters := SpatialExpeditionBodies(seats, layout)
+	events := fighters*len(layout.Spatial.Attacks) + min(actors-fighters, layout.Spatial.Simulation.GuardCount()) +
+		layout.RangedSkills.ProjectileCapacity(fighters)
+	for _, skill := range layout.RangedSkills {
+		if skill.ChargeMS != 0 {
+			events += fighters // One possible cancellation per fighter and action.
+		}
+	}
+	if len(layout.RevivalPoints) != 0 {
+		events += seats
+	}
 	if layout.Dungeon != nil {
 		events++
 	}
 	return events
 }
 
-func newSpatialFighter(profile combat.PlayerProfile, actor netcode.ActorID) spatialFighter {
+func (w *spatialExpedition) newSpatialFighter(profile combat.PlayerProfile, actor netcode.ActorID) spatialFighter {
 	stats := profile.Attributes.Effective()
 	health := *stats.MaxHealth
 	if profile.Health != nil {
 		health = min(health, *profile.Health)
 	}
-	return spatialFighter{Actor: actor, Health: health, MaxHealth: *stats.MaxHealth, Speed: *stats.MoveSpeed}
+	fighter := spatialFighter{Actor: actor, Health: health, MaxHealth: *stats.MaxHealth, Speed: *stats.MoveSpeed}
+	if p := profile.Passage; p != nil {
+		for action, wait := range p.ActionWait {
+			if _, melee := w.attacks[action]; melee || w.canUseSpatialProjectile(action, profile) {
+				fighter.setReady(action, w.state.Tick+passageTicks(wait, p.TickRate, w.config.TicksPerSecond))
+			}
+		}
+	}
+	return fighter
+}
+
+func (f *spatialFighter) setReady(action uint32, tick netcode.Tick) {
+	if f.Ready == nil {
+		f.Ready = make(map[uint32]netcode.Tick)
+	}
+	f.Ready[action] = tick
+}
+
+func (s *spatialSeat) profile() combat.PlayerProfile {
+	if s.Formation != nil {
+		return s.Formation.Bodies[s.Formation.Active].Profile
+	}
+	return s.DefaultProfile
 }
 
 func (s *spatialSeat) fighter() *spatialFighter {
@@ -76,9 +110,9 @@ func (s *spatialSeat) alive() bool {
 }
 
 func (w *spatialExpedition) createFormation(entry *combat.FormationAdmission, tick netcode.Tick) *spatialFormation {
-	f := &spatialFormation{ID: entry.ID, ControlSince: tick, Bodies: make([]spatialFormationBody, len(entry.Members))}
+	f := &spatialFormation{ID: entry.ID, Revision: entry.Revision, ControlSince: tick, Bodies: make([]spatialFormationBody, len(entry.Members))}
 	for i, member := range entry.Members {
-		f.Bodies[i] = spatialFormationBody{FormationMember: member, spatialFighter: newSpatialFighter(member.Profile, 0)}
+		f.Bodies[i] = spatialFormationBody{FormationMember: member, spatialFighter: w.newSpatialFighter(member.Profile, 0)}
 		if entry.Active == member.ID {
 			f.Active = i
 		}
@@ -105,9 +139,10 @@ func (w *spatialExpedition) advanceFormation(seat *spatialSeat, observing bool) 
 		}
 	}
 	if !w.state.Dungeon.frozen() && f.Bodies[f.Active].Health == 0 {
-		next := slices.IndexFunc(f.Bodies, func(body spatialFormationBody) bool { return body.Health > 0 })
-		if next >= 0 {
-			w.switchFighter(seat, next)
+		for offset := 1; offset < len(f.Bodies); offset++ {
+			if w.switchFighter(seat, (f.Active+offset)%len(f.Bodies)) {
+				break
+			}
 		}
 	}
 	if observing && !w.state.Dungeon.frozen() && f.Bodies[f.Active].Health > 0 {
@@ -139,16 +174,12 @@ func (w *spatialExpedition) appendSeatActors(actors []netcode.ActorState, id net
 	f := seat.Formation
 	if f == nil {
 		body := seat.fighter()
-		return append(actors, combat.WithView(spatialActor(id, seat.Position, seat.Space, body.Speed), &combat.View{
-			Health: body.Health, MaxHealth: body.MaxHealth, AttackReadyTick: uint64(body.Ready),
-		}))
+		return append(actors, combat.WithView(spatialActor(id, seat.Position, seat.Space, body.Speed), w.fighterView(body, seat.DefaultProfile)))
 	}
-	progress := combat.FormationProgress{ID: f.ID, Active: f.Bodies[f.Active].ID,
-		Slots: make([]string, 0, len(f.Bodies)), Health: make(map[string]int32, len(f.Bodies)),
+	progress := combat.FormationProgress{ID: f.ID, Revision: f.Revision, Active: f.Bodies[f.Active].ID,
+		Slots: make([]string, 0, len(f.Bodies)), Health: make(map[string]int32, len(f.Bodies)+len(f.Benched)),
 		Dungeon: w.state.Dungeon.view(w.layout.Dungeon, !seat.alive())}
-	for i := range f.Bodies {
-		body := &f.Bodies[i]
-		progress.Slots = append(progress.Slots, body.ID)
+	addProgress := func(body *spatialFormationBody) {
 		progress.Health[body.ID] = body.Health
 		if body.ControlTicks != 0 {
 			if progress.Control == nil {
@@ -156,6 +187,14 @@ func (w *spatialExpedition) appendSeatActors(actors []netcode.ActorState, id net
 			}
 			progress.Control.Ticks[body.ID] = body.ControlTicks
 		}
+	}
+	for _, body := range f.Benched {
+		addProgress(&body)
+	}
+	for i := range f.Bodies {
+		body := &f.Bodies[i]
+		progress.Slots = append(progress.Slots, body.ID)
+		addProgress(body)
 		if body.WithdrawUntil != 0 {
 			actors = append(actors, w.spatialBodyActor(body, body.LastPosition, body.LastSpace, true))
 		}
@@ -173,8 +212,16 @@ func (w *spatialExpedition) spatialBodyActor(body *spatialFormationBody, point s
 	}
 	actor := spatialActor(body.Actor, point, space, speed)
 	actor.MotionRevision = body.Motion
-	return combat.WithView(actor, &combat.View{Health: body.Health, MaxHealth: body.MaxHealth,
-		AttackReadyTick: uint64(body.Ready), CharacterId: body.ID, CharacterTemplate: body.Template, Withdrawing: withdrawing})
+	view := w.fighterView(&body.spatialFighter, body.Profile)
+	view.CharacterId, view.CharacterTemplate, view.Withdrawing = body.ID, body.Template, withdrawing
+	return combat.WithView(actor, view)
+}
+
+func (w *spatialExpedition) fighterView(body *spatialFighter, profile combat.PlayerProfile) *combat.View {
+	return &combat.View{Health: body.Health, MaxHealth: body.MaxHealth,
+		AttackReadyTick:   uint64(body.Ready[w.mapDef.Attacks[0].Kind]),
+		RangedDamageBonus: profile.RangedDamageBonus, ProjectileSkills: w.spatialSkillViews(body, profile),
+		HitRadius: uint32(w.mapDef.Body.Radius)}
 }
 
 func (w *spatialExpedition) CaptureSeatTransfer(id netcode.ActorID) ([]byte, error) {
@@ -183,11 +230,22 @@ func (w *spatialExpedition) CaptureSeatTransfer(id netcode.ActorID) ([]byte, err
 		return nil, netcode.ErrSignalRejected
 	}
 	f := seat.Formation
-	profile := combat.FormationAdmission{ID: f.ID, Active: f.Bodies[f.Active].ID, Members: make([]combat.FormationMember, 0, len(f.Bodies))}
+	profile := combat.FormationAdmission{ID: f.ID, Revision: f.Revision, Active: f.Bodies[f.Active].ID,
+		Members: make([]combat.FormationMember, 0, len(f.Bodies))}
 	for i := range f.Bodies {
 		body := &f.Bodies[i]
 		member, health := body.FormationMember, body.Health
-		member.Profile.Health, member.Profile.Passage = &health, nil
+		member.Profile.Health = &health
+		member.Profile.Passage = &combat.PassageCombat{Health: health, TickRate: w.config.TicksPerSecond}
+		for action, ready := range body.Ready {
+			if ready <= w.state.Tick {
+				continue
+			}
+			if member.Profile.Passage.ActionWait == nil {
+				member.Profile.Passage.ActionWait = make(map[uint32]uint32)
+			}
+			member.Profile.Passage.ActionWait[action] = uint32(ready - w.state.Tick)
+		}
 		profile.Members = append(profile.Members, member)
 	}
 	return json.Marshal(combat.FormationPassage{Formation: &profile, PassageCombat: combat.PassageCombat{
@@ -196,7 +254,7 @@ func (w *spatialExpedition) CaptureSeatTransfer(id netcode.ActorID) ([]byte, err
 
 func (w *spatialExpedition) reviveSpatialFormation(payload []byte) bool {
 	var revive combat.ReviveInPlace
-	if !w.layout.SpatialCampaign || w.state.Dungeon != nil || json.Unmarshal(payload, &revive) != nil || revive.Beacon != "" {
+	if !w.layout.SpatialCampaign || w.state.Dungeon != nil || json.Unmarshal(payload, &revive) != nil {
 		return false
 	}
 	for _, seat := range w.state.Seats {
@@ -205,11 +263,20 @@ func (w *spatialExpedition) reviveSpatialFormation(payload []byte) bool {
 		if active.Actor != revive.Actor || active.Motion != revive.Revision || seat.alive() {
 			continue
 		}
+		if revive.Beacon != "" {
+			beacon, found := w.layout.Revival(revive.Beacon)
+			landing := beacon.SpatialPoint()
+			if !found || !seat.allowsActivity(landing) || !w.allowsPosition(landing, landing, seat) {
+				return false
+			}
+			seat.Position, seat.Space = landing, w.spaceAt(landing)
+		}
 		for i := range formation.Bodies {
 			body := &formation.Bodies[i]
 			body.Health = body.MaxHealth
 		}
 		active.Motion++
+		seat.Recovery = nil
 		return true
 	}
 	return false
@@ -218,7 +285,10 @@ func (w *spatialExpedition) reviveSpatialFormation(payload []byte) bool {
 func (s *spatialSeat) validFormation(next netcode.ActorID, tick netcode.Tick, used map[netcode.ActorID]bool) error {
 	f := s.Formation
 	if f == nil {
-		if s.DefaultFighter.Health <= 0 || s.DefaultFighter.Health > s.DefaultFighter.MaxHealth || s.DefaultFighter.Speed < 0 {
+		stats := s.DefaultProfile.Attributes.Effective()
+		if s.DefaultProfile.Validate() != nil || s.DefaultProfile.Formation != nil ||
+			s.DefaultFighter.Health < 0 || s.DefaultFighter.Health > s.DefaultFighter.MaxHealth ||
+			s.DefaultFighter.MaxHealth != *stats.MaxHealth || s.DefaultFighter.Speed != *stats.MoveSpeed {
 			return errors.New("invalid spatial player checkpoint")
 		}
 		return nil
@@ -226,7 +296,7 @@ func (s *spatialSeat) validFormation(next netcode.ActorID, tick netcode.Tick, us
 	if f.Active < 0 || f.Active >= len(f.Bodies) || f.ControlSince > tick {
 		return errors.New("invalid spatial formation checkpoint")
 	}
-	entry := combat.FormationAdmission{ID: f.ID, Active: f.Bodies[f.Active].ID}
+	entry := combat.FormationAdmission{ID: f.ID, Revision: f.Revision, Active: f.Bodies[f.Active].ID}
 	for i, body := range f.Bodies {
 		entry.Members = append(entry.Members, body.FormationMember)
 		present := i == f.Active || body.WithdrawUntil != 0
@@ -239,6 +309,18 @@ func (s *spatialSeat) validFormation(next netcode.ActorID, tick netcode.Tick, us
 		}
 		if present {
 			used[body.Actor] = true
+		}
+	}
+	for id, body := range f.Benched {
+		stats := body.Profile.Attributes.Effective()
+		if body.ID != id || body.Actor != 0 || body.WithdrawUntil != 0 || body.Speed != *stats.MoveSpeed ||
+			body.MaxHealth != *stats.MaxHealth || body.Health < 0 || body.Health > body.MaxHealth ||
+			slices.ContainsFunc(f.Bodies, func(active spatialFormationBody) bool { return active.ID == id }) {
+			return errors.New("invalid benched spatial fighter")
+		}
+		benched := combat.FormationAdmission{ID: f.ID, Active: id, Members: []combat.FormationMember{body.FormationMember}}
+		if err := benched.Validate(); err != nil {
+			return err
 		}
 	}
 	return entry.Validate()

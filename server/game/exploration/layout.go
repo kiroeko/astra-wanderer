@@ -39,12 +39,18 @@ func (r Rect) valid() bool {
 }
 
 type Portal struct {
-	Key         string `json:"key"`
-	Name        string `json:"name"`
-	Position    Point  `json:"position"`
-	Arrival     Point  `json:"arrival"`
-	Radius      int32  `json:"radius"`
-	Destination string `json:"destination"`
+	Key           string `json:"key"`
+	Name          string `json:"name"`
+	Position      Point  `json:"position"`
+	Arrival       Point  `json:"arrival"`
+	Height        int32  `json:"height,omitempty"`
+	ArrivalHeight int32  `json:"arrival_height,omitempty"`
+	Radius        int32  `json:"radius"`
+	Destination   string `json:"destination"`
+}
+
+func (p Portal) SpatialPoint() spatial.Point {
+	return spatial.Point{X: p.Position.X, Y: p.Height, Z: p.Position.Z}
 }
 
 type Drop struct {
@@ -64,6 +70,7 @@ type Layout struct {
 	Camp                        Point                 `json:"camp"`
 	PlayerStart                 *Point                `json:"player_start,omitempty"`
 	SafeReturns                 []Rect                `json:"safe_returns,omitempty"`
+	SpatialSafeReturns          []spatial.Box         `json:"spatial_safe_returns,omitempty"`
 	RevivalPoints               []RevivalPoint        `json:"revival_points,omitempty"`
 	Blockers                    []Rect                `json:"blockers"`
 	Guards                      []Point               `json:"guards"`
@@ -89,28 +96,30 @@ type Layout struct {
 	Spatial                     *spatial.Definition   `json:"spatial,omitempty"`
 	SpatialCampaign             bool                  `json:"spatial_campaign,omitempty"` // compiled for a saved campaign map
 	spatialCollections          collectionIndex
+	spatialObjects              worldObjectIndex
 	portalIndex                 map[string]int
 	collision                   *CollisionCatalog
 	spatialRevision             string
 }
 
 type MapView struct {
-	Key                   string            `json:"key"`
-	Revision              string            `json:"revision"`
-	Name                  string            `json:"name"`
-	Bounds                Rect              `json:"bounds"`
-	Camp                  Point             `json:"camp"`
-	Indoor                bool              `json:"indoor"`
-	Home                  bool              `json:"home,omitempty"`
-	FurnitureItems        []FurnitureType   `json:"furniture_items,omitempty"`
-	RevivalPoints         []RevivalPoint    `json:"revival_points,omitempty"`
-	CellSize              int32             `json:"cell_size"`
-	PuzzleDoors           bool              `json:"puzzle_doors,omitempty"`
-	PreviewGuardDrop      *GuardDropPreview `json:"preview_guard_drop,omitempty"`
-	NoGuardLootPreview    []netcode.ActorID `json:"no_guard_loot_preview,omitempty"`
-	RangedSkills          RangedSkills      `json:"ranged_skills"`
-	Spatial               *spatial.View     `json:"spatial,omitempty"`
-	ForbidCharacterSwitch bool              `json:"forbid_character_switch,omitempty"`
+	Key                   string              `json:"key"`
+	Revision              string              `json:"revision"`
+	Name                  string              `json:"name"`
+	Bounds                Rect                `json:"bounds"`
+	Camp                  Point               `json:"camp"`
+	Indoor                bool                `json:"indoor"`
+	Home                  bool                `json:"home,omitempty"`
+	FurnitureItems        []FurnitureType     `json:"furniture_items,omitempty"`
+	RevivalPoints         []RevivalPoint      `json:"revival_points,omitempty"`
+	CellSize              int32               `json:"cell_size"`
+	PuzzleDoors           bool                `json:"puzzle_doors,omitempty"`
+	PreviewGuardDrop      *GuardDropPreview   `json:"preview_guard_drop,omitempty"`
+	NoGuardLootPreview    []netcode.ActorID   `json:"no_guard_loot_preview,omitempty"`
+	RangedSkills          RangedSkills        `json:"ranged_skills"`
+	Spatial               *spatial.View       `json:"spatial,omitempty"`
+	MechanismLocations    []MechanismLocation `json:"mechanism_locations,omitempty"`
+	ForbidCharacterSwitch bool                `json:"forbid_character_switch,omitempty"`
 }
 
 type GuardDropPreview struct {
@@ -146,14 +155,16 @@ func (m *Layout) View() (MapView, error) {
 	if m.Spatial != nil {
 		if m.spatialRevision == "" {
 			copy := *m
-			if err := copy.prepareSpatial(); err != nil {
+			if err := copy.PrepareSpatial(); err != nil {
 				return MapView{}, err
 			}
 			m = &copy
 		}
 		view := m.Spatial.View()
 		return MapView{Key: m.Key, Name: m.Name, Bounds: m.Bounds, Camp: m.Camp, CellSize: m.InterestGrid().CellSize,
-			Revision: m.spatialRevision, Spatial: &view}, nil
+			Revision: m.spatialRevision, Spatial: &view, RangedSkills: m.ProjectileSkills(),
+			ForbidCharacterSwitch: m.ForbidCharacterSwitch, RevivalPoints: slices.Clone(m.RevivalPoints),
+			Indoor: m.Parent != "", PuzzleDoors: m.HasSpatialDoors(), MechanismLocations: m.mechanismLocations()}, nil
 	}
 	catalog, err := m.CollisionCatalog()
 	if err != nil {
@@ -194,8 +205,11 @@ func (m Layout) Portal(key string) (Portal, bool) {
 }
 
 // CanEnter applies the expedition's life, visibility and distance rules.
-// Authored expedition portals occupy space zero.
 func (m Layout) CanEnter(portal Portal, actor netcode.ActorState) bool {
+	if m.Spatial != nil {
+		at := spatial.Point{X: actor.X, Y: actor.Y, Z: actor.Z}
+		return combat.ReadView(actor).GetHealth() > 0 && m.Spatial.CanInteract(at, portal.SpatialPoint(), actor.Space, portal.Radius)
+	}
 	return combat.ReadView(actor).GetHealth() > 0 && m.RecordGrid != nil &&
 		m.RecordGrid.InView(actor, 0, portal.Position.X, portal.Position.Z) &&
 		WithinRadius(portal.Position, actor, portal.Radius)
@@ -218,6 +232,9 @@ func (m Layout) PortalRecords() ([]netcode.RegionChange, error) {
 		if err != nil {
 			return nil, err
 		}
+		if m.Spatial != nil {
+			change.Space = m.Spatial.Simulation.SpaceAt(p.SpatialPoint())
+		}
 		changes = append(changes, change)
 	}
 	return changes, nil
@@ -228,8 +245,9 @@ func portalRecord(ordinal int, p Portal) (netcode.RegionChange, error) {
 		Key      string `json:"key"`
 		Name     string `json:"name"`
 		Position Point  `json:"position"`
+		Height   int32  `json:"height,omitempty"`
 		Radius   int32  `json:"radius"`
-	}{p.Key, p.Name, p.Position, p.Radius}
+	}{p.Key, p.Name, p.Position, p.Height, p.Radius}
 	data, err := json.Marshal(public)
 	if err != nil {
 		return netcode.RegionChange{}, err
@@ -249,7 +267,12 @@ func (m Layout) RoomInitial() ([]byte, error) {
 		}
 		m.RangedSkills = m.ProjectileSkills()
 	} else if m.spatialRevision == "" {
-		if err := m.prepareSpatial(); err != nil {
+		if err := m.PrepareSpatial(); err != nil {
+			return nil, err
+		}
+	}
+	if m.Spatial != nil {
+		if err := m.CheckSpatialProjectileCapacity(m.Capacity); err != nil {
 			return nil, err
 		}
 	}
@@ -278,6 +301,9 @@ func (m Layout) Walkable(point Point) bool {
 }
 
 func (m Layout) Validate() error {
+	if m.Spatial != nil {
+		return m.PrepareSpatial()
+	}
 	_, err := m.compileCollision()
 	return err
 }
@@ -296,6 +322,7 @@ func (m Layout) compileCollision() (*CollisionCatalog, error) {
 	if !validKey(m.Key) || !validLabel(m.Name) || m.Capacity < 1 || m.Capacity > netcode.MaxRoomPlayers ||
 		!m.Bounds.valid() || len(m.Guards) > maxMapGuards ||
 		len(m.CollisionLayers) >= maxMapLayers || len(m.CollisionTransitions) > maxMapTransitions ||
+		len(m.SpatialSafeReturns) != 0 ||
 		m.DetectionRange < 1 || m.DetectionRange > 32_000 {
 		return nil, fmt.Errorf("invalid exploration layout %q", m.Key)
 	}
@@ -322,7 +349,7 @@ func (m Layout) compileCollision() (*CollisionCatalog, error) {
 	keys := make(map[string]bool, len(m.Portals))
 	for _, p := range m.Portals {
 		if !validKey(p.Key) || keys[p.Key] || !validLabel(p.Name) || !validKey(p.Destination) ||
-			p.Radius < 1 || p.Radius > 3_000 || !collision.Walkable(0, p.Position) {
+			p.Radius < 1 || p.Radius > 3_000 || p.Height != 0 || p.ArrivalHeight != 0 || !collision.Walkable(0, p.Position) {
 			return nil, fmt.Errorf("invalid portal %q in %q", p.Key, m.Key)
 		}
 		keys[p.Key] = true
@@ -396,7 +423,7 @@ func Load(path string) ([]Layout, error) {
 		grid := m.InterestGrid()
 		m.RecordGrid = &grid
 		if m.Spatial != nil {
-			if err := m.prepareSpatial(); err != nil {
+			if err := m.PrepareSpatial(); err != nil {
 				return nil, err
 			}
 		} else {
@@ -429,7 +456,7 @@ func Load(path string) ([]Layout, error) {
 		}
 		for _, p := range m.Portals {
 			dest, found := byKey[p.Destination]
-			if !found || dest.Spatial != nil || !dest.Walkable(p.Arrival) ||
+			if !found || (m.Spatial != nil) != (dest.Spatial != nil) || !dest.validPortalArrival(p) ||
 				!(m.Parent == "" && dest.Parent == m.Key || m.Parent == dest.Key && dest.Parent == "") {
 				return nil, fmt.Errorf("invalid destination for portal %q in %q", p.Key, m.Key)
 			}

@@ -100,8 +100,10 @@ func TestActivityRestrictionReachesFighterAdmittedInSameTick(t *testing.T) {
 		Max: combat.SpawnPosition{X: old.X + 10, Z: old.Z + 200},
 	}}
 	players := []netcode.PlayerInput{{Actor: seat, Observing: true, Move: netcode.Direction{X: 1}}}
+	replacement := single("bravo")
+	replacement.Revision = 1
 	changed := dungeonTick(t, w, netcode.TickInput{Players: players, Signals: []netcode.RoomSignal{
-		{Name: combat.EditFormationSignal, Payload: encode(combat.FormationEdit{Seat: seat, Formation: single("bravo")})},
+		{Name: combat.EditFormationSignal, Payload: encode(combat.FormationEdit{Seat: seat, Formation: replacement})},
 		{Name: combat.ActivitySignal, Payload: encode(combat.ActivityUpdate{Seat: seat, Policy: policy})},
 	}})
 	newBody := dungeonFighter(t, changed, seat)

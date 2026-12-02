@@ -38,6 +38,9 @@ func (w *formationExpedition) stageFormationSignals(input netcode.TickInput, tra
 				return nil, nil, err
 			}
 			results[index].Rejected = !changed
+			if changed {
+				results[index].Payload = []byte(w.forms[edit.Seat].Active)
+			}
 		case combat.ReviveInPlaceSignal:
 			if w.dungeon != nil {
 				results[index].Rejected = true
@@ -134,8 +137,19 @@ func (w *formationExpedition) formationRevival(form *formationSeat, revive comba
 
 func (w *formationExpedition) editFormation(input *netcode.TickInput, edit combat.FormationEdit) (bool, error) {
 	form := w.forms[edit.Seat]
-	if form == nil || w.layout.ForbidCharacterSwitch || form.Activity != nil && form.Activity.LockCharacterSwitch ||
-		form.LastCombat != 0 && input.Tick-form.LastCombat <= netcode.Tick(w.rate)*5 {
+	if form == nil || edit.Formation.Revision <= form.Revision || w.layout.ForbidCharacterSwitch ||
+		form.Activity != nil && form.Activity.LockCharacterSwitch {
+		return false, nil
+	}
+	newSlots := make([]string, 0, len(edit.Formation.Members))
+	for _, member := range edit.Formation.Members {
+		newSlots = append(newSlots, member.ID)
+	}
+	if form.ID == edit.Formation.ID && slices.Equal(form.Slots, newSlots) {
+		form.Revision = edit.Formation.Revision
+		return true, nil
+	}
+	if form.LastCombat != 0 && input.Tick-form.LastCombat <= netcode.Tick(w.rate)*5 {
 		return false, nil
 	}
 	for _, body := range form.Fighters {
@@ -147,11 +161,11 @@ func (w *formationExpedition) editFormation(input *netcode.TickInput, edit comba
 	if index := slices.Index(w.players, current.Actor); index < 0 || w.fighters[index].health <= 0 {
 		return false, nil
 	}
-	newSlots := make([]string, 0, len(edit.Formation.Members))
+	var introduced []string
 	for _, member := range edit.Formation.Members {
-		newSlots = append(newSlots, member.ID)
 		if form.Fighters[member.ID] == nil {
 			form.Fighters[member.ID] = &formationFighter{FormationMember: member}
+			introduced = append(introduced, member.ID)
 		}
 	}
 	oldSlots := form.Slots
@@ -170,6 +184,9 @@ func (w *formationExpedition) editFormation(input *netcode.TickInput, edit comba
 		}
 		if !changed {
 			form.Slots = oldSlots
+			for _, id := range introduced {
+				delete(form.Fighters, id)
+			}
 			return false, nil
 		}
 		// Leaving the lineup happens only after combat and withdrawal end.
@@ -178,6 +195,6 @@ func (w *formationExpedition) editFormation(input *netcode.TickInput, edit comba
 			return false, err
 		}
 	}
-	form.ID = edit.Formation.ID
+	form.ID, form.Revision = edit.Formation.ID, edit.Formation.Revision
 	return true, nil
 }

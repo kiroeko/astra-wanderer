@@ -58,6 +58,10 @@ func (s SimulationDefinition) validate(world Box, body Cylinder) error {
 				s.areaAt(guard.Position) != region.Area || guard.Health < 1 || guard.Health > 1_000_000 {
 				return fmt.Errorf("invalid guard in simulation region %q", region.ID)
 			}
+			if attack := guard.Strike; attack != nil && (attack.Damage < 0 || attack.Damage > 1_000_000 ||
+				attack.Range < 1 || attack.Range > 32_000 || attack.CooldownMS < 50 || attack.CooldownMS > 60_000) {
+				return fmt.Errorf("invalid guard attack in simulation region %q", region.ID)
+			}
 		}
 	}
 	return validateLinks(s.PrewarmLinks, areas, regions)

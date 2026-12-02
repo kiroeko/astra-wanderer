@@ -49,18 +49,19 @@ func (area QuestArea) motionBounds() *combat.ActivityBounds {
 }
 
 type QuestStep struct {
-	Key          string                          `json:"key"`
-	Text         string                          `json:"text"`
-	Mode         string                          `json:"mode"`
-	Scene        string                          `json:"scene,omitempty"`
-	Dialogue     string                          `json:"dialogue,omitempty"`
-	Reach        *QuestReach                     `json:"reach,omitempty"`
-	Interaction  *exploration.DungeonInteraction `json:"interaction,omitempty"`
-	DungeonClear bool                            `json:"dungeon_clear,omitempty"`
-	Defeats      int                             `json:"defeats,omitempty"`
-	GuardSpawns  []string                        `json:"guard_spawns,omitempty"`
-	StageGuards  []string                        `json:"stage_guard_spawns,omitempty"`
-	WorldObjects []string                        `json:"world_objects,omitempty"`
+	Key           string                          `json:"key"`
+	Text          string                          `json:"text"`
+	Mode          string                          `json:"mode"`
+	Scene         string                          `json:"scene,omitempty"`
+	Dialogue      string                          `json:"dialogue,omitempty"`
+	Reach         *QuestReach                     `json:"reach,omitempty"`
+	Interaction   *exploration.DungeonInteraction `json:"interaction,omitempty"`
+	DungeonClear  bool                            `json:"dungeon_clear,omitempty"`
+	Defeats       int                             `json:"defeats,omitempty"`
+	GuardSpawns   []string                        `json:"guard_spawns,omitempty"`
+	StageGuards   []string                        `json:"stage_guard_spawns,omitempty"`
+	WorldObjects  []string                        `json:"world_objects,omitempty"`
+	RequiredItems []QuestStepItem                 `json:"required_items,omitempty"`
 }
 
 type QuestReach struct {
@@ -265,6 +266,7 @@ func (start PlayerStart) WithQuests(content []QuestDefinition, layouts map[strin
 	seen := make(map[string]bool, len(content))
 	variants := make(map[string]bool)
 	required := 0
+	inventory := start.inventoryRules()
 	for _, quest := range start.quests {
 		if !keys.Valid(quest.Key, 64) || seen[quest.Key] || quest.Name == "" || len(quest.Name) > 192 || len(quest.Steps) == 0 || len(quest.Steps) > 64 ||
 			quest.Kind != "main" && quest.Kind != "side" || quest.PlayerXP < 0 || quest.PlayerXP > exploration.MaxPlayerXPAward {
@@ -326,7 +328,8 @@ func (start PlayerStart) WithQuests(content []QuestDefinition, layouts map[strin
 				quest.Required && step.Mode != start.mode ||
 				quest.RoomVariant != "" && quest.Dungeon == nil && quest.RoomVariant != step.Mode ||
 				quest.Dungeon != nil && (quest.RoomVariant == step.Mode) != step.DungeonClear ||
-				kinds != 1 || len(step.GuardSpawns) != 0 && step.Defeats == 0 {
+				kinds > 1 || kinds == 0 && len(step.RequiredItems) == 0 || len(step.GuardSpawns) != 0 && step.Defeats == 0 ||
+				!validQuestStepItems(step.RequiredItems, inventory) {
 				return PlayerStart{}, fmt.Errorf("quest %q has an invalid step %q", quest.Key, step.Key)
 			}
 			steps[step.Key] = true
@@ -360,7 +363,7 @@ func (start PlayerStart) WithQuests(content []QuestDefinition, layouts map[strin
 				if step.Dialogue != "" || !validWorldObjectFilter(layout, step.WorldObjects) {
 					return PlayerStart{}, fmt.Errorf("quest %q has an invalid world object objective in %q", quest.Key, step.Key)
 				}
-			} else if !keys.Valid(step.Scene, 64) || !keys.Valid(step.Dialogue, 64) {
+			} else if kinds == 0 && step.Dialogue != "" || kinds == 1 && (!keys.Valid(step.Scene, 64) || !keys.Valid(step.Dialogue, 64)) {
 				return PlayerStart{}, fmt.Errorf("quest %q has an invalid dialogue in %q", quest.Key, step.Key)
 			}
 		}
@@ -423,6 +426,7 @@ func cloneQuests(quests []QuestDefinition) questCatalog {
 			quest.Steps[j].GuardSpawns = slices.Clone(quest.Steps[j].GuardSpawns)
 			quest.Steps[j].StageGuards = slices.Clone(quest.Steps[j].StageGuards)
 			quest.Steps[j].WorldObjects = slices.Clone(quest.Steps[j].WorldObjects)
+			quest.Steps[j].RequiredItems = slices.Clone(quest.Steps[j].RequiredItems)
 			if quest.Steps[j].Reach != nil {
 				reach := *quest.Steps[j].Reach
 				quest.Steps[j].Reach = &reach

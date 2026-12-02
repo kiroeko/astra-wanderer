@@ -192,7 +192,7 @@ func (r *expeditionResidency) update(e *expedition, input netcode.TickInput) ([]
 	if err := r.updateGuards(e, active); err != nil {
 		return nil, err
 	}
-	objects, err := e.worldObjects.publish(e.catalog, visible, mechanisms)
+	objects, err := e.worldObjects.publish(e.catalog, e.catalog, grid, visible, mechanisms)
 	if err != nil {
 		return nil, err
 	}

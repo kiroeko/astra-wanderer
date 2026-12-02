@@ -25,6 +25,7 @@ func TestSpatialWorldUsesLockedLootRankAndRefreshesOnDemand(t *testing.T) {
 	scaling := exploration.DefaultEncounterScaling()
 	layout.EncounterScaling = &scaling
 	layout.OrdinaryGuardRespawnSeconds = 1
+	layout.GuardSpawnKeys = []string{"ground", "bridge", "ledge", "underground"}
 	layout.WorldLoot = make(exploration.WorldLootTable)
 	for rank := uint32(1); rank <= exploration.MaxWorldLevel; rank++ {
 		layout.WorldLoot[rank] = []exploration.LootEntry{{Item: "bridge-material", Probability: exploration.DropProbabilityScale,

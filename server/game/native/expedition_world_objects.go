@@ -29,6 +29,13 @@ type expeditionMechanismProjection struct {
 	active bool
 }
 
+type mechanismProjectionSource interface {
+	WorldObject(string) (exploration.WorldObject, bool)
+	WorldObjectGraphID(string) string
+	WorldObjectSpace(exploration.WorldObject) uint32
+	ForEachWorldObject(netcode.ChunkID, func(exploration.WorldObject))
+}
+
 func (r *expeditionWorldObjects) applyState(layout *exploration.Layout, catalog *exploration.CollisionCatalog,
 	state *netcode.WorldStateInput) (map[string]struct{}, bool, error) {
 	if len(layout.WorldObjects) == 0 || state == nil {
@@ -57,7 +64,7 @@ func (r *expeditionWorldObjects) applyState(layout *exploration.Layout, catalog 
 	r.active = active
 	doorsChanged := false
 	for _, key := range slices.Sorted(maps.Keys(changed)) {
-		if catalog.DefinesPuzzleDoor(key) {
+		if catalog != nil && catalog.DefinesPuzzleDoor(key) {
 			doorsChanged = true
 			if active[key] == r.doors[key] {
 				r.pending.Cancel(doorQueuePrefix + key)
@@ -69,8 +76,8 @@ func (r *expeditionWorldObjects) applyState(layout *exploration.Layout, catalog 
 	return changed, doorsChanged, nil
 }
 
-func (r *expeditionWorldObjects) publish(catalog *exploration.CollisionCatalog, visible map[netcode.ChunkID]struct{},
-	changed map[string]struct{}) ([]netcode.RegionChange, error) {
+func (r *expeditionWorldObjects) publish(source mechanismProjectionSource, catalog *exploration.CollisionCatalog,
+	grid netcode.RecordGrid, visible map[netcode.ChunkID]struct{}, changed map[string]struct{}) ([]netcode.RegionChange, error) {
 	if r.active == nil {
 		return nil, nil
 	}
@@ -80,23 +87,22 @@ func (r *expeditionWorldObjects) publish(catalog *exploration.CollisionCatalog, 
 	mark := func(object exploration.WorldObject) { changed[object.Key] = struct{}{} }
 	for cell := range r.visible {
 		if _, stays := visible[cell]; !stays {
-			catalog.ForEachWorldObject(cell, mark)
+			source.ForEachWorldObject(cell, mark)
 		}
 	}
 	for cell := range visible {
 		if _, was := r.visible[cell]; !was {
-			catalog.ForEachWorldObject(cell, mark)
+			source.ForEachWorldObject(cell, mark)
 		}
 	}
 	r.visible = visible
 
-	grid := catalog.Grid()
 	for _, key := range slices.Sorted(maps.Keys(changed)) {
-		object, known := catalog.WorldObject(key)
+		object, known := source.WorldObject(key)
 		if !known {
 			continue
 		}
-		_, show := visible[grid.ChunkAt(0, object.Position.X, object.Position.Z)]
+		_, show := visible[grid.ChunkAt(source.WorldObjectSpace(object), object.Position.X, object.Position.Z)]
 		published := r.resident[key]
 		switch {
 		case show && (published == nil || published.active != r.active[key]):
@@ -109,11 +115,12 @@ func (r *expeditionWorldObjects) publish(catalog *exploration.CollisionCatalog, 
 	}
 	limit := netcode.RegionUpdateCost{Records: exploration.WorldObjectRecordsPerTick, Bytes: exploration.WorldObjectBytesPerTick}
 	return r.pending.Flush(limit, func(key string, remove bool) (netcode.RegionUpdate, error) {
-		return r.prepare(catalog, key, remove)
+		return r.prepare(source, catalog, key, remove)
 	})
 }
 
-func (r *expeditionWorldObjects) prepare(catalog *exploration.CollisionCatalog, key string, remove bool) (netcode.RegionUpdate, error) {
+func (r *expeditionWorldObjects) prepare(source mechanismProjectionSource, catalog *exploration.CollisionCatalog,
+	key string, remove bool) (netcode.RegionUpdate, error) {
 	if door, ok := strings.CutPrefix(key, doorQueuePrefix); ok {
 		return netcode.RegionUpdate{Changes: catalog.AppendDoorChanges(nil, door, !remove), Commit: func() {
 			if remove {
@@ -133,10 +140,10 @@ func (r *expeditionWorldObjects) prepare(catalog *exploration.CollisionCatalog, 
 		}
 		return update, nil
 	}
-	object, _ := catalog.WorldObject(key) // Only catalogued roots enter the queue.
+	object, _ := source.WorldObject(key) // Only catalogued roots enter the queue.
 	active := r.active[key]
 	if entry == nil {
-		view := object.MechanismView(catalog.WorldObjectGraphID(key), active)
+		view := object.MechanismView(source.WorldObjectGraphID(key), active)
 		binder, err := view.BindStateGraph(0)
 		if err != nil {
 			return netcode.RegionUpdate{}, err
@@ -144,7 +151,7 @@ func (r *expeditionWorldObjects) prepare(catalog *exploration.CollisionCatalog, 
 		entry = &expeditionMechanismProjection{view: view, binder: binder}
 	}
 	entry.view.Active = active
-	update, err := entry.binder.PrepareRegionUpdate(0, object.Position.X, object.Position.Z)
+	update, err := entry.binder.PrepareRegionUpdate(source.WorldObjectSpace(object), object.Position.X, object.Position.Z)
 	if err != nil {
 		return netcode.RegionUpdate{}, err
 	}

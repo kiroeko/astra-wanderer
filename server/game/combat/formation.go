@@ -21,9 +21,10 @@ type FormationMember struct {
 }
 
 type FormationAdmission struct {
-	ID      string            `json:"id"`
-	Active  string            `json:"active"`
-	Members []FormationMember `json:"members"`
+	ID       string            `json:"id"`
+	Active   string            `json:"active"`
+	Revision uint64            `json:"revision,omitempty"`
+	Members  []FormationMember `json:"members"`
 }
 
 func (f FormationAdmission) Validate() error {
@@ -57,12 +58,13 @@ type FormationPassage struct {
 }
 
 type FormationProgress struct {
-	ID      string            `json:"id"`
-	Active  string            `json:"active"`
-	Slots   []string          `json:"slots"`
-	Health  map[string]int32  `json:"health"`
-	Control *FormationControl `json:"control,omitempty"`
-	Dungeon *DungeonProgress  `json:"dungeon,omitempty"`
+	ID       string            `json:"id"`
+	Active   string            `json:"active"`
+	Slots    []string          `json:"slots"`
+	Revision uint64            `json:"revision,omitempty"`
+	Health   map[string]int32  `json:"health"`
+	Control  *FormationControl `json:"control,omitempty"`
+	Dungeon  *DungeonProgress  `json:"dungeon,omitempty"`
 }
 
 type FormationControl struct {

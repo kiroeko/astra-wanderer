@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
@@ -69,7 +70,7 @@ func (s *Service) saveFormation(w http.ResponseWriter, r *http.Request, user ide
 				return Formation{}, err
 			}
 			if !slices.Equal(current.Characters, draft.Characters) {
-				if s.HasFormationSeat != nil {
+				if current.Active && s.HasFormationSeat != nil {
 					held, err := s.HasFormationSeat(ctx, tx, user.ID)
 					if err != nil {
 						return Formation{}, err
@@ -165,8 +166,9 @@ func (s *Service) selectSavedFormation(w http.ResponseWriter, r *http.Request, u
 
 func (s *Service) applyRoomFormation(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
 	var input struct {
-		Seat      string `json:"character_id"`
-		Formation string `json:"formation_id"`
+		Seat       string   `json:"character_id"`
+		Formation  string   `json:"formation_id"`
+		Characters []string `json:"character_ids,omitempty"`
 	}
 	if err := httpjson.Read(w, r, &input); err != nil || !keys.Valid(input.Seat, 64) || !keys.Valid(input.Formation, 64) {
 		return postgres.ErrInvalid
@@ -174,37 +176,71 @@ func (s *Service) applyRoomFormation(w http.ResponseWriter, r *http.Request, use
 	if s.SignalRoom == nil || s.Exploration == nil {
 		return postgres.ErrNotFound
 	}
-	ctx := r.Context()
+	// Once queued, the authority may apply the edit even if the HTTP client
+	// leaves. Give the applied lineup time to commit in the same request.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
+	defer cancel()
 	var selected Formation
 	err := s.Exploration.WithMember(r.PathValue("room"), user, input.Seat, func(seat ExplorationSeat) error {
 		member := seat.Observation()
 		if !member.HasActor || member.Actor.ControlledBy == 0 {
 			return errFormationInCombat
 		}
-		admission, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (combat.FormationAdmission, error) {
+		var err error
+		selected, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (Formation, error) {
 			if _, err := seat.LockCharacter(ctx, tx); err != nil {
-				return combat.FormationAdmission{}, err
+				return Formation{}, err
 			}
-			var err error
-			selected, err = readFormation(ctx, tx, user.ID, input.Formation)
+			if err := lockFormationSave(ctx, tx, user.ID); err != nil {
+				return Formation{}, err
+			}
+			selected, err := readFormation(ctx, tx, user.ID, input.Formation)
 			if err != nil {
-				return combat.FormationAdmission{}, err
+				return Formation{}, err
+			}
+			if input.Characters != nil {
+				selected.Characters = input.Characters
+			}
+			if err := validateFormation(selected); err != nil {
+				return Formation{}, err
+			}
+			save, err := readPlayerSave(ctx, tx, user.ID)
+			if err != nil {
+				return Formation{}, err
+			}
+			if err := s.checkCampaignFormation(ctx, tx, user.ID, selected, save.ProtagonistID); err != nil {
+				return Formation{}, err
 			}
 			active := formationLead(selected, combat.ReadView(member.Actor).GetCharacterId())
-			return s.formationAdmission(ctx, tx, user.ID, selected, active)
+			admission, err := s.formationAdmission(ctx, tx, user.ID, selected, active)
+			if err != nil {
+				return Formation{}, err
+			}
+			admission.Revision, err = nextFormationRevision(ctx, tx)
+			if err != nil {
+				return Formation{}, err
+			}
+			payload, err := json.Marshal(combat.FormationEdit{Seat: member.Actor.ControlledBy, Formation: admission})
+			if err != nil {
+				return Formation{}, err
+			}
+			result, err := s.SignalRoom(ctx, member.ID, combat.EditFormationSignal, payload)
+			if errors.Is(err, netcode.ErrSignalRejected) || errors.Is(err, netcode.ErrSignalUnsupported) {
+				return Formation{}, errFormationInCombat
+			}
+			if err != nil {
+				return Formation{}, err
+			}
+			progress := combat.FormationProgress{ID: selected.ID, Slots: selected.Characters, Active: string(result), Revision: admission.Revision}
+			if current, err := saveRoomFormation(ctx, tx, user.ID, progress); err != nil || !current {
+				if err == nil {
+					err = postgres.ErrConflict
+				}
+				return Formation{}, err
+			}
+			selected.Active = true
+			return selected, nil
 		})
-		if err != nil {
-			return err
-		}
-		payload, err := json.Marshal(combat.FormationEdit{Seat: member.Actor.ControlledBy, Formation: admission})
-		if err != nil {
-			return err
-		}
-		_, err = s.SignalRoom(ctx, member.ID, combat.EditFormationSignal, payload)
-		if errors.Is(err, netcode.ErrSignalRejected) || errors.Is(err, netcode.ErrSignalUnsupported) {
-			return errFormationInCombat
-		}
-		selected.Active = err == nil
 		return err
 	})
 	return httpjson.OK(w, selected, err)
@@ -219,7 +255,26 @@ func formationLead(formation Formation, current string) string {
 
 func (s *Service) selectCampaignFormation(ctx context.Context, tx *sql.Tx, account string, formation Formation, save PlayerSave) error {
 	lead := formationLead(formation, save.ResumeCharacterID)
-	if !slices.Contains(formation.Characters, save.ProtagonistID) {
+	if err := s.checkCampaignFormation(ctx, tx, account, formation, save.ProtagonistID); err != nil {
+		return err
+	}
+	if !save.Away && lead != save.ResumeCharacterID {
+		if err := worlds.WritePersonalPosition(ctx, tx, save.WorldID, lead, save.ResumeMap, save.Position); err != nil {
+			return err
+		}
+	}
+	revision, err := nextFormationRevision(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET formation_revision=$2 WHERE account_id=$1`, account, revision); err != nil {
+		return err
+	}
+	return selectFormation(ctx, tx, account, formation.ID, lead)
+}
+
+func (s *Service) checkCampaignFormation(ctx context.Context, tx *sql.Tx, account string, formation Formation, protagonist string) error {
+	if !slices.Contains(formation.Characters, protagonist) {
 		cursors, err := readQuestCursors(ctx, tx, account)
 		if err != nil {
 			return err
@@ -230,10 +285,5 @@ func (s *Service) selectCampaignFormation(ctx context.Context, tx *sql.Tx, accou
 			}
 		}
 	}
-	if !save.Away && lead != save.ResumeCharacterID {
-		if err := worlds.WritePersonalPosition(ctx, tx, save.WorldID, lead, save.ResumeMap, save.Position); err != nil {
-			return err
-		}
-	}
-	return selectFormation(ctx, tx, account, formation.ID, lead)
+	return nil
 }

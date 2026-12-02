@@ -30,7 +30,7 @@ func (start PlayerStart) validateQuestWorldUnlocks(layouts map[string]*explorati
 						layout.Key != region.World && layout.Parent != region.World {
 						return fmt.Errorf("quest %q requires a region gate outside world %q", quest.Key, region.World)
 					}
-					if gate, found := layout.WorldObject(region.Gate); !found || gate.OpensDoor == nil {
+					if gate, found := layout.WorldObject(region.Gate); !found || !gate.OpensPassage() {
 						return fmt.Errorf("quest %q requires unknown region gate %q", quest.Key, region.Gate)
 					}
 				}
@@ -49,7 +49,7 @@ func (start PlayerStart) validateQuestWorldUnlocks(layouts map[string]*explorati
 				return fmt.Errorf("quest %q unlocks a gate outside its permanent world", quest.Key)
 			}
 			gate, exists := layout.WorldObject(unlock.Gate)
-			if !exists || !gate.QuestOnly || gate.OpensDoor == nil {
+			if !exists || !gate.QuestOnly || !gate.OpensPassage() {
 				return fmt.Errorf("quest %q requires a quest-controlled gate %q on map %q", quest.Key, unlock.Gate, unlock.Map)
 			}
 		}

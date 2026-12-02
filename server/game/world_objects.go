@@ -57,10 +57,6 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller i
 		if object.QuestOnly {
 			return nil, identity.ErrForbidden
 		}
-		catalog, err := layout.CollisionCatalog()
-		if err != nil {
-			return nil, err
-		}
 		prior, err := previousWorldObjectAction(ctx, tx, world.ID, character, request)
 		if err != nil {
 			return nil, err
@@ -75,13 +71,11 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller i
 		if !member.HasActor || !layout.CanActivate(object, member.Actor) {
 			return nil, errInteractionOutOfRange
 		}
-		var opened map[string]bool
-		if catalog.HasPuzzleDoors() {
-			if opened, err = exploration.OpenMechanisms(world.Data, layout.Key); err != nil {
-				return nil, err
-			}
+		reachable, err := interactionReachability(ctx, tx, layout, member)
+		if err != nil {
+			return nil, err
 		}
-		if !catalog.InteractionSegmentClear(exploration.Point{X: member.Actor.X, Z: member.Actor.Z}, object.Position, opened) {
+		if !reachable(member.Actor, object.SpatialPoint()) {
 			return nil, errInteractionOutOfRange
 		}
 		data, changed, err := exploration.ActivateWorldObject(world.Data, layout.Key, object.Key)

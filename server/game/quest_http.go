@@ -380,7 +380,7 @@ func (s *Service) changeRoomQuestTx(ctx context.Context, tx *sql.Tx, account, st
 
 func (s *Service) advanceQuest(ctx context.Context, tx *sql.Tx, writer assets.Writer, account, step string, action questAction,
 	member RoomObservation, quest QuestDefinition, cursor questCursor, interaction string) (questCursor, error) {
-	updated, err := s.applyQuestAction(ctx, tx, account, step, action, member, quest, cursor, interaction)
+	updated, err := s.applyQuestAction(ctx, tx, writer, account, step, action, member, quest, cursor, interaction)
 	if err != nil {
 		return questCursor{}, err
 	}
@@ -421,10 +421,11 @@ func (s *Service) advanceQuest(ctx context.Context, tx *sql.Tx, writer assets.Wr
 }
 
 func (s *Service) questUsesBackpack(quest QuestDefinition) bool {
-	return quest.Reward != nil || quest.PlayerXP > 0 || s.progression.breakthroughRank(quest.Key) != 0
+	return quest.Reward != nil || quest.PlayerXP > 0 || s.progression.breakthroughRank(quest.Key) != 0 ||
+		slices.ContainsFunc(quest.Steps, func(step QuestStep) bool { return len(step.RequiredItems) != 0 })
 }
 
-func (s *Service) applyQuestAction(ctx context.Context, tx *sql.Tx, account, requestedStep string, action questAction,
+func (s *Service) applyQuestAction(ctx context.Context, tx *sql.Tx, writer assets.Writer, account, requestedStep string, action questAction,
 	member RoomObservation, quest QuestDefinition, cursor questCursor, interaction string) (questCursor, error) {
 	if action == enterQuest || action == exitQuest {
 		return s.changeQuestParticipation(ctx, tx, account, member, quest, cursor, action == enterQuest, interaction)
@@ -490,8 +491,11 @@ func (s *Service) applyQuestAction(ctx context.Context, tx *sql.Tx, account, req
 					return questCursor{}, errQuestObjective
 				}
 			}
-		} else if action != completeQuestDungeon && !cursor.Playing {
+		} else if step.Dialogue != "" && !cursor.Playing {
 			return questCursor{}, errQuestObjective
+		}
+		if err := applyQuestStepItems(ctx, writer, quest.Key, cursor.Attempt, step); err != nil {
+			return questCursor{}, err
 		}
 		cursor.Playing = false
 		if current+1 == len(quest.Steps) {
@@ -568,21 +572,11 @@ func (s *Service) questInteractionAt(ctx context.Context, tx *sql.Tx, member Roo
 	if layout == nil || !member.HasActor || !withinDungeonPoint(layout, member.Actor, position, radius) {
 		return reject
 	}
-	if layout.Spatial != nil {
-		return nil
-	}
-	collision, err := layout.CollisionCatalog()
+	reachable, err := interactionReachability(ctx, tx, layout, member)
 	if err != nil {
 		return err
 	}
-	var opened map[string]bool
-	if member.Personal && collision.HasPuzzleDoors() {
-		if opened, err = readOpenMechanisms(ctx, tx, member.WorldID, member.Mode); err != nil {
-			return err
-		}
-	}
-	if !collision.InteractionSegmentClear(exploration.Point{X: member.Actor.X, Z: member.Actor.Z},
-		exploration.Point{X: position.X, Z: position.Z}, opened) {
+	if !reachable(member.Actor, position) {
 		return reject
 	}
 	return nil

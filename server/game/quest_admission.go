@@ -168,6 +168,15 @@ func (s *Service) prepareQuestVariant(ctx context.Context, account, key string, 
 			(quest.Kind == "main" || quest.Dungeon != nil) && !cursor.Entered {
 			return nil, errQuestEntry
 		}
+		if step := quest.Steps[quest.stepIndex(cursor.Step)]; step.DungeonClear && len(step.RequiredItems) != 0 {
+			writer, err := lockPlayerBackpack(ctx, tx, account)
+			if err != nil {
+				return nil, err
+			}
+			if err := checkQuestStepItems(ctx, writer, step.RequiredItems); err != nil {
+				return nil, err
+			}
+		}
 		if s.worldPolicies[quest.RoomVariant].RecordChanges {
 			if err := createQuestWorld(ctx, tx, account, quest, &cursor); err != nil {
 				return nil, err

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -162,7 +163,7 @@ func (s *Service) claimCollection(ctx context.Context, room string, caller ident
 				return CollectionReceipt{}, err
 			}
 			var opened map[string]bool
-			if catalog != nil && (catalog.HasPuzzleDoors() || node.RequiresMechanism != "") {
+			if node.RequiresMechanism != "" || catalog != nil && catalog.HasPuzzleDoors() || layout.HasSpatialDoors() {
 				opened, err = readOpenMechanisms(ctx, tx, place.worldID, place.mapKey)
 				if err != nil {
 					return CollectionReceipt{}, err
@@ -170,6 +171,9 @@ func (s *Service) claimCollection(ctx context.Context, room string, caller ident
 			}
 			reachable := inRange && (catalog == nil ||
 				catalog.InteractionSegmentClear(exploration.Point{X: actor.X, Z: actor.Z}, node.Position, opened))
+			if reachable && layout.Spatial != nil {
+				reachable = layout.SpatialInteractionClear(spatial.Point{X: actor.X, Y: actor.Y, Z: actor.Z}, node.SpatialPoint(), opened)
+			}
 			return s.claimCollectionTx(ctx, tx, place, profile, node, generation, reachable, opened)
 		})
 		return err

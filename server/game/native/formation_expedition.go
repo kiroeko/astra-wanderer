@@ -25,6 +25,7 @@ type formationFighter struct {
 
 type formationSeat struct {
 	ID              string
+	Revision        uint64
 	Active          string
 	Slots           []string
 	Fighters        map[string]*formationFighter
@@ -145,7 +146,7 @@ func (w *formationExpedition) stageSeats(input netcode.TickInput, translated *ne
 			return err
 		}
 		f := profile.Formation
-		form := &formationSeat{ID: f.ID, Active: f.Active, Activity: profile.Activity, ControlSince: input.Tick, BeaconPrincipal: profile.BeaconPrincipal,
+		form := &formationSeat{ID: f.ID, Revision: f.Revision, Active: f.Active, Activity: profile.Activity, ControlSince: input.Tick, BeaconPrincipal: profile.BeaconPrincipal,
 			Fighters: make(map[string]*formationFighter, len(f.Members))}
 		for _, character := range f.Members {
 			form.Slots = append(form.Slots, character.ID)
@@ -407,7 +408,7 @@ func (w *formationExpedition) projectFormation(frame *netcode.Frame) {
 		indices[actor.ID] = i
 	}
 	for seat, form := range w.forms {
-		progress := combat.FormationProgress{ID: form.ID, Active: form.Active, Slots: form.Slots,
+		progress := combat.FormationProgress{ID: form.ID, Revision: form.Revision, Active: form.Active, Slots: form.Slots,
 			Health: make(map[string]int32, len(form.Fighters))}
 		if w.dungeon != nil {
 			progress.Dungeon = w.dungeon.view(w.layout.Dungeon, !w.livingFormation(form))
@@ -488,7 +489,7 @@ func (w *formationExpedition) CaptureSeatTransfer(actor netcode.ActorID) ([]byte
 	if err != nil {
 		return nil, err
 	}
-	memberStates := &combat.FormationAdmission{ID: form.ID, Active: form.Active, Members: make([]combat.FormationMember, 0, len(form.Slots))}
+	memberStates := &combat.FormationAdmission{ID: form.ID, Revision: form.Revision, Active: form.Active, Members: make([]combat.FormationMember, 0, len(form.Slots))}
 	for _, id := range form.Slots {
 		body := form.Fighters[id]
 		member := body.FormationMember

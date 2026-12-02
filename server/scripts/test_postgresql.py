@@ -54,6 +54,10 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/game", "TestPostgresQuestEntryUsesCommittedRoomPosition"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestMainExplicitRestart"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestRequirementsAndDirectReward"),
+    (f"{SERVER_MODULE}/game", "TestPostgresQuestItemChecksConsumptionAndRetry"),
+    (f"{SERVER_MODULE}/game", "TestPostgresShopUsesExactBalanceAndAtomicReceipt"),
+    (f"{SERVER_MODULE}/game", "TestPostgresSpatialSafeReturnUsesAuthorityXYZ"),
+    (f"{SERVER_MODULE}/game", "TestPostgresFormationCheckpointFencesAnOlderLineup"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestNodesAndDefeatsSurviveReentry"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestGuardStageFollowsPersistedNodeAndFiltersDefeats"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestRoomProjectionRecoversAfterInterruptedDelivery"),
@@ -121,6 +125,11 @@ if os.name == "nt":
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresSpatialDungeonEntryAndClear/linked_combat"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresSpatialDungeonEntryAndClear/mechanism_state"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresSpatialDungeonEntryAndClear/quest_clear_reward"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresSpatialCampaignTravelFormationAndBeacon"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestSpatialCampaignUsesFighterStatsAndIndependentActionCooldowns"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestSpatialProjectileSweepsHeightBlockerAndKeepsOriginalCaster/thin-wall"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestSpatialFormationEditAndNextLivingSlot"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestSpatialCheckpointRestoresSharedMechanismProjection"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestSpatialDungeonOutgoingFighterStillTakesItsHit"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresLinkedDungeonWaitsForEligibleLateTeammate"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresDungeonStoryUnlockTrialAndQuota"))

@@ -44,12 +44,19 @@ func (s *Service) revivalPoint(w http.ResponseWriter, r *http.Request, user iden
 			return identity.ErrForbidden
 		}
 		point, found := layout.Revival(r.PathValue("point"))
-		if !found || !point.Nearby(exploration.Point{X: member.Actor.X, Z: member.Actor.Z}) {
+		if !found || !layout.CanTouchBeacon(point, member.Actor) {
 			return errInteractionOutOfRange
 		}
 		_, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
 			if _, err := seat.LockCharacter(ctx, tx); err != nil {
 				return struct{}{}, err
+			}
+			reachable, err := interactionReachability(ctx, tx, layout, member)
+			if err != nil {
+				return struct{}{}, err
+			}
+			if !reachable(member.Actor, point.SpatialPoint()) {
+				return struct{}{}, errInteractionOutOfRange
 			}
 			world, err := readMainWorld(ctx, tx, user.ID, member.WorldID)
 			if postgres.IsMissing(err) {
@@ -234,7 +241,7 @@ func (s *Service) reviveBetweenMaps(w http.ResponseWriter, ctx context.Context, 
 					body.Health, body.Passage = nil, nil
 				}
 				profile.Health, profile.Passage = nil, nil
-				profile.Formation, profile.Spawn, profile.SpawnY = state.Formation, &target.point.Position, 0
+				profile.Formation, profile.Spawn, profile.SpawnY = state.Formation, &target.point.Position, target.point.Height
 				return json.Marshal(profile)
 			}}, nil
 		})

@@ -8,9 +8,10 @@ import (
 )
 
 const (
-	MeleeAction          = 1
-	MinProjectileAction  = 8 // Lower action IDs belong to other combat commands.
-	MaxProjectileActions = 8
+	MeleeAction            = 1
+	MinProjectileAction    = 8 // Lower action IDs belong to other combat commands.
+	MaxProjectileActions   = 8
+	MaxSpatialMeleeActions = 32
 )
 
 // PlayerProfile carries the attributes understood by the current native
@@ -39,15 +40,22 @@ type PassageCombat struct {
 	TickRate       uint32            `json:"tick_rate"`
 	MeleeWait      uint32            `json:"melee_wait,omitempty"`
 	ProjectileWait map[uint32]uint32 `json:"projectile_wait,omitempty"`
+	ActionWait     map[uint32]uint32 `json:"action_wait,omitempty"`
 }
 
 func (p PassageCombat) Validate() error {
-	if p.Health < 1 || p.Health > 1_000_000 || p.TickRate < 1 || p.TickRate > 240 || len(p.ProjectileWait) > MaxProjectileActions {
+	if p.Health < 0 || p.Health > 1_000_000 || p.TickRate < 1 || p.TickRate > 240 ||
+		len(p.ProjectileWait) > MaxProjectileActions || len(p.ActionWait) > MaxSpatialMeleeActions+MaxProjectileActions {
 		return errors.New("invalid transferred combat state")
 	}
 	for action, ticks := range p.ProjectileWait {
 		if action < MinProjectileAction || ticks == 0 || ticks > p.TickRate*600 {
 			return errors.New("invalid transferred projectile cooldown")
+		}
+	}
+	for action, ticks := range p.ActionWait {
+		if action == 0 || ticks == 0 || ticks > p.TickRate*660 {
+			return errors.New("invalid transferred action cooldown")
 		}
 	}
 	return nil

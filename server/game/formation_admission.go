@@ -66,7 +66,8 @@ func chooseLivingFighter(formation *combat.FormationAdmission) {
 	if index < 0 || formation.Members[index].Profile.Health == nil || *formation.Members[index].Profile.Health > 0 {
 		return
 	}
-	for _, member := range formation.Members {
+	for offset := 1; offset < len(formation.Members); offset++ {
+		member := formation.Members[(index+offset)%len(formation.Members)]
 		if member.Profile.Health == nil || *member.Profile.Health > 0 {
 			formation.Active = member.ID
 			return
@@ -128,6 +129,10 @@ func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.
 		active = anchor.ID
 	}
 	formation, err := s.formationAdmission(ctx, tx, anchor.AccountID, selected, active)
+	if err != nil {
+		return nil, err
+	}
+	formation.Revision, err = readFormationRevision(ctx, tx, anchor.AccountID)
 	if err != nil {
 		return nil, err
 	}

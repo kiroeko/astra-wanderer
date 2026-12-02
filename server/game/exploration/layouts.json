@@ -116,6 +116,10 @@
       "name": "云桥试炼",
       "capacity": 8,
       "record_grid": { "cell_size": 8000 },
+      "ranged_skills": {
+        "8": { "key": "ordinary-bow", "speed": 24000, "lifetime_ms": 500, "cooldown_ms": 1000, "damage": 24 },
+        "9": { "key": "charged-bow", "requires_grant": true, "speed": 24000, "lifetime_ms": 6000, "cooldown_ms": 8000, "charge_ms": 1000, "damage": 55 }
+      },
       "spatial": {
         "scenes": "skyway-v1",
         "bounds": { "min": {"x": -29000, "y": -5000, "z": -15000}, "max": {"x": 29000, "y": 26000, "z": 15000} },

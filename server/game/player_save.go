@@ -60,6 +60,7 @@ type PlayerStart struct {
 	stamina       StaminaRules
 	profiles      ProfileRules
 	inventory     assets.InventoryRules
+	shop          []ShopOffer
 	worldPolicies map[string]WorldPolicy
 	homeParents   map[string]string
 }
@@ -74,13 +75,15 @@ type PlayerStartDefinition struct {
 	Stamina       StaminaRules            `json:"stamina"`
 	Profiles      ProfileRules            `json:"profiles"`
 	Inventory     assets.InventoryRules   `json:"inventory"`
+	Shop          []ShopOffer             `json:"shop,omitempty"`
 	WorldPolicies map[string]WorldPolicy  `json:"world_policies"`
 }
 
 func (start PlayerStart) Definition() PlayerStartDefinition {
 	return PlayerStartDefinition{Template: start.template.Key, World: start.mode, Position: start.position,
 		Quests: cloneQuests(start.quests), Objectives: cloneObjectives(start.objectives), Progression: start.progression.clone(),
-		Stamina: start.stamina.clone(), Profiles: start.profiles.clone(), Inventory: start.inventoryRules(), WorldPolicies: maps.Clone(start.worldPolicies)}
+		Stamina: start.stamina.clone(), Profiles: start.profiles.clone(), Inventory: start.inventoryRules(),
+		Shop: cloneShopOffers(start.shop), WorldPolicies: maps.Clone(start.worldPolicies)}
 }
 
 func NewPlayerStart(templates TemplateCatalog, templateKey string, layout exploration.Layout) (PlayerStart, error) {

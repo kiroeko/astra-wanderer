@@ -82,7 +82,8 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 				return postgres.ErrConflict
 			}
 			if formation.Dungeon == nil {
-				if err := selectFormation(ctx, tx, profile.AccountID, formation.ID, active); err != nil {
+				current, err := saveRoomFormation(ctx, tx, profile.AccountID, formation)
+				if err != nil || !current {
 					return err
 				}
 			} else {
@@ -107,7 +108,8 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 		} else if err := saveCharacterHealth(ctx, tx, profile.AccountID, active, fighter.GetHealth()); err != nil {
 			return err
 		}
-		if ownMain && fighter.GetHealth() > 0 && layout.Spatial == nil && layout.SafeToReturn(point) {
+		if ownMain && fighter.GetHealth() > 0 && (layout.Spatial == nil && layout.SafeToReturn(point) ||
+			layout.Spatial != nil && layout.SafeToReturnSpatial(spatial.Point{X: actor.X, Y: actor.Y, Z: actor.Z})) {
 			if _, err := tx.ExecContext(ctx, `UPDATE player_main_worlds SET safe_x=$2,safe_y=$3,safe_z=$4
 				WHERE world_id=$1 AND (safe_x,safe_y,safe_z) IS DISTINCT FROM ($2,$3,$4)`, home.ID, actor.X, actor.Y, actor.Z); err != nil {
 				return err
@@ -176,14 +178,21 @@ func (s *Service) restorePlayerActor(ctx context.Context, room directory.RoomVie
 	if home.ID != "" && (home.Mode == room.Mode || layout.Parent == home.Mode) {
 		returning := home.ID == save.WorldID && save.Away
 		if layout.Spatial != nil {
+			var opened map[string]bool
+			if layout.HasSpatialDoors() {
+				opened, err = readOpenMechanisms(ctx, s.Store.DB(), room.WorldID, room.Mode)
+				if err != nil {
+					return nil, err
+				}
+			}
 			var point spatial.Point
 			if restore.Spawn != nil {
 				point = spatial.Point{X: restore.Spawn.X, Y: restore.SpawnY, Z: restore.Spawn.Z}
 			}
-			if returning || restore.Spawn == nil || !layout.Spatial.ValidPosition(point) {
-				point = spatial.Point(home.SafePosition)
-				if !layout.Spatial.ValidPosition(point) {
-					point = layout.Spatial.Camp
+			if home.Mode == room.Mode && returning || restore.Spawn == nil || !layout.SpatialLandingClear(point, opened) {
+				point = layout.Spatial.Camp
+				if candidate := spatial.Point(home.SafePosition); home.Mode == room.Mode && layout.SafeToReturnSpatial(candidate) {
+					point = candidate
 				}
 				restore.Spawn, restore.SpawnY = &combat.SpawnPosition{X: point.X, Z: point.Z}, point.Y
 			}

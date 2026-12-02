@@ -178,7 +178,11 @@ func (e *expedition) restoreMechanisms(saved *expeditionMechanismImage) error {
 	if len(e.layout.WorldObjects) == 0 {
 		return errors.New("expedition mechanism checkpoint has no regional world")
 	}
-	r := &e.worldObjects
+	return e.worldObjects.restore(saved, e.catalog, e.catalog)
+}
+
+func (r *expeditionWorldObjects) restore(saved *expeditionMechanismImage, source mechanismProjectionSource,
+	catalog *exploration.CollisionCatalog) error {
 	r.active = make(map[string]bool, len(saved.Active))
 	r.resident = make(map[string]*expeditionMechanismProjection, len(saved.Published))
 	r.doors = make(map[string]bool, len(saved.OpenDoors))
@@ -190,22 +194,22 @@ func (e *expedition) restoreMechanisms(saved *expeditionMechanismImage) error {
 		r.active[key] = true
 	}
 	for _, key := range saved.OpenDoors {
-		if !e.catalog.DefinesPuzzleDoor(key) || r.doors[key] {
+		if catalog == nil || !catalog.DefinesPuzzleDoor(key) || r.doors[key] {
 			return errors.New("invalid open door in expedition checkpoint")
 		}
 		r.doors[key] = true
 	}
 	for _, item := range saved.Published {
-		object, ok := e.catalog.WorldObject(item.Key)
+		object, ok := source.WorldObject(item.Key)
 		if !ok || r.resident[item.Key] != nil {
 			return errors.New("invalid published mechanism in expedition checkpoint")
 		}
-		view := object.MechanismView(e.catalog.WorldObjectGraphID(item.Key), item.Active)
+		view := object.MechanismView(source.WorldObjectGraphID(item.Key), item.Active)
 		binder, err := view.BindStateGraph(0)
 		if err != nil {
 			return err
 		}
-		if _, err := binder.AppendRegionChanges(nil, 0, object.Position.X, object.Position.Z); err != nil {
+		if _, err := binder.AppendRegionChanges(nil, source.WorldObjectSpace(object), object.Position.X, object.Position.Z); err != nil {
 			return err
 		}
 		r.resident[item.Key] = &expeditionMechanismProjection{view, binder, item.Active}
@@ -213,14 +217,14 @@ func (e *expedition) restoreMechanisms(saved *expeditionMechanismImage) error {
 	pending := make(map[string]bool, len(saved.Pending))
 	for _, item := range saved.Pending {
 		if door, ok := strings.CutPrefix(item.Key, doorQueuePrefix); ok {
-			if !e.catalog.DefinesPuzzleDoor(door) || pending[item.Key] || item.Remove != !r.active[door] || r.doors[door] == r.active[door] {
+			if catalog == nil || !catalog.DefinesPuzzleDoor(door) || pending[item.Key] || item.Remove != !r.active[door] || r.doors[door] == r.active[door] {
 				return errors.New("invalid pending door in expedition checkpoint")
 			}
 			r.pending.Schedule(item.Key, item.Remove)
 			pending[item.Key] = true
 			continue
 		}
-		_, known := e.catalog.WorldObject(item.Key)
+		_, known := source.WorldObject(item.Key)
 		if !known || pending[item.Key] || item.Remove && r.resident[item.Key] == nil {
 			return errors.New("invalid pending mechanism in expedition checkpoint")
 		}
@@ -229,7 +233,7 @@ func (e *expedition) restoreMechanisms(saved *expeditionMechanismImage) error {
 	}
 	for _, keys := range []map[string]bool{r.active, r.doors} {
 		for key := range keys {
-			if e.catalog.DefinesPuzzleDoor(key) && r.active[key] != r.doors[key] && !pending[doorQueuePrefix+key] {
+			if catalog != nil && catalog.DefinesPuzzleDoor(key) && r.active[key] != r.doors[key] && !pending[doorQueuePrefix+key] {
 				return errors.New("missing pending door in expedition checkpoint")
 			}
 		}

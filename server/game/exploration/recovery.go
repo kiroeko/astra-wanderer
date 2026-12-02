@@ -1,15 +1,26 @@
 package exploration
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+)
 
 const RevivalPassageKey = ".revive"
 
 type RevivalPoint struct {
 	Key       string           `json:"key"`
 	Position  Point            `json:"position"`
+	Height    int32            `json:"height,omitempty"`
 	Radius    int32            `json:"radius"`
 	Automatic bool             `json:"automatic,omitempty"`
 	Recovery  *RevivalRecovery `json:"recovery,omitempty"`
+}
+
+func (point RevivalPoint) SpatialPoint() spatial.Point {
+	return spatial.Point{X: point.Position.X, Y: point.Height, Z: point.Position.Z}
 }
 
 type RevivalRecovery struct {
@@ -56,6 +67,29 @@ func (m *Layout) RevivalAt(position Point) (RevivalPoint, bool) {
 	return nearest, nearest.Key != ""
 }
 
+func (m *Layout) RevivalAtSpatial(position spatial.Point, space uint32, opened map[string]bool) (RevivalPoint, bool) {
+	var nearest RevivalPoint
+	var distance int64
+	for _, point := range m.RevivalPoints {
+		center := point.SpatialPoint()
+		if !m.Spatial.CanInteract(position, center, space, point.Radius) || !m.SpatialInteractionClear(position, center, opened) {
+			continue
+		}
+		delta := position.Sub(center)
+		if d := int64(delta.X)*int64(delta.X) + int64(delta.Y)*int64(delta.Y) + int64(delta.Z)*int64(delta.Z); nearest.Key == "" || d < distance {
+			nearest, distance = point, d
+		}
+	}
+	return nearest, nearest.Key != ""
+}
+
+func (m *Layout) CanTouchBeacon(point RevivalPoint, actor netcode.ActorState) bool {
+	if m.Spatial != nil {
+		return m.Spatial.CanInteract(spatial.Point{X: actor.X, Y: actor.Y, Z: actor.Z}, point.SpatialPoint(), actor.Space, point.Radius)
+	}
+	return point.Nearby(Point{X: actor.X, Z: actor.Z})
+}
+
 func (m *Layout) UsesWorldRank() bool {
 	return m.EncounterScaling != nil || len(m.RevivalPoints) != 0
 }
@@ -69,6 +103,45 @@ func (m *Layout) SafeToReturn(position Point) bool {
 	return false
 }
 
+func (m *Layout) SafeToReturnSpatial(position spatial.Point) bool {
+	return slices.ContainsFunc(m.SpatialSafeReturns, func(area spatial.Box) bool { return area.Contains(position) }) &&
+		m.SpatialLandingClear(position, nil)
+}
+
+func validRevivalPoint(point RevivalPoint) bool {
+	rule := point.Recovery
+	return validKey(point.Key) && point.Radius >= 1 && point.Radius <= 5000 &&
+		(rule == nil || rule.FirstLevelPercent >= 1 && rule.FirstLevelPercent <= 100 && rule.PerLevelPercent <= 100)
+}
+
+func (m *Layout) validateSpatialRecovery() error {
+	if len(m.SpatialSafeReturns) > 128 || len(m.RevivalPoints) > 128 {
+		return fmt.Errorf("too many return or revival points in %q", m.Key)
+	}
+	for _, area := range m.SpatialSafeReturns {
+		if !area.Valid() || !m.Spatial.Bounds.ContainsBox(area) {
+			return fmt.Errorf("invalid spatial return area in %q", m.Key)
+		}
+	}
+	seen := make(map[string]bool, len(m.RevivalPoints))
+	for _, point := range m.RevivalPoints {
+		center := point.SpatialPoint()
+		if !validRevivalPoint(point) || seen[point.Key] || !m.SpatialLandingClear(center, nil) {
+			return fmt.Errorf("invalid spatial revival point %q in %q", point.Key, m.Key)
+		}
+		space := m.Spatial.Simulation.SpaceAt(center)
+		for _, region := range m.Spatial.Simulation.Regions {
+			for _, guard := range region.Guards {
+				if guard.Position.Near(center, point.Radius) && m.Spatial.Simulation.SpaceAt(guard.Position) == space {
+					return fmt.Errorf("spatial revival point %q contains a guard spawn in %q", point.Key, m.Key)
+				}
+			}
+		}
+		seen[point.Key] = true
+	}
+	return nil
+}
+
 func (m *Layout) validateRecovery(collision *CollisionCatalog) error {
 	if len(m.SafeReturns) > 128 || len(m.RevivalPoints) > 128 {
 		return fmt.Errorf("too many return or revival points in %q", m.Key)
@@ -80,11 +153,8 @@ func (m *Layout) validateRecovery(collision *CollisionCatalog) error {
 	}
 	seen := make(map[string]bool, len(m.RevivalPoints))
 	for _, point := range m.RevivalPoints {
-		if !validKey(point.Key) || seen[point.Key] || point.Radius < 1 || point.Radius > 5000 || !collision.Walkable(0, point.Position) {
+		if !validRevivalPoint(point) || seen[point.Key] || point.Height != 0 || !collision.Walkable(0, point.Position) {
 			return fmt.Errorf("invalid revival point %q in %q", point.Key, m.Key)
-		}
-		if rule := point.Recovery; rule != nil && (rule.FirstLevelPercent == 0 || rule.FirstLevelPercent > 100 || rule.PerLevelPercent > 100) {
-			return fmt.Errorf("invalid revival recovery at %q in %q", point.Key, m.Key)
 		}
 		for _, spawn := range m.Guards {
 			if point.Nearby(spawn) {
