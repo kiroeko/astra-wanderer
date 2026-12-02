@@ -155,7 +155,7 @@ Godot 的地面拾取、开箱和采集可在交互时立即显示取得效果�
 服务端和平台常规 Go 测试以及 Godot C# 编译已通过。Windows 可以使用临时 PostgreSQL 和签名 GNS 重跑首轮联测。
 
 ```powershell
-python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --native server/out/spatial-bridge/Release/astra_native.dll --client -- ./game ./game/native -run '^(TestPostgres(WorldCollectionClaimsHaveOneOwnerAndGeneration|PlayerSafeReturnPersistsDefeatedFormation|WorldBeaconsUseAuthoritativeVisitOrder|PersistentWorldScopesRoundTrip|PersonalWorldSharedDoorAndResourceRefresh|ProductionWorldLifecycles|OrdinaryGuardRefreshCommitsWithDrops)|TestExpeditionInheritedCooldownSurvivesCheckpoint)$' -v
+python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --native server/out/bridge/Release/astra_native.dll --client -- ./game ./game/native -run '^(TestPostgres(WorldCollectionClaimsHaveOneOwnerAndGeneration|PlayerSafeReturnPersistsDefeatedFormation|WorldBeaconsUseAuthoritativeVisitOrder|PersistentWorldScopesRoundTrip|PersonalWorldSharedDoorAndResourceRefresh|ProductionWorldLifecycles|OrdinaryGuardRefreshCommitsWithDrops)|TestExpeditionInheritedCooldownSurvivesCheckpoint)$' -v
 ```
 
 ## 主线和拾取验收
@@ -164,7 +164,7 @@ python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --nativ
 
 ```powershell
 $env:ASTRA_TEST_GODOT_EXE = 'C:/public/Godot_v472/Godot_v4.7.2-stable_mono_win64_console.exe'
-python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --native server/out/spatial-bridge/Release/astra_native.dll --client -- ./game ./game/native -run '^TestPostgres(QuestNodesAndDefeatsSurviveReentry|ProductionWorldLifecycles|GodotExpeditionPursuitAcrossOneRoomSeam)$' -v
+python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --native server/out/bridge/Release/astra_native.dll --client -- ./game ./game/native -run '^TestPostgres(QuestNodesAndDefeatsSurviveReentry|ProductionWorldLifecycles|GodotExpeditionPursuitAcrossOneRoomSeam)$' -v
 ```
 
 本轮更新当前 v1 初始表。需要试玩新版本时，按预发布流程为它创建空 PostgreSQL 库并运行 `astra migrate`。[持久化数据规则](DATA.md)
