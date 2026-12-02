@@ -2,6 +2,7 @@ package game
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -27,7 +28,9 @@ func dungeonRunFromActor(actor netcode.ActorState) *combat.DungeonProgress {
 // RunDungeonLifecycle finishes temporary rooms through the normal host-owned
 // transfer and checkpoint paths. SQL and destination placement stay off tick.
 func (s *Service) RunDungeonLifecycle(ctx context.Context, localRooms func() []directory.RoomView, logger *slog.Logger) {
+	claimDeadlines := make(map[string]time.Time)
 	jobs.Periodic(ctx, 250*time.Millisecond, 4*time.Second, nil, func(work context.Context) {
+		seen := make(map[string]bool, len(claimDeadlines))
 		for _, room := range localRooms() {
 			if work.Err() != nil {
 				return
@@ -36,31 +39,57 @@ func (s *Service) RunDungeonLifecycle(ctx context.Context, localRooms func() []d
 			if !found || activity.Dungeon == nil || room.Personal {
 				continue
 			}
-			if err := s.finishDungeonRoom(work, room, activity, time.Now()); err != nil &&
+			seen[room.ID] = true
+			if err := s.finishDungeonRoom(work, room, activity, time.Now(), claimDeadlines); err != nil &&
 				!errors.Is(err, postgres.ErrNotFound) && !errors.Is(err, netcode.ErrRoomClosed) && work.Err() == nil {
 				logger.Warn("Dungeon return deferred", "room", room.ID, "error", err)
+			}
+		}
+		for room := range claimDeadlines {
+			if !seen[room] {
+				delete(claimDeadlines, room)
 			}
 		}
 	})
 }
 
-func (s *Service) finishDungeonRoom(ctx context.Context, room directory.RoomView, activity Activity, at time.Time) error {
+func (s *Service) finishDungeonRoom(ctx context.Context, room directory.RoomView, activity Activity, at time.Time,
+	claimDeadlines map[string]time.Time) error {
 	instance, err := s.ActivityRooms.LocalActivity(room.ID)
 	if err != nil {
 		return err
 	}
-	ending := false
+	var phase combat.DungeonPhase
 	for _, member := range instance.Members {
-		if run := dungeonRunFromActor(member.Actor); run != nil && run.Phase == combat.DungeonReturning {
-			ending = true
+		if run := dungeonRunFromActor(member.Actor); run != nil {
+			phase = run.Phase
 			break
 		}
 	}
-	if deadline := activity.Dungeon.Schedule.CloseAt(); !deadline.IsZero() && !at.Before(deadline) && !ending {
-		if _, err := s.SignalRoom(ctx, room.ID, combat.DungeonReturnSignal, []byte("activity_closed")); err != nil {
-			return err
+	ending := phase == combat.DungeonReturning
+	var reason string
+	if deadline := activity.Dungeon.Schedule.CloseAt(); !deadline.IsZero() && !at.Before(deadline) {
+		reason = "activity_closed"
+	} else if phase == combat.DungeonCleared {
+		deadline := claimDeadlines[room.ID]
+		if deadline.IsZero() {
+			err := s.Store.DB().QueryRowContext(ctx, `SELECT claim_until FROM dungeon_completions WHERE room_id=$1`, room.ID).Scan(&deadline)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if err == nil {
+				claimDeadlines[room.ID] = deadline
+			}
 		}
-		ending = true
+		if !deadline.IsZero() && !at.Before(deadline) {
+			reason = "reward_expired"
+		}
+	}
+	if !ending && reason != "" {
+		// Let the return event go out on the live link before releasing
+		// its seats on the next lifecycle pass.
+		_, err := s.SignalRoom(ctx, room.ID, combat.DungeonReturnSignal, []byte(reason))
+		return err
 	}
 	if !ending && (len(instance.Members) != 0 || instance.EntryDeadline.IsZero() || at.Before(instance.EntryDeadline)) {
 		return nil
@@ -115,9 +144,8 @@ func (s *Service) returnDungeonMember(ctx context.Context, room directory.RoomVi
 	if save.ProtagonistID != member.Character {
 		return identity.ErrForbidden
 	}
-	if err := s.ActivityRooms.LeaveActivity(ctx, room.ID, caller, member.Character); err != nil {
+	if _, err := s.stageDungeonReturn(ctx, room.ID, caller, member.Character, save); err != nil {
 		return err
 	}
-	_, err = s.OpenOwnedWorld(ctx, caller, member.Character, save.WorldMode)
-	return err
+	return s.ActivityRooms.LeaveActivity(ctx, room.ID, caller, member.Character)
 }

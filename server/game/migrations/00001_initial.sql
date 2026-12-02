@@ -78,6 +78,22 @@ CREATE TABLE dungeon_reward_claims (
 
 CREATE INDEX dungeon_reward_character ON dungeon_reward_claims (character_id, room_id);
 
+CREATE TABLE dungeon_returns (
+    source_room VARCHAR(64) COLLATE "C" NOT NULL,
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,
+    character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    session_id VARCHAR(64) COLLATE "C" NOT NULL,
+    world_id VARCHAR(64) COLLATE "C" NOT NULL,
+    world_mode VARCHAR(64) COLLATE "C" NOT NULL,
+    next_attempt TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    completed_at TIMESTAMPTZ(6),
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    PRIMARY KEY (source_room, character_id)
+);
+CREATE INDEX dungeon_returns_due ON dungeon_returns (next_attempt) WHERE completed_at IS NULL;
+CREATE INDEX dungeon_returns_account ON dungeon_returns (account_id);
+CREATE INDEX dungeon_returns_character ON dungeon_returns (character_id);
+
 CREATE TABLE dungeon_reward_usage (
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,
     activity_key VARCHAR(64) COLLATE "C" NOT NULL,

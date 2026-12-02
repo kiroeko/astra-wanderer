@@ -11,8 +11,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/game/combat"
-	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
@@ -114,7 +112,7 @@ func (s *Service) claimDungeonReward(ctx context.Context, room string, user iden
 			return postgres.ErrNotFound
 		}
 		layout := s.layouts[member.Mode]
-		reachable, err := s.interactionReachability(ctx, layout, member)
+		reachable, err := s.dungeonPointReach(ctx, layout, member)
 		if err != nil {
 			return err
 		}
@@ -129,8 +127,7 @@ func (s *Service) claimDungeonReward(ctx context.Context, room string, user iden
 			}
 			return claimDungeonRewardTx(ctx, tx, writer, activity, room, seat.AuthorityEpoch(), user.ID, character,
 				func(point *DungeonRewardPoint) bool {
-					return actor.Space == 0 && combat.ReadView(actor).GetHealth() > 0 &&
-						exploration.WithinRadius(point.Position, actor, point.Radius) && reachable(actor, point.Position)
+					return reachable(actor, point.Position, point.Radius)
 				})
 		})
 		return err

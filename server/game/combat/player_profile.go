@@ -77,6 +77,20 @@ type FighterAttributes struct {
 	Range     *int32 `json:"attack_range,omitempty"`
 }
 
+func (a FighterAttributes) Clone() FighterAttributes {
+	copyValue := func(value *int32) *int32 {
+		if value == nil {
+			return nil
+		}
+		copy := *value
+		return &copy
+	}
+	return FighterAttributes{
+		MaxHealth: copyValue(a.MaxHealth), MoveSpeed: copyValue(a.MoveSpeed),
+		Damage: copyValue(a.Damage), Range: copyValue(a.Range),
+	}
+}
+
 // Effective supplies the gameplay defaults before a fighter enters the native
 // simulation. Explicit zeros on authored attributes remain meaningful.
 func (a FighterAttributes) Effective() FighterAttributes {

@@ -71,6 +71,10 @@ func decodePlayerProfile(data []byte) (nativePlayerProfile, combat.PlayerProfile
 		return nativePlayerProfile{}, combat.PlayerProfile{}, err
 	}
 	profile.Attributes = profile.Attributes.Effective()
+	return encodeNativeProfile(profile), profile, nil
+}
+
+func encodeNativeProfile(profile combat.PlayerProfile) nativePlayerProfile {
 	raw := nativePlayerProfile{}
 	if profile.Spawn != nil {
 		raw.fields |= nativeProfilePosition
@@ -87,7 +91,7 @@ func decodePlayerProfile(data []byte) (nativePlayerProfile, combat.PlayerProfile
 			*field.destination = *field.value
 		}
 	}
-	return raw, profile, nil
+	return raw
 }
 
 type arena struct {

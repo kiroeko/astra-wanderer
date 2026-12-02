@@ -109,8 +109,7 @@ func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.
 }
 
 func (s *Service) formationPrincipal(ctx context.Context, account, character, mode string, personal bool) (string, error) {
-	layout := s.layouts[mode]
-	if layout == nil || layout.Spatial != nil || !personal && !s.worldPolicies[mode].EndsWhenVacant() {
+	if !s.hasCampaignVitals(directory.RoomView{CreateRoom: directory.CreateRoom{Mode: mode, Personal: personal}}) {
 		return character, nil
 	}
 	save, err := readPlayerSave(ctx, s.Store.DB(), account)

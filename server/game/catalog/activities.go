@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game"
-	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
@@ -20,9 +20,9 @@ func activityRules(settings Settings) (map[string]game.ActivityRule, bool) {
 		"arena":  {Solo: true, Multiplayer: true, Players: 2},
 		"skyway": {Solo: true, Multiplayer: true, Players: 2},
 		"forest-trial": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{
-			Entrances: []game.DungeonEntrance{{Key: "camp", Map: "expedition", Position: exploration.Point{}, Radius: 1_000}},
+			Entrances: []game.DungeonEntrance{{Key: "camp", Map: "expedition", Radius: 1_000}},
 			Reward: &game.DungeonReward{Delivery: game.DungeonRewardStation,
-				Point: &game.DungeonRewardPoint{Position: exploration.Point{X: -3_300}, Radius: 1_500},
+				Point: &game.DungeonRewardPoint{Position: spatial.Point{X: -3_300}, Radius: 1_500},
 				Grant: game.DungeonAssets{Item: assets.ItemStack{Key: "forest-cache", Quantity: 1}}},
 		}},
 	}, true
@@ -74,6 +74,7 @@ func (c *Catalog) configurePlayerEntry(settings Settings, activities map[string]
 		if rule.Dungeon != nil {
 			mode.FixedActivitySeats = true
 			mode.Matchmaking.IndividualOnly = true
+			mode.Matchmaking.ReversibleConfirmation = true
 			mode.ActivityLoadTimeout = rule.Dungeon.LoadTimeout()
 			if rule.Dungeon.Schedule != nil {
 				mode.ActivityOpen = rule.Dungeon.Schedule.Allows

@@ -61,7 +61,10 @@ public partial class BackendLobby
         if (activity?.Multiplayer == true)
             _activityMultiplayer.Text = $"匹配联机（至少 {activity.Players} 人）";
         _cancelActivityMatch.Visible = MatchingActivity;
-        _confirmActivityMatch.Visible = _activityMatch is { State: "confirming", Confirmation.Confirmed: false };
+        var canWithdraw = _activities.Any(item => item.Key == _activityMatch?.Mode && item.Dungeon is not null);
+        _confirmActivityMatch.Visible = _activityMatch is { State: "confirming", Confirmation: { } ready } &&
+            (!ready.Confirmed || canWithdraw);
+        _confirmActivityMatch.Text = _activityMatch?.Confirmation?.Confirmed == true ? "取消准备" : "准备";
     }
 
     private Task StartSelectedActivityAsync(bool multiplayer, CancellationToken stop) =>
@@ -81,7 +84,7 @@ public partial class BackendLobby
     {
         if (_activityMatch is not { Id: { } ticket, Confirmation: { } confirmation })
             return;
-        PresentMatch(await _backend!.DecideMatchConfirmationAsync(ticket, confirmation.Id, true, stop));
+        PresentMatch(await _backend!.DecideMatchConfirmationAsync(ticket, confirmation.Id, !confirmation.Confirmed, stop));
     }
 
     private static async Task<BackendMatch?> CurrentActivityMatchAsync(BackendClient backend, CancellationToken stop)

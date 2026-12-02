@@ -57,8 +57,11 @@ func (start PlayerStart) WithWorldPolicies(policies map[string]WorldPolicy, layo
 		if layout != nil && layout.Parent != "" {
 			return PlayerStart{}, fmt.Errorf("map %q inherits the world policy of %q", mode, layout.Parent)
 		}
-		if policy.UsesSavedWorld() && (layout == nil || layout.Spatial != nil) {
+		if policy.UsesSavedWorld() && layout == nil {
 			return PlayerStart{}, fmt.Errorf("world %q requires a map with personal world support", mode)
+		}
+		if policy.RecordChanges && policy.Lifetime == WorldTemporary && layout != nil && layout.Spatial != nil {
+			return PlayerStart{}, fmt.Errorf("saved spatial map %q requires a permanent world", mode)
 		}
 		if mode == start.mode && policy.Lifetime != WorldPermanent || questWorlds[mode] && policy.Lifetime != WorldTemporary ||
 			policy.RecordChanges && policy.Lifetime == WorldTemporary && !questWorlds[mode] {

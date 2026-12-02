@@ -40,11 +40,24 @@ func (m *Matchmaker) DecideConfirmation(ctx context.Context, account, id, batch 
 			}
 			return ErrConflict
 		}
-		if !m.rooms.modes[ticket.Data.Request.Mode].activityOpenAt(time.Now()) {
+		mode := m.rooms.modes[ticket.Data.Request.Mode]
+		if !mode.activityOpenAt(time.Now()) {
 			return ErrActivityClosed
 		}
 		if !ticket.ConfirmationOpen {
 			return m.rejectExpiredConfirmation(ctx, batch)
+		}
+		if !accept && mode.Matchmaking.ReversibleConfirmation {
+			if ticket.Confirmation.Confirmed {
+				if err := m.queue().WithdrawConfirmation(ctx, account, ticket); err != nil {
+					if errors.Is(err, matchmaking.ErrConfirmationExpired) {
+						return m.rejectExpiredConfirmation(ctx, batch)
+					}
+					return err
+				}
+			}
+			status, err = m.Current(ctx, account)
+			return err
 		}
 		if ticket.Confirmation.Confirmed {
 			if !accept {
@@ -59,7 +72,7 @@ func (m *Matchmaker) DecideConfirmation(ctx context.Context, account, id, batch 
 			}
 		} else {
 			var check func(*sql.Tx) error
-			if confirm := m.rooms.modes[ticket.Data.Request.Mode].ConfirmMatchMember; confirm != nil {
+			if confirm := mode.ConfirmMatchMember; confirm != nil {
 				check = func(tx *sql.Tx) error { return confirm(ctx, tx, account) }
 			}
 			ready, err := m.queue().AgreeConfirmation(ctx, account, ticket, check)

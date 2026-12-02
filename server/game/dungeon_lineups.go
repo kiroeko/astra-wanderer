@@ -249,8 +249,9 @@ func (s *Service) prepareDungeonFormation(ctx context.Context, activity Activity
 	}
 	formation.Active = formation.Members[selection.Active].ID
 	chooseLivingFighter(&formation)
-	camp := s.layouts[activity.Key].Camp
-	profile.Spawn, profile.SpawnY, profile.Passage, profile.Activity = &camp, 0, nil, nil
+	camp := s.layouts[activity.Key].DungeonSpawn()
+	profile.Spawn, profile.SpawnY = &combat.SpawnPosition{X: camp.X, Z: camp.Z}, camp.Y
+	profile.Passage, profile.Activity = nil, nil
 	profile.Formation = &formation
 	return json.Marshal(profile)
 }

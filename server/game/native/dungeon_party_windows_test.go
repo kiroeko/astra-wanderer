@@ -18,6 +18,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
@@ -27,14 +28,18 @@ import (
 )
 
 func TestPostgresDungeonPartyAdmissionAndReturn(t *testing.T) {
-	exerciseDungeonParty(t, false)
+	exerciseDungeonParty(t, false, false)
 }
 
 func TestPostgresLinkedDungeonWaitsForEligibleLateTeammate(t *testing.T) {
-	exerciseDungeonParty(t, true)
+	exerciseDungeonParty(t, true, false)
 }
 
-func exerciseDungeonParty(t *testing.T, lateEntry bool) {
+func TestPostgresDungeonOwnerVoluntaryRoomLeaveReturnsParty(t *testing.T) {
+	exerciseDungeonParty(t, false, true)
+}
+
+func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 	t.Helper()
 	dsn, dll := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
 	if dsn == "" || dll == "" {
@@ -59,9 +64,9 @@ func exerciseDungeonParty(t *testing.T, lateEntry bool) {
 			"cluster_key": rand.Text() + rand.Text(), "exploration_config": mapFile, "effect_journal_directory": filepath.Join(work, "effects")},
 		"gameplay": map[string]any{"enabled_modes": []string{"expedition", "entry-hall", "trial"},
 			"activities": map[string]game.ActivityRule{"trial": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{
-				Entrances: []game.DungeonEntrance{{Key: "stone-arch", Map: "entry-hall", Position: combat.SpawnPosition{X: 200}, Radius: 600}},
+				Entrances: []game.DungeonEntrance{{Key: "stone-arch", Map: "entry-hall", Position: spatial.Point{X: 200}, Radius: 600}},
 				Reward: &game.DungeonReward{Delivery: game.DungeonRewardStation, Point: &game.DungeonRewardPoint{
-					Position: exploration.Point{X: -1600}, Radius: 900}, Grant: game.DungeonAssets{Item: assets.ItemStack{Key: "trial-medal", Quantity: 1}}},
+					Position: spatial.Point{X: -1600}, Radius: 900}, Grant: game.DungeonAssets{Item: assets.ItemStack{Key: "trial-medal", Quantity: 1}}},
 			}}}}})
 	if err != nil {
 		t.Fatal(err)
@@ -224,6 +229,26 @@ func exerciseDungeonParty(t *testing.T, lateEntry bool) {
 	}
 	party, a, b := start("first-visit-trial")
 	peer, connection, first := joinCampaignFixture(t, ctx, client, b, nil)
+	if ownerLeaves {
+		source := "/v1/rooms/" + a.Room.ID
+		observe := source + "/exploration?character_id=" + guestSave.ProtagonistID
+		awaitRecovery(t, ctx, func() bool {
+			var status game.ExplorationStatus
+			request(http.MethodGet, observe, guest.AccessToken, "", nil, &status, http.StatusOK)
+			return status.DungeonRun != nil && status.DungeonRun.Phase == combat.DungeonFighting
+		})
+		request(http.MethodDelete, source+"/members/"+ownerSave.ProtagonistID, owner.AccessToken, "", nil, nil, http.StatusNoContent)
+		awaitRecovery(t, ctx, func() bool {
+			var held string
+			err := store.DB().QueryRowContext(ctx, "SELECT room_id FROM hosted_seats WHERE character_id=$1",
+				guestSave.ProtagonistID).Scan(&held)
+			return err == nil && held == hall.Room.ID
+		})
+		var back admission.Grant
+		request(http.MethodPut, source+"/activity-exit", guest.AccessToken, "", guestInput, &back, http.StatusOK)
+		joinCampaignFixture(t, ctx, client, back, nil)
+		return
+	}
 	if lateEntry {
 		observe := "/v1/rooms/" + a.Room.ID + "/exploration?character_id=" + guestSave.ProtagonistID
 		awaitRecovery(t, ctx, func() bool {

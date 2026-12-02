@@ -25,6 +25,9 @@ type MatchPolicy struct {
 	// ConfirmationTimeout gates automatic placement on a reply from every selected account.
 	// Zero starts placement immediately.
 	ConfirmationTimeout time.Duration
+	// ReversibleConfirmation treats a negative reply as withdrawing readiness
+	// until the group has confirmed. Leaving the queue remains a separate action.
+	ReversibleConfirmation bool
 	// IndividualOnly prevents a private party from entering this queue as a group.
 	IndividualOnly bool
 }

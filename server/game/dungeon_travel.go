@@ -10,12 +10,14 @@ import (
 	"net/http"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 const dungeonEntryPassage = ".activity-entry"
@@ -60,7 +62,7 @@ func (s *Service) enterDungeonParty(w http.ResponseWriter, r *http.Request, call
 			if err != nil {
 				return admission.LinkedTransfer{}, err
 			}
-			return dungeonActorTransfer(activity.Key, s.layouts[activity.Key].Camp, reach), nil
+			return dungeonActorTransfer(activity.Key, s.layouts[activity.Key].DungeonSpawn(), reach), nil
 		})
 	return httpjson.OK(w, grant, err)
 }
@@ -74,12 +76,11 @@ func (s *Service) exitActivity(w http.ResponseWriter, r *http.Request, caller id
 		return postgres.ErrNotFound
 	}
 	ctx, room := r.Context(), r.PathValue("room")
-	save, err := readPlayerSave(ctx, s.Store.DB(), caller.ID)
-	if err != nil {
+	if receipt, err := s.readDungeonReturn(ctx, room, caller, input.Character); err == nil {
+		grant, err := s.resumeDungeonReturnRequest(ctx, receipt)
+		return httpjson.OK(w, grant, err)
+	} else if !postgres.IsMissing(err) {
 		return err
-	}
-	if save.ProtagonistID != input.Character {
-		return identity.ErrForbidden
 	}
 	party, err := readDungeonPartyForRoom(ctx, s.Store.DB(), room, caller.ID)
 	if err != nil && !errors.Is(err, postgres.ErrNotFound) {
@@ -89,18 +90,17 @@ func (s *Service) exitActivity(w http.ResponseWriter, r *http.Request, caller id
 		if party.member(caller.ID).Character != input.Character {
 			return identity.ErrForbidden
 		}
-		activity, ok := s.activity(party.Activity)
-		if ok && activity.Dungeon != nil {
-			entrance, found := activity.Dungeon.Entrance(party.Entrance)
-			if found {
-				grant, fallback, err := s.returnDungeonParty(w, r, caller, routes, party, input, entrance)
-				if !fallback {
-					if grant == nil {
-						return err
-					}
-					return httpjson.OK(w, *grant, err)
-				}
-			}
+		r.Header.Set("Idempotency-Key", "dungeon-return-"+party.ID)
+		_, forwarded, err := s.routePassage(w, r, routes, caller, dungeonReturnPassage, input)
+		if forwarded {
+			return err
+		}
+		if err == nil {
+			grant, err := s.departDungeon(ctx, room, caller, input.Character, party)
+			return httpjson.OK(w, grant, err)
+		}
+		if !dungeonReturnFallsBack(err) {
+			return err
 		}
 	}
 	body, err := json.Marshal(input)
@@ -110,41 +110,86 @@ func (s *Service) exitActivity(w http.ResponseWriter, r *http.Request, caller id
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	r.ContentLength = int64(len(body))
 	forwarded, err := routes.RouteRoom(w, r, room)
-	if forwarded || err != nil && !errors.Is(err, postgres.ErrNotFound) {
+	if forwarded {
 		return err
 	}
-	if err := s.ActivityRooms.LeaveActivity(ctx, room, caller, input.Character); err != nil {
+	if errors.Is(err, postgres.ErrNotFound) || errors.Is(err, directory.ErrNotFound) {
+		// Retirement may have removed the route just after writing the
+		// return. Check the receipt once more before reporting a lost room.
+		if receipt, lookup := s.readDungeonReturn(ctx, room, caller, input.Character); lookup == nil {
+			grant, err := s.resumeDungeonReturnRequest(ctx, receipt)
+			return httpjson.OK(w, grant, err)
+		}
+	}
+	if err != nil {
 		return err
 	}
-	grant, err := s.OpenOwnedWorld(ctx, caller, save.ProtagonistID, save.WorldMode)
+	grant, err := s.departDungeon(ctx, room, caller, input.Character, party)
 	return httpjson.OK(w, grant, err)
 }
 
-func (s *Service) returnDungeonParty(w http.ResponseWriter, r *http.Request, caller identity.Identity, routes GameplayRoutes,
-	party DungeonParty, input passagePlayer, entrance DungeonEntrance) (*admission.Grant, bool, error) {
-	ctx, room := r.Context(), r.PathValue("room")
-	request := "dungeon-return-" + party.ID
-	r.Header.Set("Idempotency-Key", request)
-	_, forwarded, err := s.routePassage(w, r, routes, caller, dungeonReturnPassage, input)
-	if forwarded {
-		return nil, false, err
+// LeaveDungeonSeat applies the same voluntary exit rules to generic room
+// clients, which do not require a destination grant in the response.
+func (s *Service) LeaveDungeonSeat(ctx context.Context, room string, caller identity.Identity, character string) error {
+	party, err := readDungeonPartyForRoom(ctx, s.Store.DB(), room, caller.ID)
+	if err != nil && !errors.Is(err, postgres.ErrNotFound) {
+		return err
 	}
+	_, err = s.departDungeon(ctx, room, caller, character, party)
+	return err
+}
+
+func (s *Service) departDungeon(ctx context.Context, room string, caller identity.Identity, character string,
+	party DungeonParty) (admission.Grant, error) {
+	receipt, err := s.readDungeonReturn(ctx, room, caller, character)
 	if err == nil {
+		return s.resumeDungeonReturnRequest(ctx, receipt)
+	}
+	if !postgres.IsMissing(err) {
+		return admission.Grant{}, err
+	}
+	save, err := readPlayerSave(ctx, s.Store.DB(), caller.ID)
+	if err != nil {
+		return admission.Grant{}, err
+	}
+	if save.ProtagonistID != character || party.ID != "" && party.member(caller.ID).Character != character {
+		return admission.Grant{}, identity.ErrForbidden
+	}
+	if party.ID != "" {
 		if caller.ID == party.Owner {
-			if err := s.ownerLeavesDungeon(ctx, room, caller, input.Character); err != nil {
-				return nil, false, err
+			if err := s.ownerLeavesDungeon(ctx, room, caller, character); err != nil {
+				return admission.Grant{}, err
 			}
 		}
-		var grant admission.Grant
-		grant, err = s.transferDungeonReturn(ctx, caller, party, input.Character, entrance)
-		if err == nil {
-			return &grant, false, nil
+		if activity, found := s.activity(party.Activity); found && activity.Dungeon != nil {
+			if entrance, found := activity.Dungeon.Entrance(party.Entrance); found {
+				grant, err := s.transferDungeonReturn(ctx, caller, party, character, entrance)
+				if !dungeonReturnFallsBack(err) {
+					return grant, err
+				}
+			}
 		}
 	}
-	if dungeonReturnFallsBack(err) {
-		return nil, true, nil
+	receipt, err = s.stageDungeonReturn(ctx, room, caller, character, save)
+	if err != nil {
+		// Another request may have committed the receipt and released the
+		// source between the initial lookup and member validation.
+		latest, lookup := s.readDungeonReturn(ctx, room, caller, character)
+		if lookup != nil {
+			return admission.Grant{}, err
+		}
+		receipt = latest
 	}
-	return nil, false, err
+	return s.resumeDungeonReturnRequest(ctx, receipt)
+}
+
+func (s *Service) resumeDungeonReturnRequest(ctx context.Context, receipt dungeonReturn) (admission.Grant, error) {
+	grant, err := s.resumeDungeonReturn(ctx, receipt)
+	if err != nil && !errors.Is(err, directory.ErrUnauthorized) && !errors.Is(err, identity.ErrForbidden) &&
+		!errors.Is(err, identity.ErrUnauthorized) {
+		return admission.Grant{}, errDungeonReturnPending
+	}
+	return grant, err
 }
 
 func dungeonReturnFallsBack(err error) bool {
@@ -197,7 +242,7 @@ func (s *Service) ownerLeavesDungeon(ctx context.Context, room string, user iden
 	return err
 }
 
-func dungeonActorTransfer(mode string, spawn combat.SpawnPosition, allowed func(netcode.ActorState) bool) admission.LinkedTransfer {
+func dungeonActorTransfer(mode string, spawn spatial.Point, allowed func(netcode.ActorState) bool) admission.LinkedTransfer {
 	return admission.LinkedTransfer{Mode: mode, PrepareAdmission: func(actor netcode.ActorState, source, destination []byte) ([]byte, error) {
 		if allowed != nil && !allowed(actor) {
 			return nil, errInteractionOutOfRange
@@ -232,7 +277,7 @@ func dungeonActorTransfer(mode string, spawn combat.SpawnPosition, allowed func(
 			arriving.Profile.Passage = nil
 		}
 		chooseLivingFighter(roster)
-		profile.Spawn, profile.SpawnY, profile.Passage = &spawn, 0, nil
+		profile.Spawn, profile.SpawnY, profile.Passage = &combat.SpawnPosition{X: spawn.X, Z: spawn.Z}, spawn.Y, nil
 		return json.Marshal(profile)
 	}}
 }

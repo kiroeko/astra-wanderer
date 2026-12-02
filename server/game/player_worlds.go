@@ -52,6 +52,9 @@ func unlockMainWorld(ctx context.Context, tx *sql.Tx, account, mode string, spaw
 }
 
 func mapStart(layout *exploration.Layout) worlds.PersonalPosition {
+	if layout.Spatial != nil {
+		return worlds.PersonalPosition(layout.Spatial.Camp)
+	}
 	start := layout.Camp
 	if layout.PlayerStart != nil {
 		start = *layout.PlayerStart

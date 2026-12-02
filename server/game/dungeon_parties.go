@@ -12,6 +12,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
@@ -228,7 +229,7 @@ func (s *Service) startDungeonParty(w http.ResponseWriter, r *http.Request, user
 			}
 			if err := s.Exploration.WithMember(room, identity.Identity{Account: identity.Account{ID: member.Account}}, member.Character, func(seat ExplorationSeat) error {
 				observed := seat.Observation()
-				if !observed.HasActor || !withinDungeonEntrance(observed.Actor, entrance) {
+				if !observed.HasActor || !withinDungeonPoint(s.layouts[entrance.Map], observed.Actor, entrance.Position, entrance.Radius) {
 					return errInteractionOutOfRange
 				}
 				return nil
@@ -350,22 +351,40 @@ func (s *Service) requireDungeonQuestProgress(ctx context.Context, db questReade
 }
 
 func (s *Service) dungeonEntranceReach(ctx context.Context, member RoomObservation, entrance DungeonEntrance) (func(netcode.ActorState) bool, error) {
-	layout := s.layouts[entrance.Map]
+	reach, err := s.dungeonPointReach(ctx, s.layouts[entrance.Map], member)
+	if err != nil {
+		return nil, err
+	}
+	return func(actor netcode.ActorState) bool { return reach(actor, entrance.Position, entrance.Radius) }, nil
+}
+
+func (s *Service) dungeonPointReach(ctx context.Context, layout *exploration.Layout, member RoomObservation) (
+	func(netcode.ActorState, spatial.Point, int32) bool, error) {
 	if layout == nil {
 		return nil, postgres.ErrNotFound
+	}
+	if layout.Spatial != nil {
+		return func(actor netcode.ActorState, point spatial.Point, radius int32) bool {
+			return withinDungeonPoint(layout, actor, point, radius)
+		}, nil
 	}
 	reachable, err := s.interactionReachability(ctx, layout, member)
 	if err != nil {
 		return nil, err
 	}
-	return func(actor netcode.ActorState) bool {
-		return withinDungeonEntrance(actor, entrance) && reachable(actor, entrance.Position)
+	return func(actor netcode.ActorState, point spatial.Point, radius int32) bool {
+		return withinDungeonPoint(layout, actor, point, radius) && reachable(actor, exploration.Point{X: point.X, Z: point.Z})
 	}, nil
 }
 
-func withinDungeonEntrance(actor netcode.ActorState, entrance DungeonEntrance) bool {
-	return actor.Space == 0 && exploration.WithinRadius(entrance.Position, actor, entrance.Radius) &&
-		combat.ReadView(actor).GetHealth() > 0
+func withinDungeonPoint(layout *exploration.Layout, actor netcode.ActorState, point spatial.Point, radius int32) bool {
+	if combat.ReadView(actor).GetHealth() <= 0 {
+		return false
+	}
+	if layout.Spatial != nil {
+		return layout.Spatial.CanInteract(spatial.Point{X: actor.X, Y: actor.Y, Z: actor.Z}, point, actor.Space, radius)
+	}
+	return actor.Space == 0 && exploration.WithinRadius(exploration.Point{X: point.X, Z: point.Z}, actor, radius)
 }
 
 func epochKey(epoch uint64) string { return fmt.Sprintf("%016x", epoch) }

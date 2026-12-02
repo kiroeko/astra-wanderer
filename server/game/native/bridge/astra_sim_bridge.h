@@ -155,6 +155,7 @@ ASTRA_SIM_API int32_t astra_expedition_set_collision(void* handle, const AstraMa
 ASTRA_SIM_API int32_t astra_expedition_set_safe_zones(void* handle, const AstraSafeZone* zones, uint32_t count);
 ASTRA_SIM_API int32_t astra_expedition_set_encounter_strength(void* handle, uint32_t world_level, uint32_t health_percent, uint32_t damage_percent);
 ASTRA_SIM_API int32_t astra_expedition_wake_npc(void* handle, uint32_t code, int32_t x, int32_t z);
+ASTRA_SIM_API int32_t astra_expedition_set_npc_profile(void* handle, uint32_t code, const AstraPlayerProfile* profile);
 // A return value of 1 defers sleep until an in-flight combat action finishes.
 ASTRA_SIM_API int32_t astra_expedition_sleep_npc(void* handle, uint32_t code);
 ASTRA_SIM_API int32_t astra_expedition_park_npc(void* handle, uint32_t code);

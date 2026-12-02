@@ -19,6 +19,7 @@ type Library struct {
 	expeditionCreateMap, expeditionSetCollision                      nativeabi.Procedure
 	expeditionSetSafeZones                                           nativeabi.Procedure
 	expeditionEncounterStrength                                      nativeabi.Procedure
+	expeditionNPCProfile                                             nativeabi.Procedure
 	expeditionWake, expeditionSleep, expeditionDamage                nativeabi.Procedure
 	expeditionReset, expeditionPark                                  nativeabi.Procedure
 	mapMove                                                          nativeabi.Procedure
@@ -45,6 +46,7 @@ func Load(path string) (*Library, error) {
 		{Name: "astra_expedition_set_collision", Destination: &lib.expeditionSetCollision},
 		{Name: "astra_expedition_set_safe_zones", Destination: &lib.expeditionSetSafeZones},
 		{Name: "astra_expedition_set_encounter_strength", Destination: &lib.expeditionEncounterStrength},
+		{Name: "astra_expedition_set_npc_profile", Destination: &lib.expeditionNPCProfile},
 		{Name: "astra_expedition_wake_npc", Destination: &lib.expeditionWake},
 		{Name: "astra_expedition_sleep_npc", Destination: &lib.expeditionSleep},
 		{Name: "astra_expedition_park_npc", Destination: &lib.expeditionPark},

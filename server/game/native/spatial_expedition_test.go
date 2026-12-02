@@ -242,3 +242,73 @@ func TestSpatialExpeditionFlightCombatAndResidency(t *testing.T) {
 		}
 	})
 }
+
+func TestSpatialDungeonOutgoingFighterStillTakesItsHit(t *testing.T) {
+	lib := expeditionLibrary(t)
+	layouts, err := exploration.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := slices.IndexFunc(layouts, func(layout exploration.Layout) bool { return layout.Key == "skyway" })
+	if index < 0 {
+		t.Fatal("missing Skyway layout")
+	}
+	layout := layouts[index]
+	layout.Capacity = 1
+	layout.Dungeon = &exploration.DungeonScenario{Targets: []uint32{2}, LoadSeconds: 180, StreamMap: true}
+	open := func() *spatialExpedition {
+		t.Helper()
+		world, err := lib.NewSpatialExpedition(&layout, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = world.Close() })
+		return world.(*spatialExpedition)
+	}
+	w := open()
+	health := int32(1)
+	profile := combat.PlayerProfile{Spawn: &combat.SpawnPosition{X: -400}, SpawnY: 4_000,
+		Formation: &combat.FormationAdmission{ID: "lineup", Active: "a", Members: []combat.FormationMember{
+			{ID: "a", Template: "vanguard", Profile: combat.PlayerProfile{Health: &health}},
+			{ID: "b", Template: "vanguard"},
+		}}}
+	raw, err := json.Marshal(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := func(input netcode.TickInput) netcode.Frame {
+		t.Helper()
+		frame, err := w.Step(input, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return frame
+	}
+	player := netcode.PlayerInput{Actor: 1, Observing: true}
+	step(netcode.TickInput{Tick: 1, Seats: []netcode.SeatChange{{Actor: 1, Join: true, Initial: raw}}, Players: []netcode.PlayerInput{player}})
+	player.ObservedSnapshot = 1
+	step(netcode.TickInput{Tick: 2, Players: []netcode.PlayerInput{player}})
+	old := w.state.Seats[1].fighter().Actor
+	player.Position = &netcode.SpatialPosition{X: 1_200, Y: 4_000}
+	frame := step(netcode.TickInput{Tick: 3, Players: []netcode.PlayerInput{player},
+		Commands: []netcode.Command{{Actor: 1, ControlledActor: old, Kind: combat.SwitchFighterAction, Payload: []byte{1}}}})
+	if !frame.CommandApplied[0] {
+		t.Fatal("the fighter switch was rejected")
+	}
+	formation := w.state.Seats[1].Formation
+	if formation.Active != 1 || formation.Bodies[0].Health != 0 || formation.Bodies[0].WithdrawUntil == 0 ||
+		formation.Bodies[1].Health != 200 || w.state.Dungeon.Phase != combat.DungeonFighting {
+		t.Fatalf("an attack at the old fighter was applied to the current fighter: %+v", formation)
+	}
+	encoded, err := w.SaveReplayState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := open()
+	if err := restored.RestoreReplayState(encoded); err != nil {
+		t.Fatal(err)
+	}
+	if restored.state.Seats[1].Formation.Bodies[0].Health != 0 || restored.state.Seats[1].fighter().Actor != formation.Bodies[1].Actor {
+		t.Fatal("the replay did not preserve the independent bodies")
+	}
+}

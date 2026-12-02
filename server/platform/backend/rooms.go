@@ -58,6 +58,9 @@ type Mode struct {
 	ActivityOpen func(time.Time) bool
 	// ActivityLoadTimeout bounds the first admission and loading window.
 	ActivityLoadTimeout time.Duration
+	// OnVoluntaryLeave handles a player's authenticated exit from this mode.
+	// Transport loss, reconnect expiry and administrative removal use seat lifecycle rules.
+	OnVoluntaryLeave    func(context.Context, string, Identity, string) error
 	ValidateMatchMember func(context.Context, Character) error
 	ConfirmMatchMember  func(context.Context, *sql.Tx, string) error
 	// PreferFilledRooms ranks available public quick-join rooms by held seats.

@@ -44,6 +44,7 @@ func CheckSchema(ctx context.Context, store GameplayPersistence) error {
 		{"player_character_vitals", "character_id, health"},
 		{"player_character_bonds", "character_id, control_micros, room_id, seat_actor, control_start, sample_micros"},
 		{"dungeon_completions", "room_id, room_epoch, mode_key, clear_tick, cleared_at, claim_until, reward_policy, delivery_digest"},
+		{"dungeon_returns", "source_room, account_id, character_id, session_id, world_id, world_mode, next_attempt, completed_at, created_at"},
 		{"dungeon_reward_claims", "room_id, character_id, claimed_at"},
 		{"dungeon_reward_usage", "account_id, activity_key, period, claims"},
 		{"dungeon_unlocks", "account_id, activity_key, unlocked_at"},

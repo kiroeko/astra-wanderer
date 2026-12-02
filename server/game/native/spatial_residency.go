@@ -137,7 +137,7 @@ func (w *spatialExpedition) loadRegion(region uint32) {
 
 func (w *spatialExpedition) refreshActive() {
 	clear(w.active)
-	slots := w.config.MaxActors - w.config.MaxPlayers
+	slots := w.config.MaxActors - SpatialExpeditionBodies(w.config.MaxPlayers, w.layout)
 	// Guard IDs are in authored order. Use it to make the
 	// actor-capacity tie deterministic across checkpoint restore and replay.
 	var live []uint32
@@ -151,4 +151,17 @@ func (w *spatialExpedition) refreshActive() {
 	for _, id := range live {
 		w.active[id] = struct{}{}
 	}
+}
+
+func (w *spatialExpedition) activateWholeDungeon() {
+	const retained = ^netcode.Tick(0)
+	for region, guards := range w.regionGuards {
+		id := uint32(region)
+		w.loadRegion(id)
+		w.state.Resident[id] = spatialResident{WarmUntil: retained, ActiveUntil: retained}
+		for _, guard := range guards {
+			w.state.GuardUntil[guard] = retained
+		}
+	}
+	w.refreshActive()
 }

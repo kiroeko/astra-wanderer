@@ -208,6 +208,8 @@ func (g Settings) roomConfigs(declarations []modeDeclaration, defaults RoomSetti
 		bodies := cfg.MaxPlayers
 		if mode.rules.id == native.ExpeditionRuleset {
 			bodies = native.ExpeditionFormationBodies(cfg.MaxPlayers)
+		} else if mode.rules.id == native.SpatialExpeditionRuleset {
+			bodies = native.SpatialExpeditionBodies(cfg.MaxPlayers, mode.layout)
 		}
 		if cfg.MaxActors < bodies+limit.npcReserve {
 			return nil, fmt.Errorf("modes.%s.max_actors must cover %d player bodies and %d NPC slots", key, bodies, limit.npcReserve)

@@ -84,6 +84,7 @@ type Layout struct {
 	CollisionLayers             []CollisionLayer      `json:"collision_layers,omitempty"`
 	CollisionTransitions        []CollisionTransition `json:"collision_transitions,omitempty"`
 	Spatial                     *spatial.Definition   `json:"spatial,omitempty"`
+	SpatialCampaign             bool                  `json:"spatial_campaign,omitempty"` // compiled for a saved campaign map
 	portalIndex                 map[string]int
 	collision                   *CollisionCatalog
 	spatialRevision             string
@@ -378,6 +379,9 @@ func Load(path string) ([]Layout, error) {
 		m := &catalog.Maps[i]
 		if m.Dungeon != nil {
 			return nil, fmt.Errorf("map %q: dungeon rules belong in the activity definition", m.Key)
+		}
+		if m.SpatialCampaign {
+			return nil, fmt.Errorf("map %q: saved world policy belongs in gameplay.worlds", m.Key)
 		}
 		grid := m.InterestGrid()
 		m.RecordGrid = &grid

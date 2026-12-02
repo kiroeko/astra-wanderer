@@ -9,6 +9,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
@@ -16,19 +17,21 @@ import (
 // DungeonRule describes a disposable activity. Entrances belong to
 // permanent maps, while the challenge uses its own independent map layout.
 type DungeonRule struct {
-	Entrances          []DungeonEntrance                `json:"entrances,omitempty"`
-	Guards             []string                         `json:"guards,omitempty"`
-	Interactions       []exploration.DungeonInteraction `json:"interactions,omitempty"`
-	StreamMap          bool                             `json:"stream_map,omitempty"`
-	LoadSeconds        uint32                           `json:"load_seconds,omitempty"`
-	TimeLimitSeconds   uint32                           `json:"time_limit_seconds,omitempty"`
-	GuardHealthPercent uint32                           `json:"guard_health_percent,omitempty"`
-	GuardDamagePercent uint32                           `json:"guard_damage_percent,omitempty"`
-	Schedule           *DungeonSchedule                 `json:"schedule,omitempty"`
-	Unlock             *DungeonUnlock                   `json:"unlock,omitempty"`
-	Quota              *DungeonQuota                    `json:"quota,omitempty"`
-	Lineup             *DungeonLineup                   `json:"lineup,omitempty"`
-	Reward             *DungeonReward                   `json:"reward"`
+	Entrances          []DungeonEntrance                   `json:"entrances,omitempty"`
+	Guards             []string                            `json:"guards,omitempty"`
+	Interactions       []exploration.DungeonInteraction    `json:"interactions,omitempty"`
+	Mechanisms         []exploration.DungeonMechanism      `json:"mechanisms,omitempty"`
+	GuardProfiles      map[string]combat.FighterAttributes `json:"guard_profiles,omitempty"`
+	StreamMap          bool                                `json:"stream_map,omitempty"`
+	LoadSeconds        uint32                              `json:"load_seconds,omitempty"`
+	TimeLimitSeconds   uint32                              `json:"time_limit_seconds,omitempty"`
+	GuardHealthPercent uint32                              `json:"guard_health_percent,omitempty"`
+	GuardDamagePercent uint32                              `json:"guard_damage_percent,omitempty"`
+	Schedule           *DungeonSchedule                    `json:"schedule,omitempty"`
+	Unlock             *DungeonUnlock                      `json:"unlock,omitempty"`
+	Quota              *DungeonQuota                       `json:"quota,omitempty"`
+	Lineup             *DungeonLineup                      `json:"lineup,omitempty"`
+	Reward             *DungeonReward                      `json:"reward"`
 }
 
 type DungeonSchedule struct {
@@ -73,10 +76,10 @@ func (d DungeonRule) LoadTimeout() time.Duration {
 }
 
 type DungeonEntrance struct {
-	Key      string            `json:"key"`
-	Map      string            `json:"map"`
-	Position exploration.Point `json:"position"`
-	Radius   int32             `json:"radius"`
+	Key      string        `json:"key"`
+	Map      string        `json:"map"`
+	Position spatial.Point `json:"position"`
+	Radius   int32         `json:"radius"`
 }
 
 func (d *DungeonRule) clone() *DungeonRule {
@@ -87,6 +90,17 @@ func (d *DungeonRule) clone() *DungeonRule {
 	copy.Entrances = slices.Clone(d.Entrances)
 	copy.Guards = slices.Clone(d.Guards)
 	copy.Interactions = slices.Clone(d.Interactions)
+	copy.Mechanisms = slices.Clone(d.Mechanisms)
+	for i, mechanism := range copy.Mechanisms {
+		if mechanism.TargetActive != nil {
+			target := *mechanism.TargetActive
+			copy.Mechanisms[i].TargetActive = &target
+		}
+	}
+	copy.GuardProfiles = maps.Clone(d.GuardProfiles)
+	for key, profile := range copy.GuardProfiles {
+		copy.GuardProfiles[key] = profile.Clone()
+	}
 	copy.Reward = d.Reward.clone()
 	copy.Lineup = d.Lineup.clone()
 	if d.Schedule != nil {
@@ -116,7 +130,7 @@ func (d DungeonRule) Entrance(key string) (DungeonEntrance, bool) {
 
 // Compile validates the activity and builds its replayable simulation rules.
 func (d DungeonRule) Compile(layout *exploration.Layout, start PlayerStart, layouts map[string]*exploration.Layout, templates TemplateCatalog) (*exploration.Layout, error) {
-	if layout == nil || layout.Spatial != nil || layout.Parent != "" || layout.Home ||
+	if layout == nil || layout.Parent != "" || layout.Home ||
 		layout.Drop != nil || len(layout.CriticalEncounters) != 0 || len(layout.CollectionNodes) != 0 ||
 		len(layout.WorldObjects) != 0 || len(layout.RevivalPoints) != 0 || len(layout.Portals) != 0 ||
 		layout.OrdinaryGuardRespawnSeconds != 0 {
@@ -140,8 +154,8 @@ func (d DungeonRule) Compile(layout *exploration.Layout, start PlayerStart, layo
 	used := make(map[string]bool, len(d.Entrances))
 	for _, entrance := range d.Entrances {
 		source := layouts[entrance.Map]
-		if !keys.Valid(entrance.Key, 48) || used[entrance.Key] || source == nil || source.Spatial != nil ||
-			entrance.Radius < 1 || entrance.Radius > 5_000 || !source.Walkable(entrance.Position) {
+		if !keys.Valid(entrance.Key, 48) || used[entrance.Key] || source == nil ||
+			entrance.Radius < 1 || entrance.Radius > 5_000 || !source.ValidDungeonPosition(entrance.Position) {
 			return nil, fmt.Errorf("invalid dungeon entrance %q on map %q", entrance.Key, entrance.Map)
 		}
 		used[entrance.Key] = true
@@ -175,16 +189,16 @@ func (d DungeonRule) Compile(layout *exploration.Layout, start PlayerStart, layo
 	if err := d.Reward.validate(); err != nil {
 		return nil, err
 	}
-	if !layout.Walkable(d.Reward.Point.Position) {
-		return nil, fmt.Errorf("dungeon reward point must be walkable")
+	if !layout.ValidDungeonPosition(d.Reward.Point.Position) {
+		return nil, fmt.Errorf("dungeon reward point must be in the playable area")
 	}
 	compiled := *layout
 	scenario := &exploration.DungeonScenario{StreamMap: d.StreamMap, LoadSeconds: uint32(d.LoadTimeout() / time.Second),
-		TimeLimitSeconds: d.TimeLimitSeconds, Interactions: slices.Clone(d.Interactions),
+		TimeLimitSeconds: d.TimeLimitSeconds, Interactions: slices.Clone(d.Interactions), Mechanisms: slices.Clone(d.Mechanisms),
 		GuardHealthPercent: d.GuardHealthPercent, GuardDamagePercent: d.GuardDamagePercent}
 	compiled.Dungeon = scenario
 	compiled.EncounterScaling = nil
-	if !d.StreamMap {
+	if !d.StreamMap && layout.Spatial == nil {
 		collision, err := compiled.CollisionCatalog()
 		if err != nil {
 			return nil, err
@@ -193,35 +207,88 @@ func (d DungeonRule) Compile(layout *exploration.Layout, start PlayerStart, layo
 			return nil, fmt.Errorf("dungeon needs stream_map for this map extent: %w", err)
 		}
 	}
-	if len(d.Interactions) != 0 {
-		if len(d.Guards) != 0 {
-			return nil, fmt.Errorf("a dungeon must have guard targets or ordered interactions")
-		}
-		seen := make(map[string]bool, len(d.Interactions))
-		for _, interaction := range d.Interactions {
-			if !keys.Valid(interaction.Key, 48) || seen[interaction.Key] || interaction.Radius < 1 ||
-				interaction.Radius > 5_000 || !layout.Walkable(interaction.Position) {
-				return nil, fmt.Errorf("invalid dungeon interaction %q", interaction.Key)
-			}
-			seen[interaction.Key] = true
-		}
-	} else if len(layout.Guards) == 0 {
-		return nil, fmt.Errorf("a combat dungeon requires guard targets")
-	} else if len(d.Guards) == 0 {
-		for i := range layout.Guards {
-			scenario.Targets = append(scenario.Targets, uint32(i+1))
-		}
-	} else {
-		for _, key := range d.Guards {
-			index := slices.Index(layout.GuardSpawnKeys, key)
-			if index < 0 || slices.Contains(scenario.Targets, uint32(index+1)) {
-				return nil, fmt.Errorf("unknown or repeated dungeon guard %q", key)
-			}
-			scenario.Targets = append(scenario.Targets, uint32(index+1))
-		}
-		slices.Sort(scenario.Targets)
+	if err := d.compileObjectives(layout, scenario); err != nil {
+		return nil, err
 	}
 	return &compiled, nil
+}
+
+func (d DungeonRule) compileObjectives(layout *exploration.Layout, scenario *exploration.DungeonScenario) error {
+	guardKeys := layout.DungeonGuardKeys()
+	guardIDs := make(map[string]uint32, len(guardKeys))
+	for i, key := range guardKeys {
+		if key == "" {
+			continue
+		}
+		if guardIDs[key] != 0 || !keys.Valid(key, 64) {
+			return fmt.Errorf("invalid or duplicate dungeon guard key %q", key)
+		}
+		guardIDs[key] = uint32(i + 1)
+	}
+	if len(d.GuardProfiles) != 0 {
+		scenario.GuardProfiles = make(map[uint32]combat.FighterAttributes, len(d.GuardProfiles))
+		for key, profile := range d.GuardProfiles {
+			id := guardIDs[key]
+			combatProfile := combat.PlayerProfile{Attributes: profile}
+			if id == 0 || profile == (combat.FighterAttributes{}) || combatProfile.Validate() != nil ||
+				layout.Spatial != nil && profile.MoveSpeed != nil {
+				return fmt.Errorf("invalid combat profile for dungeon guard %q", key)
+			}
+			scenario.GuardProfiles[id] = profile.Clone()
+		}
+	}
+	if len(d.Interactions)+len(d.Mechanisms) != 0 {
+		return d.validatePuzzle(layout)
+	}
+	if len(guardKeys) == 0 {
+		return fmt.Errorf("a combat dungeon requires guard targets")
+	}
+	if len(d.Guards) == 0 {
+		for i := range guardKeys {
+			scenario.Targets = append(scenario.Targets, uint32(i+1))
+		}
+		return nil
+	}
+	for _, key := range d.Guards {
+		id := guardIDs[key]
+		if id == 0 || slices.Contains(scenario.Targets, id) {
+			return fmt.Errorf("unknown or repeated dungeon guard %q", key)
+		}
+		scenario.Targets = append(scenario.Targets, id)
+	}
+	slices.Sort(scenario.Targets)
+	return nil
+}
+
+func (d DungeonRule) validatePuzzle(layout *exploration.Layout) error {
+	if len(d.Guards) != 0 || len(d.Interactions) != 0 && len(d.Mechanisms) != 0 || len(d.Mechanisms) > 32 {
+		return fmt.Errorf("choose one dungeon objective type: guard targets, ordered interactions or a set of at most 32 mechanisms")
+	}
+	seen := make(map[string]bool, len(d.Interactions)+len(d.Mechanisms))
+	valid := func(interaction exploration.DungeonInteraction) bool {
+		if !keys.Valid(interaction.Key, 48) || seen[interaction.Key] || interaction.Radius < 1 ||
+			interaction.Radius > 5_000 || !layout.ValidDungeonPosition(interaction.Position) {
+			return false
+		}
+		seen[interaction.Key] = true
+		return true
+	}
+	for _, interaction := range d.Interactions {
+		if !valid(interaction) {
+			return fmt.Errorf("invalid dungeon interaction %q", interaction.Key)
+		}
+	}
+	startsSolved := len(d.Mechanisms) != 0
+	for _, mechanism := range d.Mechanisms {
+		if !valid(mechanism.DungeonInteraction) {
+			return fmt.Errorf("invalid dungeon mechanism %q", mechanism.Key)
+		}
+		startsSolved = startsSolved && mechanism.Satisfied(mechanism.StartsActive)
+	}
+	if startsSolved {
+		return fmt.Errorf("dungeon mechanisms must start unsolved")
+	}
+	return nil
 }
 
 const DungeonRewardStation = "station"
@@ -234,8 +301,8 @@ type DungeonReward struct {
 }
 
 type DungeonRewardPoint struct {
-	Position exploration.Point `json:"position"`
-	Radius   int32             `json:"radius"`
+	Position spatial.Point `json:"position"`
+	Radius   int32         `json:"radius"`
 }
 
 type DungeonAssets struct {

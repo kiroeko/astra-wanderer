@@ -22,14 +22,14 @@ import (
 const DungeonClearKind = "dungeon.clear"
 
 type dungeonClear struct {
-	Room       string         `json:"room"`
-	Epoch      uint64         `json:"epoch"`
-	Tick       netcode.Tick   `json:"tick"`
-	Mode       string         `json:"mode"`
-	At         time.Time      `json:"at"`
-	ClaimUntil time.Time      `json:"claim_until"`
-	Reward     *DungeonReward `json:"reward"`
-	Recipients []string       `json:"recipients,omitempty"`
+	Room          string         `json:"room"`
+	Epoch         uint64         `json:"epoch"`
+	Tick          netcode.Tick   `json:"tick"`
+	Mode          string         `json:"mode"`
+	At            time.Time      `json:"at"`
+	EventClosesAt time.Time      `json:"event_closes_at,omitzero"`
+	Reward        *DungeonReward `json:"reward"`
+	Recipients    []string       `json:"recipients,omitempty"`
 }
 
 func (clear dungeonClear) key() string {
@@ -49,15 +49,8 @@ func DungeonClearCommitter(submit func(context.Context, outbox.Message) error, m
 		if err := json.Unmarshal(batch.Events[index].ServerData, &living); err != nil {
 			return err
 		}
-		until := batch.OccurredAt.Add(exploration.DungeonRewardSeconds * time.Second)
-		if end := rule.Schedule.CloseAt(); !end.IsZero() && until.After(end) {
-			until = end
-			if until.Before(batch.OccurredAt) {
-				until = batch.OccurredAt
-			}
-		}
 		clear := dungeonClear{Room: batch.Room, Epoch: batch.Epoch, Tick: batch.Tick, Mode: mode,
-			At: batch.OccurredAt, ClaimUntil: until, Reward: rule.Reward}
+			At: batch.OccurredAt, EventClosesAt: rule.Schedule.CloseAt(), Reward: rule.Reward}
 		for _, member := range batch.Members {
 			if slices.Contains(living, member.Actor) &&
 				(member.State == netcode.MemberConnected || member.State == netcode.MemberReconnecting) {
@@ -78,7 +71,6 @@ func (clear dungeonClear) valid(message outbox.Message) bool {
 	if message.Kind != DungeonClearKind || message.Version != 1 ||
 		!keys.Valid(clear.Room, 64) || !keys.Valid(clear.Mode, 64) || clear.Epoch == 0 ||
 		clear.Tick == 0 || uint64(clear.Tick) > 4_503_599_627_370_495 || clear.At.IsZero() ||
-		clear.ClaimUntil.Before(clear.At) || clear.ClaimUntil.After(clear.At.Add(exploration.DungeonRewardSeconds*time.Second)) ||
 		message.Scope != clear.Room || message.Key != clear.key() || len(clear.Recipients) > netcode.MaxRoomPlayers ||
 		clear.Reward == nil || clear.Reward.validate() != nil {
 		return false
@@ -113,8 +105,8 @@ func stageDungeonClear(ctx context.Context, tx *sql.Tx, clear dungeonClear, dige
 	var inserted string
 	err = tx.QueryRowContext(ctx, `INSERT INTO dungeon_completions
 		(room_id,room_epoch,mode_key,clear_tick,cleared_at,claim_until,reward_policy,delivery_digest)
-		VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8) ON CONFLICT (room_id) DO NOTHING RETURNING room_id`,
-		clear.Room, epochKey(clear.Epoch), clear.Mode, uint64(clear.Tick), clear.At, clear.ClaimUntil, rule, digest).Scan(&inserted)
+		VALUES ($1,$2,$3,$4,$5,$5,$6::jsonb,$7) ON CONFLICT (room_id) DO NOTHING RETURNING room_id`,
+		clear.Room, epochKey(clear.Epoch), clear.Mode, uint64(clear.Tick), clear.At, rule, digest).Scan(&inserted)
 	if postgres.IsMissing(err) {
 		var existing []byte
 		if err := tx.QueryRowContext(ctx, `SELECT delivery_digest FROM dungeon_completions WHERE room_id=$1`, clear.Room).Scan(&existing); err != nil {
@@ -125,11 +117,24 @@ func stageDungeonClear(ctx context.Context, tx *sql.Tx, clear dungeonClear, dige
 		}
 		return nil
 	}
-	if err != nil || len(clear.Recipients) == 0 {
+	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO dungeon_reward_claims (room_id,character_id)
-		SELECT $1,c.id FROM characters c JOIN accounts a ON a.id=c.account_id
-		WHERE c.id=ANY($2::varchar[]) AND a.deletion_requested_at IS NULL ORDER BY c.id`, clear.Room, clear.Recipients)
+	if len(clear.Recipients) != 0 {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO dungeon_reward_claims (room_id,character_id)
+			SELECT $1,c.id FROM characters c JOIN accounts a ON a.id=c.account_id
+			WHERE c.id=ANY($2::varchar[]) AND a.deletion_requested_at IS NULL ORDER BY c.id`, clear.Room, clear.Recipients); err != nil {
+			return err
+		}
+	}
+	var cutoff *time.Time
+	if !clear.EventClosesAt.IsZero() {
+		cutoff = &clear.EventClosesAt
+	}
+	// Set the clock after building the claim roster. Both become visible
+	// in the same commit, including after a delayed or recovered delivery.
+	_, err = tx.ExecContext(ctx, `UPDATE dungeon_completions SET claim_until=
+		GREATEST(cleared_at,LEAST(clock_timestamp()+$2::integer*INTERVAL '1 second',$3::timestamptz)) WHERE room_id=$1`,
+		clear.Room, exploration.DungeonRewardSeconds, cutoff)
 	return err
 }

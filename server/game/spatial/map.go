@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 )
 
@@ -25,8 +26,9 @@ type Definition struct {
 }
 
 type Guard struct {
-	Position Point `json:"position"`
-	Health   int32 `json:"health"`
+	Key      string `json:"key,omitempty"`
+	Position Point  `json:"position"`
+	Health   int32  `json:"health"`
 }
 
 // A key grants access to one protected volume for the current seat.
@@ -87,7 +89,7 @@ func (d Definition) Validate() error {
 			return fmt.Errorf("invalid protected volume, key or chest for vault %d", i)
 		}
 	}
-	attacks := map[uint32]bool{InspectVaultAction: true}
+	attacks := map[uint32]bool{InspectVaultAction: true, combat.SwitchFighterAction: true}
 	for _, attack := range d.Attacks {
 		if attack.Kind == 0 || attacks[attack.Kind] || !keys.Valid(attack.Name, 64) ||
 			attack.Damage < 1 || attack.Damage > 1_000_000 || attack.CooldownMS < 50 || attack.CooldownMS > 60_000 ||
@@ -111,6 +113,20 @@ func validSceneName(name string) bool {
 
 func (d Definition) ValidPosition(feet Point) bool {
 	return d.Bounds.Contains(feet) && d.Bounds.ContainsBox(d.Body.Bounds(feet))
+}
+
+// CanInteract uses the same authored space boundaries as replication. A
+// protected volume may be used from inside, after movement authorizes entry.
+func (d Definition) CanInteract(from, to Point, space uint32, radius int32) bool {
+	if !from.Near(to, radius) || !d.ValidPosition(to) || d.Simulation.SpaceAt(to) != space {
+		return false
+	}
+	for _, vault := range d.Vaults {
+		if !(vault.Volume.Contains(from) && vault.Volume.Contains(to)) && vault.Volume.Crosses(from, to) {
+			return false
+		}
+	}
+	return true
 }
 
 func (a Attack) WorldBox(box Box, feet Point, direction byte) Box {

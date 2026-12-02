@@ -22,6 +22,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -36,6 +37,9 @@ type dungeonRewardFixture struct {
 	origin string
 	work   string
 	store  *backend.Store
+	binary string
+	config string
+	host   *exec.Cmd
 }
 
 func startDungeonRewardFixture(t *testing.T, ctx context.Context, dsn, dll string, schedules ...*game.DungeonSchedule) dungeonRewardFixture {
@@ -50,12 +54,12 @@ func startDungeonRewardFixture(t *testing.T, ctx context.Context, dsn, dll strin
 	}
 	free := &game.DungeonReward{
 		Delivery: game.DungeonRewardStation,
-		Point:    &game.DungeonRewardPoint{Position: exploration.Point{X: -1_600}, Radius: 1_500},
+		Point:    &game.DungeonRewardPoint{Position: spatial.Point{X: -1_600}, Radius: 1_500},
 		Grant:    game.DungeonAssets{Item: assets.ItemStack{Key: "free-trophy", Quantity: 2}},
 	}
 	station := &game.DungeonReward{
 		Delivery: game.DungeonRewardStation,
-		Point:    &game.DungeonRewardPoint{Position: exploration.Point{X: 1_800}, Radius: 850},
+		Point:    &game.DungeonRewardPoint{Position: spatial.Point{X: 1_800}, Radius: 850},
 		Grant:    game.DungeonAssets{Item: assets.ItemStack{Key: "chosen-trophy", Quantity: 2}, Currencies: assets.WalletAmounts{"gold": 3}},
 		Cost:     &game.DungeonAssets{Item: assets.ItemStack{Key: "trial-token", Quantity: 1}},
 	}
@@ -82,7 +86,7 @@ func startDungeonRewardFixture(t *testing.T, ctx context.Context, dsn, dll strin
 				"trial-combat":  {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{Entrances: entrances, Reward: station}},
 				"trial-story": {Solo: true, Dungeon: &game.DungeonRule{
 					Interactions: []exploration.DungeonInteraction{
-						{Key: "inscription", Radius: 1_000}, {Key: "seal", Position: exploration.Point{X: 500}, Radius: 1_000},
+						{Key: "inscription", Radius: 1_000}, {Key: "seal", Position: spatial.Point{X: 500}, Radius: 1_000},
 					},
 					Reward: &game.DungeonReward{Delivery: game.DungeonRewardStation, Point: &game.DungeonRewardPoint{Radius: 1_000},
 						Grant: game.DungeonAssets{Item: assets.ItemStack{Key: "story-medal", Quantity: 1}}},
@@ -101,11 +105,11 @@ func startDungeonRewardFixture(t *testing.T, ctx context.Context, dsn, dll strin
 	if err := os.WriteFile(config, settings, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	origin, _ := startProductionRecoveryHost(t, ctx, bin, config, work, rand.Text())
-	return dungeonRewardFixture{ctx: ctx, origin: origin, work: work, store: store}
+	origin, host := startProductionRecoveryHost(t, ctx, bin, config, work, rand.Text())
+	return dungeonRewardFixture{ctx: ctx, origin: origin, work: work, store: store, binary: bin, config: config, host: host}
 }
 
-func (f dungeonRewardFixture) request(method, path, token string, input, output any) (int, error) {
+func (f dungeonRewardFixture) request(method, path, token string, input, output any, requestKey ...string) (int, error) {
 	var payload []byte
 	var err error
 	if input != nil {
@@ -120,6 +124,9 @@ func (f dungeonRewardFixture) request(method, path, token string, input, output 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
+	if len(requestKey) != 0 {
+		req.Header.Set("Idempotency-Key", requestKey[0])
+	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return 0, err
@@ -135,9 +142,9 @@ func (f dungeonRewardFixture) request(method, path, token string, input, output 
 	return res.StatusCode, err
 }
 
-func (f dungeonRewardFixture) call(t *testing.T, method, path, token string, input, output any, status int) {
+func (f dungeonRewardFixture) call(t *testing.T, method, path, token string, input, output any, status int, requestKey ...string) {
 	t.Helper()
-	got, err := f.request(method, path, token, input, output)
+	got, err := f.request(method, path, token, input, output, requestKey...)
 	if got != status || err != nil && status < 300 {
 		t.Fatalf("%s %s got HTTP %d, want %d (%v)", method, path, got, status, err)
 	}

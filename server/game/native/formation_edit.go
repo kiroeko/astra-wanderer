@@ -19,8 +19,7 @@ func (w *formationExpedition) stageFormationSignals(input netcode.TickInput, tra
 			results[index].Rejected = !w.dungeonInteraction(signal.Payload, input.Players)
 		case combat.DungeonReturnSignal:
 			reason := string(signal.Payload)
-			if w.dungeon == nil || reason != "activity_closed" &&
-				(reason != "owner_left" || w.dungeon.Phase != combat.DungeonFighting && !w.dungeon.preparing()) {
+			if !w.dungeon.mayReturn(reason) {
 				results[index].Rejected = true
 				continue
 			}

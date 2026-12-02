@@ -38,6 +38,10 @@ type SceneIndex struct {
 	PrefetchLinks []spatial.RegionLink      `json:"prefetch_links"`
 }
 
+func (m Layout) UsesSpatialFormation() bool {
+	return m.Spatial != nil && (m.SpatialCampaign || m.Dungeon != nil)
+}
+
 func (m *Layout) SceneIndex(revision string) (SceneIndex, bool) {
 	if m.Spatial == nil || m.spatialRevision == "" || revision != m.spatialRevision {
 		return SceneIndex{}, false

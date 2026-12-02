@@ -158,8 +158,16 @@ func (e *expedition) configureRuntime(seats, npcCapacity, eventCapacity int, rat
 			return errors.New("cannot configure expedition revival protection")
 		}
 	}
-	if dungeon := e.layout.Dungeon; dungeon != nil && (dungeon.GuardHealthPercent != 0 || dungeon.GuardDamagePercent != 0) {
-		if e.lib.setEncounterStrength(handle, 1, max(100, dungeon.GuardHealthPercent), max(100, dungeon.GuardDamagePercent)) != 0 {
+	if dungeon := e.layout.Dungeon; dungeon != nil {
+		for _, id := range slices.Sorted(maps.Keys(dungeon.GuardProfiles)) {
+			profile := encodeNativeProfile(combat.PlayerProfile{Attributes: dungeon.GuardProfiles[id]})
+			if e.lib.setExpeditionNPCProfile(handle, expeditionGuardCode(id), &profile) != 0 {
+				e.Close()
+				return fmt.Errorf("cannot configure dungeon guard %d", id)
+			}
+		}
+		scaled := dungeon.GuardHealthPercent != 0 || dungeon.GuardDamagePercent != 0
+		if scaled && e.lib.setEncounterStrength(handle, 1, max(100, dungeon.GuardHealthPercent), max(100, dungeon.GuardDamagePercent)) != 0 {
 			e.Close()
 			return errors.New("cannot configure authored dungeon guard strength")
 		}

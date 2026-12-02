@@ -111,7 +111,7 @@ Godot 的地面拾取、开箱和采集可在交互时立即显示取得效果�
 
 ## 秘境组队和回程
 
-本世界组队由房主在永久地图的秘境入口发起。队员在入口附近各自准备，准备成功后锁定自己的秘境编队。房主确认入场前可以移出队员，确认后保留本趟名单。公开匹配为每名玩家收集确认，随后分配独立场次。单人、本世界组队和公开匹配统一校验解锁、领奖额度和编队。[秘境玩法定义](../gameplay/WORLDS_AND_MAPS.md#秘境) · [配置](CONFIGURATION.md#活动与特殊玩法入口)
+本世界组队由房主在永久地图的秘境入口发起。队员在入口附近各自准备，准备成功后锁定自己的秘境编队。房主确认入场前可以移出队员，确认后保留本趟名单。公开匹配在同一个提案内收集每名玩家的准备确认，全员确认提交后分配场次。提案接受确认期间，可以用 `accept: false` 撤回自己的准备，修改编队后重新确认。退出排队仍走现有取消接口。单人、本世界组队和公开匹配统一校验解锁、领奖额度和编队。[秘境玩法定义](../gameplay/WORLDS_AND_MAPS.md#秘境) · [配置](CONFIGURATION.md#活动与特殊玩法入口)
 
 入场确认后共享一份加载期限，默认三分钟。席位接入并回报基线后计为已加载。全员就绪才允许移动和开打，等待期间敌人休眠。超时取消并送回已入场的队员。活动开放截止时关闭新入场和未确认的排队、准备，已确认的场次继续加载，直到本趟入场期限或活动统一清场期限。[同世界联测](../../server/game/native/dungeon_party_windows_test.go) · [公开匹配联测](../../server/game/native/dungeon_readiness_windows_test.go)
 
@@ -131,19 +131,20 @@ Godot 的地面拾取、开箱和采集可在交互时立即显示取得效果�
 | `DELETE /v1/rooms/{room}/dungeon-parties/{party}/members/{account}` | 房主在准备阶段移出队员。 |
 | `POST /v1/rooms/{room}/dungeon-parties/{party}/start` | 全员准备后，房主提交 `character_id` 确认入场。 |
 | `PUT /v1/rooms/{room}/dungeon-parties/{party}/enter` | 本趟已确认的玩家提交 `character_id` 取各自的入场票。 |
-| `PUT /v1/rooms/{room}/activity-exit` | 提交 `character_id` 取得回程票，可复用已发放的回程交接回执。 |
+| `PUT /v1/rooms/{room}/activity-exit` | 提交 `character_id` 取得回程票。同世界交接可以重取原票，安全回程暂不可用时返回 `503 dungeon_return_pending`，可对原场次重试。 |
+| `DELETE /v1/rooms/{room}/members/{character}` | 主动退出秘境并应用同样的全队或单人离场规则。响应无回程票，需取票时使用上一项。 |
 
 ## 秘境通关与个人奖励
 
-战斗目标消费权威模拟中的守卫击杀。剧情和解谜目标由服务器校验当前交互顺序、控制角色存活、距离和地形遮挡。剧情点交互使用 `PUT /v1/rooms/{room}/dungeon-objective`，提交 `character_id` 和 `objective`。挑战时限从开打起算，截止 tick 达成目标仍算通关。通关当拍移出敌人并清理其待结算攻击，原有持久效果队列提交结果和个人领奖资格。[模拟回归](../../server/game/native/dungeon_combat_test.go)
+战斗目标消费权威模拟中的守卫击杀。剧情点和机关使用 `PUT /v1/rooms/{room}/dungeon-objective`，提交 `character_id` 和 `objective`。机关可以额外传 `active` 指定目标写入值，省略时开启。所有配置机关的当前状态同时满足目标才算解开。`dungeon_run.mechanisms` 返回当前状态。平面交互验证距离和地图遮挡，3D 入口、交互和领奖验证 XYZ 距离、所属空间和保护范围。挑战时限从开打起算，截止 tick 达成目标仍算通关。通关当拍移出敌人并清理其待结算攻击，持久效果队列提交结果和个人领奖资格。[模拟回归](../../server/game/native/dungeon_combat_test.go) · [3D 联测](../../server/game/native/spatial_dungeon_windows_test.go)
 
-通关当拍仍在席位上的存活编队获得个人领奖资格，包括仍保有原席的断线玩家。鬼魂和只拿到入场票的预约席位无领取资格。场内 `GET /v1/rooms/{room}/exploration` 的 `dungeon` 提供三分钟领奖截止时间和个人奖励。玩家到点调用 `PUT /v1/rooms/{room}/dungeon-reward`，提交 `character_id`。消耗资源、发奖、计一次领奖额度和记回执共用同一笔事务。重复提交返回原回执。[领奖事务回归](../../server/game/dungeon_rewards_postgres_test.go) · [生产链路联测](../../server/game/native/dungeon_rewards_windows_test.go)
+通关当拍仍在席位上的存活编队获得个人领奖资格，包括仍保有原席的断线玩家。鬼魂和只拿到入场票的预约席位无领取资格。奖励资格提交后开放领奖点，三分钟从资格落库时起算，取活动统一清场时间与该期限中的较早者。场内 `GET /v1/rooms/{room}/exploration` 的 `dungeon` 返回同一个截止时间和个人奖励。玩家到点调用 `PUT /v1/rooms/{room}/dungeon-reward`，提交 `character_id`。消耗资源、发奖、计一次领奖额度和记回执共用同一笔事务。重复提交返回原回执。[领奖事务回归](../../server/game/dungeon_rewards_postgres_test.go) · [延迟落库验收](../../server/game/native/dungeon_lifecycle_windows_test.go)
 
 ## 秘境团灭与离场
 
 编队当前角色倒下后自动切换到存活角色。个人全队倒下时进入观战状态。所有出战编队倒下时整场失败。探索读接口的 `dungeon_run` 返回 `phase`、阶段截止 tick、当前交互目标、观战标记和失败或回程原因。阶段依次使用 `preparing`、`fighting`、`failed` 或 `cleared`，到期进入 `returning`。Godot 在整场失败时显示「确定」，服务端在失败十秒后走同一回程流程。[Godot 失败和回程验收](../../server/game/native/testdata/godot-dungeon-failure.gd)
 
-本世界组队的房主在挑战时主动退出会通知全队回程。房主断线保留原席并由服务器继续推进，重连期满只释放他的席位。领奖期间每人可独立返回。回到主人世界须通过原访客授权和房主在线检查，失效时回各自世界安全点。单人和公开匹配直接回各自世界安全点。服务端宿主在模拟循环外执行过图、存档与房间关闭。[回程与重连联测](../../server/game/native/dungeon_party_windows_test.go)
+本世界组队的房主在加载或挑战时主动退出会通知全队回程。房主断线保留原席并由服务器继续推进，重连期满只释放他的席位。领奖期间每人可独立返回。回到主人世界须通过原访客授权和房主在线检查，失效时回各自世界安全点。单人和公开匹配直接回各自世界安全点。安全回程在释放原席前记录，源房关闭后仍可重试。后台使用原会话和普通世界准入完成回程，按席位唯一约束阻止旧回程挤掉新房间。宿主在模拟循环外执行过图、存档与关闭。[回程与重连联测](../../server/game/native/dungeon_party_windows_test.go) · [自动回程补办](../../server/game/native/dungeon_lifecycle_windows_test.go)
 
 ## 首轮验收
 

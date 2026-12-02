@@ -112,10 +112,17 @@ var rulesets = []rulesetDeclaration{
 		capacity: func(layout *exploration.Layout) modeCapacity {
 			return modeCapacity{layout.Capacity, netcode.MaxRoomPlayers, layout.MinimumGuardSlots()}
 		},
-		eventBudget: func(seats, _ int, _ *exploration.Layout) (int, error) { return seats, nil },
-		describe:    describeSpatialExpedition,
+		eventBudget: func(seats, actors int, layout *exploration.Layout) (int, error) {
+			return native.SpatialExpeditionEventBudget(seats, actors, layout), nil
+		},
+		describe: describeSpatialExpedition,
 		newWorld: func(lib *native.Library, layout *exploration.Layout, initial []byte) (netcode.World, error) {
 			return lib.NewSpatialExpedition(layout, initial)
+		},
+		bind: func(mode *backend.Mode, declaration modeDeclaration, _ *backend.RewardQueue, effects *outbox.Journal) {
+			if declaration.dungeon != nil {
+				mode.Options.CommitEvents = game.DungeonClearCommitter(effects.Submit, mode.Key, declaration.dungeon)
+			}
 		},
 		recoverySetting: "expedition_recovery", requestRecovery: func(s Settings) bool { return s.ExpeditionRecovery },
 	},
@@ -289,7 +296,22 @@ func describeSpatialExpedition(c *Catalog, _ Settings, declaration modeDeclarati
 		return backend.Mode{}, err
 	}
 	admit, checkpoint := roomProgress(layout.Key, c.templates, c.growth)
+	personalAdmission := game.PersonalPositionAdmission(c.templates, c.growth)
+	actions := native.SpatialExpeditionActions(layout.Spatial)
+	var signals []string
+	if layout.UsesSpatialFormation() {
+		actions = append(actions, netcode.ActionRegistration{Kind: combat.SwitchFighterAction, Name: "switch-character", PayloadBytes: []int{1}})
+	}
+	if layout.Dungeon != nil {
+		signals = []string{combat.DungeonInteractSignal, combat.DungeonReturnSignal}
+		checkpoint = nil
+	} else if layout.SpatialCampaign {
+		signals = []string{combat.ReviveInPlaceSignal}
+	}
 	return backend.Mode{Name: layout.Name, PublicMap: public, AdmissionData: admit, Checkpoint: checkpoint,
-		Options: netcode.RoomOptions{Initial: initial, Actions: native.SpatialExpeditionActions(layout.Spatial),
+		PersonalAdmission: func(character backend.Character, point *backend.PersonalPosition) ([]byte, error) {
+			return personalAdmission(character.Profile, point)
+		},
+		Options: netcode.RoomOptions{Initial: initial, Actions: actions, SignalNames: signals,
 			VisibleActor: layout.SpatialActorsVisible}}, nil
 }

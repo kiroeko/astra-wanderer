@@ -293,6 +293,9 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	}
 	for i := range modes {
 		modeKey := modes[i].Key
+		if gameService.IsDungeonMode(modeKey) {
+			modes[i].OnVoluntaryLeave = gameService.LeaveDungeonSeat
+		}
 		modes[i].ValidateMatchMember = func(ctx context.Context, character backend.Character) error {
 			return gameService.ValidateDungeonMatchMember(ctx, modeKey, character.Profile)
 		}
@@ -442,10 +445,12 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 		})
 		workers.Go(func() { gameService.RunQuestRoomProjection(runCtx, localRooms, logger) })
 		workers.Go(func() { gameService.RunDungeonLifecycle(runCtx, localRooms, logger) })
+		workers.Go(func() { gameService.RunDungeonReturns(runCtx, host.Node, logger) })
 	}
 	workers.Go(func() {
 		jobs.Periodic(runCtx, time.Minute, time.Second, nil, func(work context.Context) {
-			if err := errors.Join(gameService.PruneExpiredLoot(work), gameService.PruneDungeonParties(work)); err != nil && runCtx.Err() == nil {
+			if err := errors.Join(gameService.PruneExpiredLoot(work), gameService.PruneDungeonParties(work),
+				gameService.PruneDungeonReturns(work)); err != nil && runCtx.Err() == nil {
 				logger.Warn("Temporary gameplay records could not be cleaned up", "error", err)
 			}
 		})

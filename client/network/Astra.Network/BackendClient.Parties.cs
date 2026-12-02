@@ -18,6 +18,7 @@ public sealed record BackendPartyJoinResult(string State, BackendParty? Party, B
 public sealed record BackendMatch(string State, BackendGrant? Grant)
 {
     public string? Id { get; init; }
+    public string? Mode { get; init; }
     public BackendMatchConfirmation? Confirmation { get; init; }
     public string? Failure { get; init; }
 }

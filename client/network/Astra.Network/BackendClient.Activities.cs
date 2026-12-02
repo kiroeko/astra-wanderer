@@ -2,7 +2,10 @@ namespace Astra.Network;
 
 public sealed record BackendActivity(string Key, string Name, int Players, bool Solo, bool Multiplayer,
     BackendDungeon? Dungeon = null, int WorldPartyCapacity = 0);
-public sealed record BackendDungeon(BackendDungeonEntrance[]? Entrances, string[]? Guards = null, BackendDungeonRewardRule? Reward = null);
+public sealed record BackendDungeon(BackendDungeonEntrance[]? Entrances, string[]? Guards = null, BackendDungeonRewardRule? Reward = null,
+    BackendDungeonInteraction[]? Interactions = null, BackendDungeonMechanism[]? Mechanisms = null);
+public sealed record BackendDungeonInteraction(string Key, Position Position, int Radius);
+public sealed record BackendDungeonMechanism(string Key, Position Position, int Radius, bool StartsActive = false, bool? TargetActive = null);
 public sealed record BackendDungeonRewardPoint(Position Position, int Radius);
 public sealed record BackendDungeonAssets(Dictionary<string, long>? Currencies, BackendItem? Item);
 public sealed record BackendDungeonRewardRule(string Delivery, BackendDungeonAssets Grant, BackendDungeonAssets? Cost,
@@ -11,7 +14,7 @@ public sealed record BackendDungeonRewardReceipt(string Id, BackendDungeonAssets
 public sealed record BackendDungeonReward(BackendDungeonRewardRule Rule, BackendDungeonRewardReceipt? Receipt);
 public sealed record BackendDungeonCompletion(DateTimeOffset ClearedAt, BackendDungeonReward? Reward, DateTimeOffset ClaimUntil);
 public sealed record BackendDungeonRun(string Phase, ulong DeadlineTick = 0, string? Objective = null, bool Ghost = false,
-    string? Reason = null);
+    string? Reason = null, IReadOnlyDictionary<string, bool>? Mechanisms = null);
 public sealed record BackendDungeonEntrance(string Key, string Map, Position Position, int Radius);
 public sealed record BackendDungeonPartyMember(string AccountId, string? CharacterId);
 public sealed record BackendDungeonParty(string Id, string OwnerId, string WorldId, string SourceRoom, string SourceMap,
@@ -57,6 +60,12 @@ public sealed partial class BackendClient
     public Task<BackendDungeonRewardReceipt> ClaimDungeonRewardAsync(BackendGrant current, CancellationToken stop = default) =>
         AuthorizedAsync<BackendDungeonRewardReceipt>(HttpMethod.Put,
             $"v1/rooms/{Uri.EscapeDataString(current.Room.Id)}/dungeon-reward", new { current.CharacterId }, stop);
+
+    public Task InteractWithDungeonObjectiveAsync(BackendGrant current, string objective, bool? active = null,
+        CancellationToken stop = default) =>
+        AuthorizedAsync<Dictionary<string, bool>>(HttpMethod.Put,
+            $"v1/rooms/{Uri.EscapeDataString(current.Room.Id)}/dungeon-objective",
+            new { current.CharacterId, Objective = objective, Active = active }, stop);
 
     private static string DungeonPartyPath(string room, string? party = null, string action = "")
     {

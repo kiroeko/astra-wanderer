@@ -53,6 +53,11 @@ func (s *Service) activity(key string) (Activity, bool) {
 	return s.activities[index], true
 }
 
+func (s *Service) IsDungeonMode(key string) bool {
+	activity, found := s.activity(key)
+	return found && activity.Dungeon != nil
+}
+
 func (s *Service) registerActivities(routes PlayerRoutes) {
 	routes.Protect("GET /v1/activities", func(w http.ResponseWriter, _ *http.Request, _ identity.Identity) error {
 		activities := s.activities

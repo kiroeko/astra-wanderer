@@ -64,10 +64,17 @@ func (s SimulationDefinition) validate(world Box, body Cylinder) error {
 }
 
 func (s SimulationDefinition) areaAt(position Point) string {
-	for _, area := range s.Areas {
-		if area.Bounds.ContainsHalfOpen(position) {
-			return area.ID
-		}
+	if space := s.SpaceAt(position); space != 0 {
+		return s.Areas[space-1].ID
 	}
 	return ""
+}
+
+func (s SimulationDefinition) SpaceAt(position Point) uint32 {
+	for i, area := range s.Areas {
+		if area.Bounds.ContainsHalfOpen(position) {
+			return uint32(i + 1)
+		}
+	}
+	return 0
 }

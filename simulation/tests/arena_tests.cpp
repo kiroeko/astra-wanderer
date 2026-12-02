@@ -397,6 +397,37 @@ void expedition_guards_restore_changed_state_without_stepping_the_cold_populatio
     require(arena.last_npc_steps() == 1, "Only the reactivated guard should step.");
 }
 
+void expedition_guard_profiles_survive_unloading_and_restore() {
+    ArenaConfig config;
+    config.stream_npcs = true;
+    const auto guard = npc_combatant(0);
+    const auto fallback = npc_combatant(1);
+    const Position spawn{1'400, 0};
+    auto profile = config.npc;
+    profile.max_health = 120;
+    profile.melee.damage = 23;
+    profile.melee.range = 1'200;
+
+    Arena original(config);
+    original.set_npc_profile(guard, profile);
+    original.set_encounter_strength({1, 150, 200});
+    original.wake_npc(guard, spawn);
+    original.wake_npc(fallback, {3'400, 0});
+    require(original.fighter(guard)->max_health == 180 && original.fighter(fallback)->max_health == 75,
+            "Encounter scaling must use each spawn's authored attributes.");
+    require(original.damage_npc(Combatant::player, guard, 30) && original.sleep_npc(guard),
+            "A damaged guard must be able to leave the active area.");
+
+    Arena restored(config);
+    restored.set_npc_profile(guard, profile);
+    restored.restore_checkpoint(original.save_checkpoint());
+    restored.wake_npc(guard, spawn);
+    const auto fighter = restored.fighter(guard);
+    require(fighter && fighter->health == 150 && fighter->max_health == 180 &&
+            fighter->attack_damage == 46 && fighter->attack_range == 1'200,
+            "A resumed named spawn must keep its own attributes and live health.");
+}
+
 void expedition_guard_windup_and_defeat_survive_the_residency_boundary() {
     ArenaConfig config;
     config.stream_npcs = true;
@@ -672,6 +703,7 @@ int main() {
     authored_collision_clips_movement_and_recovers_blocked_spawn();
     checkpoint_resumes_buffs_and_windup();
     expedition_guards_restore_changed_state_without_stepping_the_cold_population();
+    expedition_guard_profiles_survive_unloading_and_restore();
     expedition_guard_windup_and_defeat_survive_the_residency_boundary();
     expedition_capacity_sets_the_valid_seats_and_input_count();
     expedition_accepts_live_collision_tiles();

@@ -36,9 +36,7 @@ bool valid_rect(const ArenaBounds& rect) {
     return rect.minimum.x < rect.maximum.x && rect.minimum.z < rect.maximum.z;
 }
 
-void spawn(Arena& arena, Combatant seat, const AstraPlayerProfile& profile) {
-    auto config = ArenaConfig{}.player;
-    config.spawn = arena.camp();
+void apply_attributes(FighterConfig& config, const AstraPlayerProfile& profile) {
     const auto fields = profile.fields;
     if (fields & ASTRA_PROFILE_MAX_HEALTH) {
         config.max_health = profile.max_health;
@@ -52,8 +50,14 @@ void spawn(Arena& arena, Combatant seat, const AstraPlayerProfile& profile) {
     if (fields & ASTRA_PROFILE_RANGE) {
         config.melee.range = profile.attack_range;
     }
+}
+
+void spawn(Arena& arena, Combatant seat, const AstraPlayerProfile& profile) {
+    auto config = ArenaConfig{}.player;
+    config.spawn = arena.camp();
+    apply_attributes(config, profile);
     std::optional<Position> position;
-    if (fields & ASTRA_PROFILE_POSITION) {
+    if (profile.fields & ASTRA_PROFILE_POSITION) {
         position = Position{profile.x, profile.z};
     }
     arena.spawn_player(seat, config, position);
@@ -337,6 +341,20 @@ int32_t astra_expedition_wake_npc(void* handle, uint32_t code, int32_t x, int32_
     }
     try {
         static_cast<Arena*>(handle)->wake_npc(static_cast<Combatant>(code), {x, z});
+        return 0;
+    } catch (...) {
+        return -1;
+    }
+}
+
+int32_t astra_expedition_set_npc_profile(void* handle, uint32_t code, const AstraPlayerProfile* profile) {
+    if (!handle || !profile) {
+        return -1;
+    }
+    try {
+        auto config = ArenaConfig{}.npc;
+        apply_attributes(config, *profile);
+        static_cast<Arena*>(handle)->set_npc_profile(static_cast<Combatant>(code), config);
         return 0;
     } catch (...) {
         return -1;

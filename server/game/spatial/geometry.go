@@ -11,6 +11,15 @@ type Point struct {
 func (p Point) Add(q Point) Point { return Point{p.X + q.X, p.Y + q.Y, p.Z + q.Z} }
 func (p Point) Sub(q Point) Point { return Point{p.X - q.X, p.Y - q.Y, p.Z - q.Z} }
 
+func (p Point) Near(q Point, radius int32) bool {
+	limit := int64(radius)
+	dx, dy, dz := int64(p.X)-int64(q.X), int64(p.Y)-int64(q.Y), int64(p.Z)-int64(q.Z)
+	if dx < -limit || dx > limit || dy < -limit || dy > limit || dz < -limit || dz > limit {
+		return false
+	}
+	return uint64(dx*dx)+uint64(dy*dy)+uint64(dz*dz) <= uint64(limit*limit)
+}
+
 type Box struct {
 	Min Point `json:"min"`
 	Max Point `json:"max"`
@@ -49,6 +58,25 @@ func (b Box) Intersects(other Box) bool {
 	return b.Min.X <= other.Max.X && b.Max.X >= other.Min.X &&
 		b.Min.Y <= other.Max.Y && b.Max.Y >= other.Min.Y &&
 		b.Min.Z <= other.Max.Z && b.Max.Z >= other.Min.Z
+}
+
+func (b Box) Crosses(from, to Point) bool {
+	low, high := 0.0, 1.0
+	for _, axis := range [][4]int32{{from.X, to.X, b.Min.X, b.Max.X}, {from.Y, to.Y, b.Min.Y, b.Max.Y}, {from.Z, to.Z, b.Min.Z, b.Max.Z}} {
+		start, end, lower, upper := float64(axis[0]), float64(axis[1]), float64(axis[2]), float64(axis[3])
+		if start == end {
+			if start < lower || start > upper {
+				return false
+			}
+			continue
+		}
+		a, z := (lower-start)/(end-start), (upper-start)/(end-start)
+		low, high = max(low, min(a, z)), min(high, max(a, z))
+		if low > high {
+			return false
+		}
+	}
+	return true
 }
 
 func Between(a, b Point) Box {

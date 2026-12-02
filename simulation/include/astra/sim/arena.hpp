@@ -201,6 +201,7 @@ public:
     // Applies live vitals to a freshly admitted player on this arena's clock.
     void restore_player_passage(Combatant seat, std::int32_t health, Tick melee_wait);
     [[nodiscard]] std::int32_t recover_player(Combatant seat, std::int32_t health);
+    void set_npc_profile(Combatant id, const FighterConfig& config);
     // The host supplies stable NPC IDs and authored spawns as each area becomes active.
     void wake_npc(Combatant id, Position spawn);
     // A pending melee impact keeps its source and target resident until it resolves.

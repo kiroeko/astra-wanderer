@@ -55,7 +55,7 @@ const (
 // Larger groups share the configured active budget as players approach them.
 func (m Layout) MinimumGuardSlots() int {
 	if m.Dungeon != nil && !m.Dungeon.StreamMap {
-		return len(m.Guards)
+		return m.DungeonGuardCount()
 	}
 	if m.Spatial != nil && m.Spatial.Simulation.GuardCount() == 0 || m.Spatial == nil && len(m.Guards) == 0 {
 		return 0

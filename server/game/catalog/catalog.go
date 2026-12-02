@@ -112,6 +112,13 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	}
 	for i := range declarations {
 		declaration := &declarations[i]
+		if layout := declaration.layout; layout != nil && layout.Spatial != nil {
+			policy, _ := start.WorldPolicy(declaration.key)
+			compiled := *layout
+			compiled.SpatialCampaign = policy.UsesSavedWorld()
+			declaration.layout = &compiled
+			questLayouts[declaration.key] = &compiled
+		}
 		if activity := activities[declaration.key]; activity.Dungeon != nil {
 			rule := activity.CloneDefinition().Dungeon
 			compiled, err := rule.Compile(declaration.layout, start, questLayouts, templates)

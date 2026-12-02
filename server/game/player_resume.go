@@ -9,6 +9,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
@@ -18,7 +19,8 @@ import (
 
 func (s *Service) hasCampaignVitals(room directory.RoomView) bool {
 	layout := s.layouts[room.Mode]
-	return layout != nil && layout.Spatial == nil && (room.Personal || s.worldPolicies[room.Mode].EndsWhenVacant())
+	return layout != nil && (layout.Dungeon != nil || layout.SpatialCampaign && room.Personal ||
+		layout.Spatial == nil && (room.Personal || s.worldPolicies[room.Mode].EndsWhenVacant()))
 }
 
 // SavePlayerActor records only authority-approved actor data. A separate safe
@@ -103,7 +105,7 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 		} else if err := saveCharacterHealth(ctx, tx, profile.AccountID, active, fighter.GetHealth()); err != nil {
 			return err
 		}
-		if ownMain && fighter.GetHealth() > 0 && layout.SafeToReturn(point) {
+		if ownMain && fighter.GetHealth() > 0 && layout.Spatial == nil && layout.SafeToReturn(point) {
 			if _, err := tx.ExecContext(ctx, `UPDATE player_main_worlds SET safe_x=$2,safe_y=$3,safe_z=$4
 				WHERE world_id=$1 AND (safe_x,safe_y,safe_z) IS DISTINCT FROM ($2,$3,$4)`, home.ID, actor.X, actor.Y, actor.Z); err != nil {
 				return err
@@ -151,6 +153,21 @@ func (s *Service) restorePlayerActor(ctx context.Context, room directory.RoomVie
 	}
 	layout := s.layouts[room.Mode]
 	if home.ID != "" && (home.Mode == room.Mode || layout.Parent == home.Mode) {
+		returning := home.ID == save.WorldID && save.Away
+		if layout.Spatial != nil {
+			var point spatial.Point
+			if restore.Spawn != nil {
+				point = spatial.Point{X: restore.Spawn.X, Y: restore.SpawnY, Z: restore.Spawn.Z}
+			}
+			if returning || restore.Spawn == nil || !layout.Spatial.ValidPosition(point) {
+				point = spatial.Point(home.SafePosition)
+				if !layout.Spatial.ValidPosition(point) {
+					point = layout.Spatial.Camp
+				}
+				restore.Spawn, restore.SpawnY = &combat.SpawnPosition{X: point.X, Z: point.Z}, point.Y
+			}
+			return json.Marshal(restore)
+		}
 		catalog, err := layout.CollisionCatalog()
 		if err != nil {
 			return nil, err
@@ -162,7 +179,6 @@ func (s *Service) restorePlayerActor(ctx context.Context, room directory.RoomVie
 				return nil, err
 			}
 		}
-		returning := home.ID == save.WorldID && save.Away
 		validSpawn := restore.Spawn != nil && catalog.WalkableWithDoors(0, *restore.Spawn, opened)
 		if home.Mode == room.Mode && returning || !validSpawn {
 			fallback := layout.Camp

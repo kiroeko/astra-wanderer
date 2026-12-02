@@ -55,9 +55,8 @@ func (lib *Library) NewFormationExpedition(layout *exploration.Layout) (netcode.
 	}
 	formations := &formationExpedition{expedition: world.(*expedition), forms: make(map[netcode.ActorID]*formationSeat), next: firstFormationActor}
 	if layout.Dungeon != nil {
-		formations.dungeon = &dungeonCombatState{Defeated: make(map[uint32]struct{}), Phase: combat.DungeonPreparing}
+		formations.dungeon = newDungeonCombat(layout.Dungeon, formations.rate)
 		formations.dungeonSeats = layout.Capacity
-		formations.dungeon.Deadline = netcode.Tick(layout.Dungeon.LoadSeconds) * netcode.Tick(formations.rate)
 		formations.guardsHeld = true
 	}
 	return formations, nil
@@ -411,12 +410,7 @@ func (w *formationExpedition) projectFormation(frame *netcode.Frame) {
 		progress := combat.FormationProgress{ID: form.ID, Active: form.Active, Slots: form.Slots,
 			Health: make(map[string]int32, len(form.Fighters))}
 		if w.dungeon != nil {
-			progress.Dungeon = &combat.DungeonProgress{Phase: w.dungeon.Phase, DeadlineTick: w.dungeon.Deadline,
-				Ghost: !w.livingFormation(form), Reason: w.dungeon.Reason}
-			interactions := w.layout.Dungeon.Interactions
-			if w.dungeon.Phase == combat.DungeonFighting && w.dungeon.Objective < len(interactions) {
-				progress.Dungeon.Objective = interactions[w.dungeon.Objective].Key
-			}
+			progress.Dungeon = w.dungeon.view(w.layout.Dungeon, !w.livingFormation(form))
 		}
 		for id, fighter := range form.Fighters {
 			if fighter.ControlTicks != 0 {

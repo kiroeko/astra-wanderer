@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -88,5 +89,30 @@ func TestPostgresDungeonClaimsAreAtomicAndIdempotent(t *testing.T) {
 	}
 	if _, err := claim(player, batch.Room); !errors.Is(err, errDungeonQuota) {
 		t.Fatalf("a second run bypassed the same account quota: %v", err)
+	}
+}
+
+func TestPostgresDungeonClaimClockHonorsActivityCutoff(t *testing.T) {
+	store := testStore(t)
+	service, player, _ := progressionFixture(t, store)
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	schedule := &DungeonSchedule{OpensAt: at.Add(-time.Hour), EndsAt: at.Add(time.Second), GraceSeconds: 20}
+	if schedule.CloseAt().Sub(at) >= exploration.DungeonRewardSeconds*time.Second {
+		t.Fatal("fixture cutoff would not shorten the reward window")
+	}
+	rule := &DungeonRule{Schedule: schedule, Reward: &DungeonReward{Delivery: DungeonRewardStation,
+		Point: &DungeonRewardPoint{Radius: 1000}, Grant: DungeonAssets{Currencies: assets.WalletAmounts{"gold": 1}}}}
+	batch := netcode.RoomEvents{Room: rand.Text(), Epoch: 11, Tick: 10, OccurredAt: at,
+		Members: []netcode.RoomMember{{Actor: 1, Principal: player.ID, State: netcode.MemberConnected}},
+		Events:  []netcode.WorldEvent{{Kind: combat.DungeonClearedEvent, ServerData: []byte("[1]")}}}
+	commit := DungeonClearCommitter(service.PersistDungeonClear, "trial-test", rule)
+	for range 2 {
+		if err := commit(t.Context(), batch); err != nil {
+			t.Fatal(err)
+		}
+		view, err := readDungeonCompletion(t.Context(), store.DB(), batch.Room, "trial-test", batch.Epoch, player.ID)
+		if err != nil || view == nil || view.Reward == nil || !view.ClaimUntil.Equal(schedule.CloseAt()) {
+			t.Fatalf("the activity cutoff must bound a committed claim, including after replay: %+v (%v)", view, err)
+		}
 	}
 }

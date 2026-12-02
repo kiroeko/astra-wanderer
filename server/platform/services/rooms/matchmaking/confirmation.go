@@ -41,6 +41,22 @@ func (r Repository) AgreeConfirmation(ctx context.Context, account string, ticke
 	})
 }
 
+func (r Repository) WithdrawConfirmation(ctx context.Context, account string, ticket *Ticket) error {
+	_, err := inTx(ctx, r, func(tx *sql.Tx) (struct{}, error) {
+		updated, err := tx.ExecContext(ctx, `UPDATE match_ticket_members m SET confirmed_at=NULL
+			FROM match_tickets t WHERE t.id=m.ticket_id AND m.account_id=$1 AND t.id=$2
+			AND t.batch_id=$3 AND t.match_state='confirming' AND t.confirm_until>clock_timestamp()`, account, ticket.ID, ticket.Batch)
+		if err := expectMatchChanges(updated, err, 1); err != nil {
+			if errors.Is(err, ErrConflict) {
+				return struct{}{}, ErrConfirmationExpired
+			}
+			return struct{}{}, err
+		}
+		return struct{}{}, publishConfirmation(ctx, tx, ticket.Batch)
+	})
+	return err
+}
+
 // AccountReadyTx is a read-only projection for an application that locks its
 // own draft while accepting a matchmaking confirmation in the same transaction.
 func AccountReadyTx(ctx context.Context, tx *sql.Tx, account, mode string) (bool, error) {

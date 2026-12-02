@@ -268,6 +268,9 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
           "entrances": [
             { "key": "camp", "map": "expedition", "position": { "x": 0, "z": 0 }, "radius": 1000 }
           ],
+          "guard_profiles": {
+            "north-warden": { "max_health": 160, "attack_damage": 12, "attack_range": 1100 }
+          },
           "time_limit_seconds": 120,
           "load_seconds": 180,
           "quota": { "count": 3, "reset": "daily" },
@@ -284,14 +287,16 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 }
 ```
 
-`dungeon` 选择独立的临时战斗地图。它用 `entrances` 配置本世界的入场位置和交互半径，入口地图必须启用且属于永久世界。公开匹配按 `players` 开局，本世界组队采用该秘境的生效房间容量。配置启用宿主分组时，把同一个秘境和它的入口地图交给同一组宿主。[秘境组队与回程](GAMEPLAY_DESIGN.md#秘境组队和回程)
+`dungeon` 使用独立的临时地图。它用 `entrances` 配置本世界的入场位置和交互半径，入口地图必须启用且属于永久世界。入口、奖励点和机关都使用地图坐标单位。平面地图省略 `y` 或填 0，3D 地图可以配置非零高度。公开匹配按 `players` 开局，本世界组队采用该秘境的生效房间容量。启用宿主分组时，把秘境及其入口交给同一组宿主。[秘境组队与回程](GAMEPLAY_DESIGN.md#秘境组队和回程)
 
 | 秘境字段 | 用途 |
 | --- | --- |
-| `guards` | 指定需击败的出生键。战斗秘境省略时使用全部守卫。 |
-| `guard_health_percent`、`guard_damage_percent` | 固定守卫生命和伤害，按模拟基础值的百分比配置。默认 100，支持 100 至 100000。 |
+| `guards` | 指定需击败的出生键。平面地图使用 `guard_spawn_keys`，3D 地图在各模拟区域的守卫条目内配置 `key`。战斗秘境省略时使用全部守卫。 |
+| `guard_profiles` | 按出生键覆盖单只守卫的 `max_health`、`attack_damage` 和 `attack_range`。平面守卫还可配置 `move_units_per_tick`。3D 守卫使用固定出生位置和配置的近战攻击。 |
+| `guard_health_percent`、`guard_damage_percent` | 在作者配置的守卫属性上统一应用百分比。默认 100，支持 100 至 100000。 |
 | `interactions` | 剧情或解谜秘境的有序交互。每项声明 `key`、`position`、`radius`。 |
-| `stream_map` | 开启探索服务端的分区驻留。默认整图驻留。 |
+| `mechanisms` | 配置以机关当前状态判胜的解谜秘境。每项声明 `key`、`position`、`radius`，可用 `starts_active` 和 `target_active` 设置初始与目标状态，分别默认关闭和开启。最多 32 项。 |
+| `stream_map` | 开启探索服务端的分区驻留。默认整图驻留，`max_actors` 须容纳全图守卫和编队角色。3D 客户端的地形流送继续使用地图的地形清单。 |
 | `load_seconds`、`time_limit_seconds` | 入场等待默认 180 秒。挑战限时省略时不限时。 |
 | `schedule` | `opens_at` 和 `ends_at` 使用 RFC 3339 时间。结束后给已确认的场次 `grace_seconds` 的宽限，默认 180 秒，随后统一回程。 |
 | `unlock` | 配置 `quest` 的完成事件、已配置的 `objective`、指定 `entrance` 的交互，或 `cost` 解锁。入口交互可和消耗组合。 |
@@ -300,6 +305,8 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 | `reward` | 必填 `delivery: "station"`、`point` 和 `grant`。可选的 `cost` 与发放均可包含一个物品栈和多种货币。 |
 
 领奖消耗可写成 `"cost": {"item": {"key": "forest-mark", "quantity": 2}, "currencies": {"gold": 10}}`。 [个人领奖接口](GAMEPLAY_DESIGN.md#秘境通关与个人奖励)
+
+一趟挑战选择守卫击杀、有序交互或机关状态三种通关条件中的一种。永久 3D 入口可随任务解锁，配置 `gameplay.worlds` 的 `lifetime: "permanent"`，由任务的 `unlock_worlds` 发放。秘境机关按场次保存。跨区加载和卸载保留本趟状态，另开场次恢复作者配置。
 
 自定义活动以 `players` 指定联机开局人数，范围为 2 至该玩法的 `max_players`，省略时使用容量上限。公开匹配的秘境默认给每人 30 秒确认，使用 `matchmaking_confirmation_seconds` 可调整。秘境和小游戏使用独立临时场次。最后一位在线玩家离开后回收实例。
 

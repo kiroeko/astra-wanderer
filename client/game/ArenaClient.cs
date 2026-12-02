@@ -411,10 +411,28 @@ public partial class ArenaClient : Node2D
         try
         {
             BackendGrant destination;
-            try { destination = await _lobby.ExitDungeonAsync(grant); }
-            catch (Exception error) when (!_exiting && RetryPassage(error))
+            for (var attempt = 0; ; attempt++)
             {
-                destination = await _lobby.ExitDungeonAsync(grant);
+                try
+                {
+                    destination = await _lobby.ExitDungeonAsync(grant);
+                    break;
+                }
+                catch (BackendException error) when (!_exiting && error.Code == "dungeon_return_pending" && attempt < 60)
+                {
+                    await Task.Delay(500);
+                }
+                catch (BackendException error) when (!_exiting && error.Status == HttpStatusCode.NotFound)
+                {
+                    destination = await _lobby.ContinueSavedWorldAsync(CancellationToken.None);
+                    break;
+                }
+                catch (Exception error) when (!_exiting && RetryPassage(error) && attempt == 0)
+                {
+                    await Task.Delay(250);
+                }
+                if (_exiting)
+                    return;
             }
             if (!_exiting)
                 await JoinManagedAsync(destination, _managedCharacterName);

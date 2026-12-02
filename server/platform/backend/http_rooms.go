@@ -143,6 +143,13 @@ func (e roomEntry) Leave(ctx context.Context, user Identity, room, participant s
 	if err != nil {
 		return err
 	}
+	view, err := e.rooms.Get(room)
+	if err != nil {
+		return err
+	}
+	if leave := e.rooms.modes[view.Mode].OnVoluntaryLeave; leave != nil {
+		return leave(ctx, room, user, character.ID)
+	}
 	return e.rooms.Leave(ctx, room, character.ID)
 }
 

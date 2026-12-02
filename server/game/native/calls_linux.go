@@ -49,6 +49,9 @@ static int32_t step_map_move(void *fn, int32_t x, int32_t z, int32_t dx, int32_t
 static int32_t wake_expedition_npc(void *fn, uintptr_t handle, uint32_t code, int32_t x, int32_t z) {
 	return CALL(astra_expedition_wake_npc, fn, (void *)handle, code, x, z);
 }
+static int32_t set_expedition_npc_profile(void *fn, uintptr_t handle, uint32_t code, const AstraPlayerProfile *profile) {
+	return CALL(astra_expedition_set_npc_profile, fn, (void *)handle, code, profile);
+}
 static int32_t set_encounter_strength(void *fn, uintptr_t handle, uint32_t level, uint32_t health, uint32_t damage) {
 	return CALL(astra_expedition_set_encounter_strength, fn, (void *)handle, level, health, damage);
 }
@@ -157,6 +160,11 @@ func (lib *Library) stepMapMove(current exploration.Point, dx, dz, speed int32, 
 
 func (lib *Library) wakeExpeditionNPC(handle uintptr, code uint32, spawn exploration.Point) int32 {
 	return int32(C.wake_expedition_npc(lib.expeditionWake, C.uintptr_t(handle), C.uint32_t(code), C.int32_t(spawn.X), C.int32_t(spawn.Z)))
+}
+
+func (lib *Library) setExpeditionNPCProfile(handle uintptr, code uint32, profile *nativePlayerProfile) int32 {
+	return int32(C.set_expedition_npc_profile(lib.expeditionNPCProfile, C.uintptr_t(handle), C.uint32_t(code),
+		(*C.AstraPlayerProfile)(unsafe.Pointer(profile))))
 }
 
 func (lib *Library) setEncounterStrength(handle uintptr, level, health, damage uint32) int32 {
