@@ -249,7 +249,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 ### 活动与特殊玩法入口
 
-以下是当前服务端读取的活动配置。[秘境玩法定义](../gameplay/WORLDS_AND_MAPS.md#秘境) · [服务端与客户端接口](GAMEPLAY_DESIGN.md#秘境组队和回程)
+以下是当前服务端读取的活动配置。[秘境玩法定义](../requirements/DUNGEONS.md) · [服务端与客户端接口](GAMEPLAY_DESIGN.md#秘境组队和回程)
 
 `gameplay.activities` 按玩法键声明单人和联机入口。省略时，对已启用的 `arena`、`skyway` 和 `forest-trial` 自动开放单人及联机，两人即可开局。只有一席的模式默认只开放单人。传空对象可隐藏全部活动。
 
@@ -310,7 +310,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 自定义活动以 `players` 指定联机开局人数，范围为 2 至该玩法的 `max_players`，省略时使用容量上限。公开匹配的秘境默认给每人 30 秒确认，使用 `matchmaking_confirmation_seconds` 可调整。秘境和小游戏使用独立临时场次。最后一位在线玩家离开后回收实例。
 
-`gameplay.special_room_modes` 可显式列出允许玩家直接开房、预留和加入的特殊模式。默认空列表。活动和特殊房间使用不同入口，同一个模式只能选其中一种。主世界和任务通过各自的用例取票。[玩家的世界和玩法入口](../gameplay/WORLDS_AND_MAPS.md#进入世界与玩法)
+`gameplay.special_room_modes` 可显式列出允许玩家直接开房、预留和加入的特殊模式。默认空列表。活动和特殊房间使用不同入口，同一个模式只能选其中一种。主世界和任务通过各自的用例取票。[玩家的世界和玩法入口](../requirements/WORLDS.md#地图与活动入口)
 
 ### 世界与任务
 
@@ -318,7 +318,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 `room_variant` 引用任务独占的一张独立顶层地图。主线的平行场景和任务秘境默认使用 `record_changes: true`、`lifetime: "temporary"`。普通支线可配置是否保存临时场景的变化。通过地图目录配置该场景的怪物、机关、碰撞和外观。任务可用 `unlock_gates` 指定 `{ "world": "expedition", "map": "expedition", "gate": "ruins-gate" }`。对应的 `world_objects` 项应开启 `quest_only` 并定义 `opens_door`，供任务完成时解除永久地图的阻挡。
 
-`gameplay.quests` 声明 `main` 与 `side` 两类任务。普通主线须配置 `interact`，入口使用玩家自己的永久地图，节点沿用该世界及其副地图，或使用主线专用场景。支线可用 `manual` 在领取后手动进入、`on_accept` 在领取时开始参与，或用 `interact` 指定交互入口。支线省略 `entry` 时默认手动进入。内置林地巡查采用领取即进入。新手教程随账号创建接取并进入，节点使用起始地图。[任务流程](../gameplay/PLAYER_PROGRESSION.md#任务与参与) · [世界与地图](../gameplay/WORLDS_AND_MAPS.md)
+`gameplay.quests` 声明 `main` 与 `side` 两类任务。普通主线须配置 `interact`，入口使用玩家自己的永久地图，节点沿用该世界及其副地图，或使用主线专用场景。支线可用 `manual` 在领取后手动进入、`on_accept` 在领取时开始参与，或用 `interact` 指定交互入口。支线省略 `entry` 时默认手动进入。内置林地巡查采用领取即进入。新手教程随账号创建接取并进入，节点使用起始地图。[任务流程](../requirements/QUESTS.md#任务与参与) · [世界与地图](../requirements/WORLDS.md)
 
 ```json
 {
@@ -402,7 +402,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 任务、采集节点和地图机关的 `player_xp` 指定权威结果提交时增加的玩家经验。满级后的经验按 `overflow.currency` 和 `overflow.experience_per_credit` 换成账号货币，默认每点经验给 1 点 `player-exchange`。`GET /v1/quests` 标出突破任务的 `breakthrough_level` 和未达门槛时的 `locked` 状态。
 
-`GET /v1/player-save` 提供玩家等级、世界当前档、最高解锁档和下次允许改档的时间。世界等级为 1 至 8。房主通过 `PUT /v1/player-save/world-level` 提交 `{"level":2}` 确认调整。成功手动改档和完成新档突破均重开 24 小时冷却。[等级与突破规则](../gameplay/PLAYER_PROGRESSION.md#玩家等级与经验)
+`GET /v1/player-save` 提供玩家等级、世界当前档、最高解锁档和下次允许改档的时间。世界等级为 1 至 8。房主通过 `PUT /v1/player-save/world-level` 提交 `{"level":2}` 确认调整。成功手动改档和完成新档突破均重开 24 小时冷却。[等级与突破规则](../requirements/PROGRESSION.md#玩家等级与经验)
 
 ### 玩家资料卡与体力
 
@@ -422,13 +422,13 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 | `health_per_extra_player` | 30 | 每增加一名已连接玩家增加的守卫生命上限 |
 | `damage_per_extra_player` | 0 | 每增加一名已连接玩家增加的守卫攻击伤害 |
 
-省略整个对象时使用表中的默认值。提供对象时，省略的单项取 `0`。例如默认规则下，二档双人的生命上限为基础值的 155%，伤害为 115%，每份掉落为 150%。[玩法时机](../gameplay/WORLDS_AND_MAPS.md#世界等级与多人战斗)
+省略整个对象时使用表中的默认值。提供对象时，省略的单项取 `0`。例如默认规则下，二档双人的生命上限为基础值的 155%，伤害为 115%，每份掉落为 150%。[玩法时机](../requirements/PROGRESSION.md#世界等级与多人战斗)
 
 ### 永久地图的奖励
 
 地图的 `world_loot` 可在地图范围内声明八档掉落表，档位键为 `"1"` 至 `"8"`。各档可以是空数组。配置 `world_loot` 时，地图默认奖励由它提供。`guard_loot` 各项用 `guard` 和 `ranks` 为指定守卫覆盖默认表。`guard` 从 1 开始，平面地图按 `guards` 顺序，3D 地图按模拟区域及其中守卫的顺序。每档物品键唯一，`probability` 取 0 至 10000，10000 必出。`min_quantity` 和 `max_quantity` 都包含在抽取范围中，取 1 至 10000。`direct: true` 的条目在战果入账时直接放进背包。
 
-地图的 `boss_rewards` 各项配置 `guard`、交互 `radius`、`items` 和可选的 `stamina_cost`。`items` 由 `item`、`quantity` 组成，至少配置一项。交互半径取 1 至 5000 个地图单位。Boss 从倒下时起提供三分钟的个人兑换机会，使用自己的奖励模板。`ordinary_guard_respawn_seconds` 仍决定该出生点的刷新时刻。[掉落与 Boss 资格](../gameplay/WORLDS_AND_MAPS.md#怪物掉落)
+地图的 `boss_rewards` 各项配置 `guard`、交互 `radius`、`items` 和可选的 `stamina_cost`。`items` 由 `item`、`quantity` 组成，至少配置一项。交互半径取 1 至 5000 个地图单位。Boss 从倒下时起提供三分钟的个人兑换机会，使用自己的奖励模板。`ordinary_guard_respawn_seconds` 仍决定该出生点的刷新时刻。[大世界 Boss 领奖资格](../requirements/EXPLORATION_REWARDS.md#大世界-boss-领奖)
 
 `collection_nodes` 用 `kind: "chest"` 配置房主一次性宝箱，用 `kind: "gather"` 配置共享冷却的采集点。采集点填写 `respawn_seconds`，每次成功固定发放 `reward.item` 的 1 件。宝箱用 `reward.item` 和 `reward.quantity` 指定固定奖励。3D 节点用 `height` 提供高度，平面地图为零。
 

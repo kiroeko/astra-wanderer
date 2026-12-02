@@ -120,7 +120,7 @@ python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --cluste
 
 HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用用户名和密码调用 `POST /v1/sessions` 登录，再以 `Authorization: Bearer <access_token>` 调用角色和入场接口。注册时初始化主角和个人世界。用 `GET /v1/player-save` 获取存档摘要，用 `GET /v1/characters` 读取已拥有的角色。HTTP 可用性检查使用 `/healthz` 和 `/readyz`。持久化格式见 [数据协议](DATA.md)。
 
-Astra 的个人世界通过存档和访问权取票。用 `GET /v1/activities` 查询活动及其单人和联机选项，向 `POST /v1/activities/{activity}/enter` 提交 `play: "solo"` 或 `play: "multiplayer"`，后者可附 `party_id`。单人响应带 `grant`，联机响应带 `match`，后续通过现有匹配状态查询和确认入口拿到入场票。玩家不需要提交目标房间标识。[世界和活动规则](../gameplay/WORLDS_AND_MAPS.md#进入世界与玩法)
+Astra 的个人世界通过存档和访问权取票。用 `GET /v1/activities` 查询活动及其单人和联机选项，向 `POST /v1/activities/{activity}/enter` 提交 `play: "solo"` 或 `play: "multiplayer"`，后者可附 `party_id`。单人响应带 `grant`，联机响应带 `match`，后续通过现有匹配状态查询和确认入口拿到入场票。玩家不需要提交目标房间标识。[世界和活动规则](../requirements/WORLDS.md#地图与活动入口)
 
 平台提供 `GET /v1/rooms` 查询房间。`POST /v1/rooms`、`POST /v1/rooms/{room}/reservations` 和直接加入接口在 Astra 只对明确开启直接入口的特殊模式开放。入场票包含 UDP 地址、房间 ID 和 Base64URL 票据。UDP `Join.ticket` 使用解码后的原始字节。主动离房通过 `DELETE /v1/rooms/{room}/members/{character}`，断线沿用 UDP 重连凭证。
 

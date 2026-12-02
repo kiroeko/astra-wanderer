@@ -1,6 +1,6 @@
 # 好友关系与账号查询
 
-好友关系、申请和屏蔽按账号保存到 PostgreSQL，跨房间和宿主共享。Godot 的「好友」页可以连续翻页、查找二度推荐及多选操作。[社交实现](../../server/platform/backend/social.go)
+平台的好友关系、申请和屏蔽按账号保存到 PostgreSQL，跨房间和宿主共享。Godot 试玩的「好友」页可以连续翻页、查找二度推荐及多选操作。Astra 的玩家关系规则见 [好友需求](../requirements/FRIENDS.md)。[社交实现](../../server/platform/backend/social.go)
 
 ## 玩家接口
 
