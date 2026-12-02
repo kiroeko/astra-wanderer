@@ -1,6 +1,6 @@
 # 首版玩法服务端设计
 
-[玩家进度](../gameplay/PLAYER_PROGRESSION.md) 和 [世界与地图](../gameplay/WORLDS_AND_MAPS.md) 定义玩家规则。以下设计用于把规则接进现有房间、领域事务和发布流程。
+[玩家资料与进度](../gameplay/PLAYER_PROGRESSION.md) 和 [世界与地图](../gameplay/WORLDS_AND_MAPS.md) 记录已确认的玩法规则。本文记录当前试玩的接线、事务设计和验收。
 
 ## 数据和运行职责
 
