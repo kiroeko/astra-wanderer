@@ -17,7 +17,7 @@ public partial class ArenaClient : Node2D
     private const int UdpIdentityMismatch = 2002;
 
     private enum ArenaAction : uint { Melee = 1, AttackBuff = 2, Restart = 3 }
-    private enum ArenaEvent : uint { Windup = 1, Hit = 2, Miss = 3, Defeated = 4, DungeonCleared = 65 }
+    private enum ArenaEvent : uint { Windup = 1, Hit = 2, Miss = 3, Defeated = 4, DungeonCleared = 65, DungeonReturning = 66 }
 
     private ArenaHud _hud = null!;
     private BackendLobby _lobby = null!;
@@ -532,6 +532,12 @@ public partial class ArenaClient : Node2D
                     _lobby.EndGameSession("游戏已由另一台设备接管。");
                     break;
                 }
+                if (InDungeon && _managedGrant is { } dungeon &&
+                    client.ServerFailure is FailureCode.RoomClosed or FailureCode.RoomNotFound or FailureCode.ResumeExpired)
+                {
+                    _ = ReturnFromDungeonAsync(dungeon);
+                    break;
+                }
                 if (_managedGrant?.ResumeToken is not null &&
                     client.ServerFailure is FailureCode.ResumeExpired or FailureCode.RoomNotFound)
                 {
@@ -719,7 +725,11 @@ public partial class ArenaClient : Node2D
     private void RequestRestart()
     {
         if (InDungeon)
+        {
+            if (_dungeonRun?.Phase == "failed" && _managedGrant is { } dungeon)
+                _ = ReturnFromDungeonAsync(dungeon);
             return;
+        }
         if (_sessionFinished && !_restartPending && !_lobby.Visible && !_traversing &&
             _managedGrant is { Room.Personal: true, Map.Spatial: null } grant)
         {
@@ -871,6 +881,8 @@ public partial class ArenaClient : Node2D
                 _hud.ShowFeedback("挑战完成");
                 _explorationPollDue = 0;
             }
+            if (notice.Kind == (uint)ArenaEvent.DungeonReturning && InDungeon && _managedGrant is { } dungeon)
+                _ = ReturnFromDungeonAsync(dungeon);
             if (notice.Kind == (uint)ArenaEvent.Windup && notice.Tick >= _roundSnapshotTick &&
                 notice.Origin is { Stream: PredictionStream.Action, Ordinal: 0 } origin &&
                 (origin.ActorId == notice.Source || origin.ActorId == _client.SeatActorId))

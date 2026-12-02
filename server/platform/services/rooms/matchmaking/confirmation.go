@@ -7,8 +7,13 @@ import (
 	"time"
 )
 
-func (r Repository) AgreeConfirmation(ctx context.Context, account string, ticket *Ticket) (bool, error) {
+func (r Repository) AgreeConfirmation(ctx context.Context, account string, ticket *Ticket, check func(*sql.Tx) error) (bool, error) {
 	return inTx(ctx, r, func(tx *sql.Tx) (bool, error) {
+		if check != nil {
+			if err := check(tx); err != nil {
+				return false, err
+			}
+		}
 		updated, err := tx.ExecContext(ctx, `UPDATE match_ticket_members m SET confirmed_at = clock_timestamp()
 			FROM match_tickets t WHERE t.id = m.ticket_id
 			AND m.account_id = $1 AND m.ticket_id = $2 AND m.confirmed_at IS NULL AND t.batch_id = $3
@@ -34,6 +39,18 @@ func (r Repository) AgreeConfirmation(ctx context.Context, account string, ticke
 			WHERE batch_id = $2 AND match_state = 'confirming'`, ticket.Data.ConfirmationNext, ticket.Batch)
 		return err == nil, err
 	})
+}
+
+// AccountReadyTx is a read-only projection for an application that locks its
+// own draft while accepting a matchmaking confirmation in the same transaction.
+func AccountReadyTx(ctx context.Context, tx *sql.Tx, account, mode string) (bool, error) {
+	var ready bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM match_ticket_members m JOIN match_tickets t ON t.id=m.ticket_id
+		WHERE m.account_id=$1 AND t.mode_key=$2 AND m.confirmed_at IS NOT NULL
+		AND t.match_state IN ('confirming','preparing','allocating')
+		AND t.expires_at>clock_timestamp())`, account, mode).Scan(&ready)
+	return ready, err
 }
 
 func (r Repository) ExpireConfirmations(ctx context.Context) error {

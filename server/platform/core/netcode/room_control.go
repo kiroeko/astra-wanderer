@@ -159,6 +159,9 @@ func (r *Room) MayReserveNewSeat(now time.Time) bool {
 			(!view.nextReservationExpiry.IsZero() && !now.Before(view.nextReservationExpiry)))
 }
 
+// EntryDeadline reports the fixed reservation deadline set at room creation.
+func (r *Room) EntryDeadline() time.Time { return r.entryDeadline }
+
 type SeatReservation struct {
 	Ticket    [seatTicketBytes]byte
 	ExpiresAt time.Time
@@ -324,13 +327,15 @@ func (r *Room) reserve(admissions []Admission, ttl time.Duration, now time.Time,
 			needed++
 		}
 	}
-	if needed != 0 && (!allowNew || !r.reservationDeadline.IsZero() && !now.Before(r.reservationDeadline)) {
+	if needed != 0 && (!allowNew || !r.reservationDeadline.IsZero() && !now.Before(r.reservationDeadline) ||
+		!r.entryDeadline.IsZero() && !now.Before(r.entryDeadline)) {
 		return nil, ErrRoomLocked
 	}
 	pending := len(r.reservations) + needed
 	if needed > 0 && (len(r.seats)+pending > r.seatLimit || uint64(r.nextActor)+uint64(pending) > 1<<31) {
 		return nil, ErrRoomFull
 	}
+	fixedWindow := ttl == 0 && !r.entryDeadline.IsZero()
 	if ttl == 0 {
 		ttl = r.reservationTTL
 	}
@@ -339,6 +344,9 @@ func (r *Room) reserve(admissions []Admission, ttl time.Duration, now time.Time,
 		grant, found := existing[admission.Principal]
 		if !found {
 			grant.ExpiresAt = now.Add(ttl)
+			if fixedWindow || !r.entryDeadline.IsZero() && grant.ExpiresAt.After(r.entryDeadline) {
+				grant.ExpiresAt = r.entryDeadline
+			}
 			if _, err := rand.Read(grant.Ticket[:]); err != nil {
 				return nil, err
 			}

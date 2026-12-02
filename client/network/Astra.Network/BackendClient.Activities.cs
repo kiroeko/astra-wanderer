@@ -9,8 +9,9 @@ public sealed record BackendDungeonRewardRule(string Delivery, BackendDungeonAss
     BackendDungeonRewardPoint? Point);
 public sealed record BackendDungeonRewardReceipt(string Id, BackendDungeonAssets Grant, BackendDungeonAssets? Cost, DateTimeOffset ClaimedAt);
 public sealed record BackendDungeonReward(BackendDungeonRewardRule Rule, BackendDungeonRewardReceipt? Receipt);
-public sealed record BackendDungeonCompletion(DateTimeOffset ClearedAt, BackendDungeonReward? Reward);
-public sealed record BackendDungeonRun(string Phase);
+public sealed record BackendDungeonCompletion(DateTimeOffset ClearedAt, BackendDungeonReward? Reward, DateTimeOffset ClaimUntil);
+public sealed record BackendDungeonRun(string Phase, ulong DeadlineTick = 0, string? Objective = null, bool Ghost = false,
+    string? Reason = null);
 public sealed record BackendDungeonEntrance(string Key, string Map, Position Position, int Radius);
 public sealed record BackendDungeonPartyMember(string AccountId, string? CharacterId);
 public sealed record BackendDungeonParty(string Id, string OwnerId, string WorldId, string SourceRoom, string SourceMap,

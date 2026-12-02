@@ -64,7 +64,8 @@ CREATE TABLE dungeon_completions (
     mode_key VARCHAR(64) COLLATE "C" NOT NULL,
     clear_tick BIGINT NOT NULL CHECK (clear_tick BETWEEN 1 AND 4503599627370495),
     cleared_at TIMESTAMPTZ(6) NOT NULL,
-    reward_policy JSONB NOT NULL CHECK (reward_policy = 'null'::jsonb OR jsonb_typeof(reward_policy) = 'object'),
+    claim_until TIMESTAMPTZ(6) NOT NULL CHECK (claim_until >= cleared_at),
+    reward_policy JSONB NOT NULL CHECK (jsonb_typeof(reward_policy) = 'object'),
     delivery_digest BYTEA NOT NULL CHECK (octet_length(delivery_digest) = 32)
 );
 
@@ -77,10 +78,33 @@ CREATE TABLE dungeon_reward_claims (
 
 CREATE INDEX dungeon_reward_character ON dungeon_reward_claims (character_id, room_id);
 
+CREATE TABLE dungeon_reward_usage (
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,
+    activity_key VARCHAR(64) COLLATE "C" NOT NULL,
+    period TEXT COLLATE "C" NOT NULL,
+    claims BIGINT NOT NULL CHECK (claims > 0),
+    PRIMARY KEY (account_id, activity_key, period)
+);
+
+CREATE TABLE dungeon_unlocks (
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,
+    activity_key VARCHAR(64) COLLATE "C" NOT NULL,
+    unlocked_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    PRIMARY KEY (account_id, activity_key)
+);
+
+CREATE TABLE dungeon_lineups (
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,
+    activity_key VARCHAR(64) COLLATE "C" NOT NULL,
+    selection JSONB NOT NULL CHECK (jsonb_typeof(selection) = 'object'),
+    PRIMARY KEY (account_id, activity_key)
+);
+
 CREATE TABLE dungeon_parties (
     id VARCHAR(64) COLLATE "C" PRIMARY KEY,
     owner_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     request_key VARCHAR(96) COLLATE "C" NOT NULL,
+    requested_members JSONB NOT NULL CHECK (jsonb_typeof(requested_members) = 'array'),
     world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
     source_room VARCHAR(64) COLLATE "C" NOT NULL,
     source_map VARCHAR(64) COLLATE "C" NOT NULL,

@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 	"time"
@@ -39,6 +40,9 @@ func (m *Matchmaker) DecideConfirmation(ctx context.Context, account, id, batch 
 			}
 			return ErrConflict
 		}
+		if !m.rooms.modes[ticket.Data.Request.Mode].activityOpenAt(time.Now()) {
+			return ErrActivityClosed
+		}
 		if !ticket.ConfirmationOpen {
 			return m.rejectExpiredConfirmation(ctx, batch)
 		}
@@ -54,7 +58,11 @@ func (m *Matchmaker) DecideConfirmation(ctx context.Context, account, id, batch 
 				return err
 			}
 		} else {
-			ready, err := m.queue().AgreeConfirmation(ctx, account, ticket)
+			var check func(*sql.Tx) error
+			if confirm := m.rooms.modes[ticket.Data.Request.Mode].ConfirmMatchMember; confirm != nil {
+				check = func(tx *sql.Tx) error { return confirm(ctx, tx, account) }
+			}
+			ready, err := m.queue().AgreeConfirmation(ctx, account, ticket, check)
 			if errors.Is(err, matchmaking.ErrConfirmationExpired) {
 				return m.rejectExpiredConfirmation(ctx, batch)
 			}

@@ -15,9 +15,22 @@ func (w *formationExpedition) stageFormationSignals(input netcode.TickInput, tra
 	results := make([]netcode.RoomSignalResult, len(input.Signals))
 	for index, signal := range input.Signals {
 		switch signal.Name {
+		case combat.DungeonInteractSignal:
+			results[index].Rejected = !w.dungeonInteraction(signal.Payload, input.Players)
+		case combat.DungeonReturnSignal:
+			reason := string(signal.Payload)
+			if w.dungeon == nil || reason != "activity_closed" &&
+				(reason != "owner_left" || w.dungeon.Phase != combat.DungeonFighting && !w.dungeon.preparing()) {
+				results[index].Rejected = true
+				continue
+			}
+			w.dungeon.returnNow(reason)
+			if err := w.stopDungeonGuards(&netcode.Frame{}); err != nil {
+				return nil, nil, err
+			}
 		case combat.EditFormationSignal:
 			var edit combat.FormationEdit
-			if err := json.Unmarshal(signal.Payload, &edit); err != nil || edit.Formation.Validate() != nil {
+			if err := json.Unmarshal(signal.Payload, &edit); err != nil || edit.Formation.Validate() != nil || w.dungeon != nil {
 				results[index].Rejected = true
 				continue
 			}

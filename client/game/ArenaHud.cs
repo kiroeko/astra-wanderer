@@ -336,16 +336,16 @@ public partial class ArenaHud : Control
             _feedback.Hide();
     }
 
-    internal void UpdateOutcome(string? text, bool canRestart, bool restarting)
+    internal void UpdateOutcome(string? text, bool canRestart, bool restarting, string? buttonText = null)
     {
         _outcome.Visible = text is not null;
         if (text is not null && _outcomeLabel.Text != text)
             _outcomeLabel.Text = text;
         _restart.Visible = canRestart;
         _restart.Disabled = restarting;
-        _restart.Text = _expedition
+        _restart.Text = buttonText ?? (_expedition
             ? (restarting ? "正在重生…" : "重生  [R]")
-            : (restarting ? "正在重开…" : "再来一场  [R]");
+            : (restarting ? "正在重开…" : "再来一场  [R]"));
     }
 
     private static void UpdateHealth(ProgressBar bar, Label label, ActorState state)

@@ -221,8 +221,10 @@ func describeExpedition(c *Catalog, _ Settings, declaration modeDeclaration, con
 	actions := append(native.ExpeditionActions(layout.ProjectileSkills()), netcode.ActionRegistration{
 		Kind: combat.SwitchFighterAction, Name: "switch-character", PayloadBytes: []int{1}})
 	signals := []string{combat.ActivitySignal, combat.ReviveInPlaceSignal, combat.EditFormationSignal}
-	if len(layout.DungeonTargets) != 0 {
+	if layout.Dungeon != nil {
 		actions = slices.DeleteFunc(actions, func(action netcode.ActionRegistration) bool { return action.Kind == native.ArenaRestart })
+		signals = append(signals, combat.DungeonInteractSignal, combat.DungeonReturnSignal)
+		checkpoint = nil
 	}
 	return backend.Mode{Name: layout.Name, Parent: layout.Parent, PublicMap: public,
 		AdmissionData: admit, Checkpoint: checkpoint,
@@ -261,7 +263,7 @@ func bindExpeditionEffects(mode *backend.Mode, declaration modeDeclaration, _ *b
 	commitDefeats := game.GuardDropCommitter(effects.Submit, native.ArenaDefeatedEvent, layout)
 	mode.Options.CommitEvents = commitDefeats
 	if declaration.dungeon != nil {
-		commitClear := game.DungeonClearCommitter(effects.Submit, mode.Key, declaration.dungeon.Reward)
+		commitClear := game.DungeonClearCommitter(effects.Submit, mode.Key, declaration.dungeon)
 		mode.Options.CommitEvents = func(ctx context.Context, events netcode.RoomEvents) error {
 			if err := commitDefeats(ctx, events); err != nil {
 				return err

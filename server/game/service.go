@@ -79,6 +79,8 @@ type Passages interface {
 // activity attached to a saved map. The game owns the roster and entry rules.
 type ActivityRooms interface {
 	ActivityAlive(ctx context.Context, room string) (bool, error)
+	LocalActivity(room string) (admission.ActivityInstance, error)
+	CloseActivity(ctx context.Context, room string) error
 	ConnectedAccounts(room string) ([]string, error)
 	OpenLinkedActivity(ctx context.Context, origin, owner, mode, request string, members int, enterUntil time.Time) (directory.RoomView, error)
 	TransferLinkedActivity(ctx context.Context, from, to string, caller identity.Identity, character, key, request string,

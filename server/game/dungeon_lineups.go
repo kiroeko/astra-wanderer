@@ -1,0 +1,256 @@
+package game
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
+)
+
+var errDungeonLineupLocked = &httpapi.HTTPError{Status: http.StatusConflict, Code: "dungeon_lineup_locked",
+	Message: "cancel readiness before editing the dungeon lineup"}
+
+type DungeonSelection struct {
+	Slots  []DungeonSlot `json:"slots"`
+	Active int           `json:"active"`
+}
+
+type DungeonSlot struct {
+	Character string `json:"character_id,omitempty"`
+	Trial     string `json:"trial,omitempty"`
+}
+
+func (l *DungeonLineup) fixed() bool { return l != nil && len(l.Fixed) != 0 }
+
+func (l *DungeonLineup) trial(key string) (DungeonTrial, bool) {
+	if l != nil {
+		for _, trial := range l.Trials {
+			if trial.Key == key {
+				return trial, true
+			}
+		}
+	}
+	return DungeonTrial{}, false
+}
+
+func (s *Service) dungeonSelection(ctx context.Context, db worldStateReader, activity Activity, account string) (DungeonSelection, error) {
+	var selection DungeonSelection
+	rule := activity.Dungeon.Lineup
+	if rule.fixed() {
+		for _, trial := range rule.Fixed {
+			selection.Slots = append(selection.Slots, DungeonSlot{Trial: trial})
+		}
+		return selection, nil
+	}
+	var raw []byte
+	err := db.QueryRowContext(ctx, `SELECT selection FROM dungeon_lineups WHERE account_id=$1 AND activity_key=$2`,
+		account, activity.Key).Scan(&raw)
+	if !postgres.IsMissing(err) {
+		if err != nil {
+			return selection, err
+		}
+		return selection, json.Unmarshal(raw, &selection)
+	}
+	// A player can start from their world lineup before saving a dungeon draft.
+	formation, err := readFormation(ctx, db, account, "")
+	if err != nil {
+		return selection, err
+	}
+	for _, id := range formation.Characters[:min(len(formation.Characters), rule.size())] {
+		selection.Slots = append(selection.Slots, DungeonSlot{Character: id})
+	}
+	return selection, nil
+}
+
+func validateDungeonSelection(ctx context.Context, db worldStateReader, rule *DungeonLineup, account string, selection DungeonSelection) error {
+	if len(selection.Slots) == 0 || len(selection.Slots) > rule.size() || selection.Active < 0 || selection.Active >= len(selection.Slots) {
+		return postgres.ErrInvalid
+	}
+	var seen []DungeonSlot
+	for _, slot := range selection.Slots {
+		if (slot.Character == "") == (slot.Trial == "") || slices.Contains(seen, slot) {
+			return postgres.ErrInvalid
+		}
+		seen = append(seen, slot)
+		if slot.Trial != "" {
+			if _, found := rule.trial(slot.Trial); !found {
+				return postgres.ErrInvalid
+			}
+		} else {
+			if !keys.Valid(slot.Character, 64) {
+				return postgres.ErrInvalid
+			}
+			if _, err := characters.ReadOwned(ctx, db, account, slot.Character); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func storeDungeonSelection(ctx context.Context, tx *sql.Tx, activity Activity, account string, selection DungeonSelection) error {
+	raw, err := json.Marshal(selection)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO dungeon_lineups(account_id,activity_key,selection)
+		VALUES($1,$2,$3::jsonb) ON CONFLICT (account_id,activity_key) DO UPDATE SET selection=EXCLUDED.selection`,
+		account, activity.Key, raw)
+	return err
+}
+
+// ConfirmDungeonLineupTx takes the same save lock as lineup edits. The queue
+// records readiness in this transaction, so a concurrent edit sees the lock.
+func (s *Service) ConfirmDungeonLineupTx(ctx context.Context, tx *sql.Tx, mode, account string) error {
+	activity, found := s.activity(mode)
+	if !found || activity.Dungeon == nil {
+		return nil
+	}
+	if err := lockFormationSave(ctx, tx, account); err != nil {
+		return err
+	}
+	selection, err := s.dungeonSelection(ctx, tx, activity, account)
+	if err != nil {
+		return err
+	}
+	if err := validateDungeonSelection(ctx, tx, activity.Dungeon.Lineup, account, selection); err != nil {
+		return err
+	}
+	if !activity.Dungeon.Lineup.fixed() {
+		return storeDungeonSelection(ctx, tx, activity, account, selection)
+	}
+	return nil
+}
+
+func (s *Service) getDungeonLineup(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
+	activity, found := s.activity(r.PathValue("activity"))
+	if !found || activity.Dungeon == nil {
+		return postgres.ErrNotFound
+	}
+	selection, err := s.dungeonSelection(r.Context(), s.Store.DB(), activity, user.ID)
+	return httpjson.OK(w, selection, err)
+}
+
+func (s *Service) editDungeonLineup(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
+	activity, found := s.activity(r.PathValue("activity"))
+	if !found || activity.Dungeon == nil {
+		return postgres.ErrNotFound
+	}
+	if activity.Dungeon.Lineup.fixed() {
+		return errDungeonLineupLocked
+	}
+	var selection DungeonSelection
+	if err := httpjson.Read(w, r, &selection); err != nil {
+		return err
+	}
+	ctx := r.Context()
+	_, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
+		if err := lockFormationUser(ctx, tx, user); err != nil {
+			return struct{}{}, err
+		}
+		frozen, err := matchmaking.AccountReadyTx(ctx, tx, user.ID, activity.Key)
+		if err != nil {
+			return struct{}{}, err
+		}
+		if frozen {
+			return struct{}{}, errDungeonLineupLocked
+		}
+		frozen, err = s.dungeonPartyHoldsLineup(ctx, tx, activity.Key, user.ID)
+		if err != nil {
+			return struct{}{}, err
+		}
+		if frozen {
+			return struct{}{}, errDungeonLineupLocked
+		}
+		if err := validateDungeonSelection(ctx, tx, activity.Dungeon.Lineup, user.ID, selection); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, storeDungeonSelection(ctx, tx, activity, user.ID, selection)
+	})
+	return httpjson.OK(w, selection, err)
+}
+
+func (s *Service) dungeonPartyHoldsLineup(ctx context.Context, tx *sql.Tx, mode, account string) (bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT COALESCE(p.activity_room,'') FROM dungeon_parties p
+		JOIN dungeon_party_members m ON m.party_id=p.id
+		WHERE m.account_id=$1 AND p.activity_key=$2 AND m.character_id IS NOT NULL
+		AND p.ended_at IS NULL AND p.ready_until>clock_timestamp()`, account, mode)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	var rooms []string
+	for rows.Next() {
+		var room string
+		if err := rows.Scan(&room); err != nil {
+			return false, err
+		}
+		if room == "" {
+			return true, nil
+		}
+		rooms = append(rooms, room)
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	for _, room := range rooms {
+		if s.ActivityRooms == nil {
+			return true, nil
+		}
+		alive, err := s.ActivityRooms.ActivityAlive(ctx, room)
+		if err != nil || alive {
+			return alive, err
+		}
+	}
+	return false, nil
+}
+
+func (s *Service) prepareDungeonFormation(ctx context.Context, activity Activity, account string, profile combat.PlayerProfile) ([]byte, error) {
+	db := s.Store.DB()
+	if err := s.checkDungeonMember(ctx, db, activity, account, time.Now()); err != nil {
+		return nil, err
+	}
+	selection, err := s.dungeonSelection(ctx, db, activity, account)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateDungeonSelection(ctx, db, activity.Dungeon.Lineup, account, selection); err != nil {
+		return nil, err
+	}
+	formation := combat.FormationAdmission{ID: activity.Key}
+	for _, slot := range selection.Slots {
+		if slot.Trial != "" {
+			trial, _ := activity.Dungeon.Lineup.trial(slot.Trial)
+			trialProfile, err := trial.profile()
+			if err != nil {
+				return nil, err
+			}
+			formation.Members = append(formation.Members, combat.FormationMember{
+				ID: "trial." + trial.Key, Template: trial.Template, Profile: trialProfile,
+			})
+			continue
+		}
+		member, err := s.ownedFormationMember(ctx, db, account, slot.Character, "")
+		if err != nil {
+			return nil, err
+		}
+		formation.Members = append(formation.Members, member)
+	}
+	formation.Active = formation.Members[selection.Active].ID
+	chooseLivingFighter(&formation)
+	camp := s.layouts[activity.Key].Camp
+	profile.Spawn, profile.SpawnY, profile.Passage, profile.Activity = &camp, 0, nil, nil
+	profile.Formation = &formation
+	return json.Marshal(profile)
+}

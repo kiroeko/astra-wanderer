@@ -126,7 +126,7 @@ public partial class ArenaClient
             SetCollectionNodes(status.Nodes);
             _homeDecorations = status.Home;
             _ground.SetFurniture(status.Home?.Furniture ?? []);
-            SetDungeonCompletion(grant, status.Dungeon);
+            SetDungeonCompletion(status.Dungeon);
             _dungeonRun = status.DungeonRun;
             _hud.UpdateExplorationProgress(status.Progress);
         }

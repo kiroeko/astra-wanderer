@@ -163,6 +163,11 @@ func (r *expeditionResidency) update(e *expedition, input netcode.TickInput) ([]
 	demands = append(demands, exploration.CollisionDemand{
 		Source: exploration.CollisionDemandSource{Kind: exploration.PlayerDemand}, Requests: watch,
 	})
+	if len(e.dungeonTiles) != 0 {
+		demands = append(demands, exploration.CollisionDemand{
+			Source: exploration.CollisionDemandSource{Kind: exploration.PlayerDemand, ID: ^uint64(0)}, Requests: e.dungeonTiles,
+		})
+	}
 	for _, npc := range e.npcs[:e.last.npcCount] {
 		point := exploration.Point{X: npc.fighter.x, Z: npc.fighter.z}
 		// A windup finishing just outside the active area can still need a collider.

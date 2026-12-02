@@ -85,21 +85,22 @@ public partial class ArenaClient
         {
             var failed = phase == "failed";
             var preparing = phase == "preparing";
-            _sessionFinished |= failed || preparing;
+            var returning = phase == "returning";
+            _sessionFinished |= failed || preparing || returning;
             outcome = phase switch
             {
                 "preparing" => _managedGrant?.Room.Capacity > 1 ? "等待队友进入…" : "正在准备挑战…",
-                "failed" => "挑战失败 · 可离开秘境",
-                "awaiting_entrants" => "等待队友进场…",
+                "failed" => "挑战失败",
+                "returning" => "正在返回世界…",
                 _ => awaitingSwitch ? "正在切换角色…" : "队伍已倒下 · 观战",
             };
-            _hud.UpdateOutcome(_sessionFinished ? outcome : null, false, false);
+            _hud.UpdateOutcome(_sessionFinished ? outcome : null, failed, _traversing, failed ? "确定" : null);
         }
         else
         {
             _hud.UpdateOutcome(_sessionFinished ? outcome : null, _sessionFinished && !awaitingSwitch, _restartPending);
         }
-        var focus = _sessionFinished && !awaitingSwitch && InDungeon && phase is not ("failed" or "preparing")
+        var focus = _sessionFinished && !awaitingSwitch && InDungeon && phase is not ("failed" or "preparing" or "returning")
             ? spectated?.Position ?? _player.Position
             : _player.Position;
         _camera.Position = focus - new Vector2(0, 20);

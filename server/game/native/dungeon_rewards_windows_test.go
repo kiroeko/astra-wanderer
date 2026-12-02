@@ -38,7 +38,7 @@ type dungeonRewardFixture struct {
 	store  *backend.Store
 }
 
-func startDungeonRewardFixture(t *testing.T, ctx context.Context, dsn, dll string) dungeonRewardFixture {
+func startDungeonRewardFixture(t *testing.T, ctx context.Context, dsn, dll string, schedules ...*game.DungeonSchedule) dungeonRewardFixture {
 	t.Helper()
 	store, work, bin, config := preparePersonalRecoveryHost(t, ctx, dsn, dll, 0, false)
 	mapFile := filepath.Join(work, "dungeon-reward-maps.json")
@@ -48,9 +48,10 @@ func startDungeonRewardFixture(t *testing.T, ctx context.Context, dsn, dll strin
 	if _, err := exploration.Load(mapFile); err != nil {
 		t.Fatal(err)
 	}
-	direct := &game.DungeonReward{
-		Delivery: game.DungeonRewardDirect,
-		Grant:    game.DungeonAssets{Item: assets.ItemStack{Key: "direct-trophy", Quantity: 2}},
+	free := &game.DungeonReward{
+		Delivery: game.DungeonRewardStation,
+		Point:    &game.DungeonRewardPoint{Position: exploration.Point{X: -1_600}, Radius: 1_500},
+		Grant:    game.DungeonAssets{Item: assets.ItemStack{Key: "free-trophy", Quantity: 2}},
 	}
 	station := &game.DungeonReward{
 		Delivery: game.DungeonRewardStation,
@@ -58,18 +59,39 @@ func startDungeonRewardFixture(t *testing.T, ctx context.Context, dsn, dll strin
 		Grant:    game.DungeonAssets{Item: assets.ItemStack{Key: "chosen-trophy", Quantity: 2}, Currencies: assets.WalletAmounts{"gold": 3}},
 		Cost:     &game.DungeonAssets{Item: assets.ItemStack{Key: "trial-token", Quantity: 1}},
 	}
+	entrances := []game.DungeonEntrance{{Key: "camp", Map: "expedition", Radius: 1_000}}
+	var schedule *game.DungeonSchedule
+	if len(schedules) != 0 {
+		schedule = schedules[0]
+		schedule.OpensAt = time.Now().Add(-time.Minute)
+		schedule.EndsAt = time.Now().Add(8 * time.Second)
+		schedule.GraceSeconds = 5
+	}
 	settings, err := json.Marshal(map[string]any{"format_version": 1, "database": map[string]string{"dsn": dsn},
 		"host": map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true, "dll": dll,
 			"cluster_key": rand.Text() + rand.Text(), "exploration_config": mapFile, "effect_journal_directory": filepath.Join(work, "effects")},
 		"gameplay": map[string]any{
-			"enabled_modes": []string{"expedition", "trial-direct", "trial-station", "trial-combat"},
+			"enabled_modes": []string{"expedition", "trial-free", "trial-station", "trial-combat", "trial-story"},
 			"character_templates": []map[string]any{{"key": "vanguard", "name": "Dungeon test",
 				"initial": map[string]any{"level": 1, "attributes": map[string]int{"max_health": 10_000,
 					"move_units_per_tick": 125, "attack_damage": 250, "attack_range": 1_600}}}},
 			"activities": map[string]game.ActivityRule{
-				"trial-direct":  {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{Guards: []string{"warden"}, Reward: direct}},
-				"trial-station": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{Guards: []string{"warden"}, Reward: station}},
-				"trial-combat":  {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{}},
+				"trial-free": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{
+					Entrances: entrances, Guards: []string{"warden"}, Reward: free, Schedule: schedule}},
+				"trial-station": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{Entrances: entrances, Guards: []string{"warden"}, Reward: station, Quota: &game.DungeonQuota{Count: 1}}},
+				"trial-combat":  {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{Entrances: entrances, Reward: station}},
+				"trial-story": {Solo: true, Dungeon: &game.DungeonRule{
+					Interactions: []exploration.DungeonInteraction{
+						{Key: "inscription", Radius: 1_000}, {Key: "seal", Position: exploration.Point{X: 500}, Radius: 1_000},
+					},
+					Reward: &game.DungeonReward{Delivery: game.DungeonRewardStation, Point: &game.DungeonRewardPoint{Radius: 1_000},
+						Grant: game.DungeonAssets{Item: assets.ItemStack{Key: "story-medal", Quantity: 1}}},
+					Unlock: &game.DungeonUnlock{Cost: &game.DungeonAssets{Item: assets.ItemStack{Key: "story-key", Quantity: 1}}},
+					Quota:  &game.DungeonQuota{Count: 1, Reset: "daily"},
+					Lineup: &game.DungeonLineup{Slots: 1, Fixed: []string{"scribe"}, Trials: []game.DungeonTrial{
+						{Key: "scribe", Template: "vanguard", Profile: json.RawMessage(`{"attributes":{"max_health":300}}`)},
+					}},
+				}},
 			},
 		},
 	})
@@ -138,6 +160,130 @@ func (f dungeonRewardFixture) createPilot(t *testing.T) dungeonRewardPilot {
 	return dungeonRewardPilot{session: user, character: character.ID, username: username, password: password}
 }
 
+func (f dungeonRewardFixture) readyMatch(t *testing.T, pilots ...dungeonRewardPilot) {
+	t.Helper()
+	for _, pilot := range pilots {
+		var match matchmaking.Status
+		awaitRecovery(t, f.ctx, func() bool {
+			f.call(t, http.MethodGet, "/v1/matchmaking/current", pilot.session.AccessToken, nil, &match, http.StatusOK)
+			return match.State == "confirming" && match.Confirmation != nil
+		})
+		f.call(t, http.MethodPost, "/v1/matchmaking/tickets/"+match.ID+"/confirmations/"+match.Confirmation.ID,
+			pilot.session.AccessToken, map[string]bool{"accept": true}, nil, http.StatusOK)
+	}
+}
+
+func TestPostgresDungeonActivityCutoffKeepsIssuedEntry(t *testing.T) {
+	dsn, dll := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
+	if dsn == "" || dll == "" {
+		t.Skip("requires PostgreSQL and the combined C++ and GNS bridge")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	var schedule game.DungeonSchedule
+	fixture := startDungeonRewardFixture(t, ctx, dsn, dll, &schedule)
+	pilot, queued := fixture.createPilot(t), fixture.createPilot(t)
+	entry := "/v1/activities/trial-free/enter"
+	var opening struct{ Grant admission.Grant }
+	fixture.call(t, http.MethodPost, entry, pilot.session.AccessToken, map[string]string{"play": "solo"}, &opening, http.StatusOK)
+	fixture.call(t, http.MethodPost, entry, queued.session.AccessToken, map[string]string{"play": "multiplayer"}, nil, http.StatusOK)
+	select {
+	case <-time.After(time.Until(schedule.EndsAt) + 50*time.Millisecond):
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	fixture.call(t, http.MethodPost, entry, queued.session.AccessToken, map[string]string{"play": "solo"}, nil, http.StatusConflict)
+	link, _, _ := joinCampaignFixture(t, ctx, testSockets(t), opening.Grant, nil)
+	var match matchmaking.Status
+	awaitRecovery(t, ctx, func() bool {
+		fixture.call(t, http.MethodGet, "/v1/matchmaking/current", queued.session.AccessToken, nil, &match, http.StatusOK)
+		return match.State == "failed"
+	})
+	waitForUDP(t, ctx, link, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message }, func(packet *wire.Packet) bool {
+		for _, notice := range packet.GetEvents().GetItems() {
+			if notice.Kind == combat.DungeonReturningEvent {
+				return true
+			}
+		}
+		return false
+	})
+	awaitRecovery(t, ctx, func() bool {
+		var exists bool
+		err := fixture.store.DB().QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM hosted_rooms WHERE id=$1)", opening.Grant.Room.ID).Scan(&exists)
+		return err == nil && !exists
+	})
+	var returned admission.Grant
+	fixture.call(t, http.MethodPut, "/v1/rooms/"+opening.Grant.Room.ID+"/activity-exit", pilot.session.AccessToken,
+		map[string]string{"character_id": pilot.character}, &returned, http.StatusOK)
+	if !returned.Room.Personal || returned.Room.Owner != pilot.session.ID {
+		t.Fatalf("the expired activity did not return its player to their world: %+v", returned.Room)
+	}
+}
+
+func TestPostgresDungeonStoryUnlockTrialAndQuota(t *testing.T) {
+	dsn, dll := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
+	if dsn == "" || dll == "" {
+		t.Skip("requires PostgreSQL and the combined C++ and GNS bridge")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	fixture := startDungeonRewardFixture(t, ctx, dsn, dll)
+	pilot := fixture.createPilot(t)
+	token := pilot.session.AccessToken
+	entry := "/v1/activities/trial-story/enter"
+	unlock := "/v1/activities/trial-story/unlock"
+	input := map[string]string{"play": "solo"}
+	fixture.call(t, http.MethodPost, entry, token, input, nil, http.StatusForbidden)
+	fixture.call(t, http.MethodPut, unlock, token, struct{}{}, nil, http.StatusConflict)
+	bag, err := assets.NewRepository(fixture.store.DB(), assets.GoldCurrency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bag.CreditReward(ctx, pilot.character, "fixture", rand.Text(), nil, assets.ItemStack{Key: "story-key", Quantity: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		fixture.call(t, http.MethodPut, unlock, token, struct{}{}, nil, http.StatusOK)
+	}
+	var lineup game.DungeonSelection
+	fixture.call(t, http.MethodGet, "/v1/activities/trial-story/lineup", token, nil, &lineup, http.StatusOK)
+	if len(lineup.Slots) != 1 || lineup.Slots[0].Trial != "scribe" {
+		t.Fatalf("the authored lineup was lost: %+v", lineup)
+	}
+	fixture.call(t, http.MethodPut, "/v1/activities/trial-story/lineup", token, lineup, nil, http.StatusConflict)
+	var opened struct{ Grant admission.Grant }
+	fixture.call(t, http.MethodPost, entry, token, input, &opened, http.StatusOK)
+	_, _, welcome := joinCampaignFixture(t, ctx, testSockets(t), opened.Grant, nil)
+	fighter := combat.ReadView(netcode.ActorState{Data: controlledFixtureActor(welcome.Baseline).GetData()})
+	if fighter.GetCharacterId() != "trial.scribe" || fighter.GetMaxHealth() != 300 {
+		t.Fatalf("incorrect trial character or attributes: %v", fighter)
+	}
+	base := "/v1/rooms/" + opened.Grant.Room.ID
+	statusPath := base + "/exploration?character_id=" + pilot.character
+	awaitRecovery(t, ctx, func() bool {
+		var status game.ExplorationStatus
+		fixture.call(t, http.MethodGet, statusPath, token, nil, &status, http.StatusOK)
+		return status.DungeonRun != nil && status.DungeonRun.Phase == combat.DungeonFighting
+	})
+	interact := func(objective string, want int) {
+		t.Helper()
+		fixture.call(t, http.MethodPut, base+"/dungeon-objective", token,
+			map[string]string{"character_id": pilot.character, "objective": objective}, nil, want)
+	}
+	interact("seal", http.StatusConflict)
+	interact("inscription", http.StatusOK)
+	interact("seal", http.StatusOK)
+	awaitRecovery(t, ctx, func() bool {
+		var status game.ExplorationStatus
+		fixture.call(t, http.MethodGet, statusPath, token, nil, &status, http.StatusOK)
+		return status.Dungeon != nil && status.Dungeon.Reward != nil
+	})
+	character := map[string]string{"character_id": pilot.character}
+	fixture.call(t, http.MethodPut, base+"/dungeon-reward", token, character, nil, http.StatusOK)
+	fixture.call(t, http.MethodPut, base+"/activity-exit", token, character, nil, http.StatusOK)
+	fixture.call(t, http.MethodPost, entry, token, input, nil, http.StatusConflict)
+}
+
 func TestPostgresDungeonRewardsUseCompletionRoster(t *testing.T) {
 	dsn, dll := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
 	if dsn == "" || dll == "" {
@@ -151,13 +297,14 @@ func TestPostgresDungeonRewardsUseCompletionRoster(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"trial-direct", "trial-station"} {
+	for _, mode := range []string{"trial-free", "trial-station"} {
 		t.Run(mode, func(t *testing.T) {
 			one, two := fixture.createPilot(t), fixture.createPilot(t)
 			for _, pilot := range []dungeonRewardPilot{one, two} {
 				fixture.call(t, http.MethodPost, "/v1/activities/"+mode+"/enter", pilot.session.AccessToken,
 					map[string]string{"play": "multiplayer"}, nil, http.StatusOK)
 			}
+			fixture.readyMatch(t, one, two)
 			findGrant := func(pilot dungeonRewardPilot) admission.Grant {
 				t.Helper()
 				var match matchmaking.Status
@@ -195,8 +342,7 @@ func TestPostgresDungeonRewardsUseCompletionRoster(t *testing.T) {
 			var cleared game.ExplorationStatus
 			awaitRecovery(t, ctx, func() bool {
 				fixture.call(t, http.MethodGet, observe(one), one.session.AccessToken, nil, &cleared, http.StatusOK)
-				return cleared.Dungeon != nil && cleared.Dungeon.Reward != nil &&
-					(mode == "trial-station" || cleared.Dungeon.Reward.Receipt != nil)
+				return cleared.Dungeon != nil && cleared.Dungeon.Reward != nil
 			})
 			guestLink, guestConnection, resumed := joinCampaignFixture(t, ctx, client, b, original.ResumeToken)
 			if resumed.ActorId != original.ActorId || resumed.Baseline.Epoch != original.Baseline.Epoch {
@@ -207,14 +353,16 @@ func TestPostgresDungeonRewardsUseCompletionRoster(t *testing.T) {
 			if guest.Dungeon == nil {
 				t.Fatal("resumed player did not see the completed instance")
 			}
-			if mode == "trial-direct" {
-				firstBag, err := fixture.store.Inventory(ctx, one.session.ID, one.character)
-				secondBag, secondErr := fixture.store.Inventory(ctx, two.session.ID, two.character)
-				if cleared.Dungeon.Reward.Receipt == nil || guest.Dungeon.Reward != nil || err != nil || secondErr != nil ||
-					itemQuantity(firstBag.Items, "direct-trophy") != 2 || itemQuantity(secondBag.Items, "direct-trophy") != 0 {
-					t.Fatalf("unexpected direct reward membership: %v %v, %v %v", firstBag.Items, secondBag.Items, err, secondErr)
+			if mode == "trial-free" {
+				if cleared.Dungeon.Reward.Receipt != nil || guest.Dungeon.Reward == nil || guest.Dungeon.Reward.Receipt != nil {
+					t.Fatal("initial clear should give both players an unclaimed station reward")
 				}
-				claim(two, nil, http.StatusForbidden)
+				firstBag, err := fixture.store.Inventory(ctx, one.session.ID, one.character)
+				if err != nil || itemQuantity(firstBag.Items, "free-trophy") != 0 {
+					t.Fatalf("the free reward was delivered before interaction: %+v (%v)", firstBag, err)
+				}
+				claim(one, nil, http.StatusOK)
+				claim(two, nil, http.StatusOK)
 				return
 			}
 			if guest.Dungeon.Reward == nil || guest.Dungeon.Reward.Receipt != nil {
@@ -353,12 +501,14 @@ func itemQuantity(items []assets.ItemStack, key string) int64 {
 const dungeonRewardFixtureMaps = `{"format_version":1,"maps":[
  {"key":"expedition","name":"Forest","capacity":4,"bounds":{"min":{"x":-5000,"z":-3000},"max":{"x":5000,"z":3000}},
   "camp":{"x":0,"z":0},"guards":[{"x":4200,"z":0}],"detection_range":600},
- {"key":"trial-direct","name":"Immediate Trial","capacity":2,"bounds":{"min":{"x":-5000,"z":-3000},"max":{"x":5000,"z":3000}},
+ {"key":"trial-free","name":"Free Trial","capacity":2,"bounds":{"min":{"x":-5000,"z":-3000},"max":{"x":5000,"z":3000}},
   "camp":{"x":-1600,"z":0},"guards":[{"x":-900,"z":0},{"x":4300,"z":0}],"guard_spawn_keys":["warden","patrol"],"detection_range":600},
  {"key":"trial-station","name":"Exchange Trial","capacity":2,"bounds":{"min":{"x":-5000,"z":-3000},"max":{"x":5000,"z":3000}},
   "camp":{"x":-1600,"z":0},"guards":[{"x":-900,"z":0},{"x":4300,"z":0}],"guard_spawn_keys":["warden","patrol"],"detection_range":600},
  {"key":"trial-combat","name":"Combat Trial","capacity":4,"bounds":{"min":{"x":-5000,"z":-3000},"max":{"x":5000,"z":3000}},
-  "camp":{"x":0,"z":0},"guards":[{"x":500,"z":0}],"detection_range":2400}]}`
+  "camp":{"x":0,"z":0},"guards":[{"x":500,"z":0}],"detection_range":2400},
+ {"key":"trial-story","name":"Story Trial","capacity":1,"bounds":{"min":{"x":-5000,"z":-3000},"max":{"x":5000,"z":3000}},
+  "camp":{"x":0,"z":0},"guards":[],"detection_range":1000}]}`
 
 func TestPostgresGodotConfirmsDungeonExchange(t *testing.T) {
 	dsn, dll, godot := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL"), os.Getenv("ASTRA_TEST_GODOT_EXE")

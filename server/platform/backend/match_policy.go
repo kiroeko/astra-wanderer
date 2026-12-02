@@ -25,6 +25,8 @@ type MatchPolicy struct {
 	// ConfirmationTimeout gates automatic placement on a reply from every selected account.
 	// Zero starts placement immediately.
 	ConfirmationTimeout time.Duration
+	// IndividualOnly prevents a private party from entering this queue as a group.
+	IndividualOnly bool
 }
 
 // MatchCompare may add restrictions after the built-in conditions pass. The

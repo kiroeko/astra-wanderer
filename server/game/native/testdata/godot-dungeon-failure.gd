@@ -30,15 +30,15 @@ func run():
     var outcome = hud.get_node("%OutcomeLabel")
     var health = hud.get_node("%PlayerHealth")
     var restart = hud.get_node("%Restart")
-    var leave = hud.get_node("%Leave")
     if not await wait_for(func(): return not lobby.visible and health.value == 0 and outcome.is_visible_in_tree() and "挑战失败" in outcome.text,
             "terminal defeat"):
         return
-    if restart.is_visible_in_tree() or not leave.is_visible_in_tree():
-        fail("Defeat should leave an exit from the dungeon.")
+    if not restart.is_visible_in_tree() or restart.text != "确定":
+        fail("Defeat should show the confirmation button.")
         return
-    leave.pressed.emit()
-    if not await wait_for(func(): return not lobby.visible and restart.is_visible_in_tree() and health.value == 0,
+    if OS.get_environment("ASTRA_DUNGEON_AUTOMATIC") != "yes":
+        restart.pressed.emit()
+    if not await wait_for(func(): return not lobby.visible and restart.is_visible_in_tree() and restart.text != "确定" and health.value == 0,
             "return to the world while defeated"):
         return
     print("DUNGEON_FAILURE_GODOT_PASS")

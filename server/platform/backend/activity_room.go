@@ -6,12 +6,19 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
+
+var ErrActivityClosed = &HTTPError{Status: http.StatusConflict, Code: "activity_closed", Message: "this activity is closed to new entries"}
+
+func (m Mode) activityOpenAt(at time.Time) bool {
+	return m.ActivityOpen == nil || m.ActivityOpen(at)
+}
 
 // ActivityAlive lets the application retire its coordination records after
 // the instance's local runtime or hosted authority is gone.
@@ -21,6 +28,41 @@ func (r *Rooms) ActivityAlive(ctx context.Context, room string) (bool, error) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+func (r *Rooms) LocalActivity(id string) (admission.ActivityInstance, error) {
+	r.mu.RLock()
+	item, found := r.items[id]
+	r.mu.RUnlock()
+	if !found || item.room.Closed() {
+		return admission.ActivityInstance{}, ErrNotFound
+	}
+	if !r.LeaseActive() || !r.modes[item.definition.Mode].acceptsLinkedActivity() {
+		return admission.ActivityInstance{}, ErrForbidden
+	}
+	runtime := admission.ActivityInstance{EntryDeadline: item.room.EntryDeadline()}
+	for _, member := range item.room.Members() {
+		if member.State == netcode.MemberReserved {
+			continue
+		}
+		placed := r.placementOf(member.Principal)
+		if placed.room != item.room || placed.progress == nil {
+			continue
+		}
+		actor, _ := placed.progress.actor.Latest()
+		runtime.Members = append(runtime.Members, admission.ActivitySeat{
+			Account: placed.account, Character: member.Principal, Session: placed.access.Session, Actor: actor,
+			Connected: member.State == netcode.MemberConnected,
+		})
+	}
+	return runtime, nil
+}
+
+func (r *Rooms) CloseActivity(ctx context.Context, id string) error {
+	if _, err := r.LocalActivity(id); err != nil {
+		return err
+	}
+	return r.Close(ctx, id, "", true)
 }
 
 // ConnectedAccounts reports only the players with a connected seat on this
@@ -51,6 +93,9 @@ func (r *Rooms) OpenLinkedActivity(ctx context.Context, origin, owner, modeKey, 
 	if !found || !mode.acceptsLinkedActivity() || !ValidKey(request, 96) || enterUntil.IsZero() {
 		return directory.RoomView{}, ErrInvalid
 	}
+	if !time.Now().Before(enterUntil) {
+		return directory.RoomView{}, ErrActivityClosed
+	}
 	source, err := r.Get(origin)
 	if err != nil {
 		return directory.RoomView{}, err
@@ -59,12 +104,14 @@ func (r *Rooms) OpenLinkedActivity(ctx context.Context, origin, owner, modeKey, 
 		return directory.RoomView{}, ErrForbidden
 	}
 	return r.createRoom(ctx, owner, directory.CreateRoom{Name: mode.Name, Mode: modeKey, Unlisted: true},
-		request, false, origin, "", activityAllocation{seats: mode.activitySeats(members), reserveUntil: enterUntil})
+		request, false, origin, "", activityAllocation{seats: mode.activitySeats(members), reserveUntil: enterUntil,
+			confirmedAt: enterUntil.Add(-mode.ActivityLoadTimeout)})
 }
 
 type activityAllocation struct {
 	seats        int
 	reserveUntil time.Time
+	confirmedAt  time.Time
 }
 
 func (m Mode) acceptsLinkedActivity() bool {

@@ -311,6 +311,19 @@ func (r Repository) FailBatch(ctx context.Context, tickets []*Ticket) error {
 	return err
 }
 
+// CancelPendingMode retires a closed mode's queue and proposals. Committed
+// grants retain the entry window assigned by their room host.
+func (r Repository) CancelPendingMode(ctx context.Context, mode string) error {
+	_, err := r.db.ExecContext(ctx, `WITH cancelled AS (
+		UPDATE match_tickets SET match_state='failed'
+		WHERE mode_key=$1 AND match_state IN ('queued','confirming','preparing','allocating')
+		RETURNING id
+	) INSERT INTO live_topics (topic)
+	SELECT DISTINCT $2::text || m.account_id FROM match_ticket_members m JOIN cancelled c ON c.id=m.ticket_id
+	ORDER BY 1 ON CONFLICT (topic) DO UPDATE SET revision=live_topics.revision+1`, mode, topicPrefix)
+	return err
+}
+
 func (r Repository) DelayBatch(ctx context.Context, batch string) error {
 	_, err := r.db.ExecContext(ctx, `UPDATE match_tickets SET retry_at = statement_timestamp() + INTERVAL '2 seconds'
 		WHERE batch_id = $1 AND match_state IN ('preparing', 'allocating')`, batch)

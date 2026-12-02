@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
@@ -17,7 +16,7 @@ import (
 func TestDungeonGuardProgressSurvivesReplayCheckpoint(t *testing.T) {
 	lib := expeditionLibrary(t)
 	layout := residencyLayout(2)
-	layout.DungeonTargets = []uint32{1, 3}
+	layout.Dungeon = &exploration.DungeonScenario{Targets: []uint32{1, 3}, LoadSeconds: 180, StreamMap: true}
 	newWorld := func() *formationExpedition {
 		t.Helper()
 		world, err := lib.NewFormationExpedition(&layout)
@@ -41,7 +40,9 @@ func TestDungeonGuardProgressSurvivesReplayCheckpoint(t *testing.T) {
 		{Kind: ArenaDefeatedEvent, Target: ArenaNPC + 1},
 		{Kind: ArenaDefeatedEvent, Target: ArenaNPC},
 	}}
-	first.progressDungeon(first.tick, false, &part)
+	if err := first.progressDungeon(first.tick, &part); err != nil {
+		t.Fatal(err)
+	}
 	if len(part.Events) != 3 || first.dungeon.ClearedAt != 0 || len(first.dungeon.Defeated) != 1 {
 		t.Fatal("a duplicate or off-objective guard cleared the dungeon")
 	}
@@ -55,53 +56,57 @@ func TestDungeonGuardProgressSurvivesReplayCheckpoint(t *testing.T) {
 	}
 	last := netcode.Frame{Events: []netcode.WorldEvent{{Kind: ArenaDefeatedEvent, Target: ArenaNPC + 2}}}
 	cleared := second.tick + 1
-	second.progressDungeon(cleared, false, &last)
-	if len(last.Events) != 2 || last.Events[1].Kind != combat.DungeonClearedEvent || second.dungeon.ClearedAt != cleared {
-		t.Fatal("the remaining objective did not clear the restored dungeon")
+	second.dungeon.Deadline = cleared
+	if err := second.progressDungeon(cleared, &last); err != nil {
+		t.Fatal(err)
 	}
-	second.progressDungeon(cleared+1, false, &last)
-	if len(last.Events) != 2 {
-		t.Fatal("a completed dungeon emitted another completion")
+	if len(last.Events) != 2 || last.Events[1].Kind != combat.DungeonClearedEvent || second.dungeon.ClearedAt != cleared {
+		t.Fatal("the remaining objective did not win on the restored dungeon's final tick")
+	}
+	if second.last.npcCount != 0 {
+		t.Fatal("an off-objective guard survived the clear")
+	}
+	if err := second.progressDungeon(cleared+1, &last); err != nil || len(last.Events) != 2 {
+		t.Fatalf("a completed dungeon emitted another completion: %v", err)
 	}
 }
 
-func TestDungeonStartsWithReadySeatsWhenEntryGraceEnds(t *testing.T) {
+func TestDungeonCancelsWhenASeatIsStillLoading(t *testing.T) {
 	world := newDungeonFixture(t, 2)
 	player := netcode.PlayerInput{Actor: 1, Observing: true}
 	first := dungeonSeat(t, 1, 200)
 	frame := dungeonTick(t, world, netcode.TickInput{Seats: []netcode.SeatChange{first}, Players: []netcode.PlayerInput{player}})
 	player.ObservedSnapshot = world.tick
-	start := world.tick + netcode.Tick(netcode.DefaultReservationTTL/time.Second*time.Duration(world.rate))
-	for world.tick < start-1 {
+	world.dungeon.Deadline = world.tick + 5
+	for world.tick < world.dungeon.Deadline-1 {
 		frame = dungeonTick(t, world, netcode.TickInput{Players: []netcode.PlayerInput{player}})
 	}
 	if world.dungeon.Phase != combat.DungeonPreparing || dungeonFighter(t, frame, 1).MoveUnitsPerTick != 0 || world.last.npcCount != 0 {
 		t.Fatal("the dungeon became active while an allocated seat was still in its entry grace")
 	}
 	frame = dungeonTick(t, world, netcode.TickInput{Players: []netcode.PlayerInput{player}})
-	if world.dungeon.Phase != combat.DungeonFighting || dungeonFighter(t, frame, 1).MoveUnitsPerTick == 0 || dungeonGuard(t, frame).ID != ArenaNPC {
-		t.Fatal("the dungeon did not start for the ready player after the entry grace")
+	if world.dungeon.Phase != combat.DungeonReturning || world.dungeon.Reason != "load_timeout" ||
+		dungeonFighter(t, frame, 1).MoveUnitsPerTick != 0 || world.last.npcCount != 0 {
+		t.Fatal("the load deadline did not cancel the incomplete party")
 	}
+}
+
+func TestDungeonClearOmitsGhostsButKeepsLivingDisconnectedSeats(t *testing.T) {
+	world := newDungeonFixture(t, 2)
+	players := []netcode.PlayerInput{{Actor: 1, Observing: true}, {Actor: 2, Observing: true}}
+	frame := beginDungeon(t, world, players, dungeonSeat(t, 1, 200), dungeonSeat(t, 2, 200))
 	seat := slices.Index(world.players, dungeonFighter(t, frame, 1).ID)
 	if seat < 0 || world.lib.restoreExpeditionPlayer(world.handle, seat, 0, 0) != 0 {
-		t.Fatal("could not defeat the first player for the fixture")
+		t.Fatal("could not defeat the first formation")
 	}
-	dungeonTick(t, world, netcode.TickInput{Players: []netcode.PlayerInput{player}, AdmissionsPending: true})
-	if world.dungeon.Phase != combat.DungeonAwaitingEntrants {
-		t.Fatal("the dungeon settled a wipe while an allocated teammate could still enter")
+	players[1].Observing = false
+	dungeonTick(t, world, netcode.TickInput{Players: players})
+	result := netcode.Frame{Events: []netcode.WorldEvent{{Kind: ArenaDefeatedEvent, Target: ArenaNPC}}}
+	if err := world.progressDungeon(world.tick+1, &result); err != nil {
+		t.Fatal(err)
 	}
-	last := netcode.Frame{Events: []netcode.WorldEvent{{Kind: ArenaDefeatedEvent, Target: ArenaNPC}}}
-	world.progressDungeon(world.tick, true, &last)
-	if len(last.Events) != 1 || world.dungeon.Phase != combat.DungeonAwaitingEntrants {
-		t.Fatal("the last guard's defeat cleared a run with no living fighter")
-	}
-	dungeonTick(t, world, netcode.TickInput{Seats: []netcode.SeatChange{{Actor: player.Actor}}, AdmissionsPending: true})
-	if world.dungeon.Phase != combat.DungeonAwaitingEntrants {
-		t.Fatal("the defeated player leaving cleared the run before the teammate could enter")
-	}
-	dungeonTick(t, world, netcode.TickInput{})
-	if world.dungeon.Phase != combat.DungeonFailed {
-		t.Fatal("the dungeon did not settle the wipe after the last entry opportunity ended")
+	if len(result.Events) != 2 || string(result.Events[1].ServerData) != "[2]" {
+		t.Fatalf("unexpected clear eligibility: %+v", result.Events)
 	}
 }
 
@@ -132,7 +137,7 @@ func newDungeonFixture(t *testing.T, seats int) *formationExpedition {
 	layout.Blockers = nil
 	layout.Guards[0] = exploration.Point{X: layout.Camp.X + 450, Z: layout.Camp.Z}
 	layout.DetectionRange = 2_000
-	layout.DungeonTargets = []uint32{1}
+	layout.Dungeon = &exploration.DungeonScenario{Targets: []uint32{1}, LoadSeconds: 180, StreamMap: true}
 	created, err := expeditionLibrary(t).NewFormationExpedition(&layout)
 	if err != nil {
 		t.Fatal(err)

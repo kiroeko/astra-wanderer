@@ -159,6 +159,9 @@ func (m *Matchmaker) Submit(ctx context.Context, user Identity, request matchmak
 		(mode.ActivityPlayers < 2 || request.RoomID != "" || request.MinPlayers != 0 && request.MinPlayers != mode.ActivityPlayers) {
 		return matchmaking.Status{}, ErrForbidden
 	}
+	if mode.Matchmaking.IndividualOnly && request.PartyID != "" {
+		return matchmaking.Status{}, ErrForbidden
+	}
 	if err := normalizeMatchStrings(mode, &request); err != nil {
 		return matchmaking.Status{}, err
 	}
@@ -185,6 +188,9 @@ func (m *Matchmaker) Submit(ctx context.Context, user Identity, request matchmak
 			result = existing.Status(slot)
 			return nil
 		}
+		if !mode.activityOpenAt(time.Now()) {
+			return ErrActivityClosed
+		}
 		if m.rooms.directory == nil && m.rooms.Draining() {
 			return netcode.ErrRoomLocked
 		}
@@ -208,6 +214,11 @@ func (m *Matchmaker) Submit(ctx context.Context, user Identity, request matchmak
 		}
 		data := matchmaking.TicketData{FormatVersion: 1, Leader: user.ID, Request: request, LowLevel: 10_000}
 		for _, character := range characters {
+			if mode.ValidateMatchMember != nil {
+				if err := mode.ValidateMatchMember(ctx, character); err != nil {
+					return err
+				}
+			}
 			if old, _, err := m.activeTicket(ctx, character.AccountID, true); err != nil {
 				return err
 			} else if old != nil {
@@ -738,6 +749,7 @@ func (m *Matchmaker) assign(ctx context.Context, tickets []*matchmaking.Ticket, 
 	}
 	first := tickets[0]
 	request := first.Data.Request
+	mode := m.rooms.modes[request.Mode]
 	characters := make([]Character, 0, capacity)
 	for _, ticket := range tickets {
 		fresh, err := m.members(ctx, ticket.Data.Leader, ticket.Data.Request, capacity)
@@ -748,6 +760,11 @@ func (m *Matchmaker) assign(ctx context.Context, tickets []*matchmaking.Ticket, 
 			return m.assignmentFailed(ctx, tickets, roomdirectory.RoomView{}, ErrConflict)
 		}
 		for slot, character := range fresh {
+			if mode.ValidateMatchMember != nil {
+				if err := mode.ValidateMatchMember(ctx, character); err != nil {
+					return m.assignmentFailed(ctx, tickets, roomdirectory.RoomView{}, err)
+				}
+			}
 			member := ticket.Data.Members[slot]
 			if member.Account != character.AccountID || member.Character != character.ID {
 				return m.assignmentFailed(ctx, tickets, roomdirectory.RoomView{}, ErrConflict)
@@ -773,7 +790,6 @@ func (m *Matchmaker) assign(ctx context.Context, tickets []*matchmaking.Ticket, 
 		return roomdirectory.ErrUnavailable
 	}
 	roomID := first.DestinationRoom()
-	mode := m.rooms.modes[request.Mode]
 	activitySeats := mode.activitySeats(len(characters))
 	var room roomdirectory.RoomView
 	if roomID == "" {

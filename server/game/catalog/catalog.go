@@ -114,7 +114,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 		declaration := &declarations[i]
 		if activity := activities[declaration.key]; activity.Dungeon != nil {
 			rule := activity.CloneDefinition().Dungeon
-			compiled, err := rule.Compile(declaration.layout, start, questLayouts)
+			compiled, err := rule.Compile(declaration.layout, start, questLayouts, templates)
 			if err != nil {
 				return nil, fmt.Errorf("gameplay.activities.%s.dungeon: %w", declaration.key, err)
 			}

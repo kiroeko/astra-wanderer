@@ -81,6 +81,9 @@ func (m *Matchmaker) tickMode(ctx context.Context, mode ModeView, burst int) err
 		if err := m.coordinate(ctx, 0, func() error { return m.queue().PrunePlacements(ctx, mode.Key) }); err != nil {
 			return err
 		}
+		if !m.rooms.modes[mode.Key].activityOpenAt(time.Now()) {
+			return m.coordinate(ctx, 0, func() error { return m.queue().CancelPendingMode(ctx, mode.Key) })
+		}
 		if open, err := m.admissionOpen(ctx, mode.Key); !open {
 			return err
 		}

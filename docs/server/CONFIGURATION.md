@@ -250,7 +250,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 ### 活动与特殊玩法入口
 
-以下是当前服务端读取的活动配置。[秘境玩法定义](../gameplay/WORLDS_AND_MAPS.md#秘境) · [实现对照](GAMEPLAY_DESIGN.md#当前实现与秘境规则对照)
+以下是当前服务端读取的活动配置。[秘境玩法定义](../gameplay/WORLDS_AND_MAPS.md#秘境) · [服务端与客户端接口](GAMEPLAY_DESIGN.md#秘境组队和回程)
 
 `gameplay.activities` 按玩法键声明单人和联机入口。省略时，对已启用的 `arena`、`skyway` 和 `forest-trial` 自动开放单人及联机，两人即可开局。只有一席的模式默认只开放单人。传空对象可隐藏全部活动。
 
@@ -268,6 +268,10 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
           "entrances": [
             { "key": "camp", "map": "expedition", "position": { "x": 0, "z": 0 }, "radius": 1000 }
           ],
+          "time_limit_seconds": 120,
+          "load_seconds": 180,
+          "quota": { "count": 3, "reset": "daily" },
+          "lineup": { "slots": 2 },
           "reward": {
             "delivery": "station",
             "point": { "position": { "x": 3400, "z": 0 }, "radius": 850 },
@@ -282,9 +286,22 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 `dungeon` 选择独立的临时战斗地图。它用 `entrances` 配置本世界的入场位置和交互半径，入口地图必须启用且属于永久世界。公开匹配按 `players` 开局，本世界组队采用该秘境的生效房间容量。配置启用宿主分组时，把同一个秘境和它的入口地图交给同一组宿主。[秘境组队与回程](GAMEPLAY_DESIGN.md#秘境组队和回程)
 
-`dungeon.guards` 可指定一组稳定的守卫出生键。省略时需要击败所有守卫。当前服务端的 `reward.delivery` 用 `on_clear` 直接发奖，或用 `station` 在指定位置领取。后者须配置 `point`。可选的 `cost` 说明交互确认后消耗什么。消耗与发放都可包含一个物品栈和按键列出的多种货币。例如 `"cost": {"item": {"key": "forest-mark", "quantity": 2}, "currencies": {"gold": 10}}`。按已确认的玩法规则配置新秘境时，使用带 `point` 的 `station`。[秘境玩法规则](../gameplay/WORLDS_AND_MAPS.md#通关与个人奖励) · [当前奖励实现](GAMEPLAY_DESIGN.md#秘境通关与个人奖励)
+| 秘境字段 | 用途 |
+| --- | --- |
+| `guards` | 指定需击败的出生键。战斗秘境省略时使用全部守卫。 |
+| `guard_health_percent`、`guard_damage_percent` | 固定守卫生命和伤害，按模拟基础值的百分比配置。默认 100，支持 100 至 100000。 |
+| `interactions` | 剧情或解谜秘境的有序交互。每项声明 `key`、`position`、`radius`。 |
+| `stream_map` | 开启探索服务端的分区驻留。默认整图驻留。 |
+| `load_seconds`、`time_limit_seconds` | 入场等待默认 180 秒。挑战限时省略时不限时。 |
+| `schedule` | `opens_at` 和 `ends_at` 使用 RFC 3339 时间。结束后给已确认的场次 `grace_seconds` 的宽限，默认 180 秒，随后统一回程。 |
+| `unlock` | 配置 `quest` 的完成事件、已配置的 `objective`、指定 `entrance` 的交互，或 `cost` 解锁。入口交互可和消耗组合。 |
+| `quota` | `count` 指定同账号在三种入场方式共用的领奖上限。`reset` 支持 UTC 零点的 `daily`、UTC 周一的 `weekly`、按开放时段的 `event`，留空为累计上限。 |
+| `lineup` | `slots` 默认 3。`trials` 每项声明临时角色的 `key`、`template`、`profile`。`fixed` 可按顺序指定试用角色键来锁定编队。 |
+| `reward` | 必填 `delivery: "station"`、`point` 和 `grant`。可选的 `cost` 与发放均可包含一个物品栈和多种货币。 |
 
-自定义活动以 `players` 指定联机开局人数，范围为 2 至该玩法的 `max_players`，省略时使用容量上限。等待时限、确认和匹配偏好沿用对应配置。秘境和小游戏活动必须是独立临时玩法，不可同时声明为私人持久世界、任务变体或子地图。最后一位在线玩家离开后回收实例。
+领奖消耗可写成 `"cost": {"item": {"key": "forest-mark", "quantity": 2}, "currencies": {"gold": 10}}`。 [个人领奖接口](GAMEPLAY_DESIGN.md#秘境通关与个人奖励)
+
+自定义活动以 `players` 指定联机开局人数，范围为 2 至该玩法的 `max_players`，省略时使用容量上限。公开匹配的秘境默认给每人 30 秒确认，使用 `matchmaking_confirmation_seconds` 可调整。秘境和小游戏使用独立临时场次。最后一位在线玩家离开后回收实例。
 
 `gameplay.special_room_modes` 可显式列出允许玩家直接开房、预留和加入的特殊模式。默认空列表。活动和特殊房间使用不同入口，同一个模式只能选其中一种。主世界和任务通过各自的用例取票。[玩家的世界和玩法入口](../gameplay/WORLDS_AND_MAPS.md#进入世界与玩法)
 

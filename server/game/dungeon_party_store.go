@@ -96,20 +96,32 @@ func listDungeonParties(ctx context.Context, db *sql.DB, account string) ([]Dung
 }
 
 func insertDungeonParty(ctx context.Context, tx *sql.Tx, p DungeonParty, request string) (DungeonParty, error) {
+	accounts := make([]string, len(p.Members))
+	for i, member := range p.Members {
+		accounts[i] = member.Account
+	}
+	roster, err := json.Marshal(accounts)
+	if err != nil {
+		return DungeonParty{}, err
+	}
 	var id string
-	err := tx.QueryRowContext(ctx, `INSERT INTO dungeon_parties
-		(id,owner_id,world_id,request_key,source_room,source_map,source_epoch,activity_key,entrance_key)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(owner_id,request_key) DO NOTHING RETURNING id`,
-		p.ID, p.Owner, p.World, request, p.SourceRoom, p.SourceMap, p.SourceEpoch, p.Activity, p.Entrance).Scan(&id)
+	err = tx.QueryRowContext(ctx, `INSERT INTO dungeon_parties
+		(id,owner_id,world_id,request_key,source_room,source_map,source_epoch,activity_key,entrance_key,requested_members)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb) ON CONFLICT(owner_id,request_key) DO NOTHING RETURNING id`,
+		p.ID, p.Owner, p.World, request, p.SourceRoom, p.SourceMap, p.SourceEpoch, p.Activity, p.Entrance, roster).Scan(&id)
 	if postgres.IsMissing(err) {
 		existing, err := scanDungeonParty(tx.QueryRowContext(ctx, `SELECT `+dungeonPartyDetails+` FROM dungeon_parties p
 			WHERE p.owner_id=$1 AND p.request_key=$2`, p.Owner, request))
 		if err != nil {
 			return DungeonParty{}, err
 		}
+		var sameRoster bool
+		if err := tx.QueryRowContext(ctx, "SELECT requested_members=$2::jsonb FROM dungeon_parties WHERE id=$1",
+			existing.ID, roster).Scan(&sameRoster); err != nil {
+			return DungeonParty{}, err
+		}
 		if existing.World != p.World || existing.SourceRoom != p.SourceRoom || existing.SourceEpoch != p.SourceEpoch ||
-			existing.Activity != p.Activity || existing.Entrance != p.Entrance ||
-			!slices.EqualFunc(existing.Members, p.Members, func(left, right DungeonPartyMember) bool { return left.Account == right.Account }) {
+			existing.Activity != p.Activity || existing.Entrance != p.Entrance || !sameRoster {
 			return DungeonParty{}, postgres.ErrConflict
 		}
 		return existing, nil
@@ -139,6 +151,16 @@ func (s *Service) PruneDungeonParties(ctx context.Context) error {
 		return nil
 	}
 	db := s.Store.DB()
+	at := time.Now()
+	for _, activity := range s.activities {
+		if activity.Dungeon == nil || activity.Dungeon.Schedule.Allows(at) {
+			continue
+		}
+		if _, err := db.ExecContext(ctx, `UPDATE dungeon_parties SET ended_at=statement_timestamp()
+			WHERE activity_key=$1 AND NOT started AND ended_at IS NULL`, activity.Key); err != nil {
+			return err
+		}
+	}
 	type instance struct{ party, room string }
 	instances, err := postgres.InTx(ctx, db, func(tx *sql.Tx) ([]instance, error) {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM dungeon_parties WHERE id IN (SELECT id FROM dungeon_parties

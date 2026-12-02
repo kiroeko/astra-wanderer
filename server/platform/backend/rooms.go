@@ -54,6 +54,12 @@ type Mode struct {
 	ActivityPlayers int
 	// FixedActivitySeats sizes each instance to its authorized entry group.
 	FixedActivitySeats bool
+	// ActivityOpen governs new allocations and pending public matchmaking.
+	ActivityOpen func(time.Time) bool
+	// ActivityLoadTimeout bounds the first admission and loading window.
+	ActivityLoadTimeout time.Duration
+	ValidateMatchMember func(context.Context, Character) error
+	ConfirmMatchMember  func(context.Context, *sql.Tx, string) error
 	// PreferFilledRooms ranks available public quick-join rooms by held seats.
 	PreferFilledRooms bool
 	AdmissionData     func(Character) ([]byte, error)
@@ -353,6 +359,14 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 	if err := r.checkModeAdmission(ctx, mode.Key); err != nil {
 		return roomdirectory.RoomView{}, err
 	}
+	now := time.Now()
+	confirmedAt := activity.confirmedAt
+	if confirmedAt.IsZero() {
+		confirmedAt = now
+	}
+	if !mode.activityOpenAt(confirmedAt) {
+		return roomdirectory.RoomView{}, ErrActivityClosed
+	}
 	if parent == "" && creation.ownerRooms >= maxRoomsPerAccount {
 		return roomdirectory.RoomView{}, netcode.ErrRoomBusy
 	}
@@ -366,7 +380,12 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 	if activity.seats != 0 {
 		options.Config.MaxPlayers = activity.seats
 	}
-	if !activity.reserveUntil.IsZero() {
+	if mode.ActivityLoadTimeout != 0 {
+		options.EntryDeadline = activity.reserveUntil
+		if options.EntryDeadline.IsZero() {
+			options.EntryDeadline = now.Add(mode.ActivityLoadTimeout)
+		}
+	} else if !activity.reserveUntil.IsZero() {
 		options.ReservationDeadline = activity.reserveUntil
 	}
 	if parent != "" || mode.PersonalWorld && !request.Personal {
@@ -1307,6 +1326,9 @@ func (r *Rooms) roomsDueToRetire(now time.Time) []string {
 			continue
 		}
 		if item.room.Terminating() {
+			continue
+		}
+		if !item.used && now.Before(item.room.EntryDeadline()) {
 			continue
 		}
 		timeout := roomIdleTimeout

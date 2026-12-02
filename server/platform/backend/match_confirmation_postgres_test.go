@@ -64,7 +64,7 @@ func TestPostgresMatchConfirmationNeverAllocatesAnExpiredPartialBatch(t *testing
 		if ticket == nil {
 			return ErrNotFound
 		}
-		ready, err := matcher.queue().AgreeConfirmation(ctx, last.ID, ticket)
+		ready, err := matcher.queue().AgreeConfirmation(ctx, last.ID, ticket, nil)
 		if err != nil {
 			return err
 		}

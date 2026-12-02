@@ -68,7 +68,7 @@ type Layout struct {
 	Blockers                    []Rect                `json:"blockers"`
 	Guards                      []Point               `json:"guards"`
 	GuardSpawnKeys              []string              `json:"guard_spawn_keys,omitempty"`
-	DungeonTargets              []uint32              `json:"dungeon_targets,omitempty"` // compiled from the activity definition
+	Dungeon                     *DungeonScenario      `json:"dungeon,omitempty"` // compiled from the activity definition
 	CriticalEncounters          []CriticalEncounter   `json:"critical_encounters,omitempty"`
 	OrdinaryGuardRespawnSeconds uint32                `json:"ordinary_guard_respawn_seconds,omitempty"`
 	EncounterScaling            *EncounterScaling     `json:"encounter_scaling,omitempty"`
@@ -286,7 +286,7 @@ func (m Layout) CollisionCatalog() (*CollisionCatalog, error) {
 
 func (m Layout) compileCollision() (*CollisionCatalog, error) {
 	if !validKey(m.Key) || !validLabel(m.Name) || m.Capacity < 1 || m.Capacity > netcode.MaxRoomPlayers ||
-		!m.Bounds.valid() || len(m.Guards) == 0 && !m.Home || len(m.Guards) > maxMapGuards ||
+		!m.Bounds.valid() || len(m.Guards) > maxMapGuards ||
 		len(m.CollisionLayers) >= maxMapLayers || len(m.CollisionTransitions) > maxMapTransitions ||
 		m.DetectionRange < 1 || m.DetectionRange > 32_000 {
 		return nil, fmt.Errorf("invalid exploration layout %q", m.Key)
@@ -376,7 +376,7 @@ func Load(path string) ([]Layout, error) {
 	skillKeys := make(map[uint32]string)
 	for i := range catalog.Maps {
 		m := &catalog.Maps[i]
-		if len(m.DungeonTargets) != 0 {
+		if m.Dungeon != nil {
 			return nil, fmt.Errorf("map %q: dungeon rules belong in the activity definition", m.Key)
 		}
 		grid := m.InterestGrid()

@@ -46,7 +46,7 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/game", "TestPostgresPersistentWorldScopesRoundTrip"),
     (f"{SERVER_MODULE}/game", "TestPostgresPlayerSafeReturnPersistsDefeatedFormation"),
     (f"{SERVER_MODULE}/game", "TestPostgresWorldBeaconsUseAuthoritativeVisitOrder"),
-    (f"{SERVER_MODULE}/game", "TestPostgresDungeonDirectResultReplayAndIndependentCredit"),
+    (f"{SERVER_MODULE}/game", "TestPostgresDungeonClaimsAreAtomicAndIdempotent"),
     (f"{SERVER_MODULE}/game", "TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration"),
     (f"{SERVER_MODULE}/game", "TestPostgresOrdinaryGuardRefreshCommitsWithDrops"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestEntryUsesCommittedRoomPosition"),
@@ -104,6 +104,8 @@ if os.name == "nt":
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresVisitorRevivesAtOwnersBeaconAcrossMaps"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresDungeonPartyAdmissionAndReturn"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresLinkedDungeonWaitsForEligibleLateTeammate"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresDungeonStoryUnlockTrialAndQuota"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresDungeonActivityCutoffKeepsIssuedEntry"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestDungeonGuardProgressSurvivesReplayCheckpoint"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestDungeonStartsWithReadySeatsWhenEntryGraceEnds"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestActivityRestrictionStaysWithSeatAcrossFighterSwitch"))

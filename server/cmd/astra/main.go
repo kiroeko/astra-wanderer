@@ -292,6 +292,13 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		host.PublicUDP = ""
 	}
 	for i := range modes {
+		modeKey := modes[i].Key
+		modes[i].ValidateMatchMember = func(ctx context.Context, character backend.Character) error {
+			return gameService.ValidateDungeonMatchMember(ctx, modeKey, character.Profile)
+		}
+		modes[i].ConfirmMatchMember = func(ctx context.Context, tx *sql.Tx, account string) error {
+			return gameService.ConfirmDungeonLineupTx(ctx, tx, modeKey, account)
+		}
 		modes[i].PrepareAdmission = func(ctx context.Context, room roomdirectory.RoomView, character backend.Character, data []byte) ([]byte, error) {
 			prepared, err := gameService.PreparePlayerAdmission(ctx, room, character.Profile, data)
 			if err != nil {
@@ -434,6 +441,7 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 			gameService.RunWorldCombatProjection(runCtx, localRooms, logger)
 		})
 		workers.Go(func() { gameService.RunQuestRoomProjection(runCtx, localRooms, logger) })
+		workers.Go(func() { gameService.RunDungeonLifecycle(runCtx, localRooms, logger) })
 	}
 	workers.Go(func() {
 		jobs.Periodic(runCtx, time.Minute, time.Second, nil, func(work context.Context) {

@@ -28,10 +28,13 @@ var errDungeonRewardCost = &httpapi.HTTPError{Status: http.StatusConflict, Code:
 
 var errDungeonRewardCapacity = &httpapi.HTTPError{Status: http.StatusConflict, Code: "dungeon_reward_capacity",
 	Message: "the backpack cannot hold this dungeon reward"}
+var errDungeonRewardExpired = &httpapi.HTTPError{Status: http.StatusGone, Code: "dungeon_reward_expired",
+	Message: "the time to claim this dungeon reward has expired"}
 
 type DungeonCompletionView struct {
-	ClearedAt time.Time          `json:"cleared_at"`
-	Reward    *DungeonRewardView `json:"reward,omitempty"`
+	ClearedAt  time.Time          `json:"cleared_at"`
+	ClaimUntil time.Time          `json:"claim_until"`
+	Reward     *DungeonRewardView `json:"reward,omitempty"`
 }
 
 type DungeonRewardView struct {
@@ -58,10 +61,10 @@ func readDungeonCompletion(ctx context.Context, db worldStateReader, room, mode 
 	var ruleJSON []byte
 	var eligible bool
 	var claimed sql.NullTime
-	err := db.QueryRowContext(ctx, `SELECT c.cleared_at,c.reward_policy,r.character_id IS NOT NULL,r.claimed_at
+	err := db.QueryRowContext(ctx, `SELECT c.cleared_at,c.claim_until,c.reward_policy,r.character_id IS NOT NULL,r.claimed_at
 		FROM dungeon_completions c LEFT JOIN dungeon_reward_claims r ON r.room_id=c.room_id AND r.character_id=$4
 		WHERE c.room_id=$1 AND c.mode_key=$2 AND c.room_epoch=$3`, room, mode, epochKey(epoch), character).
-		Scan(&view.ClearedAt, &ruleJSON, &eligible, &claimed)
+		Scan(&view.ClearedAt, &view.ClaimUntil, &ruleJSON, &eligible, &claimed)
 	if postgres.IsMissing(err) {
 		return nil, nil
 	}
@@ -124,7 +127,7 @@ func (s *Service) claimDungeonReward(ctx context.Context, room string, user iden
 			if err != nil {
 				return DungeonRewardReceipt{}, err
 			}
-			return claimDungeonRewardTx(ctx, tx, writer, room, member.Mode, seat.AuthorityEpoch(), character, DungeonRewardStation,
+			return claimDungeonRewardTx(ctx, tx, writer, activity, room, seat.AuthorityEpoch(), user.ID, character,
 				func(point *DungeonRewardPoint) bool {
 					return actor.Space == 0 && combat.ReadView(actor).GetHealth() > 0 &&
 						exploration.WithinRadius(point.Position, actor, point.Radius) && reachable(actor, point.Position)
@@ -135,24 +138,34 @@ func (s *Service) claimDungeonReward(ctx context.Context, room string, user iden
 	return receipt, err
 }
 
-func claimDungeonRewardTx(ctx context.Context, tx *sql.Tx, writer assets.Writer, room, mode string, epoch uint64,
-	character, delivery string, canUsePoint func(*DungeonRewardPoint) bool) (DungeonRewardReceipt, error) {
-	view, err := readDungeonCompletion(ctx, tx, room, mode, epoch, character)
+func claimDungeonRewardTx(ctx context.Context, tx *sql.Tx, writer assets.Writer, activity Activity, room string, epoch uint64,
+	account, character string, canUsePoint func(*DungeonRewardPoint) bool) (DungeonRewardReceipt, error) {
+	view, err := readDungeonCompletion(ctx, tx, room, activity.Key, epoch, character)
 	if err != nil {
 		return DungeonRewardReceipt{}, err
 	}
 	if view == nil {
 		return DungeonRewardReceipt{}, errDungeonRewardPending
 	}
-	if view.Reward == nil || view.Reward.Rule.Delivery != delivery {
+	if view.Reward == nil {
 		return DungeonRewardReceipt{}, identity.ErrForbidden
 	}
 	if view.Reward.Receipt != nil {
 		return *view.Reward.Receipt, nil
 	}
+	var at time.Time
+	if err := tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&at); err != nil {
+		return DungeonRewardReceipt{}, err
+	}
+	if !at.Before(view.ClaimUntil) {
+		return DungeonRewardReceipt{}, errDungeonRewardExpired
+	}
 	rule := view.Reward.Rule
-	if canUsePoint != nil && !canUsePoint(rule.Point) {
+	if !canUsePoint(rule.Point) {
 		return DungeonRewardReceipt{}, errInteractionOutOfRange
+	}
+	if err := activity.spendDungeonClaim(ctx, tx, account, at); err != nil {
+		return DungeonRewardReceipt{}, err
 	}
 	receipt := dungeonRewardReceipt(room, epoch, character, rule, time.Time{})
 	if price := rule.Cost; price != nil {

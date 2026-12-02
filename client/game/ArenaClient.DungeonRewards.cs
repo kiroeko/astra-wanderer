@@ -40,17 +40,11 @@ public partial class ArenaClient
         _ground.SetDungeonRewardPoint(null);
     }
 
-    private void SetDungeonCompletion(BackendGrant grant, BackendDungeonCompletion? completion)
+    private void SetDungeonCompletion(BackendDungeonCompletion? completion)
     {
-        var previous = _dungeonCompletion;
         _dungeonCompletion = completion;
         var reward = completion?.Reward;
         _ground.SetDungeonRewardPoint(!_claimingDungeonReward && reward is { Receipt: null } ? reward.Rule.Point : null);
-        if (reward is { Rule.Delivery: "on_clear", Receipt: { } receipt } && previous?.Reward?.Receipt?.Id != receipt.Id)
-        {
-            _hud.ShowFeedback($"已获得 {RewardContents(receipt.Grant)}");
-            _lobby.NotifyInventoryChanged(grant.CharacterId);
-        }
     }
 
     private BackendDungeonReward? NearbyDungeonReward(Position position)

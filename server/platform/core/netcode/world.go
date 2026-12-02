@@ -178,9 +178,10 @@ type TickInput struct {
 	Commands []Command
 	// AdmissionsPending covers unexpired reservations and a live entry window.
 	// Replay uses the recorded value so a mode never consults wall time in Step.
-	AdmissionsPending bool             `json:",omitempty"`
-	Inputs            []StepInput      `json:",omitempty"`
-	WorldState        *WorldStateInput `json:",omitempty"`
+	AdmissionsPending    bool             `json:",omitempty"`
+	EntryDeadlineReached bool             `json:",omitempty"`
+	Inputs               []StepInput      `json:",omitempty"`
+	WorldState           *WorldStateInput `json:",omitempty"`
 	// InitialWorldData is trusted instance data recorded on the first tick.
 	InitialWorldData []byte `json:",omitempty"`
 	// Signals follow server admission order. Replay supplies the same requests.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
@@ -61,6 +62,9 @@ func (s *Service) registerActivities(routes PlayerRoutes) {
 		return httpjson.OK(w, activities, nil)
 	})
 	routes.Protect("POST /v1/activities/{activity}/enter", s.enterActivity)
+	routes.Protect("PUT /v1/activities/{activity}/unlock", s.unlockDungeon)
+	routes.Protect("GET /v1/activities/{activity}/lineup", s.getDungeonLineup)
+	routes.Protect("PUT /v1/activities/{activity}/lineup", s.editDungeonLineup)
 }
 
 func (s *Service) enterActivity(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
@@ -94,6 +98,14 @@ func (s *Service) enterActivity(w http.ResponseWriter, r *http.Request, user ide
 	}
 	if save.RequiredQuest != nil || save.MainQuest != nil {
 		return errQuestActivity
+	}
+	if activity.Dungeon != nil {
+		if input.Party != "" {
+			return postgres.ErrInvalid
+		}
+		if err := s.checkDungeonMember(ctx, s.Store.DB(), activity, user.ID, time.Now()); err != nil {
+			return err
+		}
 	}
 	if input.Play == "solo" {
 		grant, err := s.OpenActivityRoom(ctx, user, save.ProtagonistID, activity.Key)

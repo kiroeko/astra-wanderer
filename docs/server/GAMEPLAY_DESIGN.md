@@ -111,56 +111,39 @@ Godot 的地面拾取、开箱和采集可在交互时立即显示取得效果�
 
 ## 秘境组队和回程
 
-下列秘境接口、开场判定、奖励和离场行为描述当前试玩实现。[秘境玩法定义](../gameplay/WORLDS_AND_MAPS.md#秘境) · [实现对照](#当前实现与秘境规则对照)
+本世界组队由房主在永久地图的秘境入口发起。队员在入口附近各自准备，准备成功后锁定自己的秘境编队。房主确认入场前可以移出队员，确认后保留本趟名单。公开匹配为每名玩家收集确认，随后分配独立场次。单人、本世界组队和公开匹配统一校验解锁、领奖额度和编队。[秘境玩法定义](../gameplay/WORLDS_AND_MAPS.md#秘境) · [配置](CONFIGURATION.md#活动与特殊玩法入口)
 
-有秘境配置的活动使用独立的临时战斗地图。单人和公开匹配走现有活动入口。本世界组队由房主在配置的入口发起，只能邀请已在同一张地图连接的玩家。各自靠近入口确认后，房主开局。邀请和开局后的取票各有九十秒时间。已接入的玩家沿用秘境的原席重连规则。
+入场确认后共享一份加载期限，默认三分钟。席位接入并回报基线后计为已加载。全员就绪才允许移动和开打，等待期间敌人休眠。超时取消并送回已入场的队员。活动开放截止时关闭新入场和未确认的排队、准备，已确认的场次继续加载，直到本趟入场期限或活动统一清场期限。[同世界联测](../../server/game/native/dungeon_party_windows_test.go) · [公开匹配联测](../../server/game/native/dungeon_readiness_windows_test.go)
 
-本世界队伍开局时，入口地图的宿主开一个私有实例。它拥有自己的怪物、位置和模拟状态，独立于永久世界存档。入口和秘境之间用原有过图回执交接一份席位，保留编队及每名角色的生命值，重置即时技能效果和冷却。同一次取票或回程重试可取回原票。实例有人或有待接入的席位时保留入口地图。普通公开队列独立分配实例。
-
-当前试玩实现中，首位玩家入场后进入 `preparing`，预定席位都回报已收到本趟快照后开放移动和战斗。等待期间角色留在起点，守卫保持休眠。20 秒开战宽限期满后，只要有一人就绪便可开战。[公开匹配验证](../../server/game/native/dungeon_readiness_windows_test.go)
-
-同世界组队的取票期限同时是宿主签发新票的截止时刻。已发票各自保留原有效期。仍有预定队友可以取票或使用有效票时，全员倒下进入 `awaiting_entrants`。健康的迟到队友可以接续战斗。最后一个入场机会结束后按实际存活角色判定团灭。[同世界迟到队友验证](../../server/game/native/dungeon_party_windows_test.go)
-
-结束或主动离开时，同世界队伍返回房主原地图的秘境入口。访客归来时仍要满足原世界来访权限，房主离线或许可失效时回自己的安全位置。单人和公开匹配直接回各自的安全位置。永久地图掉落、机关进度和玩家位置仍按各自的世界存档读取。[真实 PostgreSQL 与 GNS 联测](../../server/game/native/dungeon_party_windows_test.go)
+本世界实例由入口地图的宿主持有。过图沿用席位交接和回执，同一请求重试可取回原票。自有角色保留血量，切图清理即时技能效果和冷却。秘境期间使用独立编队，试用角色的血量和使用时间留在本趟，回程恢复原世界编队。
 
 | 玩家接口 | 用途 |
 | --- | --- |
-| `GET /v1/activities` | 返回可用活动、秘境入口和本世界队伍人数上限。 |
-| `POST /v1/activities/{activity}/enter` | 单人开始或排公开队列，请求体提交 `play: "solo"` 或 `play: "multiplayer"`。 |
-| `GET /v1/dungeon-parties` | 返回当前账号参与的邀请及开局状态。 |
-| `POST /v1/rooms/{room}/dungeon-parties` | 房主提交 `character_id`、`activity`、`entrance` 和 `guests` 账号 ID 列表。用 `Idempotency-Key` 重试同一邀请。 |
-| `PUT /v1/rooms/{room}/dungeon-parties/{party}/ready` | 提交 `character_id` 和 `ready`。 |
-| `POST /v1/rooms/{room}/dungeon-parties/{party}/start` | 全员确认后，房主提交 `character_id` 开局。 |
-| `PUT /v1/rooms/{room}/dungeon-parties/{party}/enter` | 已确认的玩家各自提交 `character_id`，取得同一个秘境的个人入场票。 |
-| `PUT /v1/rooms/{room}/activity-exit` | 提交 `character_id` 离开场内活动。响应为选定回程地图的个人入场票。 |
+| `GET /v1/activities` | 返回活动、秘境配置和本世界队伍人数上限。 |
+| `POST /v1/activities/{activity}/enter` | 提交 `play: "solo"` 开始单人，或用 `"multiplayer"` 排公开队列。公开匹配使用已有的确认接口。 |
+| `PUT /v1/activities/{activity}/unlock` | 消耗确认到账的资源解锁，或读已解锁的任务／事件条件。 |
+| `PUT /v1/rooms/{room}/dungeons/{activity}/unlock` | 在配置的永久地图入口交互解锁，可同时消耗资源。 |
+| `GET /v1/activities/{activity}/lineup` | 读取该玩家的秘境编队。 |
+| `PUT /v1/activities/{activity}/lineup` | 更新编队。提交 `slots` 和从 0 开始的 `active`，每槽指定 `character_id` 或 `trial`。 |
+| `GET /v1/dungeon-parties` | 查看当前玩家参与的本世界邀请和开局状态。 |
+| `POST /v1/rooms/{room}/dungeon-parties` | 提交 `character_id`、`activity`、`entrance` 和 `guests`。用 `Idempotency-Key` 重试邀请。 |
+| `PUT /v1/rooms/{room}/dungeon-parties/{party}/ready` | 提交 `character_id` 和 `ready`。取消准备后可改队伍。 |
+| `DELETE /v1/rooms/{room}/dungeon-parties/{party}/members/{account}` | 房主在准备阶段移出队员。 |
+| `POST /v1/rooms/{room}/dungeon-parties/{party}/start` | 全员准备后，房主提交 `character_id` 确认入场。 |
+| `PUT /v1/rooms/{room}/dungeon-parties/{party}/enter` | 本趟已确认的玩家提交 `character_id` 取各自的入场票。 |
+| `PUT /v1/rooms/{room}/activity-exit` | 提交 `character_id` 取得回程票，可复用已发放的回程交接回执。 |
 
 ## 秘境通关与个人奖励
 
-秘境的 `guards` 可选填地图定义的出生键，省略时需要击败全部配置守卫。权威模拟消费实际战斗的击杀结果，记录已完成的目标，并只在最后一个目标完成时发出通关事件。同一趟的模拟回放保存这份进度。通关记录和个人资格由原有持久效果队列提交。[模拟和回放回归](../../server/game/native/dungeon_combat_test.go)
+战斗目标消费权威模拟中的守卫击杀。剧情和解谜目标由服务器校验当前交互顺序、控制角色存活、距离和地形遮挡。剧情点交互使用 `PUT /v1/rooms/{room}/dungeon-objective`，提交 `character_id` 和 `objective`。挑战时限从开打起算，截止 tick 达成目标仍算通关。通关当拍移出敌人并清理其待结算攻击，原有持久效果队列提交结果和个人领奖资格。[模拟回归](../../server/game/native/dungeon_combat_test.go)
 
-当前配置允许省略奖励，也支持 `on_clear` 直接向通关当拍在线的玩家发奖。`station` 为通关当拍已接入或正等待原席重连的玩家保留资格。晚到的玩家和还没用票进场的预约席位无法补领。奖励点在本趟实例内有效。已确认的玩法规则统一使用必配的奖励点。[资格与重试回归](../../server/game/dungeon_rewards_postgres_test.go) · [双人 GNS 联测](../../server/game/native/dungeon_rewards_windows_test.go)
-
-场内通过 `GET /v1/rooms/{room}/exploration` 的 `dungeon` 查看已提交的通关结果和个人奖励。有资格时靠近奖励点交互，调用 `PUT /v1/rooms/{room}/dungeon-reward` 并提交 `character_id`。服务端核对原席、生命状态、交互范围和遮挡。在同一事务扣除可选的资源、发奖和确认领取。重复请求返回同一份个人回执。Godot 有价兑换先显示消耗，再单独确认。本地立即显示待确认物品，服务端入账后才能使用。[Godot 兑换验收](../../server/game/native/testdata/godot-dungeon-reward.gd)
+通关当拍仍在席位上的存活编队获得个人领奖资格，包括仍保有原席的断线玩家。鬼魂和只拿到入场票的预约席位无领取资格。场内 `GET /v1/rooms/{room}/exploration` 的 `dungeon` 提供三分钟领奖截止时间和个人奖励。玩家到点调用 `PUT /v1/rooms/{room}/dungeon-reward`，提交 `character_id`。消耗资源、发奖、计一次领奖额度和记回执共用同一笔事务。重复提交返回原回执。[领奖事务回归](../../server/game/dungeon_rewards_postgres_test.go) · [生产链路联测](../../server/game/native/dungeon_rewards_windows_test.go)
 
 ## 秘境团灭与离场
 
-房间完成当拍战斗后检查各席位的编队。还有存活队员的玩家会沿编队顺序自动切人。已无可操控角色的玩家可以观战或离开。全员倒下时，如果还有已分配席位的队友可以入场，挑战等待这些席位。队友入场后从当前进度继续。入场机会结束后仍无可操作角色，本趟挑战失败。最后一个守卫和队伍同拍倒下时，仍由这条规则决定结果。[模拟回归](../../server/game/native/dungeon_combat_test.go)
+编队当前角色倒下后自动切换到存活角色。个人全队倒下时进入观战状态。所有出战编队倒下时整场失败。探索读接口的 `dungeon_run` 返回 `phase`、阶段截止 tick、当前交互目标、观战标记和失败或回程原因。阶段依次使用 `preparing`、`fighting`、`failed` 或 `cleared`，到期进入 `returning`。Godot 在整场失败时显示「确定」，服务端在失败十秒后走同一回程流程。[Godot 失败和回程验收](../../server/game/native/testdata/godot-dungeon-failure.gd)
 
-`GET /v1/rooms/{room}/exploration` 的 `dungeon_run.phase` 返回 `preparing`、`fighting`、`awaiting_entrants`、`failed` 或 `cleared`。挑战失败后可安全离场，回到主世界后可用该世界的队伍复活入口。[Godot 团灭与离场验收](../../server/game/native/testdata/godot-dungeon-failure.gd)
-
-### 当前实现与秘境规则对照
-
-| 机制 | 当前实现 | 已确认的调整 |
-| --- | --- | --- |
-| 地图与怪物 | 独立的固定配置战斗地图，沿用探索地图的区块网格。 | 按场地选择整图或分区加载。 |
-| 开放与入场 | 活动入口检查任务状态和席位，支持取票期限。 | 开放截止时停止确认新入场并取消排队和准备，已确认的场次可继续加载并受活动统一清场约束。接入个人解锁和领奖次数上限。开启多人时校验本世界入口。 |
-| 秘境队伍 | 入场读取账号当前的普通出战编队。 | 接入每个秘境的个人队伍配置、可选位置、试用角色和固定队伍。首版按该秘境的队伍配置校验最终编队。 |
-| 组队与开场 | 支持单人、本世界组队和联网匹配。准备宽限结束后部分玩家可以先开始。 | 准备时锁定个人队伍，取消准备后编辑。房主在组队准备阶段可移出队员。确认进入时锁定参与名单和队伍，全员入场并加载后开打。入场等待默认三分钟，超时取消本场。 |
-| 通关与失败 | 战斗地图根据指定守卫的击杀结果判定通关，个人队伍全倒下可观战或离场。 | 接入剧情交互、解谜和单场限时，截止时刻达成目标仍算通关。通关时清除场内敌人与尚未结算的敌方攻击。整场失败后显示确认提示，并在短暂等待后自动回程。 |
-| 个人奖励 | 支持奖励点、个人资格、兑换事务和领取回执。当前通关资格取决于席位，奖励点交互再检查受控角色是否存活。 | 每个秘境必配奖励点。通关时按个人队伍是否存活登记资格，开放三分钟领奖。成功入账才计领奖次数。 |
-| 掉线与回程 | 已有原席重连、席位到期释放、个人离场和按入场方式返回。 | 本世界组队的房主在挑战中主动退出时全队回程。房主断线沿用原席重连，期满只释放个人席位，队友继续挑战。领奖阶段各自离场。 |
-
-[秘境配置](../../server/game/dungeon_rules.go) · [活动入口](../../server/game/catalog/activities.go) · [战斗结果](../../server/game/native/dungeon_combat.go) · [奖励点结算](../../server/game/dungeon_rewards.go)
+本世界组队的房主在挑战时主动退出会通知全队回程。房主断线保留原席并由服务器继续推进，重连期满只释放他的席位。领奖期间每人可独立返回。回到主人世界须通过原访客授权和房主在线检查，失效时回各自世界安全点。单人和公开匹配直接回各自世界安全点。服务端宿主在模拟循环外执行过图、存档与房间关闭。[回程与重连联测](../../server/game/native/dungeon_party_windows_test.go)
 
 ## 首轮验收
 

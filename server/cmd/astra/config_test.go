@@ -68,6 +68,8 @@ func TestServeConfigPrecedenceAndRoomSnapshots(t *testing.T) {
 		want := time.Duration(0)
 		if mode.Key == "arena" {
 			want = 15 * time.Second
+		} else if mode.Key == "forest-trial" {
+			want = 30 * time.Second
 		}
 		if actual := mode.Matchmaking.ConfirmationTimeout; actual != want {
 			t.Fatalf("mode %s confirmation timeout = %s, want %s", mode.Key, actual, want)

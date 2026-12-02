@@ -1,19 +1,34 @@
 package combat
 
-// DungeonClearedEvent is emitted once when a dungeon's configured guard
-// objectives finish on the authority tick.
+import "github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+
 const DungeonClearedEvent uint32 = 65
+const DungeonReturningEvent uint32 = 66
+
+const (
+	DungeonInteractSignal = "dungeon-interact"
+	DungeonReturnSignal   = "dungeon-return"
+)
 
 type DungeonPhase string
 
 const (
-	DungeonPreparing        DungeonPhase = "preparing"
-	DungeonFighting         DungeonPhase = "fighting"
-	DungeonAwaitingEntrants DungeonPhase = "awaiting_entrants"
-	DungeonFailed           DungeonPhase = "failed"
-	DungeonCleared          DungeonPhase = "cleared"
+	DungeonPreparing DungeonPhase = "preparing"
+	DungeonFighting  DungeonPhase = "fighting"
+	DungeonFailed    DungeonPhase = "failed"
+	DungeonCleared   DungeonPhase = "cleared"
+	DungeonReturning DungeonPhase = "returning"
 )
 
 type DungeonProgress struct {
-	Phase DungeonPhase `json:"phase"`
+	Phase        DungeonPhase `json:"phase"`
+	DeadlineTick netcode.Tick `json:"deadline_tick,omitempty"`
+	Objective    string       `json:"objective,omitempty"`
+	Ghost        bool         `json:"ghost,omitempty"`
+	Reason       string       `json:"reason,omitempty"`
+}
+
+type DungeonInteraction struct {
+	Seat netcode.ActorID `json:"seat"`
+	Key  string          `json:"key"`
 }

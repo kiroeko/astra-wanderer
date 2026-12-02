@@ -79,8 +79,12 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 			if !slices.Contains(formation.Slots, active) || fighter.GetCharacterId() != active {
 				return postgres.ErrConflict
 			}
-			if err := selectFormation(ctx, tx, profile.AccountID, formation.ID, active); err != nil {
-				return err
+			if formation.Dungeon == nil {
+				if err := selectFormation(ctx, tx, profile.AccountID, formation.ID, active); err != nil {
+					return err
+				}
+			} else {
+				active = save.ResumeCharacterID
 			}
 			if err := saveCharacterBonds(ctx, tx, profile.AccountID, room.ID, actor.ControlledBy, formation.Control); err != nil {
 				return err

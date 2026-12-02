@@ -46,17 +46,18 @@ type formationExpedition struct {
 // NewFormationExpedition keeps the transport seat and each physical combatant
 // separate. The native world still steps each present combatant normally.
 func (lib *Library) NewFormationExpedition(layout *exploration.Layout) (netcode.World, error) {
-	if !validDungeonTargets(layout) {
-		return nil, errors.New("invalid dungeon guard targets")
+	if !validDungeonScenario(layout) {
+		return nil, errors.New("invalid dungeon scenario")
 	}
 	world, err := lib.NewExpeditionLayout(layout)
 	if err != nil {
 		return nil, err
 	}
 	formations := &formationExpedition{expedition: world.(*expedition), forms: make(map[netcode.ActorID]*formationSeat), next: firstFormationActor}
-	if len(layout.DungeonTargets) != 0 {
+	if layout.Dungeon != nil {
 		formations.dungeon = &dungeonCombatState{Defeated: make(map[uint32]struct{}), Phase: combat.DungeonPreparing}
 		formations.dungeonSeats = layout.Capacity
+		formations.dungeon.Deadline = netcode.Tick(layout.Dungeon.LoadSeconds) * netcode.Tick(formations.rate)
 		formations.guardsHeld = true
 	}
 	return formations, nil
@@ -72,6 +73,9 @@ func (w *formationExpedition) ConfigureRoom(cfg netcode.RoomConfig) error {
 		return err
 	}
 	w.dungeonSeats = cfg.MaxPlayers
+	if w.dungeon.preparing() {
+		w.dungeon.Deadline = netcode.Tick(w.layout.Dungeon.LoadSeconds) * netcode.Tick(cfg.TicksPerSecond)
+	}
 	return w.configureRuntime(bodies, cfg.MaxActors-bodies, max(cfg.MaxEventsPerTick, budget), cfg.TicksPerSecond)
 }
 
@@ -154,9 +158,6 @@ func (w *formationExpedition) stageSeats(input netcode.TickInput, translated *ne
 			return err
 		}
 		w.forms[change.Actor] = form
-		if w.dungeon != nil && w.dungeon.Entered < w.dungeonSeats {
-			w.dungeon.Entered++
-		}
 	}
 	return nil
 }
@@ -272,6 +273,7 @@ func (w *formationExpedition) switchDefeatedBodies(input *netcode.TickInput, pla
 }
 
 func (w *formationExpedition) Step(input netcode.TickInput, history netcode.History) (netcode.Frame, error) {
+	wasReturning := w.dungeon != nil && w.dungeon.Phase == combat.DungeonReturning
 	translated := input
 	translated.Seats, translated.Commands, translated.Players, translated.Signals = nil, nil, nil, nil
 	if err := w.stageSeats(input, &translated); err != nil {
@@ -291,11 +293,15 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 	applied := make([]bool, len(input.Commands))
 	commandIndices := make([]int, 0, len(input.Commands))
 	for i, command := range input.Commands {
-		if w.dungeon.frozen() || w.dungeon != nil && command.Kind == ArenaRestart {
+		if w.dungeon.frozen() || w.dungeon != nil && (command.Kind == ArenaRestart ||
+			w.dungeon.Phase == combat.DungeonCleared && command.Kind != combat.SwitchFighterAction) {
 			continue
 		}
 		form := w.forms[command.Actor]
 		if form != nil {
+			if w.dungeon != nil && !w.livingFormation(form) {
+				continue
+			}
 			body := form.Fighters[form.Active]
 			if command.ControlledActor != body.Actor {
 				continue
@@ -320,6 +326,9 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 			player.Move = netcode.Direction{}
 		}
 		if form := w.forms[player.Actor]; form != nil {
+			if w.dungeon != nil && !w.livingFormation(form) {
+				player.Move = netcode.Direction{}
+			}
 			player.Actor = form.Fighters[form.Active].Actor
 		}
 		translated.Players = append(translated.Players, player)
@@ -359,7 +368,12 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 		return netcode.Frame{}, err
 	}
 	w.sampleControl(input.Players)
-	w.progressDungeon(input.Tick, input.AdmissionsPending, &frame)
+	if err := w.progressDungeon(input.Tick, &frame); err != nil {
+		return netcode.Frame{}, err
+	}
+	if w.dungeon != nil && w.dungeon.Phase == combat.DungeonReturning && !wasReturning {
+		frame.Events = append(frame.Events, netcode.WorldEvent{Kind: combat.DungeonReturningEvent})
+	}
 	w.projectFormation(&frame)
 	return frame, nil
 }
@@ -397,7 +411,12 @@ func (w *formationExpedition) projectFormation(frame *netcode.Frame) {
 		progress := combat.FormationProgress{ID: form.ID, Active: form.Active, Slots: form.Slots,
 			Health: make(map[string]int32, len(form.Fighters))}
 		if w.dungeon != nil {
-			progress.Dungeon = &combat.DungeonProgress{Phase: w.dungeon.Phase}
+			progress.Dungeon = &combat.DungeonProgress{Phase: w.dungeon.Phase, DeadlineTick: w.dungeon.Deadline,
+				Ghost: !w.livingFormation(form), Reason: w.dungeon.Reason}
+			interactions := w.layout.Dungeon.Interactions
+			if w.dungeon.Phase == combat.DungeonFighting && w.dungeon.Objective < len(interactions) {
+				progress.Dungeon.Objective = interactions[w.dungeon.Objective].Key
+			}
 		}
 		for id, fighter := range form.Fighters {
 			if fighter.ControlTicks != 0 {
@@ -424,7 +443,7 @@ func (w *formationExpedition) projectFormation(frame *netcode.Frame) {
 				*actor = combat.WithView(*actor, view)
 			}
 			actor.ControlledBy = seat
-			if w.dungeon.preparing() {
+			if w.dungeon.frozen() {
 				actor.MoveUnitsPerTick = 0
 			}
 			actor.SeatData, _ = json.Marshal(progress)

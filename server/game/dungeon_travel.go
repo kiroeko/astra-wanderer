@@ -2,6 +2,7 @@ package game
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -129,22 +130,71 @@ func (s *Service) returnDungeonParty(w http.ResponseWriter, r *http.Request, cal
 		return nil, false, err
 	}
 	if err == nil {
+		if caller.ID == party.Owner {
+			if err := s.ownerLeavesDungeon(ctx, room, caller, input.Character); err != nil {
+				return nil, false, err
+			}
+		}
 		var grant admission.Grant
-		grant, err = s.ActivityRooms.TransferLinkedActivity(ctx, room, party.SourceRoom, caller, input.Character, dungeonReturnPassage, request,
-			func(observed RoomObservation) (admission.LinkedTransfer, error) {
-				if !observed.HasActor || observed.Personal || observed.Owner != party.Owner || observed.Mode != party.Activity {
-					return admission.LinkedTransfer{}, identity.ErrForbidden
-				}
-				return dungeonActorTransfer(party.SourceMap, entrance.Position, nil), nil
-			})
+		grant, err = s.transferDungeonReturn(ctx, caller, party, input.Character, entrance)
 		if err == nil {
 			return &grant, false, nil
 		}
 	}
-	if errors.Is(err, admission.ErrWorldOwnerOffline) || errors.Is(err, postgres.ErrNotFound) || errors.Is(err, identity.ErrForbidden) {
+	if dungeonReturnFallsBack(err) {
 		return nil, true, nil
 	}
 	return nil, false, err
+}
+
+func dungeonReturnFallsBack(err error) bool {
+	return errors.Is(err, admission.ErrWorldOwnerOffline) || errors.Is(err, postgres.ErrNotFound) ||
+		errors.Is(err, identity.ErrForbidden) || errors.Is(err, netcode.ErrRoomClosed)
+}
+
+func (s *Service) transferDungeonReturn(ctx context.Context, caller identity.Identity, party DungeonParty,
+	character string, entrance DungeonEntrance) (admission.Grant, error) {
+	return s.ActivityRooms.TransferLinkedActivity(ctx, party.ActivityRoom, party.SourceRoom, caller, character,
+		dungeonReturnPassage, "dungeon-return-"+party.ID, func(observed RoomObservation) (admission.LinkedTransfer, error) {
+			if !observed.HasActor || observed.Personal || observed.Owner != party.Owner || observed.Mode != party.Activity {
+				return admission.LinkedTransfer{}, identity.ErrForbidden
+			}
+			return dungeonActorTransfer(party.SourceMap, entrance.Position, nil), nil
+		})
+}
+
+func (s *Service) ownerLeavesDungeon(ctx context.Context, room string, user identity.Identity, character string) error {
+	if s.Exploration == nil || s.SignalRoom == nil {
+		return nil
+	}
+	err := s.Exploration.WithMember(room, user, character, func(seat ExplorationSeat) error {
+		member := seat.Observation()
+		if !member.HasActor {
+			return nil
+		}
+		run := dungeonRunFromActor(member.Actor)
+		if run == nil || run.Phase != combat.DungeonFighting && run.Phase != combat.DungeonPreparing {
+			return nil
+		}
+		_, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
+			_, err := seat.LockCharacter(ctx, tx)
+			return struct{}{}, err
+		})
+		if err != nil {
+			return err
+		}
+		_, err = s.SignalRoom(ctx, room, combat.DungeonReturnSignal, []byte("owner_left"))
+		if errors.Is(err, netcode.ErrSignalRejected) {
+			return nil
+		}
+		return err
+	})
+	// A repeated exit can find the seat already transferred. Its existing
+	// passage receipt still uses the same account and session checks.
+	if errors.Is(err, identity.ErrForbidden) || errors.Is(err, postgres.ErrNotFound) || errors.Is(err, netcode.ErrRoomClosed) {
+		return nil
+	}
+	return err
 }
 
 func dungeonActorTransfer(mode string, spawn combat.SpawnPosition, allowed func(netcode.ActorState) bool) admission.LinkedTransfer {
@@ -168,17 +218,20 @@ func dungeonActorTransfer(mode string, spawn combat.SpawnPosition, allowed func(
 			return nil, err
 		}
 		roster := profile.Formation
-		if roster == nil || roster.ID != transfer.Formation.ID || len(roster.Members) != len(transfer.Formation.Members) {
+		if roster == nil {
 			return nil, postgres.ErrConflict
 		}
-		for i, leaving := range transfer.Formation.Members {
+		for i := range roster.Members {
 			arriving := &roster.Members[i]
-			if leaving.ID != arriving.ID || leaving.Profile.Health == nil {
-				return nil, postgres.ErrConflict
+			for _, leaving := range transfer.Formation.Members {
+				if leaving.ID == arriving.ID && leaving.Profile.Health != nil {
+					arriving.Profile.Health = leaving.Profile.Health
+					break
+				}
 			}
-			arriving.Profile.Health, arriving.Profile.Passage = leaving.Profile.Health, nil
+			arriving.Profile.Passage = nil
 		}
-		roster.Active = transfer.Formation.Active
+		chooseLivingFighter(roster)
 		profile.Spawn, profile.SpawnY, profile.Passage = &spawn, 0, nil
 		return json.Marshal(profile)
 	}}

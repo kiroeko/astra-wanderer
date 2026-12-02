@@ -13,32 +13,52 @@ import (
 )
 
 func (s *Service) formationAdmission(ctx context.Context, account string, selected Formation, active string) (combat.FormationAdmission, error) {
-	db := s.Store.DB()
 	formation := combat.FormationAdmission{ID: selected.ID, Active: active, Members: make([]combat.FormationMember, 0, len(selected.Characters))}
 	for _, id := range selected.Characters {
-		character, err := characters.ReadOwned(ctx, db, account, id)
+		member, err := s.ownedFormationMember(ctx, s.Store.DB(), account, id, selected.EquipmentPresets[id])
 		if err != nil {
-			return combat.FormationAdmission{}, err
-		}
-		raw, err := characterAdmission(character, s.templates, s.growth, "", selected.EquipmentPresets[id], nil)
-		if err != nil {
-			return combat.FormationAdmission{}, err
-		}
-		member := combat.FormationMember{ID: id, Template: character.Template}
-		if err := json.Unmarshal(raw, &member.Profile); err != nil {
-			return combat.FormationAdmission{}, err
-		}
-		member.Profile.Campaign = true
-		var health int32
-		err = db.QueryRowContext(ctx, `SELECT health FROM player_character_vitals WHERE character_id=$1`, id).Scan(&health)
-		if err == nil {
-			member.Profile.Health = &health
-		} else if !postgres.IsMissing(err) {
 			return combat.FormationAdmission{}, err
 		}
 		formation.Members = append(formation.Members, member)
 	}
 	return formation, formation.Validate()
+}
+
+func (s *Service) ownedFormationMember(ctx context.Context, db worldStateReader, account, id, preset string) (combat.FormationMember, error) {
+	character, err := characters.ReadOwned(ctx, db, account, id)
+	if err != nil {
+		return combat.FormationMember{}, err
+	}
+	raw, err := characterAdmission(character, s.templates, s.growth, "", preset, nil)
+	if err != nil {
+		return combat.FormationMember{}, err
+	}
+	member := combat.FormationMember{ID: id, Template: character.Template}
+	if err := json.Unmarshal(raw, &member.Profile); err != nil {
+		return combat.FormationMember{}, err
+	}
+	member.Profile.Campaign = true
+	var health int32
+	err = db.QueryRowContext(ctx, `SELECT health FROM player_character_vitals WHERE character_id=$1`, id).Scan(&health)
+	if err == nil {
+		member.Profile.Health = &health
+	} else if !postgres.IsMissing(err) {
+		return combat.FormationMember{}, err
+	}
+	return member, nil
+}
+
+func chooseLivingFighter(formation *combat.FormationAdmission) {
+	index := slices.IndexFunc(formation.Members, func(member combat.FormationMember) bool { return member.ID == formation.Active })
+	if index < 0 || formation.Members[index].Profile.Health == nil || *formation.Members[index].Profile.Health > 0 {
+		return
+	}
+	for _, member := range formation.Members {
+		if member.Profile.Health == nil || *member.Profile.Health > 0 {
+			formation.Active = member.ID
+			return
+		}
+	}
 }
 
 // Campaign rooms reserve the protagonist as the stable principal. Character
@@ -55,12 +75,15 @@ func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.
 	if save.ProtagonistID != anchor.ID {
 		return nil, identity.ErrForbidden
 	}
-	selected, err := readFormation(ctx, db, anchor.AccountID, "")
-	if err != nil {
-		return nil, err
-	}
 	var profile combat.PlayerProfile
 	if err := json.Unmarshal(raw, &profile); err != nil {
+		return nil, err
+	}
+	if activity, found := s.activity(room.Mode); found && activity.Dungeon != nil {
+		return s.prepareDungeonFormation(ctx, activity, anchor.AccountID, profile)
+	}
+	selected, err := readFormation(ctx, db, anchor.AccountID, "")
+	if err != nil {
 		return nil, err
 	}
 	if room.Personal && room.Owner == anchor.AccountID && len(s.layouts[room.Mode].RevivalPoints) != 0 {
@@ -79,15 +102,7 @@ func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.
 		return nil, err
 	}
 	if !locked {
-		index := slices.IndexFunc(formation.Members, func(member combat.FormationMember) bool { return member.ID == active })
-		if current := formation.Members[index].Profile.Health; current != nil && *current == 0 {
-			for _, member := range formation.Members {
-				if member.Profile.Health == nil || *member.Profile.Health > 0 {
-					formation.Active = member.ID
-					break
-				}
-			}
-		}
+		chooseLivingFighter(&formation)
 	}
 	profile.Formation = &formation
 	return json.Marshal(profile)

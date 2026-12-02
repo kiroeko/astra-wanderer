@@ -21,6 +21,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
@@ -59,6 +60,8 @@ func exerciseDungeonParty(t *testing.T, lateEntry bool) {
 		"gameplay": map[string]any{"enabled_modes": []string{"expedition", "entry-hall", "trial"},
 			"activities": map[string]game.ActivityRule{"trial": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{
 				Entrances: []game.DungeonEntrance{{Key: "stone-arch", Map: "entry-hall", Position: combat.SpawnPosition{X: 200}, Radius: 600}},
+				Reward: &game.DungeonReward{Delivery: game.DungeonRewardStation, Point: &game.DungeonRewardPoint{
+					Position: exploration.Point{X: -1600}, Radius: 900}, Grant: game.DungeonAssets{Item: assets.ItemStack{Key: "trial-medal", Quantity: 1}}},
 			}}}}})
 	if err != nil {
 		t.Fatal(err)
@@ -150,6 +153,16 @@ func exerciseDungeonParty(t *testing.T, lateEntry bool) {
 
 	parties := "/v1/rooms/" + hall.Room.ID + "/dungeon-parties"
 	invite := map[string]any{"activity": "trial", "entrance": "stone-arch", "guests": []string{guest.ID}, "character_id": ownerSave.ProtagonistID}
+	var cancelled game.DungeonParty
+	request(http.MethodPost, parties, owner.AccessToken, "removed-visit", invite, &cancelled, http.StatusOK)
+	request(http.MethodDelete, parties+"/"+cancelled.ID+"/members/"+guest.ID, owner.AccessToken, "", nil, &cancelled, http.StatusOK)
+	var retryInvite game.DungeonParty
+	request(http.MethodPost, parties, owner.AccessToken, "removed-visit", invite, &retryInvite, http.StatusOK)
+	if len(cancelled.Members) != 1 || retryInvite.ID != cancelled.ID || len(retryInvite.Members) != 1 {
+		t.Fatal("the preparation roster changed after the original invitation was replayed")
+	}
+	var disconnectOwner func()
+	var resumeOwner func()
 	start := func(key string) (game.DungeonParty, admission.Grant, admission.Grant) {
 		t.Helper()
 		var party game.DungeonParty
@@ -165,20 +178,39 @@ func exerciseDungeonParty(t *testing.T, lateEntry bool) {
 			"ready": true, "character_id": outsiderSave.ProtagonistID}, nil, http.StatusNotFound)
 		request(http.MethodPut, partyPath+"/ready", guest.AccessToken, "", map[string]any{
 			"ready": true, "character_id": guestSave.ProtagonistID}, nil, http.StatusOK)
+		request(http.MethodPut, partyPath+"/ready", owner.AccessToken, "", map[string]any{
+			"ready": true, "character_id": ownerSave.ProtagonistID}, nil, http.StatusOK)
+		lineup := game.DungeonSelection{Slots: []game.DungeonSlot{{Character: ownerSave.ProtagonistID}}}
+		request(http.MethodPut, "/v1/activities/trial/lineup", owner.AccessToken, "", lineup, nil, http.StatusConflict)
+		request(http.MethodPut, partyPath+"/ready", owner.AccessToken, "", map[string]any{
+			"ready": false, "character_id": ownerSave.ProtagonistID}, nil, http.StatusOK)
+		request(http.MethodPut, "/v1/activities/trial/lineup", owner.AccessToken, "", lineup, nil, http.StatusOK)
+		request(http.MethodPut, partyPath+"/ready", owner.AccessToken, "", map[string]any{
+			"ready": true, "character_id": ownerSave.ProtagonistID}, nil, http.StatusOK)
 		request(http.MethodPost, partyPath+"/start", owner.AccessToken, "", ownerInput, &party, http.StatusOK)
 		var a, b, repeated admission.Grant
 		request(http.MethodPut, partyPath+"/enter", owner.AccessToken, "", ownerInput, &a, http.StatusOK)
-		joinCampaignFixture(t, ctx, client, a, nil)
-		if lateEntry {
-			awaitRecovery(t, ctx, func() bool {
-				var status game.ExplorationStatus
-				request(http.MethodGet, "/v1/rooms/"+a.Room.ID+"/exploration?character_id="+ownerSave.ProtagonistID,
-					owner.AccessToken, "", nil, &status, http.StatusOK)
-				return status.DungeonRun != nil && status.DungeonRun.Phase == combat.DungeonAwaitingEntrants
-			})
-			if !time.Now().Before(party.ReadyUntil) {
-				t.Fatal("expected the owner to fall while the guest could still enter")
+		link, _, welcome := joinCampaignFixture(t, ctx, client, a, nil)
+		disconnectOwner = func() { link.Close() }
+		resumeOwner = func() {
+			t.Helper()
+			_, _, resumed := joinCampaignFixture(t, ctx, client, a, welcome.ResumeToken)
+			if resumed.ActorId != welcome.ActorId || resumed.Baseline.Epoch != welcome.Baseline.Epoch {
+				t.Fatal("the host lost the original seat after dropping its transport")
 			}
+		}
+		if lateEntry {
+			waitForUDP(t, ctx, link, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message }, func(packet *wire.Packet) bool {
+				frame := packet.GetSnapshot()
+				if frame == nil || frame.Tick < welcome.Baseline.Tick+2*uint64(welcome.TicksPerSecond) {
+					return false
+				}
+				fighter := controlledFixtureActor(frame)
+				if fighter == nil || combat.ReadView(netcode.ActorState{Data: fighter.Data}).GetHealth() != 1 || fighter.MoveUnitsPerTick != 0 {
+					t.Fatal("the dungeon started while the invited teammate was still loading")
+				}
+				return true
+			})
 		}
 		request(http.MethodPut, partyPath+"/enter", guest.AccessToken, "", guestInput, &b, http.StatusOK)
 		request(http.MethodPut, partyPath+"/enter", guest.AccessToken, "", guestInput, &repeated, http.StatusOK)
@@ -193,13 +225,20 @@ func exerciseDungeonParty(t *testing.T, lateEntry bool) {
 	party, a, b := start("first-visit-trial")
 	peer, connection, first := joinCampaignFixture(t, ctx, client, b, nil)
 	if lateEntry {
+		observe := "/v1/rooms/" + a.Room.ID + "/exploration?character_id=" + guestSave.ProtagonistID
+		awaitRecovery(t, ctx, func() bool {
+			var status game.ExplorationStatus
+			request(http.MethodGet, observe, guest.AccessToken, "", nil, &status, http.StatusOK)
+			return status.DungeonRun != nil && status.DungeonRun.Phase == combat.DungeonFighting
+		})
+		disconnectOwner()
 		defeatDungeonWarden(t, ctx, peer, connection)
 		var status game.ExplorationStatus
-		request(http.MethodGet, "/v1/rooms/"+a.Room.ID+"/exploration?character_id="+guestSave.ProtagonistID,
-			guest.AccessToken, "", nil, &status, http.StatusOK)
+		request(http.MethodGet, observe, guest.AccessToken, "", nil, &status, http.StatusOK)
 		if status.DungeonRun == nil || status.DungeonRun.Phase != combat.DungeonFighting {
-			t.Fatalf("eligible guest did not continue the encounter: %+v", status.DungeonRun)
+			t.Fatalf("the host's dropped transport changed the guest's encounter: %+v", status.DungeonRun)
 		}
+		resumeOwner()
 		return
 	}
 

@@ -42,6 +42,7 @@ type expedition struct {
 	tick                      netcode.Tick
 	layout                    *exploration.Layout
 	catalog                   *exploration.CollisionCatalog
+	dungeonTiles              []exploration.CollisionTileRequest
 	handle                    uintptr
 	players                   []netcode.ActorID
 	plannedSeats              []netcode.ActorID
@@ -91,6 +92,14 @@ func (lib *Library) NewExpeditionLayout(layout *exploration.Layout) (netcode.Wor
 		return nil, err
 	}
 	e := &expedition{lib: lib, layout: layout, catalog: catalog}
+	if layout.Dungeon != nil && !layout.Dungeon.StreamMap {
+		if err := catalog.ForEachTile(layout.Bounds, 0, func(tile exploration.CollisionTile) bool {
+			e.dungeonTiles = append(e.dungeonTiles, exploration.CollisionTileRequest{Tile: tile, Residency: exploration.ActiveSimulation})
+			return true
+		}); err != nil {
+			return nil, err
+		}
+	}
 	config := netcode.DefaultRoomConfig()
 	config.MaxPlayers = layout.Capacity
 	config.MaxActors = max(config.MaxActors, layout.Capacity+layout.MinimumGuardSlots())
@@ -147,6 +156,12 @@ func (e *expedition) configureRuntime(seats, npcCapacity, eventCapacity int, rat
 		if e.lib.setExpeditionSafeZones(handle, zones) != 0 {
 			e.Close()
 			return errors.New("cannot configure expedition revival protection")
+		}
+	}
+	if dungeon := e.layout.Dungeon; dungeon != nil && (dungeon.GuardHealthPercent != 0 || dungeon.GuardDamagePercent != 0) {
+		if e.lib.setEncounterStrength(handle, 1, max(100, dungeon.GuardHealthPercent), max(100, dungeon.GuardDamagePercent)) != 0 {
+			e.Close()
+			return errors.New("cannot configure authored dungeon guard strength")
 		}
 	}
 	e.players = make([]netcode.ActorID, seats)

@@ -46,6 +46,7 @@ func TestPostgresDungeonWaitsForAllocatedTeammate(t *testing.T) {
 		fixture.call(t, http.MethodPost, "/v1/activities/trial-combat/enter", pilot.session.AccessToken,
 			map[string]string{"play": "multiplayer"}, nil, http.StatusOK)
 	}
+	fixture.readyMatch(t, early, late)
 	ticket := func(pilot dungeonRewardPilot) admission.Grant {
 		t.Helper()
 		var match matchmaking.Status
@@ -90,8 +91,6 @@ func TestPostgresGodotReturnsAfterDungeonFailure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
 	defer cancel()
 	fixture := startDungeonRewardFixture(t, ctx, dsn, dll)
-	pilot := createDungeonPilotWithLowHealth(t, fixture)
-	fixture.call(t, http.MethodDelete, "/v1/sessions/current", pilot.session.AccessToken, nil, nil, http.StatusNoContent)
 	if output, err := exec.CommandContext(ctx, "python", "-B", "../../scripts/prepare_godot_fixture.py", godot, fixture.work).CombinedOutput(); err != nil {
 		t.Fatalf("prepare the Godot dungeon failure fixture: %v\n%s", err, output)
 	}
@@ -99,10 +98,17 @@ func TestPostgresGodotReturnsAfterDungeonFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := exec.CommandContext(ctx, godot, "--headless", "--path", filepath.Join(fixture.work, "scene"), "--max-fps", "90", "--script", script)
-	run.Env = append(os.Environ(), "ASTRA_DUNGEON_ORIGIN="+fixture.origin, "ASTRA_DUNGEON_USERNAME="+pilot.username, "ASTRA_DUNGEON_PASSWORD="+pilot.password)
-	output, err := run.CombinedOutput()
-	if err != nil || !strings.Contains(string(output), "DUNGEON_FAILURE_GODOT_PASS") {
-		t.Fatalf("Godot did not present a terminal failure and return to the player's world: %v\n%s", err, output)
+	for _, automatic := range []string{"no", "yes"} {
+		t.Run("automatic_"+automatic, func(t *testing.T) {
+			pilot := createDungeonPilotWithLowHealth(t, fixture)
+			fixture.call(t, http.MethodDelete, "/v1/sessions/current", pilot.session.AccessToken, nil, nil, http.StatusNoContent)
+			run := exec.CommandContext(ctx, godot, "--headless", "--path", filepath.Join(fixture.work, "scene"), "--max-fps", "90", "--script", script)
+			run.Env = append(os.Environ(), "ASTRA_DUNGEON_ORIGIN="+fixture.origin, "ASTRA_DUNGEON_USERNAME="+pilot.username,
+				"ASTRA_DUNGEON_PASSWORD="+pilot.password, "ASTRA_DUNGEON_AUTOMATIC="+automatic)
+			output, err := run.CombinedOutput()
+			if err != nil || !strings.Contains(string(output), "DUNGEON_FAILURE_GODOT_PASS") {
+				t.Fatalf("Godot did not present a terminal failure and return to the player's world: %v\n%s", err, output)
+			}
+		})
 	}
 }

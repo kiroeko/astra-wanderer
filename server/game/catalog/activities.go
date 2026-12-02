@@ -4,10 +4,12 @@ package catalog
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
 func activityRules(settings Settings) (map[string]game.ActivityRule, bool) {
@@ -19,6 +21,9 @@ func activityRules(settings Settings) (map[string]game.ActivityRule, bool) {
 		"skyway": {Solo: true, Multiplayer: true, Players: 2},
 		"forest-trial": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{
 			Entrances: []game.DungeonEntrance{{Key: "camp", Map: "expedition", Position: exploration.Point{}, Radius: 1_000}},
+			Reward: &game.DungeonReward{Delivery: game.DungeonRewardStation,
+				Point: &game.DungeonRewardPoint{Position: exploration.Point{X: -3_300}, Radius: 1_500},
+				Grant: game.DungeonAssets{Item: assets.ItemStack{Key: "forest-cache", Quantity: 1}}},
 		}},
 	}, true
 }
@@ -68,12 +73,23 @@ func (c *Catalog) configurePlayerEntry(settings Settings, activities map[string]
 		worldPartyCapacity := 0
 		if rule.Dungeon != nil {
 			mode.FixedActivitySeats = true
+			mode.Matchmaking.IndividualOnly = true
+			mode.ActivityLoadTimeout = rule.Dungeon.LoadTimeout()
+			if rule.Dungeon.Schedule != nil {
+				mode.ActivityOpen = rule.Dungeon.Schedule.Allows
+			}
+			if rule.Multiplayer && mode.Matchmaking.ConfirmationTimeout == 0 {
+				mode.Matchmaking.ConfirmationTimeout = 30 * time.Second
+			}
 			for _, entrance := range rule.Dungeon.Entrances {
 				if _, enabled := c.configs[entrance.Map]; !enabled {
 					return fmt.Errorf("gameplay.activities.%s uses disabled entrance map %q", mode.Key, entrance.Map)
 				}
 			}
-			if rule.Multiplayer && len(rule.Dungeon.Entrances) != 0 {
+			if rule.Multiplayer && len(rule.Dungeon.Entrances) == 0 {
+				return fmt.Errorf("gameplay.activities.%s requires a world entrance for multiplayer", mode.Key)
+			}
+			if rule.Multiplayer {
 				worldPartyCapacity = capacity
 			}
 		}

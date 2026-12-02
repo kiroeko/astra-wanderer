@@ -54,7 +54,10 @@ const (
 // MinimumGuardSlots leaves space for each kind of guard authored on this map.
 // Larger groups share the configured active budget as players approach them.
 func (m Layout) MinimumGuardSlots() int {
-	if m.Spatial != nil && m.Spatial.Simulation.GuardCount() == 0 {
+	if m.Dungeon != nil && !m.Dungeon.StreamMap {
+		return len(m.Guards)
+	}
+	if m.Spatial != nil && m.Spatial.Simulation.GuardCount() == 0 || m.Spatial == nil && len(m.Guards) == 0 {
 		return 0
 	}
 	if len(m.CriticalEncounters) > 0 && len(m.CriticalEncounters) < len(m.Guards) {

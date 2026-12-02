@@ -26,11 +26,19 @@ var errDungeonPartyNotReady = &httpapi.HTTPError{Status: http.StatusConflict, Co
 func (s *Service) registerDungeonParties(routes GameplayRoutes) {
 	routes.Protect("GET /v1/dungeon-parties", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
 		parties, err := listDungeonParties(r.Context(), s.Store.DB(), user.ID)
+		at := time.Now()
+		parties = slices.DeleteFunc(parties, func(party DungeonParty) bool {
+			activity, found := s.activity(party.Activity)
+			return !found || activity.Dungeon == nil || !party.Started && !activity.Dungeon.Schedule.Allows(at)
+		})
 		return httpjson.OK(w, parties, err)
 	})
 	routes.ProtectRoom("POST /v1/rooms/{room}/dungeon-parties", s.inviteDungeonParty)
 	routes.ProtectRoom("PUT /v1/rooms/{room}/dungeon-parties/{party}/ready", s.readyDungeonParty)
+	routes.ProtectRoom("DELETE /v1/rooms/{room}/dungeon-parties/{party}/members/{account}", s.removeDungeonPartyMember)
 	routes.ProtectRoom("POST /v1/rooms/{room}/dungeon-parties/{party}/start", s.startDungeonParty)
+	routes.ProtectRoom("PUT /v1/rooms/{room}/dungeons/{activity}/unlock", s.unlockDungeon)
+	routes.ProtectRoom("PUT /v1/rooms/{room}/dungeon-objective", s.interactDungeon)
 	routes.Protect("PUT /v1/rooms/{room}/dungeon-parties/{party}/enter", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
 		return s.enterDungeonParty(w, r, user, routes)
 	})
@@ -54,12 +62,15 @@ func (s *Service) inviteDungeonParty(w http.ResponseWriter, r *http.Request, use
 	if !found || activity.WorldPartyCapacity == 0 {
 		return postgres.ErrNotFound
 	}
+	if !activity.Dungeon.Schedule.Allows(time.Now()) {
+		return errDungeonClosed
+	}
 	entrance, found := activity.Dungeon.Entrance(input.Entrance)
 	if !found || len(input.Guests) == 0 || len(input.Guests) >= activity.WorldPartyCapacity {
 		return postgres.ErrInvalid
 	}
 	members := make([]DungeonPartyMember, 0, 1+len(input.Guests))
-	members = append(members, DungeonPartyMember{Account: user.ID, Character: input.Character})
+	members = append(members, DungeonPartyMember{Account: user.ID})
 	for _, guest := range input.Guests {
 		if !keys.Valid(guest, 64) || slices.ContainsFunc(members, func(m DungeonPartyMember) bool { return m.Account == guest }) {
 			return postgres.ErrInvalid
@@ -75,6 +86,9 @@ func (s *Service) inviteDungeonParty(w http.ResponseWriter, r *http.Request, use
 		position := seat.Observation()
 		if position.Owner != user.ID {
 			return identity.ErrForbidden
+		}
+		if err := s.checkDungeonMember(ctx, tx, activity, user.ID, time.Now()); err != nil {
+			return err
 		}
 		// The invite roster belongs to this world and map. A guest's own
 		// confirmation still fences their real seat and game session.
@@ -106,12 +120,9 @@ func (s *Service) readyDungeonParty(w http.ResponseWriter, r *http.Request, user
 		return postgres.ErrInvalid
 	}
 	ctx, room := r.Context(), r.PathValue("room")
-	party, _, entrance, err := s.dungeonPartyEntry(ctx, r.PathValue("party"), room, user.ID)
+	party, activity, entrance, err := s.dungeonPartyEntry(ctx, r.PathValue("party"), room, user.ID)
 	if err != nil {
 		return err
-	}
-	if party.Owner == user.ID && !*input.Ready {
-		return postgres.ErrInvalid
 	}
 	var updated DungeonParty
 	err = s.withDungeonEntrance(ctx, room, user, input.Character, entrance, func(tx *sql.Tx, seat ExplorationSeat) error {
@@ -122,12 +133,55 @@ func (s *Service) readyDungeonParty(w http.ResponseWriter, r *http.Request, user
 		if current.Started {
 			return postgres.ErrConflict
 		}
+		at := time.Now()
+		if !activity.Dungeon.Schedule.Allows(at) {
+			return errDungeonClosed
+		}
 		character := input.Character
-		if !*input.Ready {
+		if *input.Ready {
+			if err := s.checkDungeonMember(ctx, tx, activity, user.ID, at); err != nil {
+				return err
+			}
+			if err := s.ConfirmDungeonLineupTx(ctx, tx, activity.Key, user.ID); err != nil {
+				return err
+			}
+		} else {
 			character = ""
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE dungeon_party_members SET character_id=NULLIF($3,'')
 			WHERE party_id=$1 AND account_id=$2`, party.ID, user.ID, character); err != nil {
+			return err
+		}
+		updated, err = readDungeonParty(ctx, tx, party.ID, user.ID, false)
+		return err
+	})
+	return httpjson.OK(w, updated, err)
+}
+
+func (s *Service) removeDungeonPartyMember(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
+	ctx, room := r.Context(), r.PathValue("room")
+	party, _, entrance, err := s.dungeonPartyEntry(ctx, r.PathValue("party"), room, user.ID)
+	if err != nil {
+		return err
+	}
+	guest := r.PathValue("account")
+	if party.Owner != user.ID || guest == user.ID || !keys.Valid(guest, 64) {
+		return identity.ErrForbidden
+	}
+	save, err := readPlayerSave(ctx, s.Store.DB(), user.ID)
+	if err != nil {
+		return err
+	}
+	var updated DungeonParty
+	err = s.withDungeonEntrance(ctx, room, user, save.ProtagonistID, entrance, func(tx *sql.Tx, seat ExplorationSeat) error {
+		current, err := lockEntranceParty(ctx, tx, party, seat, user.ID)
+		if err != nil {
+			return err
+		}
+		if current.Started {
+			return postgres.ErrConflict
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM dungeon_party_members WHERE party_id=$1 AND account_id=$2`, party.ID, guest); err != nil {
 			return err
 		}
 		updated, err = readDungeonParty(ctx, tx, party.ID, user.ID, false)
@@ -142,7 +196,7 @@ func (s *Service) startDungeonParty(w http.ResponseWriter, r *http.Request, user
 		return postgres.ErrInvalid
 	}
 	ctx, room := r.Context(), r.PathValue("room")
-	party, _, entrance, err := s.dungeonPartyEntry(ctx, r.PathValue("party"), room, user.ID)
+	party, activity, entrance, err := s.dungeonPartyEntry(ctx, r.PathValue("party"), room, user.ID)
 	if err != nil {
 		return err
 	}
@@ -158,12 +212,19 @@ func (s *Service) startDungeonParty(w http.ResponseWriter, r *http.Request, user
 			party = current
 			return nil
 		}
+		at := time.Now()
+		if !activity.Dungeon.Schedule.Allows(at) {
+			return errDungeonClosed
+		}
 		if len(current.Members) < 2 {
 			return errDungeonPartyNotReady
 		}
 		for _, member := range current.Members {
 			if member.Character == "" {
 				return errDungeonPartyNotReady
+			}
+			if err := s.checkDungeonMember(ctx, tx, activity, member.Account, at); err != nil {
+				return err
 			}
 			if err := s.Exploration.WithMember(room, identity.Identity{Account: identity.Account{ID: member.Account}}, member.Character, func(seat ExplorationSeat) error {
 				observed := seat.Observation()
@@ -175,9 +236,9 @@ func (s *Service) startDungeonParty(w http.ResponseWriter, r *http.Request, user
 				return errDungeonPartyNotReady
 			}
 		}
+		deadline := at.Add(activity.Dungeon.LoadTimeout())
 		if _, err := tx.ExecContext(ctx, `UPDATE dungeon_parties SET started=TRUE,
-			ready_until=statement_timestamp() + interval '90 seconds',
-			check_after=statement_timestamp() + interval '90 seconds' WHERE id=$1`, current.ID); err != nil {
+			ready_until=$2,check_after=$2 WHERE id=$1`, current.ID, deadline); err != nil {
 			return err
 		}
 		party, err = readDungeonParty(ctx, tx, current.ID, user.ID, false)
@@ -210,6 +271,9 @@ func (s *Service) dungeonPartyEntry(ctx context.Context, id, room, account strin
 	activity, found := s.activity(party.Activity)
 	if !found || activity.WorldPartyCapacity == 0 || party.SourceRoom != room || party.EndedAt != nil {
 		return DungeonParty{}, Activity{}, DungeonEntrance{}, postgres.ErrNotFound
+	}
+	if !party.Started && !activity.Dungeon.Schedule.Allows(time.Now()) {
+		return DungeonParty{}, Activity{}, DungeonEntrance{}, errDungeonClosed
 	}
 	entrance, found := activity.Dungeon.Entrance(party.Entrance)
 	if !found || entrance.Map != party.SourceMap {
@@ -271,8 +335,8 @@ func (s *Service) withDungeonEntrance(ctx context.Context, room string, caller i
 	})
 }
 
-func (s *Service) requireDungeonQuestProgress(ctx context.Context, tx *sql.Tx, account string) error {
-	cursors, err := readQuestCursors(ctx, tx, account)
+func (s *Service) requireDungeonQuestProgress(ctx context.Context, db questReader, account string) error {
+	cursors, err := readQuestCursors(ctx, db, account)
 	if err != nil {
 		return err
 	}
