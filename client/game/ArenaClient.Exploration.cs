@@ -25,6 +25,7 @@ public partial class ArenaClient
     {
         _explorationGeneration++;
         _visibleLoot = [];
+        _ground.SetLoot(_visibleLoot);
         _claimingLoot.Clear();
         _claimingCollections.Clear();
         _lootVersion++;
@@ -98,8 +99,7 @@ public partial class ArenaClient
             return null;
         if (NearbyDungeonReward(position) is { } reward)
             return reward.Rule.Cost is null ? "领取秘境奖励" : "兑换秘境奖励";
-        var loot = NearbyLoot(position);
-        if (loot is not null || NearbyLootPreview(position) is not null)
+        if (NearbyLoot(position) is not null)
             return "拾取";
         if (NearbyCollection(position) is { } node)
             return node.Kind == "chest" ? $"打开{node.Name}" : $"采集{node.Name}";
@@ -121,8 +121,9 @@ public partial class ArenaClient
             var status = await _lobby.ExplorationAsync(grant);
             if (_exiting || _interacting || _changingFurniture || version != _lootVersion || !ReferenceEquals(grant, _managedGrant))
                 return;
-            _visibleLoot = AcceptCanonicalExplorationLoot(grant, status.Drops);
-            RedrawAvailableLoot();
+            _visibleLoot = status.Drops;
+            ReconcileLootPreviews(grant, _visibleLoot);
+            _ground.SetLoot(_visibleLoot);
             SetCollectionNodes(status.Nodes);
             _homeDecorations = status.Home;
             _ground.SetFurniture(status.Home?.Furniture ?? []);
@@ -203,11 +204,6 @@ public partial class ArenaClient
             loot = NearbyLoot(position);
             if (loot is null)
             {
-                if (NearbyLootPreview(position) is { } preview)
-                {
-                    QueueProvisionalPickup(grant, preview);
-                    return;
-                }
                 collection = NearbyCollection(position);
                 if (collection is null)
                 {

@@ -156,13 +156,18 @@ func (m Layout) HasWorldLoot() bool {
 	return m.Drop != nil || len(m.WorldLoot) != 0 || len(m.GuardLoot) != 0 || len(m.BossRewards) != 0
 }
 
+func (m Layout) HasGroundLoot() bool {
+	return m.Drop != nil || m.hasGuardLootDelivery(false)
+}
+
 func (m Layout) NeedsRewardSettlement() bool {
-	if len(m.BossRewards) != 0 {
-		return true
-	}
+	return len(m.BossRewards) != 0 || m.hasGuardLootDelivery(true)
+}
+
+func (m Layout) hasGuardLootDelivery(direct bool) bool {
 	for _, table := range append([]GuardLootRule{{Ranks: m.WorldLoot}}, m.GuardLoot...) {
 		for _, entries := range table.Ranks {
-			if slices.ContainsFunc(entries, func(entry LootEntry) bool { return entry.Direct }) {
+			if slices.ContainsFunc(entries, func(entry LootEntry) bool { return entry.Direct == direct }) {
 				return true
 			}
 		}

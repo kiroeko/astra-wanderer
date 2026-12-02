@@ -22,7 +22,6 @@ public sealed record BackendProgress(int Level, long Experience);
 public sealed record BackendExploration(BackendProgress Progress, BackendLoot[] Drops, BackendCollectionNode[] Nodes,
     BackendHomeDecorations? Home = null, BackendDungeonCompletion? Dungeon = null, BackendDungeonRun? DungeonRun = null);
 public sealed record BackendPickup(string Id, BackendItem Item, BackendProgress Progress);
-public sealed record BackendPickupIntent(BackendPickup? Receipt);
 
 public static class ExplorationPortalView
 {
@@ -105,16 +104,6 @@ public sealed partial class BackendClient
     public Task<BackendPickup> PickUpAsync(string room, string character, string drop, CancellationToken stop = default) =>
         AuthorizedAsync<BackendPickup>(HttpMethod.Post,
             $"v1/rooms/{Uri.EscapeDataString(room)}/loot/{Uri.EscapeDataString(drop)}/pickup",
-            new { CharacterId = character }, stop);
-
-    public Task PreparePickupAsync(string room, string character, string request, ulong roomEpoch, uint guardActor,
-        ulong afterTick, ulong observedDefeatTick, CancellationToken stop = default) => AuthorizedAsync<object>(HttpMethod.Post,
-            $"v1/rooms/{Uri.EscapeDataString(room)}/loot-intents/{Uri.EscapeDataString(request)}",
-            new { CharacterId = character, RoomEpoch = roomEpoch, GuardActor = guardActor, AfterTick = afterTick, ObservedDefeatTick = observedDefeatTick }, stop);
-
-    public Task<BackendPickupIntent> ResolvePickupAsync(string room, string character, string request, CancellationToken stop = default) =>
-        AuthorizedAsync<BackendPickupIntent>(HttpMethod.Post,
-            $"v1/rooms/{Uri.EscapeDataString(room)}/loot-intents/{Uri.EscapeDataString(request)}/pickup",
             new { CharacterId = character }, stop);
 
     public Task<BackendGrant> TraverseAsync(string room, string character, string portal, string requestId, CancellationToken stop = default) =>

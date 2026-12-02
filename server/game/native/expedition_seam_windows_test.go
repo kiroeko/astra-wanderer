@@ -52,13 +52,18 @@ func TestPostgresGodotExpeditionPursuitAcrossOneRoomSeam(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer hold.Rollback()
-	if _, err := hold.ExecContext(ctx, `LOCK TABLE exploration_drops IN SHARE MODE`); err != nil {
+	if _, err := hold.ExecContext(ctx, `LOCK TABLE item_stacks IN SHARE MODE`); err != nil {
 		t.Fatal(err)
 	}
 	barrier := make(chan error, 1)
 	go func() {
-		barrier <- requireMovementBeforeDropSettlement(ctx, store, work, node)
-		_ = hold.Rollback()
+		verification := requireUnconfirmedPickup(ctx, store, work, node)
+		release := hold.Rollback()
+		if verification != nil {
+			barrier <- verification
+		} else {
+			barrier <- release
+		}
 	}()
 	command := exec.CommandContext(ctx, "python", "-B", "-u", "../../scripts/godot_expedition_seam.py", godot, host, work)
 	command.Stdin = bytes.NewReader(players)
@@ -81,32 +86,27 @@ func TestPostgresGodotExpeditionPursuitAcrossOneRoomSeam(t *testing.T) {
 	}
 }
 
-func requireMovementBeforeDropSettlement(ctx context.Context, store *backend.Store, work, node string) error {
+func requireUnconfirmedPickup(ctx context.Context, store *backend.Store, work, node string) error {
 	timer := time.NewTicker(25 * time.Millisecond)
 	defer timer.Stop()
 	for {
-		var prepared bool
-		err := store.DB().QueryRowContext(ctx, `SELECT EXISTS (
-			SELECT 1 FROM exploration_pickup_intents i JOIN hosted_rooms r ON r.id = i.room_id
-			WHERE r.host_id = $1 AND i.pickup_id = '')`, node).Scan(&prepared)
-		if err != nil {
-			return err
-		}
-		if prepared {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-timer.C:
-		}
-	}
-	if err := os.WriteFile(filepath.Join(work, "intent-accepted-a"), []byte("ready"), 0600); err != nil {
-		return err
-	}
-	for {
-		if _, err := os.Stat(filepath.Join(work, "outside-pickup-a")); err == nil {
-			return nil
+		_, err := os.Stat(filepath.Join(work, "backpack-checked-a"))
+		if err == nil {
+			var waiting bool
+			var available, claimed int
+			err = store.DB().QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM pg_locks WHERE relation = 'item_stacks'::regclass
+				AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+				AND mode = 'RowExclusiveLock' AND NOT granted),
+				count(*) FILTER (WHERE d.claimed_at IS NULL), count(*) FILTER (WHERE d.claimed_at IS NOT NULL)
+				FROM exploration_drops d JOIN hosted_rooms r ON d.room_id = r.id WHERE r.host_id = $1`,
+				node).Scan(&waiting, &available, &claimed)
+			if err != nil {
+				return err
+			}
+			if waiting && available == 2 && claimed == 0 {
+				return nil
+			}
 		} else if !os.IsNotExist(err) {
 			return err
 		}

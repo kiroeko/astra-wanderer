@@ -9,9 +9,9 @@
 - 技能就绪时，本机近战立即起手并按同步的前摇步数挥击。普通射击立即画本地箭，蓄力投射物先显示蓄力，再按技能时序预测放出。权威投射物按施放者和动作序号接替预测轨迹，位置差随呈现平滑消退。共享战斗属性、角色位置和死亡状态随服务端快照校正。[本机近战](../../client/game/ArenaClient.CombatPrediction.cs) · [投射物接替](../../client/game/ProjectileDisplay.cs)
 - 本机看到活着的目标、距离和已加载的碰撞满足条件时，可以先画一次暂定命中。近战使用快照中的有效攻击力、范围和前摇步数。投射物使用地图下发的技能参数。回执和效果用动作序号配对，完成或撤回暂定反馈。每次挥击只播放一次。重演已提交输入也沿用原序号。[估计规则](../../client/network/Astra.Network/CombatPreview.cs) · [预测输出协议](PROTOCOL.md#配对预测实体与表现事件)
 - 近战和投射物技能支持 150 ms 的输入缓冲。快到冷却结束时，客户端可以提交按键，预计就绪时再播放起手。服务端从收包时开始算等待窗口，到权威就绪 tick 再执行。保持原动作序号，实际执行后再回执。普通投射物可以有多支同时等待各自的回执。[本地射击与回执](../../client/game/ArenaClient.Projectiles.cs) · [房间动作缓冲](PROTOCOL.md#动作缓冲)
-- 暂定致命一击可以立即显示一个个人掉落光标。按拾取时隐藏光标，在本地背包显示待确认的物品，同时向权威宿主提交拾取意图。宿主从同一个已完成 tick 读取玩家和守卫的位置，检查生命、交互距离与遮挡，并保存首次受理的站位。同一个请求键重试会沿用原站位。已授权的真实掉落按角色、登录会话、房间、epoch、守卫 ID 与短击倒时间窗配对。结算时从保存的站位到最终掉落位置检查领取距离、固定墙体和当前已提交的门状态。意图保留八秒，期间玩家可继续走动。物品在正式领取回执后进入可用库存。意图未确认的掉落继续按普通拾取处理。[预测拾取](../../client/game/ArenaClient.LootPrediction.cs) · [宿主裁决](../../server/game/exploration_pickup_intent.go) · [个人掉落与存档](../server/PLAYER_WORLDS.md#关键遭遇和个人掉落)
+- 暂定致命一击可以立即显示一个淡色掉落预览。服务端生成个人掉落并同步到客户端后，玩家才可按拾取。宿主核对当时的权威位置、生命、交互距离、遮挡和掉落归属。客户端在等待期间只显示确认中的反馈，收到成功回执后才显示获得并刷新背包。同一已领取的掉落 ID 在原实例重试会返回原结果。[Godot 拾取](../../client/game/ArenaClient.LootPrediction.cs) · [服务端裁决](../../server/game/exploration_loot.go) · [个人掉落与存档](../server/PLAYER_WORLDS.md#关键遭遇和个人掉落)
 
-远征跨区回归在最后一击和长弓发射时给发起席的真实 GNS 连接各加 200 ms 上行延迟。它核对提前拾取即时隐藏光标，并在锁住 PostgreSQL 掉落表期间打开背包，确认物品出现在待确认区，可交易列表仍为空。玩家走出原领取距离后允许持久掉落入库。两席各领取一次奖励，发起者可在确认后消耗材料。长弓验证先绘制本机箭，再由唯一一支权威箭接替。[Godot 远征场景](../../server/game/native/testdata/godot-seam-player.gd) · [PostgreSQL 验收入口](../../server/game/native/expedition_seam_windows_test.go)
+远征跨区回归在最后一击和长弓发射时给发起席的真实 GNS 连接各加 200 ms 上行延迟。它核对预测标记出现时拾取尚未启用。正式掉落可拾取后，测试锁住 PostgreSQL 库存写入并打开背包，确认请求等待期间没有物品条目。解锁后两席各领取一次奖励，发起者用已确认的材料制作装备。长弓验证先绘制本机箭，再由唯一一支权威箭接替。[Godot 远征场景](../../server/game/native/testdata/godot-seam-player.gd) · [PostgreSQL 验收入口](../../server/game/native/expedition_seam_windows_test.go)
 
 ## 怎样读每个阶段
 

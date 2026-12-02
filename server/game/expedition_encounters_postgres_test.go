@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -113,7 +112,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 			exploration.Point{X: 300, Z: 500}, 1, []netcode.ActorID{1}, 1)}}
 	ordinary := batch
 	ordinary.Events = nil
-	critical, err := resolveCriticalEncounter(source.World, exploration.CriticalEncounter{Key: "first-guard", Delivery: exploration.EncounterGround}, kind, &layout, batch)
+	critical, err := resolveCriticalEncounter(source.World, exploration.CriticalEncounter{Key: "first-guard"}, kind, &layout, batch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,18 +156,13 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 		}
 	}
 	checkCount("exploration_encounter_completions", 1)
-	actor := combat.WithView(netcode.ActorState{ID: 1, X: 300, Z: 500}, &combat.View{Health: 100})
-	status, err := service.nearbyLoot(ctx, lootLocation{room: source.Room, epoch: batch.Epoch, worldID: source.World, mapKey: mapKey}, character.Profile, actor,
-		netcode.RecordGrid{CellSize: 4000, Radius: 1})
-	if err != nil || len(status.Drops) != 1 || status.Drops[0].SourceRoom != batch.Room ||
-		status.Drops[0].RoomEpoch != batch.Epoch || status.Drops[0].DefeatTick != batch.Tick || status.Drops[0].GuardActor != guard {
-		t.Fatalf("authoritative drop correlation changed: %+v (%v)", status.Drops, err)
-	}
+	checkCount("exploration_encounter_awards", 1)
+	checkCount("exploration_drops", 0)
 	if _, err := store.DB().ExecContext(ctx, `UPDATE accounts SET banned_until=clock_timestamp()+INTERVAL '1 hour' WHERE id=$1`, visitor.ID); err != nil {
 		t.Fatal(err)
 	}
 	batch.Tick++
-	declined, err := resolveCriticalEncounter(source.World, exploration.CriticalEncounter{Key: "second-guard", Delivery: exploration.EncounterGround}, kind, &layout, batch)
+	declined, err := resolveCriticalEncounter(source.World, exploration.CriticalEncounter{Key: "second-guard"}, kind, &layout, batch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,14 +183,15 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 	verifyDecline() // Lifting the ban cannot change the previously committed decision.
 	checkCount("exploration_encounter_declines", 1)
 	checkCount("exploration_encounter_completions", 1)
-	checkCount("exploration_drops", 1)
+	checkCount("exploration_encounter_awards", 1)
+	checkCount("exploration_drops", 0)
 
 	// The room was retired while the journal waited on the database. A new
 	// process can settle its published result without recreating its room row.
 	batch.Tick++
 	rewards.Tick = batch.Tick
 	source.Incarnation, source.Recoverable = rand.Text(), true
-	last, err := resolveCriticalEncounter(source.World, exploration.CriticalEncounter{Key: "retired-guard", Delivery: exploration.EncounterGround}, kind, &layout, batch)
+	last, err := resolveCriticalEncounter(source.World, exploration.CriticalEncounter{Key: "retired-guard"}, kind, &layout, batch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +208,8 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 		}
 	}
 	checkCount("exploration_encounter_completions", 2)
-	checkCount("exploration_drops", 2)
+	checkCount("exploration_encounter_awards", 2)
+	checkCount("exploration_drops", 0)
 }
 
 func TestPostgresRetiredWorldResultSkipsDepartingRecipient(t *testing.T) {

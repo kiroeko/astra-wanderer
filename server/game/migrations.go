@@ -83,7 +83,6 @@ func CheckSchema(ctx context.Context, store GameplayPersistence) error {
 		{"exploration_drops", "id, room_id, map_key, world_id, character_id, position_x, position_y, position_z, space_id, item_key, quantity, expires_at, claimed_at, defeat_epoch, defeat_tick, guard_actor"},
 		{"world_boss_rewards", "id, world_id, map_key, room_id, room_epoch, x, y, z, space_id, expires_at, reward"},
 		{"world_boss_reward_claims", "reward_id, account_id, claimed_at"},
-		{"exploration_pickup_intents", "character_id, request_id, session_id, room_id, room_epoch, guard_actor, after_tick, observed_tick, first_tick, last_tick, position_x, position_z, pickup_id, expires_at"},
 		{"exploration_collection_receipts", "world_id, map_key, character_id, node_key, generation, id, item_key, quantity, level_after, experience_after, claimed_at, available_at"},
 		{"exploration_collection_states", "world_id, map_key, node_key, generation, available_at"},
 		{"exploration_guard_refreshes", "world_id, map_key, spawn_key, defeated_at, ready_at"},

@@ -83,6 +83,13 @@ func TestPostgresGroundDropsStayInOriginalInstance(t *testing.T) {
 	freshEpoch.epoch++
 	visible(freshEpoch, guest, 0)
 	claim(freshEpoch, guest, guestDrop.ID, postgres.ErrNotFound)
+	actor.X += pickupRange + 1
+	claim(place, guest, guestDrop.ID, errInteractionOutOfRange)
+	empty, err := store.Inventory(ctx, guest.AccountID, guest.ID)
+	if err != nil || len(empty.Items) != 0 {
+		t.Fatalf("a rejected pickup changed the inventory: %+v (%v)", empty, err)
+	}
+	actor.X = point.X
 	// While the first instance is still open, each recipient may rejoin it.
 	first := claim(place, guest, guestDrop.ID, nil)
 	if repeat := claim(place, guest, guestDrop.ID, nil); repeat != first {

@@ -4,7 +4,6 @@ var role: String
 var marks: String
 var probe
 var melee: Button
-var queued_predicted_pickup := false
 
 func _initialize():
     run.call_deferred()
@@ -82,28 +81,19 @@ func run():
 
     if not await wait_for(func(): return probe.GuardHealth() == 0, "original guard defeat"):
         return
-    if role == "a":
-        if not await wait_for(func(): return marked("intent-accepted-a"), "server accepted pickup before drop persistence"):
-            return
-        if not await check_pending_inventory(lobby, hud):
-            return
-        Input.action_press("arena_right")
-        var left_range = await wait_for(func(): return probe.X() >= probe.GuardX() + 1700, "out of pickup range before drop persistence")
-        Input.action_release("arena_right")
-        if not left_range:
-            return
-        mark("outside-pickup-a")
+    if role == "b" and not await wait_for(func(): return marked("backpack-checked-a"), "other player inspected their backpack while waiting for pickup"):
+        return
     var interact = hud.get_node("%Interact")
-    if not queued_predicted_pickup:
-        if role == "a":
-            fail("the lethal windup did not queue a local pickup intent")
+    if not await wait_for(func(): return interact.visible and "拾取" in interact.text, "authoritative personal drop in the Godot scene"):
+        return
+    interact.pressed.emit()
+    if not probe.PickingUpLoot() or lobby.find_child("PendingInventory", true, false).visible:
+        fail("the pickup should wait for a receipt without adding a pending item")
+        return
+    if role == "a":
+        if not await check_unconfirmed_pickup(lobby, hud):
             return
-        if not await wait_for(func(): return interact.visible and "拾取" in interact.text, "personal drop in the Godot scene"):
-            return
-        interact.pressed.emit()
-        if not "seam-mark × 1" in lobby.find_child("PendingInventory", true, false).text:
-            fail("ordinary pickup waited for the server before showing the pending item")
-            return
+        mark("backpack-checked-a")
     var feedback = hud.get_node("%Feedback")
     if not await wait_for(func(): return "获得 seam-mark" in feedback.text, "own confirmed drop"):
         return
@@ -134,7 +124,7 @@ func run():
     print("GODOT_SEAM_PASS ", role, " ", probe.Epoch(), " ", probe.Crossed(), " ", probe.Receipts())
     quit(0)
 
-func check_pending_inventory(lobby: Control, hud: Control) -> bool:
+func check_unconfirmed_pickup(lobby: Control, hud: Control) -> bool:
     hud.get_node("%OpenCommunity").pressed.emit()
     var tabs = lobby.find_child("CommunityTabs", true, false)
     if not await wait_for(func(): return lobby.visible and tabs.visible, "open the backpack during an unconfirmed pickup"):
@@ -145,12 +135,12 @@ func check_pending_inventory(lobby: Control, hud: Control) -> bool:
         return false
     var pending = lobby.find_child("PendingInventory", true, false)
     var usable = lobby.find_child("ItemStacks", true, false)
-    if not pending.is_visible_in_tree() or not "seam-mark × 1" in pending.text:
-        fail("pickup preview disappeared while the database was still settling")
+    if not probe.PickingUpLoot() or pending.is_visible_in_tree():
+        fail("the unconfirmed pickup was shown in the backpack or the request stopped too soon")
         return false
     for index in range(usable.item_count):
         if "seam-mark" in usable.get_item_text(index):
-            fail("a pending item appeared in the usable trade inventory")
+            fail("a drop appeared in inventory before the pickup committed")
             return false
     lobby.get_node("%Back").pressed.emit()
     return true
@@ -198,17 +188,16 @@ func strike(hud = null) -> bool:
     melee.pressed.emit()
     if hud != null:
         var interact = hud.get_node("%Interact")
-        if not await wait_for(func(): return probe.PendingLootMarkers() == 1 and interact.visible, "local lethal loot preview"):
+        if not await wait_for(func(): return probe.PendingLootMarkers() == 1, "local lethal loot preview"):
             return false
         if probe.GuardHealth() != before_health or probe.Receipts() != before_receipts:
             fail("ready attack's loot preview followed authority, health %d→%d, receipts %d→%d" % \
                 [before_health, probe.GuardHealth(), before_receipts, probe.Receipts()])
             return false
         interact.pressed.emit()
-        if probe.PendingLootMarkers() != 0 or not "正在拾取 seam-mark × 1 · 待确认" in hud.get_node("%Feedback").text:
-            fail("pressing pickup did not immediately hide the provisional marker and queue the intent")
+        if interact.visible or probe.PickingUpLoot() or probe.PendingLootMarkers() != 1:
+            fail("the visual loot preview was available for pickup before the server created a drop")
             return false
-        queued_predicted_pickup = true
     var applied = await wait_for(func(): return probe.Receipts() == before_receipts + 1 and probe.GuardHealth() < before_health, "correlated applied melee and guard damage")
     if hud != null:
         probe.SetSendLag(0)

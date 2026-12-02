@@ -43,13 +43,7 @@ type CriticalEncounter struct {
 	Guard        int    `json:"guard"`
 	Reward       *Drop  `json:"reward,omitempty"`
 	DropAudience string `json:"drop_audience,omitempty"`
-	Delivery     string `json:"delivery,omitempty"`
 }
-
-const (
-	EncounterInventory = "inventory"
-	EncounterGround    = "ground"
-)
 
 // MinimumGuardSlots leaves space for each kind of guard authored on this map.
 // Larger groups share the configured active budget as players approach them.
@@ -71,9 +65,7 @@ func (m Layout) validateCriticalEncounters() error {
 	guards := make(map[int]bool, len(m.CriticalEncounters))
 	for _, encounter := range m.CriticalEncounters {
 		if !validKey(encounter.Key) || encounter.Guard < 1 || encounter.Guard > len(m.Guards) ||
-			keys[encounter.Key] || guards[encounter.Guard] || !validGuardDrop(encounter.Reward) || !validDropAudience(encounter.DropAudience) ||
-			encounter.Delivery != "" && encounter.Delivery != EncounterInventory && encounter.Delivery != EncounterGround ||
-			encounter.Delivery == EncounterGround && encounter.Reward == nil && m.Drop == nil {
+			keys[encounter.Key] || guards[encounter.Guard] || !validGuardDrop(encounter.Reward) || !validDropAudience(encounter.DropAudience) {
 			return fmt.Errorf("invalid or repeated critical encounter %q in %q", encounter.Key, m.Key)
 		}
 		keys[encounter.Key], guards[encounter.Guard] = true, true

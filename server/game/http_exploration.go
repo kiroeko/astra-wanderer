@@ -36,25 +36,6 @@ func (s *Service) RegisterExplorationRoutes(a GameplayRoutes) {
 		receipt, err := s.collect(r.Context(), room, user, input.Character, r.PathValue("drop"))
 		return httpjson.OK(w, receipt, err)
 	})
-	a.ProtectRoom("POST /v1/rooms/{room}/loot-intents/{request}", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
-		room, request := r.PathValue("room"), r.PathValue("request")
-		var input pickupIntentInput
-		if !keys.Valid(request, 96) || httpjson.Read(w, r, &input) != nil || !input.valid() {
-			return postgres.ErrInvalid
-		}
-		return httpjson.OK(w, struct{}{}, s.preparePickupIntent(r.Context(), room, user, request, input))
-	})
-	a.ProtectRoom("POST /v1/rooms/{room}/loot-intents/{request}/pickup", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
-		room, request := r.PathValue("room"), r.PathValue("request")
-		var input struct {
-			Character string `json:"character_id"`
-		}
-		if !keys.Valid(request, 96) || httpjson.Read(w, r, &input) != nil || !keys.Valid(input.Character, 64) {
-			return postgres.ErrInvalid
-		}
-		resolution, err := s.resolvePickupIntent(r.Context(), room, user, input.Character, request)
-		return httpjson.OK(w, resolution, err)
-	})
 	a.ProtectRoom("POST /v1/rooms/{room}/collections/{node}/claim", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
 		room, node := r.PathValue("room"), r.PathValue("node")
 		var input struct {

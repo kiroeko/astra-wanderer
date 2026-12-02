@@ -133,6 +133,7 @@ func (m Layout) ResolveGuardRewards(batch netcode.RoomEvents, defeated uint32) (
 		if len(items) == 0 {
 			continue
 		}
+		critical := m.isCriticalGuard(event.Target)
 		for _, member := range batch.Members {
 			if member.Actor == 0 || member.State == netcode.MemberReserved ||
 				m.DropAudience == DropForFinisher && member.Actor != defeat.finisher {
@@ -144,7 +145,7 @@ func (m Layout) ResolveGuardRewards(batch netcode.RoomEvents, defeated uint32) (
 				digest := sha256.Sum256([]byte(key))
 				result.Drops = append(result.Drops, PersonalDrop{ID: hex.EncodeToString(digest[:]), Character: character,
 					Position: Point{X: defeat.position.X, Z: defeat.position.Z}, Height: defeat.position.Y, Space: defeat.space,
-					Reward: item.Drop, Direct: item.Direct, Guard: event.Target})
+					Reward: item.Drop, Direct: item.Direct || critical, Guard: event.Target})
 			}
 		}
 	}
@@ -186,9 +187,11 @@ func (m Layout) CanPreviewGuardDrop(actor netcode.ActorID) bool {
 	if m.Drop == nil || actor < combat.FirstGuardActor || uint64(actor-combat.FirstGuardActor) >= uint64(len(m.Guards)) {
 		return false
 	}
-	ordinal := int(actor-combat.FirstGuardActor) + 1
-	if _, boss := m.bossReward(actor); boss || m.guardLoot(actor) != nil {
-		return false
-	}
-	return !slices.ContainsFunc(m.CriticalEncounters, func(encounter CriticalEncounter) bool { return encounter.Guard == ordinal })
+	_, boss := m.bossReward(actor)
+	return !boss && m.guardLoot(actor) == nil && !m.isCriticalGuard(actor)
+}
+
+func (m Layout) isCriticalGuard(actor netcode.ActorID) bool {
+	ordinal := m.guardOrdinal(actor)
+	return slices.ContainsFunc(m.CriticalEncounters, func(encounter CriticalEncounter) bool { return encounter.Guard == ordinal })
 }

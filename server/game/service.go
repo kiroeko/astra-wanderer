@@ -45,12 +45,10 @@ type ExplorationSeat interface {
 	CheckPersonal(ctx context.Context) error
 	LockCharacter(ctx context.Context, tx *sql.Tx) (characters.Profile, error)
 	AuthorityEpoch() uint64
-	CompletedActors(other netcode.ActorID) (netcode.Tick, netcode.ActorState, netcode.ActorState, bool)
 }
 
 type ExplorationAccess interface {
 	WithMember(room string, caller identity.Identity, character string, run func(ExplorationSeat) error) error
-	ModeTickRate(mode string) uint32
 }
 
 // FarmWorld calls the mutation with the character and saved world locked in

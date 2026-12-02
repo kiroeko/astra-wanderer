@@ -109,7 +109,7 @@ server/
 
 `server/game` 主包直接使用 `identity.Identity`、`characters.Profile` 和 `characters.Template`。生产 `go list -deps ./game` 由回归检查，构建依赖中不能出现 `platform/backend`。`game/catalog` 生成宿主的模式声明，`cmd/astra` 装配权限、RPC 和指标。[玩法接口](../../server/game/service.go) · [编译依赖检查](../../server/game/dependency_test.go)
 
-探索读取房间标识、模式、世界和权威角色样本。Astra 适配器为同一个调用者和席位保留校验能力，拾取、采集和拾取意图在各自事务里调用它锁定角色、复核房间和席位。农场和机关通过授权的世界修改入口提交变动。传送交给同一房间权威执行，并在最终角色帧运行玩法校验。[Astra 适配器](../../server/cmd/astra/gameplay_rooms.go) · [房间写入授权](../../server/platform/backend/world_mutation.go)
+探索读取房间标识、模式、世界和权威角色样本。Astra 适配器为同一个调用者和席位保留校验能力，拾取与采集在各自事务里调用它锁定角色、复核房间和席位。农场和机关通过授权的世界修改入口提交变动。传送交给同一房间权威执行，并在最终角色帧运行玩法校验。[Astra 适配器](../../server/cmd/astra/gameplay_rooms.go) · [房间写入授权](../../server/platform/backend/world_mutation.go)
 
 ## 领域写入口与事务
 
@@ -121,7 +121,7 @@ server/
 
 | 用例 | 事务与重试约定 |
 | --- | --- |
-| 农场收获与探索拾取 | 玩法先取得房间授权和角色锁。在同一事务写入地块或领取状态、玩法回执及奖励。失败后用同一请求键重试，提交过的奖励只发一次。[农场回归](../../server/game/action_receipts_postgres_test.go) · [拾取回归](../../server/game/exploration_pickup_intent_postgres_test.go) |
+| 农场收获与探索拾取 | 玩法先取得房间授权和角色锁。在同一事务写入地块或领取状态、玩法回执及奖励。农场用同一请求键重试，拾取用同一掉落 ID 重试。提交过的奖励只发一次。[农场回归](../../server/game/action_receipts_postgres_test.go) · [拾取回归](../../server/game/exploration_loot_instance_postgres_test.go) |
 | 角色榜单结算 | 先锁榜单，再锁账号和角色，记分时锁参赛者。将奖励内容写入记分回执的指纹，成绩、资产和两个回执一起提交。[结算用例](../../server/platform/application/scoreboards/settlement.go) · [失败回滚与重试](../../server/platform/backend/scoreboard_standalone_postgres_test.go) |
 | 房间胜场与赛事派彩 | 房间战果先登记持久意图，交付锁定结果和适用赛事后提交成绩、资产与回执。赛事关账和派彩义务共同提交，后续派奖与完成标记在同一个交付事务。[交付用例](../../server/platform/application/settlement/) · [持久队列](../../server/platform/services/rooms/results/reward_queue.go) |
 | 删号 | 先清退运行时资源，按匹配、赛事、账号、角色的次序加锁。资产模块一次清理余额、库存和历史，房间结果模块清理领取记录。独立装配只接已安装的模块清理。[删号用例](../../server/platform/application/accountretirement/retirement.go) |

@@ -168,6 +168,9 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			}
 			declaration.recordChanges = !defined || policy.RecordChanges
 			declaration.temporary = defined && policy.Lifetime == game.WorldTemporary
+			if layout.HasGroundLoot() && (layout.Parent != "" || policy.Lifetime != game.WorldPermanent) {
+				return nil, fmt.Errorf("map %q must be a permanent world's main map to configure ground loot", layout.Key)
+			}
 			if len(layout.BossRewards) != 0 && (!defined || policy.Lifetime != game.WorldPermanent) {
 				return nil, fmt.Errorf("map %q requires a permanent world for boss reward stations", layout.Key)
 			}
@@ -186,13 +189,6 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			}
 			if declaration.layout.UsesWorldRank() {
 				declaration.personalSignals = append(declaration.personalSignals, exploration.WorldRankSignal)
-			}
-			if declaration.temporary {
-				for _, encounter := range layout.CriticalEncounters {
-					if encounter.Delivery == exploration.EncounterGround {
-						return nil, fmt.Errorf("temporary map %q cannot place ground rewards for encounter %q", layout.Key, encounter.Key)
-					}
-				}
 			}
 		}
 		mode, err := rule.describe(c, settings, declaration, cfg)

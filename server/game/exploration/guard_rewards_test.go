@@ -73,6 +73,12 @@ func TestGuardDefeatSeparatesPublicPositionAndPrivateEligibility(t *testing.T) {
 	if err != nil || len(rewards.Drops) != 1 || rewards.Drops[0].Character != "attacker" || len(rewards.Defeats[0].Contributors) != 2 {
 		t.Fatalf("unexpected individual reward or credit: %+v, %v", rewards, err)
 	}
+	layout.CriticalEncounters = []CriticalEncounter{{Key: "warden", Guard: 1}}
+	batch.Events[0].Target = combat.FirstGuardActor
+	rewards, err = layout.ResolveGuardRewards(batch, 4)
+	if err != nil || len(rewards.Drops) != 1 || !rewards.Drops[0].Direct {
+		t.Fatalf("a critical guard produced ground loot: %+v, %v", rewards, err)
+	}
 	batch.Events[0].ServerData = nil
 	if _, err := layout.ResolveGuardRewards(batch, 4); err == nil {
 		t.Fatal("public coordinates were accepted as sufficient evidence to grant rewards")

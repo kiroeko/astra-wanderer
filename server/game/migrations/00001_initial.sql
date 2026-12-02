@@ -348,27 +348,6 @@ CREATE TABLE world_boss_reward_claims (
 );
 CREATE INDEX world_boss_reward_claims_account ON world_boss_reward_claims(account_id);
 
-CREATE INDEX exploration_defeat_drops ON exploration_drops (character_id, room_id, defeat_epoch, guard_actor, defeat_tick)
-    WHERE guard_actor <> 0;
-
-CREATE TABLE exploration_pickup_intents (
-    character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
-    request_id VARCHAR(96) COLLATE "C" NOT NULL,
-    session_id VARCHAR(64) COLLATE "C" NOT NULL,
-    room_id VARCHAR(64) COLLATE "C" NOT NULL,
-    room_epoch NUMERIC(20, 0) NOT NULL CHECK (room_epoch BETWEEN 1 AND 18446744073709551615),
-    guard_actor BIGINT NOT NULL CHECK (guard_actor BETWEEN 1 AND 4294967295),
-    after_tick BIGINT NOT NULL CHECK (after_tick > 0),
-    observed_tick BIGINT NOT NULL CHECK (observed_tick >= 0),
-    first_tick BIGINT NOT NULL CHECK (first_tick > 0),
-    last_tick BIGINT NOT NULL CHECK (last_tick >= first_tick),
-    position_x INT NOT NULL,
-    position_z INT NOT NULL,
-    pickup_id VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
-    expires_at TIMESTAMPTZ(6) NOT NULL,
-    PRIMARY KEY (character_id, request_id)
-);
-
 CREATE TABLE exploration_collection_receipts (
     world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
     map_key VARCHAR(64) COLLATE "C" NOT NULL,

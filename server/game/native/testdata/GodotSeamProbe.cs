@@ -14,6 +14,8 @@ public partial class GodotSeamProbe : Node
         ?? throw new InvalidOperationException("The Godot seam probe must observe local-only loot markers.");
     private static readonly FieldInfo VisibleLoot = typeof(ArenaClient).GetField("_visibleLoot", BindingFlags.NonPublic | BindingFlags.Instance)
         ?? throw new InvalidOperationException("The Godot seam probe must observe visible loot.");
+    private static readonly FieldInfo ClaimingLoot = typeof(ArenaClient).GetField("_claimingLoot", BindingFlags.NonPublic | BindingFlags.Instance)
+        ?? throw new InvalidOperationException("The Godot seam probe must observe pickups awaiting a receipt.");
     private static readonly MethodInfo NearbyLoot = typeof(ArenaClient).GetMethod("NearbyLoot", BindingFlags.NonPublic | BindingFlags.Instance)
         ?? throw new InvalidOperationException("The Godot seam probe needs the loot selector.");
     private static readonly FieldInfo BowDisplayField = typeof(ArenaClient).GetField("_bowDisplay", BindingFlags.NonPublic | BindingFlags.Instance)
@@ -97,6 +99,7 @@ public partial class GodotSeamProbe : Node
     public bool ExpectsLethal() => Find(_actor) is { AttackDamage: > 0 } actor && Find(Guard) is { Health: > 0 } guard &&
         guard.Health <= actor.AttackDamage;
     public int PendingLootMarkers() => LocalLootPreview.GetValue(_scene.GetNode<ArenaGround>("Ground")) is Position[] points ? points.Length : -1;
+    public bool PickingUpLoot() => ClaimingLoot.GetValue(_scene) is HashSet<string> { Count: > 0 };
     public bool PrefersReachableLoot()
     {
         if (_client?.MapCollision is not { } terrain || !_client.TryRenderLocal(out var actor))

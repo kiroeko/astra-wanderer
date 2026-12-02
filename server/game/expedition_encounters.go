@@ -29,7 +29,6 @@ type encounterResult struct {
 	Key     string                   `json:"key"`
 	Guard   netcode.ActorID          `json:"guard"`
 	Rewards exploration.GuardRewards `json:"rewards"`
-	Direct  bool                     `json:"direct"`
 }
 
 // PersonalExpeditionResults accepts a durable delivery before publishing the
@@ -126,9 +125,9 @@ func resolveCriticalEncounter(worldID string, encounter exploration.CriticalEnco
 		key := fmt.Sprintf("encounter/%s/%s/%s/%s/%s", worldID, layout.Key, encounter.Key, drop.Character, drop.Reward.Item)
 		digest := sha256.Sum256([]byte(key))
 		rewards.Drops[i].ID = hex.EncodeToString(digest[:])
-		rewards.Drops[i].Direct = false
+		rewards.Drops[i].Direct = true
 	}
-	return encounterResult{Key: encounter.Key, Guard: defeat.Target, Rewards: rewards, Direct: encounter.Delivery != exploration.EncounterGround}, nil
+	return encounterResult{Key: encounter.Key, Guard: defeat.Target, Rewards: rewards}, nil
 }
 
 type encounterProjection struct {
@@ -162,9 +161,8 @@ func encounterProjectionConflict(world, mapKey, encounter string) error {
 
 func commitCriticalEncounters(ctx context.Context, tx *sql.Tx, saved worlds.Snapshot, mapKey string,
 	batch netcode.RoomEvents, completed []encounterResult, projection encounterProjection) error {
-	added := false
 	keys := projection.completed
-	var direct []encounterResult
+	var completedNow []encounterResult
 	var characters []string
 	for _, result := range completed {
 		row, err := tx.ExecContext(ctx, `INSERT INTO exploration_encounter_completions
@@ -186,17 +184,12 @@ func commitCriticalEncounters(ctx context.Context, tx *sql.Tx, saved worlds.Snap
 			continue
 		}
 		keys[mapKey] = append(keys[mapKey], result.Key)
-		added = true
-		if result.Direct {
-			direct = append(direct, result)
-			for _, reward := range result.Rewards.Drops {
-				characters = append(characters, reward.Character)
-			}
-		} else if err := insertPersonalEncounterDrops(ctx, tx, pendingGuardDrops(result.Rewards)); err != nil {
-			return err
+		completedNow = append(completedNow, result)
+		for _, reward := range result.Rewards.Drops {
+			characters = append(characters, reward.Character)
 		}
 	}
-	if !added {
+	if len(completedNow) == 0 {
 		return nil
 	}
 	if len(characters) != 0 {
@@ -204,7 +197,7 @@ func commitCriticalEncounters(ctx context.Context, tx *sql.Tx, saved worlds.Snap
 		if err != nil {
 			return err
 		}
-		for _, encounter := range direct {
+		for _, encounter := range completedNow {
 			for _, reward := range encounter.Rewards.Drops {
 				if err := awardCriticalEncounter(ctx, tx, writers.For(reward.Character), saved.ID, mapKey, encounter.Key, reward); err != nil {
 					return err
