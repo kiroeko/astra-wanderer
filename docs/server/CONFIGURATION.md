@@ -250,6 +250,8 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 ### 活动与特殊玩法入口
 
+以下是当前服务端读取的活动配置。[秘境玩法定义](../gameplay/WORLDS_AND_MAPS.md#秘境) · [实现对照](GAMEPLAY_DESIGN.md#当前实现与秘境规则对照)
+
 `gameplay.activities` 按玩法键声明单人和联机入口。省略时，对已启用的 `arena`、`skyway` 和 `forest-trial` 自动开放单人及联机，两人即可开局。只有一席的模式默认只开放单人。传空对象可隐藏全部活动。
 
 ```json
