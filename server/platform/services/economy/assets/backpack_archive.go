@@ -78,7 +78,8 @@ func (archive BackpackArchive) Valid() bool {
 	}
 	ids := make(map[string]bool, len(archive.Equipment))
 	for _, gear := range archive.Equipment {
-		if !keys.Valid(gear.Item, 64) || !keys.Valid(gear.ID, 64) || !gear.Category.equipment() || gear.Level < 1 || gear.Level > 10000 || ids[gear.ID] {
+		if !keys.Valid(gear.Item, 64) || !keys.Valid(gear.ID, 64) || !gear.Category.equipment() || gear.Level < 1 ||
+			gear.Level > 10000 || !validEquipmentData(gear.Data) || ids[gear.ID] {
 			return false
 		}
 		ids[gear.ID] = true
@@ -198,17 +199,21 @@ func (w Writer) restoreEquipment(ctx context.Context, source, receipt string, it
 		return err
 	}
 	ids, keys, categories, levels := make([]string, 0, len(items)), make([]string, 0, len(items)), make([]string, 0, len(items)), make([]int, 0, len(items))
+	locks, data := make([]bool, 0, len(items)), make([]string, 0, len(items))
 	for _, item := range items {
 		ids = append(ids, item.ID)
 		keys = append(keys, item.Item)
 		categories = append(categories, string(item.Category))
 		levels = append(levels, item.Level)
+		locks = append(locks, item.Locked)
+		data = append(data, string(item.Data))
 		changes[item.Item]++
 	}
 	if len(ids) > 0 {
-		if _, err := w.tx.ExecContext(ctx, `INSERT INTO asset_equipment (character_id,id,item_key,category,level)
-			SELECT $1,id,item,category,level FROM unnest($2::varchar[],$3::varchar[],$4::varchar[],$5::integer[]) AS stock(id,item,category,level)`,
-			w.character, ids, keys, categories, levels); err != nil {
+		if _, err := w.tx.ExecContext(ctx, `INSERT INTO asset_equipment (character_id,id,item_key,category,level,locked,data)
+			SELECT $1,id,item,category,level,locked,data::jsonb
+			FROM unnest($2::varchar[],$3::varchar[],$4::varchar[],$5::integer[],$6::boolean[],$7::text[]) AS stock(id,item,category,level,locked,data)`,
+			w.character, ids, keys, categories, levels, locks, data); err != nil {
 			return err
 		}
 	}

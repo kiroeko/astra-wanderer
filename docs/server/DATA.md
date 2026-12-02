@@ -8,11 +8,11 @@ Astra 每个玩家账号只有一份存档。`player_saves.account_id` 对应该
 
 `player_formations` 为每份存档保存 1 至 8 套常用配队。每套有 1 至 3 个有序的自有角色实例。写入在存档行锁内限制总数，并保留一个出战队。装备槽由角色存档持有。秘境的临时选人在入场或准备时解析到本趟的战斗数据，并随该次席位、准备队伍或匹配提案保存。在场改队使用房间确认的阵容修订，较旧的检查点不能覆盖它。最近出场角色及个人血量随房间检查点或正常离场提交。账号导入把常用配队成员映射到新存档的角色实例。[秘境队伍规则](../requirements/DUNGEONS.md#秘境队伍)
 
-`player_profiles` 保存资料卡外观、签名与生日月日，`player_profile_unlocks` 保存外观解锁，`player_showcase` 按 1 至 8 号槽位保存角色引用。资料卡用平台账号 ID 和展示名。`player_profile_renames` 保存改名请求键、内容和结果版本，同一事务扣除背包道具。账号档案导入公开外观及解锁，展示位转换为恢复后的角色 ID。
+`player_profiles` 保存资料卡外观、签名与生日月日，`player_profile_unlocks` 保存外观解锁，`player_showcase` 按 1 至 9 号槽位保存角色引用。资料卡用平台账号 ID 和展示名。`player_profile_renames` 保存改名请求键、内容和结果版本，同一事务扣除背包道具。账号档案导入公开外观及解锁，展示位转换为恢复后的角色 ID。
 
 `player_stamina` 保存账号整数余额、不到一点的恢复进度和上次结算时间。`player_stamina_restorations` 保存已提交的道具恢复回执。兑换在同一事务更新体力、发奖与领取记录。账号档案保存余额和结算基准，导入后仍可按经过的时间结算。
 
-`player_character_bonds` 保存每位角色累计的有效操控微秒，以及最近一次入场的计数水位。账号档案保存累计时间，恢复到新账号时按角色 ID 重映射，清除来源房间水位。
+`player_character_affinity` 保存角色的好感经验。`player_affinity_grants` 按角色和权威战果或家园操作去重。`player_affinity_device_use` 记录账号对某世界地图装置的下次可用时间。账号档案保留累计好感经验，恢复到新账号时重映射角色 ID。[角色好感度](CHARACTER_GROWTH.md#好感度与公开详情)
 
 `player_shop_exchanges` 按账号与请求键保存已兑换商品及到账回执。扣款、库存、流水、溢出邮件和回执同事务提交。任务道具扣减的流水键包含任务、尝试、节点与道具，跟随节点及奖励一起提交。[商城和任务道具](GAMEPLAY_DESIGN.md#商城兑换)
 
@@ -108,7 +108,9 @@ PostgreSQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订�
 
 地图目录可配置数千个传送门，按门的交互键查找。每房间的序列化地图初值预算为 16 MiB。整张地图的常驻区域记录预算可以在 `record_grid` 中设置 `max_records`（条数）和 `max_bytes`（字节）。省略或设为零时默认 65,536 条和 32 MiB。扩大地图的常驻预算时，每个席位的可见记录与分包预算独立生效。实时订阅和 PostgreSQL 存档各自有独立生命周期。[区域同步协议](../network/PROTOCOL.md#开放世界的区域订阅)
 
-角色存档中的 `experience` 是非负整数总经验，省略时为 0。养成时消耗已到账的经验材料，同时写入选中角色的 `level`、`experience`、资产流水和 `character_growth_actions` 收据。`growth.duplicate_acquisitions` 保存同一角色模板的重复获取次数，`growth.refinement` 保存已使用材料提升的命座。`growth.equipment` 以槽位键引用账号背包中的装备实例，装备模板和等级由实例保存。导入档案时在同一事务校验槽位引用的实例。地图位置和其他角色字段由各自的写入入口维护。每件 `exploration_drops` 以房间、epoch、击倒 tick、目标、角色及物品键导出的编号作为收据。领取时物品、`loot` 资产流水和 `claimed_at` 同事务提交。重试同一已领取的掉落返回收据与当前的角色成长状态。
+角色存档的 `experience` 保存到下一等级前的剩余经验，`breakthrough` 保存已完成的突破次数。`growth` 保存重复获得次数、命座、独立技能等级和装备槽引用。装备实例保存当前等级、锁定状态、实际吸收经验、突破与精炼。圣物实例还保存其获得时使用的词条配置。导入时检查同一实例只出现在一个角色的一个槽位。养成费用、属性、血量、资产流水和 `character_growth_actions` 回执同事务提交。房间内的养成同时更新阵容修订和 `player_growth_room_projections`。地图位置和其他角色字段由各自的写入入口维护。[房间养成](CHARACTER_GROWTH.md#房间权威与失败重试)
+
+每件 `exploration_drops` 以房间、epoch、击倒 tick、目标、角色及物品键导出的编号作为收据。领取时物品、`loot` 资产流水和 `claimed_at` 同事务提交。重试同一已领取的掉落返回收据与当前的角色成长状态。
 
 正式林地在公开击倒前将该 tick 的个人掉落意图提交到本节点持久日志，包括房间、地图键、权威位置、已确定的受益角色、奖励内容和到期时间。后台将已就绪的同类意图合批写入 `exploration_drops`。最多 128 行用单条多行 `INSERT` 原子提交，更大批次在显式事务中分段写入。相同编号重试核对角色、位置、物品、数量、来源房间、地图和到期时间，并保留已领取状态。事务完成后才从日志移除。节点在两者之间退出也可安全重试。
 

@@ -24,32 +24,13 @@
 
 ## 角色成长
 
-在大厅创建海军先锋，进林地打怪、拾取或开启营地补给箱，再从大厅的「角色成长」使用已到账的材料。默认每累积 100 经验提升一级，每个等级增量带来 5 点生命上限和 1 点攻击。巡林徽章消耗 1 份补给材料，装上后增加 5 点攻击。遗迹护符消耗 1 枚遗迹信物，装上后增加 25 点生命上限。装备首次制作后进入账号背包并装到选定角色的槽位。换装或卸下后可以再次装备。角色手持的武器由模板定义。
+角色可用背包材料和金币升级至 80 级，经过七次突破。普通攻击、战技和大招各有独立养成等级，第 2、4、6 命分别给三项各加 2 级。参与击杀的玩家，其出战队自有角色均可获得一份好感经验。大世界脱战时提交养成可更新当前房间的战斗属性。[接口和配置](CHARACTER_GROWTH.md) · [角色需求](../requirements/CHARACTERS.md)
 
-`gameplay.growth.experience_materials` 按道具键配置每份材料提供的角色经验。默认林地补给提供 25 点，遗迹信物提供 40 点。先选择角色，再在「角色成长」里使用材料。接口是 `POST /v1/characters/{character}/growth/experience`，提交 `item`、`quantity` 和请求头 `Idempotency-Key`。
-
-好感度按当前操控的存活角色累计，默认每满 60 秒增加 1 点。成长面板读取已存档的好感度，角色成长接口也返回累计操控秒数。
-
-角色的 `skills` 列表显示各项技能的等级、材料和可升级状态。调用 `POST /v1/characters/{character}/growth/skills/{skill}/upgrade` 并携带 `Idempotency-Key` 可消费材料提升一项技能。新等级在下一次正式入场生效。内置远射手的蓄力射击每次升级消耗一枚遗迹信物，每级增量为 3 点伤害。技能升级已提供服务端接口和客户端 SDK 方法。[技能成长配置](CONFIGURATION.md#玩法与角色)
-
-花 2 枚 `forest-mark` 可获得 1 级远射手。累计第 2 到第 7 次获得时，每次给共享背包发放一份 `constellation.farshot`。选择远射手并点击「提升命座」，会消耗一份已到账材料，提升一阶，最多六阶。第 8 次起，每次发放一份 `character-draw` 和配置数量的 `character-exchange` 积分，未使用的命座材料可保留。抽取道具的发放已接通，抽取活动本身由后续渠道使用。
-
-默认每阶命座增加 10 点生命上限和 2 点攻击。等级、命座和装备提供的攻击增量也作用于探索箭矢。成长面板和服务端入场使用同一套属性计算。变更装备或命座后，下一次正式入场会加载新属性，已在房间里的角色沿用本次入场快照。[模板与成长配置](CONFIGURATION.md#玩法与角色) · [属性计算](../../server/game/growth_rules.go)
-
-角色获取使用 `POST /v1/characters/{character}/growth/acquire`，请求体为 `{"template":"farshot"}`。返回角色实例 ID、获得次数和此次到账的物品或积分。命座提升使用 `POST /v1/characters/{character}/growth/constellation`，路径指定要培养的角色，返回该角色的最新成长视图。两条接口和装备、经验材料操作均要求 `Idempotency-Key`。扣费、设置、发放、资产流水和回执在同一 PostgreSQL 事务内提交。同一账号用同键重试同一请求会得到原回执。[成长接口](../../server/game/growth.go)
+内置样例以 2 枚 `forest-mark` 兑换远射手。任务也可以配置角色奖励。重复获得按累计次数发放专属命座材料，之后发放抽取道具与积分。新 Godot 客户端需要接入当前成长接口。
 
 ### 角色配装与装备等级
 
-每个角色的一套装备槽引用账号背包里的实例。出战编队、秘境和公开角色详情共用配装。装备升级消耗已确认材料并返回成长视图。销毁装备会在同一事务清空对应的角色槽位。[角色装备规则](../requirements/CHARACTERS.md#角色装备)
-
-以下路径相对于 `/v1/characters/{character}/growth`。写入接口使用 `Idempotency-Key`。
-
-| 方法与路径 | 请求及效果 |
-| --- | --- |
-| `GET` | 查询角色装备、属性和可用材料。 |
-| `POST /equipment` | 提交 `slot` 和 `item`。`item` 支持背包实例 ID 或装备模板键。用模板键时优先使用现有实例，缺少实例时尝试制作。将 `item` 留空可卸下。 |
-| `POST /equipment/{instance}/upgrade` | 消耗一次材料并将装备实例升一级。 |
-| `POST /equipment/{instance}/destroy` | 销毁装备实例并清空引用它的角色槽位。 |
+自有角色保存一个光锥槽和六个圣物槽，出战配队、秘境准备与公开角色详情共用这套配装。穿戴时自动锁定。消耗或销毁已解锁实例时，装备槽、背包与账本在同一事务更新。独立的装备详情接口可查看尚未穿戴实例的已开启词条和费用。[装备接口](CHARACTER_GROWTH.md#查询与写入) · [角色装备规则](../requirements/EQUIPMENT.md)
 
 大厅「常用配队」支持保存、选择出战和删除，数量上限为八套。编队用 `POST /v1/player-save/formations` 新建，用 `PUT /v1/player-save/formations/{formation}` 更新。[装备回归](../../server/game/growth_equipment_postgres_test.go) · [常用配队规则](../requirements/FORMATIONS.md)
 

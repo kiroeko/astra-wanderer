@@ -39,6 +39,9 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	if err != nil {
 		return nil, fmt.Errorf("load exploration maps: %w", err)
 	}
+	if err := templates.ValidateMapSkills(layouts); err != nil {
+		return nil, err
+	}
 	declarations, err := declareModes(layouts)
 	if err != nil {
 		return nil, err
@@ -92,6 +95,10 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	start, err = start.WithProfiles(settings.Profiles)
 	if err != nil {
 		return nil, fmt.Errorf("gameplay.profiles: %w", err)
+	}
+	start, err = start.WithAffinityUnlocks(templates)
+	if err != nil {
+		return nil, fmt.Errorf("gameplay.character_templates: %w", err)
 	}
 	start, err = start.WithShop(settings.Shop)
 	if err != nil {

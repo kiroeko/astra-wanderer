@@ -13,14 +13,24 @@ import (
 )
 
 type TemplateSpec struct {
-	Key                   string            `json:"key"`
-	Name                  string            `json:"name"`
-	Initial               json.RawMessage   `json:"initial"`
-	ProjectileActions     []uint32          `json:"projectile_actions,omitempty"`
-	UnlockCost            *assets.ItemStack `json:"unlock_cost,omitempty"`
-	RequiresAcquisition   bool              `json:"requires_acquisition,omitempty"`
-	ConstellationMaterial string            `json:"constellation_material,omitempty"`
-	SkillGrowth           []SkillGrowthSpec `json:"skill_growth,omitempty"`
+	Key                   string                     `json:"key"`
+	Name                  string                     `json:"name"`
+	Initial               json.RawMessage            `json:"initial"`
+	Rarity                int                        `json:"rarity"`
+	Element               string                     `json:"element"`
+	WeaponAppearance      string                     `json:"weapon_appearance"`
+	LevelAttributes       []combat.FighterAttributes `json:"level_attributes,omitempty"`
+	LevelGrowth           GrowthBonus                `json:"level_growth,omitzero"`
+	Breakthroughs         [][]assets.ItemStack       `json:"breakthroughs,omitempty"`
+	ProjectileActions     []uint32                   `json:"projectile_actions,omitempty"`
+	UnlockCost            *assets.ItemStack          `json:"unlock_cost,omitempty"`
+	RequiresAcquisition   bool                       `json:"requires_acquisition,omitempty"`
+	ConstellationMaterial string                     `json:"constellation_material,omitempty"`
+	Constellations        []GrowthEffect             `json:"constellations,omitempty"`
+	ExplorationSkill      ExplorationSkillSpec       `json:"exploration_skill"`
+	SkillGrowth           []SkillGrowthSpec          `json:"skill_growth,omitempty"`
+	SkillCosts            []SkillUpgradePrice        `json:"skill_costs,omitempty"`
+	AffinityUnlocks       []AffinityUnlock           `json:"affinity_unlocks,omitempty"`
 }
 
 // TemplateCatalog owns the validated startup definitions and never exposes its
@@ -45,24 +55,50 @@ func NewTemplateCatalog(specs []TemplateSpec) (TemplateCatalog, error) {
 		if err != nil {
 			return TemplateCatalog{}, fmt.Errorf("[%d].initial: %w", i, err)
 		}
-		if initial.level() != 1 || initial.Experience != 0 || initial.Growth.DuplicateAcquisitions != 0 || len(initial.Growth.SkillLevels) > 0 {
+		if initial.level() != 1 || initial.Experience != 0 || initial.Breakthrough != 0 ||
+			initial.Growth.DuplicateAcquisitions != 0 || len(initial.Growth.SkillLevels) > 0 || len(initial.Growth.Equipment) != 0 {
 			return TemplateCatalog{}, fmt.Errorf("[%d].initial: a newly acquired character and its skills start at level 1 with no experience or duplicates", i)
 		}
 		if _, found := result.byKey[spec.Key]; found {
 			return TemplateCatalog{}, fmt.Errorf("[%d]: duplicate key", i)
 		}
 		spec = spec.clone()
-		slices.Sort(spec.ProjectileActions)
-		if err := combat.ValidateProjectileActions(spec.ProjectileActions); err != nil {
-			return TemplateCatalog{}, fmt.Errorf("[%d].projectile_actions: %w", i, err)
+		if spec.Rarity == 0 {
+			spec.Rarity = 4
 		}
-		if err := validateSkillGrowth(spec.SkillGrowth); err != nil {
+		if spec.Element == "" {
+			spec.Element = "ice"
+		}
+		if spec.WeaponAppearance == "" {
+			spec.WeaponAppearance = spec.Key
+		}
+		if spec.Breakthroughs == nil {
+			spec.Breakthroughs = defaultBreakthroughCosts("character-promotion")
+		}
+		if spec.LevelAttributes == nil && spec.LevelGrowth == (GrowthBonus{}) {
+			spec.LevelGrowth = GrowthBonus{Health: 5, Damage: 1}
+		}
+		if !validGrowthRarity(spec.Rarity) || !validGrowthElement(spec.Element) || !keys.Valid(spec.WeaponAppearance, 64) ||
+			!spec.LevelGrowth.valid() || !validBreakthroughCosts(spec.Breakthroughs) ||
+			spec.LevelAttributes != nil && len(spec.LevelAttributes) != maxGrowthLevel {
+			return TemplateCatalog{}, fmt.Errorf("[%d]: invalid rarity, element, weapon appearance or level tables", i)
+		}
+		for _, attributes := range spec.LevelAttributes {
+			if err := (combat.PlayerProfile{Attributes: attributes}).Validate(); err != nil {
+				return TemplateCatalog{}, fmt.Errorf("[%d].level_attributes: %w", i, err)
+			}
+		}
+		if err := spec.prepareSkills(); err != nil {
 			return TemplateCatalog{}, fmt.Errorf("[%d].skill_growth: %w", i, err)
+		}
+		if len(spec.Constellations) > maxRefinement || slices.ContainsFunc(spec.Constellations, func(effect GrowthEffect) bool { return !effect.valid() }) ||
+			!validAffinityUnlocks(spec.AffinityUnlocks) {
+			return TemplateCatalog{}, fmt.Errorf("[%d]: invalid constellation effects or affinity unlocks", i)
 		}
 		if spec.UnlockCost != nil && !validGrowthCost(*spec.UnlockCost) {
 			return TemplateCatalog{}, fmt.Errorf("[%d].unlock_cost: invalid material cost", i)
 		}
-		if spec.UnlockCost != nil && spec.ConstellationMaterial == "" {
+		if spec.ConstellationMaterial == "" {
 			spec.ConstellationMaterial = "constellation." + spec.Key
 		}
 		if material := spec.ConstellationMaterial; material != "" {
@@ -97,6 +133,23 @@ func (s TemplateSpec) clone() TemplateSpec {
 	s.Initial = slices.Clone(s.Initial)
 	s.ProjectileActions = slices.Clone(s.ProjectileActions)
 	s.SkillGrowth = slices.Clone(s.SkillGrowth)
+	s.SkillCosts = slices.Clone(s.SkillCosts)
+	for index := range s.SkillCosts {
+		s.SkillCosts[index].Materials = slices.Clone(s.SkillCosts[index].Materials)
+	}
+	s.Breakthroughs = slices.Clone(s.Breakthroughs)
+	for i := range s.Breakthroughs {
+		s.Breakthroughs[i] = slices.Clone(s.Breakthroughs[i])
+	}
+	s.LevelAttributes = slices.Clone(s.LevelAttributes)
+	for i := range s.LevelAttributes {
+		s.LevelAttributes[i] = s.LevelAttributes[i].Clone()
+	}
+	s.Constellations = slices.Clone(s.Constellations)
+	for i := range s.Constellations {
+		s.Constellations[i] = cloneGrowthEffect(s.Constellations[i])
+	}
+	s.AffinityUnlocks = slices.Clone(s.AffinityUnlocks)
 	if s.UnlockCost != nil {
 		cost := *s.UnlockCost
 		s.UnlockCost = &cost

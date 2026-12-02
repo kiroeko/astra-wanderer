@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
@@ -78,18 +77,9 @@ func (g Settings) victory() backend.Payout {
 }
 
 func (g Settings) templates() (game.TemplateCatalog, game.GrowthRules, error) {
-	defaults := game.DefaultGrowthRules()
-	growth := defaults
-	if g.Growth != nil {
-		growth = *g.Growth
-		if growth.DuplicateOverflow == (game.DuplicateOverflowSpec{}) {
-			growth.DuplicateOverflow = defaults.DuplicateOverflow
-		}
-		if growth.FavorSecondsPerPoint == 0 {
-			growth.FavorSecondsPerPoint = defaults.FavorSecondsPerPoint
-		}
-		growth.Equipment = slices.Clone(growth.Equipment)
-		growth.ExperienceMaterials = slices.Clone(growth.ExperienceMaterials)
+	growth, err := game.ResolveGrowthRules(g.Growth)
+	if err != nil {
+		return game.TemplateCatalog{}, game.GrowthRules{}, fmt.Errorf("gameplay.growth: %w", err)
 	}
 	input := g.CharacterTemplates
 	if input == nil {
@@ -101,19 +91,14 @@ func (g Settings) templates() (game.TemplateCatalog, game.GrowthRules, error) {
 			return game.TemplateCatalog{}, game.GrowthRules{}, err
 		}
 		input = []CharacterTemplate{
-			{Key: "vanguard", Name: "海军先锋", Initial: initial},
-			{Key: "farshot", Name: "远射手", ProjectileActions: []uint32{exploration.ChargedArrowAction},
-				UnlockCost: &backend.ItemStack{Key: "forest-mark", Quantity: 2}, Initial: initial,
-				SkillGrowth: []game.SkillGrowthSpec{{Key: "charged-shot", Name: "蓄力射击", Action: exploration.ChargedArrowAction,
-					MaxLevel: 10, Cost: backend.ItemStack{Key: "ruins-token", Quantity: 1}, DamagePerLevel: 3}}},
+			{Key: "vanguard", Name: "海军先锋", Rarity: 4, Element: "ice", Initial: initial},
+			{Key: "farshot", Name: "远射手", Rarity: 5, Element: "wind", ProjectileActions: []uint32{exploration.ChargedArrowAction},
+				UnlockCost: &backend.ItemStack{Key: "forest-mark", Quantity: 2}, Initial: initial},
 		}
 	}
 	templates, err := game.NewTemplateCatalog(input)
 	if err != nil {
 		return game.TemplateCatalog{}, game.GrowthRules{}, fmt.Errorf("gameplay.character_templates: %w", err)
-	}
-	if err := growth.Validate(); err != nil {
-		return game.TemplateCatalog{}, game.GrowthRules{}, fmt.Errorf("gameplay.growth: %w", err)
 	}
 	if err := templates.ValidateAcquisitionRewards(growth.DuplicateOverflow); err != nil {
 		return game.TemplateCatalog{}, game.GrowthRules{}, fmt.Errorf("gameplay.character_templates: %w", err)

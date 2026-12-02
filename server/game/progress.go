@@ -34,10 +34,12 @@ func characterAdmission(character characters.Profile, templates TemplateCatalog,
 }
 
 func encodeCharacterAdmission(character characters.Profile, templates TemplateCatalog, growth GrowthRules, saved growthSave, mapID string, spawn *netcode.SpatialPosition) ([]byte, error) {
-	profile := growth.profile(saved)
 	spec, _ := templates.lookup(character.Template)
+	profile, err := growth.profile(saved, spec)
+	if err != nil {
+		return nil, err
+	}
 	profile.ProjectileActions = spec.ProjectileActions
-	spec.addSkillBonuses(&profile, saved.Growth)
 	if point, found := saved.Positions[mapID]; spawn == nil && mapID != "" && found {
 		spawn = &point
 	}

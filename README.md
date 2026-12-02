@@ -12,7 +12,7 @@ Astra Wanderer 是一个开发中的 3D 开放世界多人角色扮演游戏。W
 - **运行与运维**　初始化 PostgreSQL，部署 HTTP 和 UDP 服务，使用 React 运营台调整匹配、管理房间及查看指标。[生成部署压缩包](docs/server/DOCKER.md#生成部署压缩包) · [Docker Compose](docs/server/DOCKER.md) · [公网单机部署](docs/server/DOCKER.md#公网单机部署与运营台) · [Linux 构建](docs/server/README.md#linux-构建) · [部署与备份](docs/server/BACKEND.md) · [运营台](docs/admin/README.md) · [Steam 退款、订阅和对账](docs/server/COMMERCE.md) · [账号云存档](docs/server/DATA.md#账号云存档槽) · [玩家分群与配置发布](docs/server/CONFIGURATION.md#玩家分群)
 - **八人合作首版**　地图分块流送、客户端预判、世界结算与发行验收。[首版实现与验收边界](docs/server/FIRST_RELEASE.md)
 - **三维探索**　地形流送、按需模拟、权威战斗与永久地图交接。[云桥地图与实现约定](docs/network/SPATIAL_WORLD.md)
-- **玩法配置**　为任务节点配置道具核验或消耗，为商城配置账号货币商品。[世界与任务](docs/server/CONFIGURATION.md#世界与任务) · [商城兑换](docs/server/CONFIGURATION.md#商城兑换)
+- **玩法配置**　配置角色属性、技能和装备，为任务节点配置道具条件，为商城配置账号货币商品。[角色养成与接口](docs/server/CHARACTER_GROWTH.md) · [世界与任务](docs/server/CONFIGURATION.md#世界与任务) · [商城兑换](docs/server/CONFIGURATION.md#商城兑换)
 - **移动与玩家行为**　[三维开放世界的移动归属](docs/server/ARCHITECTURE.md#三维开放世界的移动归属) · [客户端埋点延后上报](docs/server/PLATFORM_EVENTS.md#客户端延后上报) · [查询云桥保护区拒绝](docs/server/PLATFORM_EVENTS.md#云桥保护区拒绝)
 
 ## 服务端模块设计标准

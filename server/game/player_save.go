@@ -51,18 +51,19 @@ type QuestDialogue struct {
 
 // PlayerStart is the validated game content used whenever a player registers.
 type PlayerStart struct {
-	template      characters.Template
-	mode          string
-	position      worlds.PersonalPosition
-	quests        questCatalog
-	objectives    objectiveCatalog
-	progression   PlayerProgressRules
-	stamina       StaminaRules
-	profiles      ProfileRules
-	inventory     assets.InventoryRules
-	shop          []ShopOffer
-	worldPolicies map[string]WorldPolicy
-	homeParents   map[string]string
+	template        characters.Template
+	mode            string
+	position        worlds.PersonalPosition
+	quests          questCatalog
+	objectives      objectiveCatalog
+	progression     PlayerProgressRules
+	stamina         StaminaRules
+	profiles        ProfileRules
+	initialAffinity []AffinityUnlock
+	inventory       assets.InventoryRules
+	shop            []ShopOffer
+	worldPolicies   map[string]WorldPolicy
+	homeParents     map[string]string
 }
 
 type PlayerStartDefinition struct {
@@ -124,6 +125,9 @@ func (start PlayerStart) Initialize(ctx context.Context, tx *sql.Tx, account ide
 		return characters.Profile{}, err
 	}
 	if err := start.profiles.initialize(ctx, tx, account.ID); err != nil {
+		return characters.Profile{}, err
+	}
+	if err := grantAffinityCosmetics(ctx, tx, start.profiles, account.ID, start.initialAffinity, 1); err != nil {
 		return characters.Profile{}, err
 	}
 	if err := start.objectives.recordState(ctx, tx, account.ID, objectivePlayerLevel, 1); err != nil {

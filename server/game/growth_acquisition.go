@@ -27,30 +27,37 @@ func (s *Service) acquireGrowth(ctx context.Context, tx *sql.Tx, source characte
 	if !found || spec.UnlockCost == nil {
 		return acquisitionReceipt{}, postgres.ErrInvalid
 	}
-	target, err := characters.LockFirstOfTemplate(ctx, tx, source.AccountID, template)
-	if err != nil && err != postgres.ErrNotFound {
-		return acquisitionReceipt{}, err
-	}
 	backpack, err := spendGrowthMaterial(ctx, tx, source, request, *spec.UnlockCost)
 	if err != nil {
 		return acquisitionReceipt{}, err
 	}
+	return s.grantCharacter(ctx, tx, backpack, source.AccountID, "character-copy", request, spec)
+}
+
+func (s *Service) grantCharacter(ctx context.Context, tx *sql.Tx, backpack assets.Writer, account, source, request string, spec TemplateSpec) (acquisitionReceipt, error) {
+	target, err := characters.LockFirstOfTemplate(ctx, tx, account, spec.Key)
+	if err != nil && err != postgres.ErrNotFound {
+		return acquisitionReceipt{}, err
+	}
 	if target.ID == "" {
 		name := []rune(spec.Name)
-		target, err = characters.Create(ctx, tx, source.AccountID, string(name[:min(24, len(name))])+"-"+rand.Text()[:6], template, spec.Initial)
+		target, err = characters.Create(ctx, tx, account, string(name[:min(24, len(name))])+"-"+rand.Text()[:6], spec.Key, spec.Initial)
 		if err != nil {
+			return acquisitionReceipt{}, err
+		}
+		if err := grantAffinityCosmetics(ctx, tx, s.profiles, account, spec.AffinityUnlocks, 1); err != nil {
 			return acquisitionReceipt{}, err
 		}
 		if s.objectives.tracksState(objectiveOwnedCharacters) {
 			var owned int
-			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM characters WHERE account_id=$1`, source.AccountID).Scan(&owned); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM characters WHERE account_id=$1`, account).Scan(&owned); err != nil {
 				return acquisitionReceipt{}, err
 			}
-			if err := s.objectives.recordState(ctx, tx, source.AccountID, objectiveOwnedCharacters, owned); err != nil {
+			if err := s.objectives.recordState(ctx, tx, account, objectiveOwnedCharacters, owned); err != nil {
 				return acquisitionReceipt{}, err
 			}
 		}
-		return acquisitionReceipt{CharacterID: target.ID, Template: template, Created: true, CopiesReceived: 1}, nil
+		return acquisitionReceipt{CharacterID: target.ID, Template: spec.Key, Created: true, CopiesReceived: 1}, nil
 	}
 	saved, err := readGrowthSave(target)
 	if err != nil {
@@ -60,7 +67,7 @@ func (s *Service) acquireGrowth(ctx context.Context, tx *sql.Tx, source characte
 		return acquisitionReceipt{}, postgres.ErrConflict
 	}
 	saved.Growth.DuplicateAcquisitions++
-	receipt := acquisitionReceipt{CharacterID: target.ID, Template: template, CopiesReceived: saved.Growth.copiesReceived()}
+	receipt := acquisitionReceipt{CharacterID: target.ID, Template: spec.Key, CopiesReceived: saved.Growth.copiesReceived()}
 	item := assets.ItemStack{Key: spec.ConstellationMaterial, Quantity: 1}
 	var points assets.WalletAmounts
 	if saved.Growth.DuplicateAcquisitions > maxRefinement {
@@ -69,7 +76,7 @@ func (s *Service) acquireGrowth(ctx context.Context, tx *sql.Tx, source characte
 		receipt.Currency = overflow.Currency
 		points = assets.WalletAmounts{overflow.Currency: overflow.Points}
 	}
-	delivery, err := backpack.DeliverReward(ctx, assets.GoldCurrency, "character-copy", request, points, []assets.ItemStack{item})
+	delivery, err := backpack.DeliverReward(ctx, assets.GoldCurrency, source, request, points, []assets.ItemStack{item})
 	if err != nil {
 		return acquisitionReceipt{}, err
 	}

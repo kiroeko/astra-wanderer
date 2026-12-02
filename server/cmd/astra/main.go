@@ -447,6 +447,7 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 			gameService.RunWorldCombatProjection(runCtx, localRooms, logger)
 		})
 		workers.Go(func() { gameService.RunQuestRoomProjection(runCtx, localRooms, logger) })
+		workers.Go(func() { gameService.RunGrowthRoomProjection(runCtx, localRooms, logger) })
 		workers.Go(func() { gameService.RunDungeonLifecycle(runCtx, localRooms, logger) })
 		workers.Go(func() { gameService.RunDungeonReturns(runCtx, host.Node, logger) })
 	}

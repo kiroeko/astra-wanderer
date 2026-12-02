@@ -12,8 +12,10 @@ import (
 	"slices"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -31,18 +33,24 @@ var errCollectionLocked = &httpapi.HTTPError{
 	Message: "a shared mechanism must unlock this collection",
 }
 
+var errCollectionSkill = &httpapi.HTTPError{
+	Status: http.StatusConflict, Code: "collection_exploration_skill_required",
+	Message: "the currently controlled character needs the required exploration skill",
+}
+
 type CollectionNodeView struct {
-	Key         string            `json:"key"`
-	Name        string            `json:"name"`
-	Kind        string            `json:"kind"`
-	Position    exploration.Point `json:"position"`
-	Height      int32             `json:"height,omitempty"`
-	Radius      int32             `json:"radius"`
-	Generation  int64             `json:"generation"`
-	Ready       bool              `json:"ready"`
-	Locked      bool              `json:"locked"`
-	PreviewItem assets.ItemStack  `json:"preview_item"`
-	AvailableAt *time.Time        `json:"available_at,omitempty"`
+	Key           string            `json:"key"`
+	Name          string            `json:"name"`
+	Kind          string            `json:"kind"`
+	Position      exploration.Point `json:"position"`
+	Height        int32             `json:"height,omitempty"`
+	Radius        int32             `json:"radius"`
+	Generation    int64             `json:"generation"`
+	Ready         bool              `json:"ready"`
+	Locked        bool              `json:"locked"`
+	RequiredSkill string            `json:"requires_exploration_skill,omitempty"`
+	PreviewItem   assets.ItemStack  `json:"preview_item"`
+	AvailableAt   *time.Time        `json:"available_at,omitempty"`
 }
 
 type CollectionReceipt struct {
@@ -74,9 +82,10 @@ func (s *Service) nearbyCollections(ctx context.Context, place lootLocation, pro
 	for index, node := range nodes {
 		keys = append(keys, node.Key)
 		indices[node.Key] = index
-		locked := node.RequiresMechanism != "" && !opened[node.RequiresMechanism]
+		locked := node.RequiresMechanism != "" && !opened[node.RequiresMechanism] ||
+			!s.canUseExplorationSkill(place.member.Actor, node.RequiresExplorationSkill)
 		views[index] = CollectionNodeView{Key: node.Key, Name: node.Name, Kind: node.Kind, Position: node.Position, Height: node.Height,
-			Radius: node.Radius, Generation: 1, Ready: !locked, Locked: locked,
+			Radius: node.Radius, Generation: 1, Ready: !locked, Locked: locked, RequiredSkill: node.RequiresExplorationSkill,
 			PreviewItem: assets.ItemStack{Key: node.Reward.Item, Quantity: node.Reward.Quantity}}
 	}
 	rows, err := s.Store.DB().QueryContext(ctx, `SELECT keys.key, COALESCE(state.generation,0), state.available_at,
@@ -120,6 +129,15 @@ func (s *Service) nearbyCollections(ctx context.Context, place lootLocation, pro
 		return nil, postgres.ErrNotFound
 	}
 	return slices.DeleteFunc(views, func(view CollectionNodeView) bool { return view.Key == "" }), nil
+}
+
+func (s *Service) canUseExplorationSkill(actor netcode.ActorState, skill string) bool {
+	if skill == "" {
+		return true
+	}
+	view := combat.ReadView(actor)
+	template, found := s.templates.lookup(view.GetCharacterTemplate())
+	return found && view.GetHealth() > 0 && template.ExplorationSkill.Key == skill
 }
 
 func collectionTime(value sql.NullTime) *time.Time {
@@ -216,6 +234,9 @@ func (s *Service) claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootL
 	}
 	if node.RequiresMechanism != "" && !opened[node.RequiresMechanism] {
 		return CollectionReceipt{}, errCollectionLocked
+	}
+	if !s.canUseExplorationSkill(place.member.Actor, node.RequiresExplorationSkill) {
+		return CollectionReceipt{}, errCollectionSkill
 	}
 	if !reachable {
 		return CollectionReceipt{}, errInteractionOutOfRange

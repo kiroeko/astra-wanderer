@@ -27,8 +27,9 @@ const (
 func (category Category) equipment() bool { return category == LightCone || category == Relic }
 
 type ItemDefinition struct {
-	Category  Category `json:"category"`
-	Protected bool     `json:"protected,omitempty"`
+	Category      Category        `json:"category"`
+	Protected     bool            `json:"protected,omitempty"`
+	EquipmentData json.RawMessage `json:"equipment_data,omitempty"`
 }
 
 type InventoryRules struct {
@@ -50,9 +51,11 @@ func (input InventoryRules) Normalize() (InventoryRules, error) {
 		rules.Limits[category] = limit
 	}
 	for key, item := range input.Items {
-		if !keys.Valid(key, 64) || rules.Limits[item.Category] == 0 || item.Protected && item.Category != Important {
+		if !keys.Valid(key, 64) || rules.Limits[item.Category] == 0 || item.Protected && item.Category != Important ||
+			len(item.EquipmentData) != 0 && (!item.Category.equipment() || !validEquipmentData(item.EquipmentData)) {
 			return InventoryRules{}, fmt.Errorf("invalid inventory item %q", key)
 		}
+		item.EquipmentData = append(json.RawMessage(nil), item.EquipmentData...)
 		rules.Items[key] = item
 	}
 	return rules, nil

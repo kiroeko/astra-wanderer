@@ -21,7 +21,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
-const showcaseSize = 8
+const showcaseSize = 9
 
 var errRenameItem = &httpapi.HTTPError{Status: http.StatusConflict, Code: "rename_item_missing",
 	Message: "the account does not have a name change item"}

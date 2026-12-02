@@ -8,10 +8,11 @@ import (
 )
 
 const (
-	MeleeAction            = 1
-	MinProjectileAction    = 8 // Lower action IDs belong to other combat commands.
-	MaxProjectileActions   = 8
-	MaxSpatialMeleeActions = 32
+	MeleeAction                 = 1
+	MinProjectileAction         = 8 // Lower action IDs belong to other combat commands.
+	MaxProjectileActions        = 8
+	MaxFighterProjectileActions = 2
+	MaxSpatialMeleeActions      = 32
 )
 
 // PlayerProfile carries the attributes understood by the current native
@@ -27,9 +28,31 @@ type PlayerProfile struct {
 	BeaconPrincipal string            `json:"beacon_principal,omitempty"`
 	// ProjectileActions comes from the admitted character's authored template.
 	ProjectileActions     []uint32            `json:"projectile_actions,omitempty"`
+	MeleeDamageBonus      int32               `json:"melee_damage_bonus,omitempty"`
 	RangedDamageBonus     int32               `json:"ranged_damage_bonus,omitempty"`
 	ProjectileDamageBonus map[uint32]int32    `json:"projectile_damage_bonus,omitempty"`
 	Formation             *FormationAdmission `json:"formation,omitempty"`
+}
+
+func (p *PlayerProfile) AddActionDamage(action uint32, damage int32) {
+	if damage == 0 {
+		return
+	}
+	if action == MeleeAction {
+		p.MeleeDamageBonus = min(1_000_000, p.MeleeDamageBonus+damage)
+		return
+	}
+	if p.ProjectileDamageBonus == nil {
+		p.ProjectileDamageBonus = make(map[uint32]int32)
+	}
+	p.ProjectileDamageBonus[action] = min(1_000_000, p.ProjectileDamageBonus[action]+damage)
+}
+
+func (p PlayerProfile) ActionDamageBonus(action uint32) int32 {
+	if action == MeleeAction {
+		return p.MeleeDamageBonus
+	}
+	return p.ProjectileDamageBonus[action]
 }
 
 // PassageCombat is generated solely by the expedition authority at a source
@@ -135,7 +158,7 @@ func (p PlayerProfile) Validate() error {
 	if err := ValidateProjectileActions(p.ProjectileActions); err != nil {
 		return err
 	}
-	if p.RangedDamageBonus < 0 || p.RangedDamageBonus > 1_000_000 {
+	if p.MeleeDamageBonus < 0 || p.MeleeDamageBonus > 1_000_000 || p.RangedDamageBonus < 0 || p.RangedDamageBonus > 1_000_000 {
 		return errors.New("ranged damage bonus is outside the supported range")
 	}
 	if len(p.ProjectileDamageBonus) > MaxProjectileActions {

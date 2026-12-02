@@ -91,6 +91,9 @@ func (s *Service) recordDefeatProgress(ctx context.Context, tx *sql.Tx, rewards 
 			Key: rewards.DefeatKey(defeat.Guard), At: rewards.OccurredAt, Characters: defeat.Contributors}); err != nil {
 			return err
 		}
+		if err := s.awardDefeatAffinity(ctx, tx, rewards, defeat); err != nil {
+			return err
+		}
 	}
 	return nil
 }

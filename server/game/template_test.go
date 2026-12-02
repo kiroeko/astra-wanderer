@@ -13,7 +13,7 @@ import (
 func TestTemplateCatalogKeepsIndependentProjections(t *testing.T) {
 	const initial = `{"level":1,"attributes":{"attack_damage":0},"designer":{"note":"kept"}}`
 	specs := []TemplateSpec{{Key: "starter", Name: "Starter", Initial: []byte(`{}`)},
-		{Key: "scout", Name: "Scout", Initial: []byte(initial), ProjectileActions: []uint32{11, 9},
+		{Key: "scout", Name: "Scout", Initial: []byte(initial), ProjectileActions: []uint32{9, 8},
 			UnlockCost: &backend.ItemStack{Key: "mark", Quantity: 2}}}
 	catalog, err := NewTemplateCatalog(specs)
 	if err != nil {
@@ -29,7 +29,7 @@ func TestTemplateCatalogKeepsIndependentProjections(t *testing.T) {
 	definitions[1].ProjectileActions[0] = 12
 	definitions[1].UnlockCost.Quantity = 999
 	current := catalog.Definitions()[1]
-	if string(current.Initial) != initial || current.UnlockCost.Quantity != 2 || !slices.Equal(current.ProjectileActions, []uint32{9, 11}) {
+	if string(current.Initial) != initial || current.UnlockCost.Quantity != 2 || !slices.Equal(current.ProjectileActions, []uint32{8, 9}) {
 		t.Fatalf("external modification changed the trusted template: %+v", current)
 	}
 	public = catalog.Public()
@@ -56,7 +56,7 @@ func TestCharacterAdmissionsShareEffectiveAttributesAndGrantAuthority(t *testing
 		if err != nil || json.Unmarshal(data, &profile) != nil || profile.Validate() != nil ||
 			profile.Attributes.MaxHealth == nil || profile.Attributes.Damage == nil || profile.Attributes.MoveSpeed == nil || profile.Attributes.Range == nil ||
 			*profile.Attributes.MaxHealth != 205 || *profile.Attributes.Damage != 1 ||
-			*profile.Attributes.MoveSpeed != 80 || *profile.Attributes.Range != 1000 || !slices.Equal(profile.ProjectileActions, []uint32{9}) {
+			*profile.Attributes.MoveSpeed != 80 || *profile.Attributes.Range != 1000 || !slices.Equal(profile.ProjectileActions, []uint32{8, 9}) {
 			t.Fatalf("admission did not resolve template grants and instance attributes: %s, %v", data, err)
 		}
 		return profile

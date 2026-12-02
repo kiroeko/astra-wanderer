@@ -136,6 +136,9 @@ func startSeamPursuitHost(t *testing.T, ctx context.Context, work, dsn, dll stri
 	if err := os.WriteFile(layout, []byte(seamPursuitMap), 0600); err != nil {
 		t.Fatal(err)
 	}
+	emblem := game.DefaultGrowthRules().Equipment[0]
+	emblem.Key, emblem.Name = "seam-emblem", "试炼徽章"
+	emblem.Cost = backend.ItemStack{Key: "seam-mark", Quantity: 1}
 	settings, err := json.Marshal(map[string]any{
 		"format_version": 1,
 		"database":       map[string]string{"dsn": dsn},
@@ -148,10 +151,7 @@ func startSeamPursuitHost(t *testing.T, ctx context.Context, work, dsn, dll stri
 			"enabled_modes":       []string{"expedition", "forest-chamber"},
 			"special_room_modes":  []string{"expedition"},
 			"character_templates": json.RawMessage(seamPursuitTemplates), "starting_character": "seam-alpha",
-			"growth": game.GrowthRules{PerLevel: game.GrowthBonus{Damage: 1}, Equipment: []game.EquipmentSpec{{
-				Key: "seam-emblem", Name: "试炼徽章", Slot: "badge", Cost: backend.ItemStack{Key: "seam-mark", Quantity: 1},
-				Bonus: game.GrowthBonus{Damage: 5},
-			}}},
+			"growth": game.GrowthRules{Equipment: []game.EquipmentSpec{emblem}},
 		},
 	})
 	if err != nil {

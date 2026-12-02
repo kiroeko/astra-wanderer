@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
@@ -164,7 +163,7 @@ func (s *Service) resolveDungeonFormation(ctx context.Context, db worldStateRead
 				return combat.FormationAdmission{}, err
 			}
 			formation.Members = append(formation.Members, combat.FormationMember{
-				ID: dungeonTrialIDPrefix + trial.Key, Template: trial.Template, Profile: trialProfile,
+				ID: dungeonTrialIDPrefix + trial.Key, Template: trial.Template, Profile: trialProfile, Trial: true,
 			})
 			continue
 		}
@@ -198,7 +197,7 @@ func (s *Service) prepareDungeonFormation(ctx context.Context, db dungeonReader,
 	}
 	for i := range formation.Members {
 		member := &formation.Members[i]
-		if strings.HasPrefix(member.ID, dungeonTrialIDPrefix) {
+		if member.Trial {
 			continue
 		}
 		health, err := readFormationHealth(ctx, db, account, member.ID)

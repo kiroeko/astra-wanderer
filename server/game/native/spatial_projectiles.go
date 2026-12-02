@@ -41,12 +41,11 @@ type spatialFlight struct {
 }
 
 func (w *spatialExpedition) canUseSpatialProjectile(action uint32, profile combat.PlayerProfile) bool {
-	skill, found := w.layout.RangedSkills[action]
-	return found && (!skill.RequiresGrant || slices.Contains(profile.ProjectileActions, action))
+	return w.layout.RangedSkills.Allows(action, profile.ProjectileActions)
 }
 
 func (w *spatialExpedition) spatialProjectileDamage(action uint32, profile combat.PlayerProfile) int32 {
-	return min(1_000_000, w.layout.RangedSkills[action].Damage+profile.RangedDamageBonus+profile.ProjectileDamageBonus[action])
+	return min(1_000_000, w.layout.RangedSkills[action].Damage+profile.RangedDamageBonus+profile.ActionDamageBonus(action))
 }
 
 func (w *spatialExpedition) spatialSkillViews(body *spatialFighter, profile combat.PlayerProfile) []*combat.ProjectileSkillView {

@@ -17,10 +17,9 @@ const firstFormationActor netcode.ActorID = 1 << 30
 
 type formationFighter struct {
 	combat.FormationMember
-	Actor        netcode.ActorID
-	ExitAfter    netcode.Tick
-	ParkedAt     netcode.Tick
-	ControlTicks uint64
+	Actor     netcode.ActorID
+	ExitAfter netcode.Tick
+	ParkedAt  netcode.Tick
 }
 
 type formationSeat struct {
@@ -31,9 +30,9 @@ type formationSeat struct {
 	Fighters        map[string]*formationFighter
 	LastCombat      netcode.Tick
 	Activity        *combat.ActivityPolicy
-	ControlSince    netcode.Tick
-	Recovery        *formationBeacon `json:",omitempty"`
-	BeaconPrincipal string           `json:",omitempty"`
+	Recovery        *formationBeacon    `json:",omitempty"`
+	Growth          *combat.GrowthLease `json:",omitempty"`
+	BeaconPrincipal string              `json:",omitempty"`
 }
 
 type formationExpedition struct {
@@ -146,7 +145,7 @@ func (w *formationExpedition) stageSeats(input netcode.TickInput, translated *ne
 			return err
 		}
 		f := profile.Formation
-		form := &formationSeat{ID: f.ID, Revision: f.Revision, Active: f.Active, Activity: profile.Activity, ControlSince: input.Tick, BeaconPrincipal: profile.BeaconPrincipal,
+		form := &formationSeat{ID: f.ID, Revision: f.Revision, Active: f.Active, Activity: profile.Activity, BeaconPrincipal: profile.BeaconPrincipal,
 			Fighters: make(map[string]*formationFighter, len(f.Members))}
 		for _, character := range f.Members {
 			form.Slots = append(form.Slots, character.ID)
@@ -299,6 +298,9 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 		}
 		form := w.forms[command.Actor]
 		if form != nil {
+			if form.Growth.Held(input.Tick) {
+				continue
+			}
 			if w.dungeon != nil && !w.livingFormation(form) {
 				continue
 			}
@@ -326,7 +328,7 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 			player.Move = netcode.Direction{}
 		}
 		if form := w.forms[player.Actor]; form != nil {
-			if w.dungeon != nil && !w.livingFormation(form) {
+			if form.Growth.Held(input.Tick) || w.dungeon != nil && !w.livingFormation(form) {
 				player.Move = netcode.Direction{}
 			}
 			player.Actor = form.Fighters[form.Active].Actor
@@ -367,7 +369,24 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 	if err := w.recoverAtBeacons(input.Players, &frame); err != nil {
 		return netcode.Frame{}, err
 	}
-	w.sampleControl(input.Players)
+	for i := range frame.Events {
+		event := &frame.Events[i]
+		if event.Kind == ArenaDefeatedEvent {
+			exploration.CaptureGuardRosters(event, func(actor netcode.ActorID) ([]string, bool) {
+				form := w.forms[actor]
+				if form == nil {
+					return nil, false
+				}
+				var roster []string
+				for _, id := range form.Slots {
+					if body := form.Fighters[id]; body != nil && !body.Trial {
+						roster = append(roster, id)
+					}
+				}
+				return roster, true
+			})
+		}
+	}
 	if err := w.progressDungeon(input.Tick, &frame); err != nil {
 		return netcode.Frame{}, err
 	}
@@ -376,19 +395,6 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 	}
 	w.projectFormation(&frame)
 	return frame, nil
-}
-
-func (w *formationExpedition) sampleControl(players []netcode.PlayerInput) {
-	for _, player := range players {
-		form := w.forms[player.Actor]
-		if !player.Observing || form == nil {
-			continue
-		}
-		active := form.Fighters[form.Active]
-		if index := slices.Index(w.players, active.Actor); index >= 0 && w.fighters[index].health > 0 {
-			active.ControlTicks++
-		}
-	}
 }
 
 func (w *formationExpedition) indexRewardSeats() {
@@ -414,12 +420,6 @@ func (w *formationExpedition) projectFormation(frame *netcode.Frame) {
 			progress.Dungeon = w.dungeon.view(w.layout.Dungeon, !w.livingFormation(form))
 		}
 		for id, fighter := range form.Fighters {
-			if fighter.ControlTicks != 0 {
-				if progress.Control == nil {
-					progress.Control = &combat.FormationControl{Since: form.ControlSince, Rate: w.rate, Ticks: make(map[string]uint64)}
-				}
-				progress.Control.Ticks[id] = fighter.ControlTicks
-			}
 			if index, found := indices[fighter.Actor]; found {
 				actor := &frame.Actors[index]
 				view := combat.ReadView(*actor)
@@ -484,6 +484,9 @@ func (w *formationExpedition) CaptureSeatTransfer(actor netcode.ActorID) ([]byte
 	form := w.forms[actor]
 	if form == nil {
 		return w.expedition.CaptureSeatTransfer(actor)
+	}
+	if form.Growth.Held(w.tick) {
+		return nil, netcode.ErrRoomBusy
 	}
 	raw, err := w.expedition.CaptureSeatTransfer(form.Fighters[form.Active].Actor)
 	if err != nil {

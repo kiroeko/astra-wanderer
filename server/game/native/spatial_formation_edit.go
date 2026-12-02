@@ -14,7 +14,8 @@ func (w *spatialExpedition) editSpatialFormation(payload []byte) netcode.RoomSig
 	rejected := netcode.RoomSignalResult{Rejected: true}
 	var edit combat.FormationEdit
 	if w.state.Dungeon != nil || w.layout.ForbidCharacterSwitch ||
-		json.Unmarshal(payload, &edit) != nil || edit.Formation.Validate() != nil {
+		json.Unmarshal(payload, &edit) != nil || edit.Formation.Validate() != nil ||
+		w.validateFormationProjectiles(edit.Formation) != nil {
 		return rejected
 	}
 	seat := w.state.Seats[edit.Seat]
@@ -22,6 +23,9 @@ func (w *spatialExpedition) editSpatialFormation(payload []byte) netcode.RoomSig
 		return rejected
 	}
 	form := seat.Formation
+	if form.Growth.Held(w.state.Tick) {
+		return rejected
+	}
 	next := edit.Formation
 	if next.Revision <= form.Revision {
 		return rejected
@@ -47,6 +51,10 @@ func (w *spatialExpedition) editSpatialFormation(payload []byte) netcode.RoomSig
 			bodies[i] = form.Bodies[index]
 		} else if parked, found := form.Benched[member.ID]; found {
 			bodies[i] = parked
+			bodies[i].FormationMember = member
+			stats := member.Profile.Attributes.Effective()
+			bodies[i].MaxHealth, bodies[i].Speed = *stats.MaxHealth, *stats.MoveSpeed
+			bodies[i].Health = min(bodies[i].Health, bodies[i].MaxHealth)
 		} else {
 			bodies[i] = spatialFormationBody{FormationMember: member, spatialFighter: w.newSpatialFighter(member.Profile, 0)}
 		}

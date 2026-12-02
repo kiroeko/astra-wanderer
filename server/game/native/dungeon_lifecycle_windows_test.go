@@ -56,12 +56,20 @@ func TestPostgresDungeonMatchCanWithdrawReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	equipment := "/v1/characters/" + first.character + "/growth/equipment"
+	var badge struct {
+		Instance string `json:"instance_id"`
+	}
+	fixture.call(t, http.MethodPost, equipment+"/craft", first.session.AccessToken,
+		map[string]string{"item": "trail-emblem"}, &badge, http.StatusOK, "craft-ready-badge")
+	if badge.Instance == "" {
+		t.Fatal("missing crafted light cone")
+	}
 	fixture.call(t, http.MethodPost, equipment, first.session.AccessToken,
-		map[string]string{"slot": "badge", "item": "trail-emblem"}, nil, http.StatusOK, "equip-ready-badge")
+		map[string]string{"slot": "light-cone", "item": badge.Instance}, nil, http.StatusOK, "equip-ready-badge")
 	fixture.call(t, http.MethodPost, decision, first.session.AccessToken, map[string]any{"accept": true,
 		"selection": game.DungeonSelection{Slots: []game.DungeonSlot{{Character: first.character}}}}, nil, http.StatusOK)
 	fixture.call(t, http.MethodPost, equipment, first.session.AccessToken,
-		map[string]string{"slot": "badge", "item": ""}, nil, http.StatusOK, "unequip-ready-badge")
+		map[string]string{"slot": "light-cone", "item": ""}, nil, http.StatusOK, "unequip-ready-badge")
 	if _, err := fixture.store.DB().ExecContext(ctx, `INSERT INTO player_character_vitals(character_id,health) VALUES($1,137)
 		ON CONFLICT (character_id) DO UPDATE SET health=EXCLUDED.health`, first.character); err != nil {
 		t.Fatal(err)

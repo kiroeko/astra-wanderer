@@ -102,6 +102,15 @@ func (s *Service) registerQuests(routes GameplayRoutes) {
 					view.Status = "locked"
 				}
 			}
+			if view.Status != "completed" && view.Status != "locked" {
+				met, err := s.questAffinityMet(r.Context(), s.Store.DB(), user.ID, quest.Key)
+				if err != nil {
+					return err
+				}
+				if !met {
+					view.Status = "locked"
+				}
+			}
 			views = append(views, view)
 		}
 		return httpjson.OK(w, views, nil)
@@ -406,7 +415,7 @@ func (s *Service) advanceQuest(ctx context.Context, tx *sql.Tx, writer assets.Wr
 			Key: quest.Key, At: time.Now().UTC(), Account: account}); err != nil {
 			return questCursor{}, err
 		}
-		updated.RewardReceipt, err = grantQuestReward(ctx, tx, writer, account, quest, cursor.Attempt)
+		updated.RewardReceipt, err = s.grantQuestReward(ctx, tx, writer, account, quest, cursor.Attempt)
 		if err != nil {
 			return questCursor{}, err
 		}

@@ -46,4 +46,5 @@ func (s *Service) RegisterRoutes(routes GameplayRoutes) {
 	s.RegisterWorldObjectRoutes(routes)
 	s.registerHomeFurniture(routes)
 	s.RegisterGrowthRoutes(routes)
+	routes.ProtectRoom("POST /v1/rooms/{room}/character-growth", s.roomGrowth)
 }

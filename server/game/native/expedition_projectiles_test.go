@@ -154,7 +154,7 @@ func TestExpeditionArrowKeepsGrowthDamageAfterRestore(t *testing.T) {
 	lib := expeditionLibrary(t)
 	world := residencyWorld(t, lib, layout)
 	input := netcode.TickInput{Seats: []netcode.SeatChange{{Actor: 1, Join: true,
-		Initial: []byte(`{"ranged_damage_bonus":6,"projectile_actions":[9],"projectile_damage_bonus":{"8":8}}`)}},
+		Initial: []byte(`{"ranged_damage_bonus":6,"projectile_actions":[8,9],"projectile_damage_bonus":{"8":8}}`)}},
 		Players: []netcode.PlayerInput{{Actor: 1, Observing: true}}}
 	frame := residencyStep(t, world, input)
 	actor := residencyActor(t, frame, 1)

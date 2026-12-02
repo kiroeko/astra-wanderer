@@ -65,6 +65,7 @@ type Layout struct {
 	Parent                      string                `json:"parent,omitempty"`
 	Home                        bool                  `json:"home,omitempty"`
 	Furnishing                  *Furnishing           `json:"furnishing,omitempty"`
+	AffinityDevices             []AffinityDevice      `json:"affinity_devices,omitempty"`
 	Capacity                    int                   `json:"capacity"` // Authored default, or the effective value in room initial data.
 	Bounds                      Rect                  `json:"bounds"`
 	Camp                        Point                 `json:"camp"`
@@ -75,6 +76,7 @@ type Layout struct {
 	Blockers                    []Rect                `json:"blockers"`
 	Guards                      []Point               `json:"guards"`
 	GuardSpawnKeys              []string              `json:"guard_spawn_keys,omitempty"`
+	GuardAffinityExperience     map[string]int64      `json:"guard_affinity_experience,omitempty"`
 	Dungeon                     *DungeonScenario      `json:"dungeon,omitempty"` // compiled from the activity definition
 	CriticalEncounters          []CriticalEncounter   `json:"critical_encounters,omitempty"`
 	OrdinaryGuardRespawnSeconds uint32                `json:"ordinary_guard_respawn_seconds,omitempty"`
@@ -111,6 +113,7 @@ type MapView struct {
 	Indoor                bool                `json:"indoor"`
 	Home                  bool                `json:"home,omitempty"`
 	FurnitureItems        []FurnitureType     `json:"furniture_items,omitempty"`
+	AffinityDevices       []AffinityDevice    `json:"affinity_devices,omitempty"`
 	RevivalPoints         []RevivalPoint      `json:"revival_points,omitempty"`
 	CellSize              int32               `json:"cell_size"`
 	PuzzleDoors           bool                `json:"puzzle_doors,omitempty"`
@@ -176,6 +179,7 @@ func (m *Layout) View() (MapView, error) {
 	if m.Furnishing != nil {
 		view.FurnitureItems = slices.Clone(m.Furnishing.Items)
 	}
+	view.AffinityDevices = slices.Clone(m.AffinityDevices)
 	if m.Drop != nil {
 		view.PreviewGuardDrop = &GuardDropPreview{Key: m.Drop.Item, Quantity: m.Drop.Quantity}
 		for i := range m.Guards {
@@ -346,6 +350,9 @@ func (m Layout) compileCollision() (*CollisionCatalog, error) {
 	if err := m.validateFurnishing(); err != nil {
 		return nil, err
 	}
+	if err := m.validateAffinityDevices(); err != nil {
+		return nil, err
+	}
 	keys := make(map[string]bool, len(m.Portals))
 	for _, p := range m.Portals {
 		if !validKey(p.Key) || keys[p.Key] || !validLabel(p.Name) || !validKey(p.Destination) ||
@@ -372,6 +379,9 @@ func (m Layout) compileCollision() (*CollisionCatalog, error) {
 		return nil, fmt.Errorf("exploration map %q ordinary_guard_respawn_seconds exceeds one day", m.Key)
 	}
 	if err := m.validateGuardSpawnKeys(); err != nil {
+		return nil, err
+	}
+	if err := m.validateGuardAffinity(); err != nil {
 		return nil, err
 	}
 	if err := collision.indexPortals(m.Portals); err != nil {

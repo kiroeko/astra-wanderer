@@ -1,6 +1,7 @@
 package assets
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -14,8 +15,9 @@ import (
 )
 
 var (
-	ErrInventoryLimit = errors.New("inventory capacity reached")
-	ErrProtectedItem  = errors.New("item is protected from destruction")
+	ErrInventoryLimit  = errors.New("inventory capacity reached")
+	ErrProtectedItem   = errors.New("item is protected from destruction")
+	ErrEquipmentLocked = errors.New("equipment is locked")
 )
 
 type Stock struct {
@@ -25,10 +27,17 @@ type Stock struct {
 }
 
 type Equipment struct {
-	ID       string   `json:"id"`
-	Item     string   `json:"item"`
-	Category Category `json:"category"`
-	Level    int      `json:"level"`
+	ID       string          `json:"id"`
+	Item     string          `json:"item"`
+	Category Category        `json:"category"`
+	Level    int             `json:"level"`
+	Locked   bool            `json:"locked"`
+	Data     json.RawMessage `json:"data,omitempty"`
+}
+
+func validEquipmentData(data json.RawMessage) bool {
+	value := bytes.TrimSpace(data)
+	return len(value) > 0 && len(value) <= 32*1024 && value[0] == '{' && json.Valid(value)
 }
 
 type CategoryUse struct {
@@ -95,9 +104,7 @@ func (w Writer) addStock(ctx context.Context, item ItemStack, category Category)
 		for i := range ids {
 			ids[i] = rand.Text()
 		}
-		_, err := w.tx.ExecContext(ctx, `INSERT INTO asset_equipment (character_id,id,item_key,category)
-			SELECT $1,id,$2,$3 FROM unnest($4::varchar[]) id`, w.character, item.Key, category, ids)
-		return err
+		return w.insertEquipment(ctx, item.Key, category, ids, nil)
 	}
 	_, err := w.tx.ExecContext(ctx, `INSERT INTO item_stacks (character_id,item_key,quantity,category) VALUES ($1,$2,$3,$4)
 		ON CONFLICT (character_id,item_key) DO UPDATE SET quantity=item_stacks.quantity+EXCLUDED.quantity, category=EXCLUDED.category`, w.character, item.Key, item.Quantity, category)
@@ -181,7 +188,8 @@ func (w Writer) addWholeItem(ctx context.Context, item ItemStack) error {
 
 func ReadEquipment(ctx context.Context, query inventoryOwnerReader, character string, instances []string) ([]Equipment, error) {
 	var raw []byte
-	err := query.QueryRowContext(ctx, `SELECT COALESCE(json_agg(json_build_object('id',id,'item',item_key,'category',category,'level',level) ORDER BY id),'[]')
+	err := query.QueryRowContext(ctx, `SELECT COALESCE(json_agg(json_build_object(
+		'id',id,'item',item_key,'category',category,'level',level,'locked',locked,'data',data) ORDER BY id),'[]')
 		FROM asset_equipment WHERE character_id=$1 AND ($2::varchar[] IS NULL OR id=ANY($2))`, character, instances).Scan(&raw)
 	if err != nil {
 		return nil, err
@@ -229,29 +237,34 @@ func ReadBackpack(ctx context.Context, query inventoryReader, character string) 
 
 func (w Writer) Equipment(ctx context.Context, id string) (Equipment, error) {
 	var item Equipment
-	err := w.tx.QueryRowContext(ctx, `SELECT id,item_key,category,level FROM asset_equipment WHERE character_id=$1 AND id=$2`,
-		w.character, id).Scan(&item.ID, &item.Item, &item.Category, &item.Level)
+	err := w.tx.QueryRowContext(ctx, `SELECT id,item_key,category,level,locked,data FROM asset_equipment WHERE character_id=$1 AND id=$2`,
+		w.character, id).Scan(&item.ID, &item.Item, &item.Category, &item.Level, &item.Locked, &item.Data)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = postgres.ErrNotFound
 	}
 	return item, err
 }
 
+func (w Writer) insertEquipment(ctx context.Context, key string, category Category, ids []string, data json.RawMessage) error {
+	_, err := w.tx.ExecContext(ctx, `INSERT INTO asset_equipment (character_id,id,item_key,category,data)
+		SELECT $1,id,$2::text,$3,COALESCE($5::jsonb,(SELECT items->$2::text->'equipment_data' FROM asset_inventory_settings),'{}'::jsonb)
+		FROM unnest($4::varchar[]) id`, w.character, key, category, ids, data)
+	return err
+}
+
 // CraftEquipment records the newly created stock instance; recipes and their costs belong to gameplay.
-func (w Writer) CraftEquipment(ctx context.Context, key, receipt string) (Equipment, error) {
-	if w.tx == nil || !keys.Valid(key, 64) || !validReceipt("craft", receipt) {
+func (w Writer) CraftEquipment(ctx context.Context, key, receipt string, definition ItemDefinition) (Equipment, error) {
+	if w.tx == nil || !keys.Valid(key, 64) || !validReceipt("craft", receipt) || !definition.Category.equipment() ||
+		len(definition.EquipmentData) > 0 && !validEquipmentData(definition.EquipmentData) {
 		return Equipment{}, ErrInvalid
 	}
 	rules, err := w.inventoryRules(ctx)
 	if err != nil {
 		return Equipment{}, err
 	}
-	category := rules.Definition(key).Category
-	if definition, defined := rules.Items[key]; defined && !definition.Category.equipment() {
+	category := definition.Category
+	if registered, defined := rules.Items[key]; defined && registered.Category != category {
 		return Equipment{}, ErrInvalid
-	}
-	if !category.equipment() {
-		category = Relic
 	}
 	if w.shared {
 		used, err := countCategory(ctx, w.tx, w.character, category)
@@ -262,20 +275,24 @@ func (w Writer) CraftEquipment(ctx context.Context, key, receipt string) (Equipm
 			return Equipment{}, ErrInventoryLimit
 		}
 	}
-	item := Equipment{ID: rand.Text(), Item: key, Category: category, Level: 1}
-	if _, err := w.tx.ExecContext(ctx, `INSERT INTO asset_equipment (character_id,id,item_key,category) VALUES ($1,$2,$3,$4)`,
-		w.character, item.ID, key, category); err != nil {
+	id := rand.Text()
+	if err := w.insertEquipment(ctx, key, category, []string{id}, definition.EquipmentData); err != nil {
 		return Equipment{}, err
 	}
-	err = recordItemChange(ctx, w.tx, w.character, "craft", receipt, ItemStack{Key: key, Quantity: 1})
-	return item, err
+	if err := recordItemChange(ctx, w.tx, w.character, "craft", receipt, ItemStack{Key: key, Quantity: 1}); err != nil {
+		return Equipment{}, err
+	}
+	return w.Equipment(ctx, id)
 }
 
-func (w Writer) UpgradeEquipment(ctx context.Context, id string, maximum int) error {
-	if w.tx == nil || !keys.Valid(id, 64) || maximum < 2 || maximum > 10000 {
+// SaveEquipment replaces the mutable state of one owned instance under the
+// backpack lock. The game checks its level, promotion and upgrade rules.
+func (w Writer) SaveEquipment(ctx context.Context, item Equipment) error {
+	if w.tx == nil || !keys.Valid(item.ID, 64) || item.Level < 1 || item.Level > 10000 || !validEquipmentData(item.Data) {
 		return ErrInvalid
 	}
-	result, err := w.tx.ExecContext(ctx, `UPDATE asset_equipment SET level=level+1 WHERE character_id=$1 AND id=$2 AND level<$3`, w.character, id, maximum)
+	result, err := w.tx.ExecContext(ctx, `UPDATE asset_equipment SET level=$3,locked=$4,data=$5::jsonb WHERE character_id=$1 AND id=$2`,
+		w.character, item.ID, item.Level, item.Locked, item.Data)
 	return postgres.ChangedRevision(result, err)
 }
 
@@ -288,15 +305,17 @@ func (w Writer) DestroyEquipment(ctx context.Context, id, receipt string) (bool,
 	if found, err := w.readDelivery(ctx, source, receipt, id, &result); err != nil || found {
 		return false, err
 	}
-	var key string
-	err := w.tx.QueryRowContext(ctx, `DELETE FROM asset_equipment WHERE character_id=$1 AND id=$2 RETURNING item_key`, w.character, id).Scan(&key)
-	if postgres.IsMissing(err) {
-		return false, postgres.ErrNotFound
-	}
+	item, err := w.Equipment(ctx, id)
 	if err != nil {
 		return false, err
 	}
-	result = ItemStack{Key: key, Quantity: -1}
+	if item.Locked {
+		return false, ErrEquipmentLocked
+	}
+	if _, err := w.tx.ExecContext(ctx, `DELETE FROM asset_equipment WHERE character_id=$1 AND id=$2`, w.character, id); err != nil {
+		return false, err
+	}
+	result = ItemStack{Key: item.Item, Quantity: -1}
 	if err := recordItemChange(ctx, w.tx, w.character, source, receipt, result); err != nil {
 		return false, err
 	}

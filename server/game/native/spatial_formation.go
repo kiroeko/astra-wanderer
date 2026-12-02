@@ -26,17 +26,16 @@ type spatialFormationBody struct {
 	LastPosition  spatial.Point
 	LastSpace     uint32
 	WithdrawUntil netcode.Tick
-	ControlTicks  uint64
 	Motion        uint32
 }
 
 type spatialFormation struct {
-	ID           string
-	Revision     uint64
-	Active       int
-	ControlSince netcode.Tick
-	Bodies       []spatialFormationBody
-	Benched      map[string]spatialFormationBody `json:",omitempty"`
+	ID       string
+	Revision uint64
+	Active   int
+	Bodies   []spatialFormationBody
+	Benched  map[string]spatialFormationBody `json:",omitempty"`
+	Growth   *combat.GrowthLease             `json:",omitempty"`
 }
 
 func SpatialExpeditionBodies(seats int, layout *exploration.Layout) int {
@@ -81,6 +80,15 @@ func (w *spatialExpedition) newSpatialFighter(profile combat.PlayerProfile, acto
 	return fighter
 }
 
+func (w *spatialExpedition) validateFormationProjectiles(formation combat.FormationAdmission) error {
+	for _, member := range formation.Members {
+		if err := w.layout.RangedSkills.ValidateFighterActions(member.Profile.ProjectileActions); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (f *spatialFighter) setReady(action uint32, tick netcode.Tick) {
 	if f.Ready == nil {
 		f.Ready = make(map[uint32]netcode.Tick)
@@ -109,8 +117,8 @@ func (s *spatialSeat) alive() bool {
 	return slices.ContainsFunc(s.Formation.Bodies, func(body spatialFormationBody) bool { return body.Health > 0 })
 }
 
-func (w *spatialExpedition) createFormation(entry *combat.FormationAdmission, tick netcode.Tick) *spatialFormation {
-	f := &spatialFormation{ID: entry.ID, Revision: entry.Revision, ControlSince: tick, Bodies: make([]spatialFormationBody, len(entry.Members))}
+func (w *spatialExpedition) createFormation(entry *combat.FormationAdmission, _ netcode.Tick) *spatialFormation {
+	f := &spatialFormation{ID: entry.ID, Revision: entry.Revision, Bodies: make([]spatialFormationBody, len(entry.Members))}
 	for i, member := range entry.Members {
 		f.Bodies[i] = spatialFormationBody{FormationMember: member, spatialFighter: w.newSpatialFighter(member.Profile, 0)}
 		if entry.Active == member.ID {
@@ -127,7 +135,7 @@ func (w *spatialExpedition) nextFighterID() netcode.ActorID {
 	return id
 }
 
-func (w *spatialExpedition) advanceFormation(seat *spatialSeat, observing bool) {
+func (w *spatialExpedition) advanceFormation(seat *spatialSeat) {
 	f := seat.Formation
 	if f == nil {
 		return
@@ -144,9 +152,6 @@ func (w *spatialExpedition) advanceFormation(seat *spatialSeat, observing bool) 
 				break
 			}
 		}
-	}
-	if observing && !w.state.Dungeon.frozen() && f.Bodies[f.Active].Health > 0 {
-		f.Bodies[f.Active].ControlTicks++
 	}
 }
 
@@ -181,12 +186,6 @@ func (w *spatialExpedition) appendSeatActors(actors []netcode.ActorState, id net
 		Dungeon: w.state.Dungeon.view(w.layout.Dungeon, !seat.alive())}
 	addProgress := func(body *spatialFormationBody) {
 		progress.Health[body.ID] = body.Health
-		if body.ControlTicks != 0 {
-			if progress.Control == nil {
-				progress.Control = &combat.FormationControl{Since: f.ControlSince, Rate: w.config.TicksPerSecond, Ticks: make(map[string]uint64)}
-			}
-			progress.Control.Ticks[body.ID] = body.ControlTicks
-		}
 	}
 	for _, body := range f.Benched {
 		addProgress(&body)
@@ -230,6 +229,9 @@ func (w *spatialExpedition) CaptureSeatTransfer(id netcode.ActorID) ([]byte, err
 		return nil, netcode.ErrSignalRejected
 	}
 	f := seat.Formation
+	if f.Growth.Held(w.state.Tick) {
+		return nil, netcode.ErrRoomBusy
+	}
 	profile := combat.FormationAdmission{ID: f.ID, Revision: f.Revision, Active: f.Bodies[f.Active].ID,
 		Members: make([]combat.FormationMember, 0, len(f.Bodies))}
 	for i := range f.Bodies {
@@ -293,7 +295,7 @@ func (s *spatialSeat) validFormation(next netcode.ActorID, tick netcode.Tick, us
 		}
 		return nil
 	}
-	if f.Active < 0 || f.Active >= len(f.Bodies) || f.ControlSince > tick {
+	if f.Active < 0 || f.Active >= len(f.Bodies) {
 		return errors.New("invalid spatial formation checkpoint")
 	}
 	entry := combat.FormationAdmission{ID: f.ID, Revision: f.Revision, Active: f.Bodies[f.Active].ID}

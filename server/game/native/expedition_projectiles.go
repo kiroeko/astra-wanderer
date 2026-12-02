@@ -72,8 +72,7 @@ func (p *expeditionProjectiles) clearSeat(seat int) {
 }
 
 func (p *expeditionProjectiles) canUse(action uint32, grants []uint32) bool {
-	skill, exists := p.skills[action]
-	return exists && (!skill.RequiresGrant || slices.Contains(grants, action))
+	return p.skills.Allows(action, grants)
 }
 
 func (e *expedition) projectileDamage(seat int, action uint32) int32 {

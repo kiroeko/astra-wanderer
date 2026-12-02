@@ -292,8 +292,14 @@ func (w *spatialExpedition) join(change netcode.SeatChange) error {
 		if profile.Formation == nil || w.state.NextFighter >= spatialGuardBase {
 			return errors.New("spatial campaign admission requires a formation and an available body identity")
 		}
+		if err := w.validateFormationProjectiles(*profile.Formation); err != nil {
+			return err
+		}
 		seat.Formation = w.createFormation(profile.Formation, w.state.Tick)
 	} else {
+		if err := w.layout.RangedSkills.ValidateFighterActions(profile.ProjectileActions); err != nil {
+			return err
+		}
 		seat.DefaultProfile = profile
 		seat.DefaultFighter = w.newSpatialFighter(profile, change.Actor)
 	}
@@ -364,12 +370,8 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 		}
 	}
 	if w.layout.UsesSpatialFormation() {
-		seen := make(map[netcode.ActorID]bool, len(input.Players))
-		for _, player := range input.Players {
-			seen[player.Actor] = player.Observing
-		}
 		for _, id := range slices.Sorted(maps.Keys(w.state.Seats)) {
-			w.advanceFormation(w.state.Seats[id], seen[id])
+			w.advanceFormation(w.state.Seats[id])
 		}
 	}
 	results := w.applySpatialSignals(input)
@@ -388,7 +390,7 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 		}
 		w.connectedPlayers++
 		previous := seat.Position
-		if player.Position != nil && seat.fighter().Health > 0 {
+		if player.Position != nil && seat.fighter().Health > 0 && (seat.Formation == nil || !seat.Formation.Growth.Held(input.Tick)) {
 			point := spatial.Point{X: player.Position.X, Y: player.Position.Y, Z: player.Position.Z}
 			if point != previous && seat.allowsActivity(point) {
 				allowed, vault := w.positionVerdict(previous, point, seat, w.worldObjects.active)
@@ -420,6 +422,7 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 	for i, command := range input.Commands {
 		seat := w.state.Seats[command.Actor]
 		if seat == nil || seat.fighter().Health <= 0 || dungeon.frozen() ||
+			seat.Formation != nil && seat.Formation.Growth.Held(input.Tick) ||
 			seat.Formation != nil && command.ControlledActor != seat.fighter().Actor {
 			continue
 		}
@@ -443,6 +446,10 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 				frame.CommandApplied[i] = true
 			}
 		} else if attack, found := w.attacks[command.Kind]; found {
+			grants := seat.profile().ProjectileActions
+			if command.Kind != combat.MeleeAction && len(grants) > 0 && !slices.Contains(grants, command.Kind) {
+				continue
+			}
 			if len(command.Payload) == 1 && command.Payload[0] <= 3 && w.actionReady(command, seat, i, &frame) {
 				w.attack(command, seat, attack, &frame.Events)
 				frame.CommandApplied[i] = true
@@ -514,7 +521,8 @@ func (w *spatialExpedition) attack(command netcode.Command, seat *spatialSeat, a
 	seat.LastCombat = w.state.Tick
 	base := (combat.FighterAttributes{}).Effective()
 	stats := seat.profile().Attributes.Effective()
-	damage := int32(min(1_000_000, (int64(attack.Damage)*int64(*stats.Damage)+int64(*base.Damage)/2)/int64(*base.Damage)))
+	damage := int32(min(1_000_000, (int64(attack.Damage)*int64(*stats.Damage)+int64(*base.Damage)/2)/int64(*base.Damage)+
+		int64(seat.profile().ActionDamageBonus(command.Kind))))
 	event := netcode.WorldEvent{Kind: 3, Source: fighter.Actor}
 	if command.Sequence != 0 {
 		event.Origin = command.PredictionOrigin(0)
@@ -622,6 +630,19 @@ func (w *spatialExpedition) recordSpatialGuardDefeat(id uint32, seat, fighter ne
 	event := exploration.GuardDefeatAt(netcode.WorldEvent{Kind: ArenaDefeatedEvent, Source: fighter,
 		Target: spatialGuardBase + netcode.ActorID(id)}, netcode.SpatialPosition{X: position.X, Y: position.Y, Z: position.Z},
 		w.regionSpaces[w.guardRegion[id]], seat, contributors, level)
+	exploration.CaptureGuardRosters(&event, func(actor netcode.ActorID) ([]string, bool) {
+		joined := w.state.Seats[actor]
+		if joined == nil || joined.Formation == nil {
+			return nil, false
+		}
+		var roster []string
+		for _, body := range joined.Formation.Bodies {
+			if !body.Trial {
+				roster = append(roster, body.ID)
+			}
+		}
+		return roster, true
+	})
 	if !w.layout.PublishesSpatialGuardDefeats() {
 		event.Recipients = &netcode.EventRecipients{Only: []netcode.ActorID{}}
 	}

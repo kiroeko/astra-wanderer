@@ -14,6 +14,7 @@ import (
 const (
 	OrdinaryArrowAction = 8
 	ChargedArrowAction  = 9
+	BurstAction         = 10
 )
 
 // RangedSkill describes one projectile skill in map units and milliseconds.
@@ -29,6 +30,26 @@ type RangedSkill struct {
 
 // RangedSkills maps the room action ID to the trajectory emitted by that skill.
 type RangedSkills map[uint32]RangedSkill
+
+func (s RangedSkills) Allows(action uint32, grants []uint32) bool {
+	skill, found := s[action]
+	return found && (!skill.RequiresGrant || slices.Contains(grants, action))
+}
+
+// ValidateFighterActions bounds the combination of shared map actions and
+// template grants used to reserve the room's projectile space.
+func (s RangedSkills) ValidateFighterActions(grants []uint32) error {
+	available := 0
+	for action := range s {
+		if s.Allows(action, grants) {
+			available++
+		}
+	}
+	if available > combat.MaxFighterProjectileActions {
+		return fmt.Errorf("a fighter has %d ranged actions on this map, maximum %d", available, combat.MaxFighterProjectileActions)
+	}
+	return nil
+}
 
 func (m Layout) ProjectileSkills() RangedSkills {
 	if m.RangedSkills != nil || m.Spatial != nil {
@@ -72,6 +93,7 @@ func DefaultRangedSkills() RangedSkills {
 	return RangedSkills{
 		OrdinaryArrowAction: {Key: "ordinary-bow", Speed: 24_000, LifetimeMS: 500, CooldownMS: 1_000, Damage: 24},
 		ChargedArrowAction:  {Key: "charged-bow", RequiresGrant: true, Speed: 24_000, LifetimeMS: 6_000, CooldownMS: 8_000, ChargeMS: 1_000, Damage: 55},
+		BurstAction:         {Key: "burst", RequiresGrant: true, Speed: 24_000, LifetimeMS: 500, CooldownMS: 12_000, Damage: 65},
 	}
 }
 
@@ -90,7 +112,7 @@ func (s RangedSkills) validate() error {
 		}
 		keys[skill.Key] = true
 	}
-	return nil
+	return s.ValidateFighterActions(nil)
 }
 
 func (s RangedSkill) validate() error {
@@ -104,11 +126,16 @@ func (s RangedSkill) validate() error {
 // ProjectileCapacity reserves all flights that legal commands can leave in the
 // air. Rounding both durations up to whole ticks cannot increase this bound.
 func (s RangedSkills) ProjectileCapacity(seats int) int {
-	var perSeat int
+	largest, other := 0, 0
 	for _, skill := range s {
-		perSeat += skill.MaxLiveFlights()
+		switch flights := skill.MaxLiveFlights(); {
+		case flights >= largest:
+			largest, other = flights, largest
+		case flights > other:
+			other = flights
+		}
 	}
-	return seats * perSeat
+	return seats * (largest + other)
 }
 
 func (s RangedSkill) MaxLiveFlights() int {
@@ -116,7 +143,7 @@ func (s RangedSkill) MaxLiveFlights() int {
 }
 
 func (s RangedSkills) ProjectileChanges(seats int) int {
-	return s.ProjectileCapacity(seats) + len(s)*seats // Existing flights plus the launches possible this tick.
+	return s.ProjectileCapacity(seats) + min(len(s), combat.MaxFighterProjectileActions)*seats
 }
 
 // CheckProjectileCapacity runs when the layout is built and again when the

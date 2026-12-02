@@ -137,7 +137,7 @@ func (d DungeonRule) Compile(layout *exploration.Layout, start PlayerStart, layo
 		d.Quota.Reset != "weekly" && (d.Quota.Reset != "event" || d.Schedule == nil)) {
 		return nil, fmt.Errorf("invalid dungeon reward quota")
 	}
-	if err := d.Lineup.validate(templates); err != nil {
+	if err := d.Lineup.validate(templates, layout.ProjectileSkills()); err != nil {
 		return nil, err
 	}
 	used := make(map[string]bool, len(d.Entrances))
@@ -389,7 +389,7 @@ func (l *DungeonLineup) clone() *DungeonLineup {
 	return &copy
 }
 
-func (l *DungeonLineup) validate(templates TemplateCatalog) error {
+func (l *DungeonLineup) validate(templates TemplateCatalog, skills exploration.RangedSkills) error {
 	if l == nil {
 		return nil
 	}
@@ -402,8 +402,12 @@ func (l *DungeonLineup) validate(templates TemplateCatalog) error {
 		if !keys.Valid(trial.Key, 48) || trials[trial.Key] || !templateKnown {
 			return fmt.Errorf("invalid dungeon trial character %q", trial.Key)
 		}
-		if _, err := trial.profile(); err != nil {
+		profile, err := trial.profile()
+		if err != nil {
 			return err
+		}
+		if err := skills.ValidateFighterActions(profile.ProjectileActions); err != nil {
+			return fmt.Errorf("dungeon trial %q: %w", trial.Key, err)
 		}
 		trials[trial.Key] = true
 	}

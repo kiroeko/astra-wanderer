@@ -44,6 +44,8 @@ func (w *spatialExpedition) applySpatialSignals(input netcode.TickInput) []netco
 	state := w.state.Dungeon
 	for i, signal := range input.Signals {
 		switch signal.Name {
+		case combat.GrowthSignal:
+			results[i] = w.updateSpatialGrowth(signal.Payload)
 		case combat.ActivitySignal:
 			results[i].Rejected = !w.updateSpatialActivity(signal.Payload)
 		case exploration.WorldRankSignal:

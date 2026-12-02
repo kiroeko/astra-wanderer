@@ -91,6 +91,7 @@ func encodeNativeProfile(profile combat.PlayerProfile) nativePlayerProfile {
 			*field.destination = *field.value
 		}
 	}
+	raw.damage = min(1_000_000, raw.damage+profile.MeleeDamageBonus)
 	return raw
 }
 

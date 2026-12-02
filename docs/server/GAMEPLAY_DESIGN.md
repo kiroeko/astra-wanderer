@@ -130,7 +130,7 @@ Godot 收到服务端发来的掉落后提供拾取操作。按拾取后显示�
 | `GET /v1/player-profiles/{player}` | 登录玩家按公开玩家 ID 读资料卡。 |
 | `GET /v1/player-profiles/{player}/showcase/{character}` | 读指定展示柜角色的只读详情。 |
 | `GET /v1/player-save/profile` | 读自己的资料卡和外观解锁列表。 |
-| `PATCH /v1/player-save/profile` | 修改传入的外观和签名，填写一次生日，或提交新的 `showcase` 排列。空字符串清除头像框、称号或相应展示位。 |
+| `PATCH /v1/player-save/profile` | 修改传入的外观和签名，填写一次生日，或提交新的九格 `showcase` 排列。空字符串清除头像框、称号或相应展示位。 |
 | `PATCH /v1/accounts/me` | 提交 `display_name`、上次读到的 `revision` 以及 `Idempotency-Key`。名字实际变化时扣一件改名道具。 |
 | `PUT /v1/admin/accounts/{account}/player-profile/signature-reset` | 有资料写权限的运营人员提交 `reason` 与 `Idempotency-Key` 后重置签名。 |
 | `PUT /v1/admin/accounts/{account}/player-profile/cosmetics/{kind}/{item}` | 使用同一运营权限、原因及幂等键发放已注册外观。 |
@@ -149,7 +149,7 @@ Godot 收到服务端发来的掉落后提供拾取操作。按拾取后显示�
 
 ### 角色养成
 
-探索奖励先提交到背包。角色成长读取账号在主角席位上的已入账材料，玩家选中培养对象后主动使用。每次操作在同一事务消耗材料、增加选中角色的经验并保存操作收据。新手教程和世界事件配置的玩家经验继续按账号累计。Godot 的「角色成长」显示每种材料的可用份数，可对选中角色使用一份。[角色成长](FIRST_RELEASE.md#角色成长) · [独立角色与共享背包回归](../../server/game/growth_postgres_test.go)
+角色消耗账号背包里的材料和金币升级、突破。养成读取角色实例和策划费用，要求脱战的命令由当前房间裁决。写入与资产回执同一事务提交，已入场的玩家收到最新属性。账号经验由任务和世界事件直接累计。[养成接口与生效顺序](CHARACTER_GROWTH.md) · [独立角色与共享背包回归](../../server/game/growth_postgres_test.go)
 
 角色获取根据同一模板的累计次数处理。首次创建 1 级实例，后续六次各发一份专用命座材料，从第八次开始发出一次抽取所需道具和指定积分。获取与命座提升各有独立回执。第八次的故障注入验证了扣费、次数、到账和回执一起回滚，并发同键重试只发一次。[角色获取与命座回归](../../server/game/growth_postgres_test.go)
 
@@ -157,11 +157,11 @@ Godot 收到服务端发来的掉落后提供拾取操作。按拾取后显示�
 
 `PUT /v1/rooms/{room}/formation` 提交入场角色 `character_id` 和已保存的 `formation_id`。可带 `character_ids` 一起调整这套常用队的有序成员。房间按自身权威战斗状态裁决，三维探索要求最近一次战斗已过五秒，退场及在途攻击已结束。房间接受后在存档中提交阵容和修订。若房间已接受且写入遇到中断，后续权威检查点可补写，较旧的检查点无法覆盖较新的阵容。切换出战队会保留角色在本房间内的血量和冷却。[在场换队验收](../../server/game/native/spatial_campaign_windows_test.go)
 
-好感度按权威模拟的实际操控时间计算。每个 tick 只为在线席位当前操控且存活的角色累计，退场中的角色和断线保留的席位暂停。一段入场内的累计随模拟检查点保存，持久事务只消费超过上次水位的部分。换地图或释放后重新入场获得新计数段，账号档案保存总时间。[切人与断线回归](../../server/game/native/formation_expedition_test.go) · [事务与恢复回归](../../server/game/character_bonds_postgres_test.go)
+击杀时，权威房间捕获本次战斗的贡献席和各席当时的出战名单。结算给每个贡献席名单里的自有角色发同量好感经验，每个角色和战果只能入账一次。待命角色也计入，试用角色跳过。经验在第 8 级的门槛处封顶，达到条件时同时记下账号外观解锁。[好感度与档案回归](../../server/game/character_affinity_postgres_test.go)
 
 当前操控角色阵亡后，战斗服在下一拍沿编队顺序切到下一名存活角色，原角色按退场规则继续保留自己的战斗因果。锁定主动换人的地图也执行这条规则。客户端用权威状态区分等待接手和全队阵亡，复活交互只在全队倒下时开放。[阵亡接手回归](../../server/game/native/formation_expedition_test.go)
 
-技能等级由角色模板绑定动作及升级材料。升级只影响配置的近战动作或单个投射物动作。正式入场将已保存的技能等级解析为战斗属性，房间检查点保留本次入场的投射物加成。客户端直接用快照里的有效伤害预测命中效果。[技能事务回归](../../server/game/growth_skills_postgres_test.go) · [战斗恢复回归](../../server/game/native/expedition_projectiles_test.go)
+普通攻击、战技和大招各自保存养成等级，共用该角色的逐级费用。命座加成在准备入场、脱战养成和战斗恢复时从养成等级统一计算。每条成长线的伤害增益作用于其配置的动作。探索技能随角色获得，地图可按该技能配置采集或开箱条件。[技能配置](CHARACTER_GROWTH.md#作者配置) · [技能事务回归](../../server/game/growth_skills_postgres_test.go)
 
 ## 信标安全区、存档和队伍复活
 

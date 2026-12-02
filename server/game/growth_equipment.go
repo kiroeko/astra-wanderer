@@ -3,6 +3,7 @@ package game
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"maps"
 	"net/http"
@@ -18,28 +19,107 @@ import (
 )
 
 var errEquipmentLevel = &httpapi.HTTPError{Status: http.StatusConflict, Code: "equipment_level_max",
-	Message: "this equipment has no further levels"}
+	Message: "this equipment has reached its current level limit"}
+var errEquipmentRefinement = &httpapi.HTTPError{Status: http.StatusConflict, Code: "equipment_refinement_max",
+	Message: "this light cone has reached maximum refinement"}
+var errEquipmentLocked = &httpapi.HTTPError{Status: http.StatusConflict, Code: "equipment_locked",
+	Message: "unlock the equipment before consuming or destroying it"}
 
 func (s *Service) registerEquipmentManagementRoutes(a PlayerRoutes, path string) {
-	for _, action := range []string{"destroy", "upgrade"} {
+	a.Protect("GET /v1/player-save/inventory/equipment/{instance}", func(w http.ResponseWriter, r *http.Request, caller identity.Identity) error {
+		result, err := s.growthEquipmentDetails(r.Context(), caller.ID, r.PathValue("instance"))
+		return httpjson.OK(w, result, err)
+	})
+	a.Protect("POST "+path+"/equipment/craft", func(w http.ResponseWriter, r *http.Request, caller identity.Identity) error {
+		var input struct {
+			Item string `json:"item"`
+		}
+		if err := httpjson.Read(w, r, &input); err != nil {
+			return err
+		}
+		result, err := s.mutatePlayerGrowth(r, caller, growthRequest{
+			Character: r.PathValue("character"), Operation: "equipment-craft", Item: input.Item,
+		})
+		return httpjson.OK(w, result, err)
+	})
+	for _, action := range []string{"destroy", "upgrade", "breakthrough", "refine", "lock"} {
 		a.Protect("POST "+path+"/equipment/{instance}/"+action, func(w http.ResponseWriter, r *http.Request, caller identity.Identity) error {
-			instance := r.PathValue("instance")
-			if !keys.Valid(instance, 64) {
-				return postgres.ErrInvalid
+			request := growthRequest{Character: r.PathValue("character"), Operation: "equipment-" + action, Item: r.PathValue("instance")}
+			if action == "upgrade" || action == "refine" || action == "lock" {
+				var input struct {
+					Materials []assets.ItemStack `json:"materials,omitempty"`
+					Sources   []string           `json:"sources,omitempty"`
+					Locked    *bool              `json:"locked,omitempty"`
+				}
+				if err := httpjson.Read(w, r, &input); err != nil {
+					return err
+				}
+				request.Materials, request.Sources, request.Locked = input.Materials, input.Sources, input.Locked
 			}
-			result, err := s.mutateGrowth(r.Context(), caller.ID, r.Header.Get("Idempotency-Key"), growthRequest{
-				Character: r.PathValue("character"), Operation: "equipment-" + action, Item: instance,
-			})
+			result, err := s.mutatePlayerGrowth(r, caller, request)
 			return httpjson.OK(w, result, err)
 		})
 	}
 }
 
-func (g characterGrowth) validateEquipment() error {
-	for slot, id := range g.Equipment {
-		if !keys.Valid(slot, 32) || !keys.Valid(id, 64) {
-			return errors.New("character equipment references an invalid slot or instance")
+type equipmentGrowthView struct {
+	growthGear
+	MaterialExperience int64                   `json:"material_experience"`
+	NextLevel          *LevelPrice             `json:"next_level,omitempty"`
+	NextBreakthrough   *growthBreakthroughView `json:"next_breakthrough,omitempty"`
+	RefinementGold     []int64                 `json:"refinement_gold,omitempty"`
+}
+
+func (s *Service) growthEquipmentDetails(ctx context.Context, account, instance string) (equipmentGrowthView, error) {
+	if !keys.Valid(instance, 64) {
+		return equipmentGrowthView{}, postgres.ErrInvalid
+	}
+	db := s.Store.DB()
+	bag, err := assets.AccountBackpack(ctx, db, account)
+	if err != nil {
+		return equipmentGrowthView{}, err
+	}
+	items, err := assets.ReadEquipment(ctx, db, bag, []string{instance})
+	if err != nil {
+		return equipmentGrowthView{}, err
+	}
+	if len(items) == 0 {
+		return equipmentGrowthView{}, postgres.ErrNotFound
+	}
+	item := items[0]
+	spec, found := s.growth.equipment(item.Item)
+	if !found {
+		return equipmentGrowthView{}, postgres.ErrNotFound
+	}
+	progress, err := gearProgress(item, spec)
+	if err != nil {
+		return equipmentGrowthView{}, err
+	}
+	result := equipmentGrowthView{growthGear: describeEquipment(item, spec, progress),
+		MaterialExperience: progress.materialExperience(spec)}
+	prices := s.growth.equipmentPrices(spec)
+	if item.Level < result.LevelLimit {
+		result.NextLevel = &prices.Levels[item.Level-1]
+	}
+	if item.Category == assets.LightCone {
+		if stage := progress.Breakthrough; stage < growthStages {
+			result.NextBreakthrough = &growthBreakthroughView{Level: result.LevelLimit, PlayerLevel: s.growth.BreakthroughPlayerLevels[stage],
+				Materials: spec.Breakthroughs[stage], Gold: prices.BreakthroughGold[stage]}
 		}
+		for _, step := range spec.Refinement[progress.Refinement:] {
+			result.RefinementGold = append(result.RefinementGold, step.Gold)
+		}
+	}
+	return result, nil
+}
+
+func (g characterGrowth) validateEquipment() error {
+	seen := make(map[string]bool, len(g.Equipment))
+	for slot, id := range g.Equipment {
+		if !slices.Contains(equipmentSlots[:], slot) || !keys.Valid(id, 64) || seen[id] {
+			return errors.New("character equipment references an invalid or repeated instance")
+		}
+		seen[id] = true
 	}
 	return nil
 }
@@ -71,96 +151,129 @@ func readGrowthEquipment(ctx context.Context, db worldStateReader, character cha
 	return saved, nil
 }
 
-func (g GrowthRules) equippedItems(growth characterGrowth) []growthGear {
-	result := make([]growthGear, 0, len(growth.Equipment))
-	for _, spec := range g.Equipment {
-		id := growth.Equipment[spec.Slot]
-		item := growth.Owned[id]
-		if id != "" && item.Item == spec.Key {
-			result = append(result, growthGear{Slot: spec.Slot, Item: spec.Key, Name: spec.Name, InstanceID: id, Level: item.Level})
-		}
+func equipmentDetails(item assets.Equipment, spec EquipmentSpec) (growthGear, error) {
+	progress, err := gearProgress(item, spec)
+	if err != nil {
+		return growthGear{}, err
+	}
+	return describeEquipment(item, spec, progress), nil
+}
+
+func describeEquipment(item assets.Equipment, spec EquipmentSpec, progress equipmentGrowth) growthGear {
+	result := growthGear{Slot: spec.Slot, Item: spec.Key, Name: spec.Name, InstanceID: item.ID, Level: item.Level,
+		LevelLimit: progress.limit(item.Category), Experience: progress.Experience, Refinement: progress.Refinement,
+		Rarity: spec.Rarity, Element: spec.Element, Locked: item.Locked}
+	if progress.Relic != nil {
+		result.Set = progress.Relic.Set
+		result.Main, result.Sub = relicAffixes(*progress.Relic, item.ID, item.Level)
 	}
 	return result
 }
 
-func (g GrowthRules) projectEquipmentOptions(view *growthView, growth characterGrowth, materials map[string]int64) {
-	byTemplate := make(map[string]string, len(growth.Owned))
-	for _, id := range slices.Sorted(maps.Keys(growth.Owned)) {
-		owned := growth.Owned[id]
-		if byTemplate[owned.Item] == "" {
-			byTemplate[owned.Item] = id
+func (g GrowthRules) equippedItems(growth characterGrowth) ([]growthGear, error) {
+	result := make([]growthGear, 0, len(growth.Equipment))
+	for _, slot := range equipmentSlots {
+		id := growth.Equipment[slot]
+		if id == "" {
+			continue
 		}
-	}
-	for _, id := range view.Equipment {
-		byTemplate[id.Item] = id.InstanceID
-	}
-	for _, spec := range g.Equipment {
-		id := byTemplate[spec.Key]
-		owned := growth.Owned[id]
-		option := growthGearOption{Slot: spec.Slot, Item: spec.Key, Name: spec.Name, Material: spec.Cost.Key,
-			Quantity: spec.Cost.Quantity, Owned: id != "", InstanceID: id, Level: owned.Level,
-			Available: id != "" || materials[spec.Cost.Key] >= spec.Cost.Quantity}
-		if upgrade := spec.Upgrade; id != "" && upgrade.MaxLevel > owned.Level {
-			option.Upgrade = &growthGearUpgrade{Material: upgrade.Cost.Key, Quantity: upgrade.Cost.Quantity,
-				Available: materials[upgrade.Cost.Key] >= upgrade.Cost.Quantity}
+		item, found := growth.Owned[id]
+		spec, known := g.equipment(item.Item)
+		if !found || !known || spec.Slot != slot {
+			return nil, postgres.ErrConflict
 		}
-		view.Options = append(view.Options, option)
+		row, err := equipmentDetails(item, spec)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, row)
 	}
+	return result, nil
 }
 
-func (s *Service) equipGrowth(ctx context.Context, tx *sql.Tx, character characters.Profile, receipt string, request growthRequest) (growthView, error) {
-	saved, err := readGrowthEquipment(ctx, tx, character, true)
+func (g GrowthRules) projectEquipmentOptions(view *growthView, growth characterGrowth, template TemplateSpec, materials map[string]int64) error {
+	for _, id := range slices.Sorted(maps.Keys(growth.Owned)) {
+		item := growth.Owned[id]
+		spec, found := g.equipment(item.Item)
+		if !found {
+			continue
+		}
+		row, err := equipmentDetails(item, spec)
+		if err != nil {
+			return err
+		}
+		view.Options = append(view.Options, growthGearOption{Slot: spec.Slot, Item: spec.Key, Name: spec.Name, Owned: true,
+			Available: spec.Element == "" || spec.Element == template.Element, InstanceID: item.ID, Level: item.Level, Equipment: &row})
+	}
+	for _, spec := range g.Equipment {
+		if spec.Cost.Quantity > 0 {
+			view.Options = append(view.Options, growthGearOption{Slot: spec.Slot, Item: spec.Key, Name: spec.Name,
+				Material: spec.Cost.Key, Quantity: spec.Cost.Quantity, Available: materials[spec.Cost.Key] >= spec.Cost.Quantity})
+		}
+	}
+	return nil
+}
+
+func (s *Service) equipGrowth(ctx context.Context, tx *sql.Tx, character characters.Profile, _ string, request growthRequest) (growthView, error) {
+	if !slices.Contains(equipmentSlots[:], request.Slot) {
+		return growthView{}, postgres.ErrInvalid
+	}
+	saved, err := readGrowthSave(character)
 	if err != nil {
 		return growthView{}, err
 	}
-	growth := saved.Growth
 	if request.Item == "" {
-		if growth.Equipment[request.Slot] == "" && !slices.ContainsFunc(s.growth.Equipment, func(spec EquipmentSpec) bool { return spec.Slot == request.Slot }) {
-			return growthView{}, postgres.ErrInvalid
-		}
-		delete(growth.Equipment, request.Slot)
+		delete(saved.Growth.Equipment, request.Slot)
 	} else {
-		instance := ""
-		key := request.Item
-		if owned, found := growth.Owned[request.Item]; found {
-			key, instance = owned.Item, request.Item
+		backpack, err := assets.LockCharacterTx(ctx, tx, character.ID)
+		if err != nil {
+			return growthView{}, err
 		}
-		spec, found := s.growth.equipment(key)
-		if !found || spec.Slot != request.Slot {
+		item, err := backpack.Equipment(ctx, request.Item)
+		if err != nil {
+			return growthView{}, err
+		}
+		spec, found := s.growth.equipment(item.Item)
+		template, _ := s.templates.lookup(character.Template)
+		if !found || spec.Slot != request.Slot || spec.Element != "" && spec.Element != template.Element {
 			return growthView{}, postgres.ErrInvalid
 		}
-		if current := growth.Equipment[request.Slot]; instance == "" && growth.Owned[current].Item == key {
-			instance = current
+		if _, err := gearProgress(item, spec); err != nil {
+			return growthView{}, err
 		}
-		if instance == "" {
-			for _, id := range slices.Sorted(maps.Keys(growth.Owned)) {
-				if growth.Owned[id].Item == key {
-					instance = id
-					break
-				}
-			}
+		if err := releaseEquipment(ctx, tx, character.AccountID, []string{item.ID}, character.ID); err != nil {
+			return growthView{}, err
 		}
-		if instance == "" {
-			writer, err := spendGrowthMaterial(ctx, tx, character, receipt, spec.Cost)
-			if err != nil {
-				return growthView{}, err
-			}
-			item, err := writer.CraftEquipment(ctx, spec.Key, receipt)
-			if err != nil {
-				return growthView{}, inventoryError(err)
-			}
-			instance = item.ID
+		item.Locked = true
+		if err := backpack.SaveEquipment(ctx, item); err != nil {
+			return growthView{}, err
 		}
-		if growth.Equipment == nil {
-			growth.Equipment = make(map[string]string)
+		if saved.Growth.Equipment == nil {
+			saved.Growth.Equipment = make(map[string]string)
 		}
-		growth.Equipment[spec.Slot] = instance
+		saved.Growth.Equipment[spec.Slot] = item.ID
 	}
-	updated, err := writeGrowthSave(ctx, tx, character, growth)
+	updated, err := writeGrowthSave(ctx, tx, character, saved.Growth)
 	if err != nil {
 		return growthView{}, err
 	}
 	return s.growthView(ctx, tx, updated)
+}
+
+func (s *Service) craftGrowthEquipment(ctx context.Context, tx *sql.Tx, character characters.Profile, receipt, key string) (growthGear, error) {
+	spec, found := s.growth.equipment(key)
+	if !found || spec.Cost.Quantity <= 0 {
+		return growthGear{}, postgres.ErrInvalid
+	}
+	writer, err := spendGrowthMaterial(ctx, tx, character, receipt, spec.Cost)
+	if err != nil {
+		return growthGear{}, err
+	}
+	item, err := writer.CraftEquipment(ctx, spec.Key, receipt, spec.assetDefinition())
+	if err != nil {
+		return growthGear{}, inventoryError(err)
+	}
+	return equipmentDetails(item, spec)
 }
 
 func (s *Service) changeOwnedEquipment(ctx context.Context, tx *sql.Tx, character characters.Profile, receipt string, request growthRequest) (growthView, error) {
@@ -169,42 +282,209 @@ func (s *Service) changeOwnedEquipment(ctx context.Context, tx *sql.Tx, characte
 		return growthView{}, err
 	}
 	if request.Operation == "equipment-destroy" {
-		if err := s.destroyEquipmentInstance(ctx, tx, writer, character.AccountID, request.Item, "growth/"+receipt); err != nil {
+		if err := s.destroyEquipmentInstance(ctx, tx, writer, character.AccountID, request.Item, receipt); err != nil {
 			return growthView{}, err
 		}
-		character, err = characters.ReadOwned(ctx, tx, character.AccountID, character.ID)
+		return s.readGrowthAfterEquipment(ctx, tx, character)
+	}
+	item, err := writer.Equipment(ctx, request.Item)
+	if err != nil {
+		return growthView{}, err
+	}
+	spec, found := s.growth.equipment(item.Item)
+	if !found {
+		return growthView{}, postgres.ErrInvalid
+	}
+	progress, err := gearProgress(item, spec)
+	if err != nil {
+		return growthView{}, err
+	}
+	var change *assets.Delivery
+	switch request.Operation {
+	case "equipment-lock":
+		if request.Locked == nil {
+			return growthView{}, postgres.ErrInvalid
+		}
+		item.Locked = *request.Locked
+	case "equipment-upgrade":
+		change, err = s.upgradeEquipment(ctx, tx, writer, character, receipt, request, &item, &progress, spec)
+	case "equipment-breakthrough":
+		err = s.breakEquipmentLimit(ctx, tx, character, receipt, item, &progress, spec)
+	case "equipment-refine":
+		err = s.refineEquipment(ctx, tx, writer, character, receipt, request, item, &progress, spec)
+	default:
+		err = postgres.ErrInvalid
+	}
+	if err != nil {
+		return growthView{}, err
+	}
+	item.Data, err = json.Marshal(progress)
+	if err != nil {
+		return growthView{}, err
+	}
+	if err := writer.SaveEquipment(ctx, item); err != nil {
+		return growthView{}, err
+	}
+	view, err := s.readGrowthAfterEquipment(ctx, tx, character)
+	view.Change = change
+	return view, err
+}
+
+func (s *Service) readGrowthAfterEquipment(ctx context.Context, tx *sql.Tx, character characters.Profile) (growthView, error) {
+	updated, err := characters.ReadOwned(ctx, tx, character.AccountID, character.ID)
+	if err != nil {
+		return growthView{}, err
+	}
+	return s.growthView(ctx, tx, updated)
+}
+
+func (s *Service) upgradeEquipment(ctx context.Context, tx *sql.Tx, writer assets.Writer, character characters.Profile, receipt string,
+	request growthRequest, item *assets.Equipment, progress *equipmentGrowth, spec EquipmentSpec) (*assets.Delivery, error) {
+	limit := progress.limit(item.Category)
+	if item.Level >= limit {
+		return nil, errEquipmentLevel
+	}
+	materials := s.growth.materials(string(item.Category))
+	experience, err := experienceFrom(materials, request.Materials)
+	if err != nil {
+		return nil, postgres.ErrInvalid
+	}
+	for _, id := range request.Sources {
+		source, err := equipmentMaterial(ctx, writer, *item, id)
 		if err != nil {
-			return growthView{}, err
+			return nil, err
 		}
-	} else {
-		owned, err := writer.Equipment(ctx, request.Item)
+		definition, found := s.growth.equipment(source.Item)
+		if !found {
+			return nil, postgres.ErrInvalid
+		}
+		state, err := gearProgress(source, definition)
 		if err != nil {
-			return growthView{}, err
+			return nil, err
 		}
-		spec, found := s.growth.equipment(owned.Item)
-		if !found || owned.Level >= spec.Upgrade.MaxLevel {
-			return growthView{}, errEquipmentLevel
-		}
-		if _, err := spendGrowthMaterial(ctx, tx, character, receipt, spec.Upgrade.Cost); err != nil {
-			return growthView{}, err
-		}
-		if err := writer.UpgradeEquipment(ctx, request.Item, spec.Upgrade.MaxLevel); err != nil {
-			return growthView{}, err
+		experience += state.materialExperience(definition)
+	}
+	if experience < 1 || experience > maxGrowthXP {
+		return nil, postgres.ErrInvalid
+	}
+	next, gold, overflow := progress.levels(*item).advance(s.growth.equipmentPrices(spec), limit, experience)
+	if next.Level == item.Level {
+		return nil, errNoLevelGain
+	}
+	if _, err := spendGrowthBundle(ctx, tx, character, receipt, gold, request.Materials); err != nil {
+		return nil, err
+	}
+	if err := s.consumeEquipment(ctx, tx, writer, character.AccountID, receipt, request.Sources); err != nil {
+		return nil, err
+	}
+	item.Level, progress.Experience = next.Level, next.Experience
+	progress.InvestedExperience += experience - overflow
+	if change := makeExperienceChange(materials, overflow); len(change) > 0 {
+		delivery, err := writer.DeliverReward(ctx, assets.GoldCurrency, "growth-change", receipt, nil, change)
+		return &delivery, err
+	}
+	return nil, nil
+}
+
+func (s *Service) breakEquipmentLimit(ctx context.Context, tx *sql.Tx, character characters.Profile, receipt string, item assets.Equipment,
+	progress *equipmentGrowth, spec EquipmentSpec) error {
+	if item.Category != assets.LightCone {
+		return postgres.ErrInvalid
+	}
+	if err := s.checkGrowthBreakthrough(ctx, tx, character.AccountID, progress.levels(item)); err != nil {
+		return err
+	}
+	stage := progress.Breakthrough
+	if _, err := spendGrowthBundle(ctx, tx, character, receipt, s.growth.equipmentPrices(spec).BreakthroughGold[stage], spec.Breakthroughs[stage]); err != nil {
+		return err
+	}
+	progress.Breakthrough++
+	return nil
+}
+
+func (s *Service) refineEquipment(ctx context.Context, tx *sql.Tx, writer assets.Writer, character characters.Profile, receipt string,
+	request growthRequest, item assets.Equipment, progress *equipmentGrowth, spec EquipmentSpec) error {
+	if item.Category != assets.LightCone || len(request.Sources) != 1 {
+		return postgres.ErrInvalid
+	}
+	if progress.Refinement == maxRefinement {
+		return errEquipmentRefinement
+	}
+	source, err := equipmentMaterial(ctx, writer, item, request.Sources[0])
+	if err != nil {
+		return err
+	}
+	if source.Item != item.Item {
+		return postgres.ErrInvalid
+	}
+	state, err := gearProgress(source, spec)
+	if err != nil {
+		return err
+	}
+	next := min(maxRefinement, progress.Refinement+1+state.Refinement)
+	var gold int64
+	for _, rank := range spec.Refinement[progress.Refinement:next] {
+		gold += rank.Gold
+	}
+	if _, err := spendGrowthBundle(ctx, tx, character, receipt, gold, nil); err != nil {
+		return err
+	}
+	if err := s.consumeEquipment(ctx, tx, writer, character.AccountID, receipt, request.Sources); err != nil {
+		return err
+	}
+	progress.Refinement = next
+	return nil
+}
+
+func equipmentMaterial(ctx context.Context, writer assets.Writer, target assets.Equipment, id string) (assets.Equipment, error) {
+	if target.ID == id {
+		return assets.Equipment{}, postgres.ErrInvalid
+	}
+	source, err := writer.Equipment(ctx, id)
+	if err != nil {
+		return assets.Equipment{}, err
+	}
+	if source.Locked {
+		return assets.Equipment{}, errEquipmentLocked
+	}
+	if source.Category != target.Category {
+		return assets.Equipment{}, postgres.ErrInvalid
+	}
+	return source, nil
+}
+
+func (s *Service) consumeEquipment(ctx context.Context, tx *sql.Tx, writer assets.Writer, account, receipt string, ids []string) error {
+	for i, id := range ids {
+		if _, err := writer.DestroyEquipment(ctx, id, growthReceipt(receipt, i)); err != nil {
+			return inventoryError(err)
 		}
 	}
-	return s.growthView(ctx, tx, character)
+	return releaseEquipment(ctx, tx, account, ids, "")
 }
 
 func (s *Service) destroyEquipmentInstance(ctx context.Context, tx *sql.Tx, writer assets.Writer, account, instance, receipt string) error {
 	destroyed, err := writer.DestroyEquipment(ctx, instance, receipt)
 	if err != nil || !destroyed {
+		return inventoryError(err)
+	}
+	if err := releaseEquipment(ctx, tx, account, []string{instance}, ""); err != nil {
 		return err
+	}
+	return s.clampSavedGearHealth(ctx, tx, account)
+}
+
+func releaseEquipment(ctx context.Context, tx *sql.Tx, account string, instances []string, except string) error {
+	if len(instances) == 0 {
+		return nil
 	}
 	ids, err := characters.LockOwnedIDs(ctx, tx, account)
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
+		if id == except {
+			continue
+		}
 		character, err := characters.ReadOwned(ctx, tx, account, id)
 		if err != nil {
 			return err
@@ -213,15 +493,50 @@ func (s *Service) destroyEquipmentInstance(ctx context.Context, tx *sql.Tx, writ
 		if err != nil {
 			return err
 		}
-		changed := false
-		for slot, id := range saved.Growth.Equipment {
-			if id == instance {
+		before := len(saved.Growth.Equipment)
+		for slot, instance := range saved.Growth.Equipment {
+			if slices.Contains(instances, instance) {
 				delete(saved.Growth.Equipment, slot)
-				changed = true
 			}
 		}
-		if changed {
+		if len(saved.Growth.Equipment) != before {
 			if _, err := writeGrowthSave(ctx, tx, character, saved.Growth); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Service) clampSavedGearHealth(ctx context.Context, tx *sql.Tx, account string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT c.id,v.health FROM characters c JOIN player_character_vitals v ON v.character_id=c.id
+		WHERE c.account_id=$1 AND v.health>0 ORDER BY c.id`, account)
+	if err != nil {
+		return err
+	}
+	health := make(map[string]int32)
+	for rows.Next() {
+		var id string
+		var value int32
+		if err := rows.Scan(&id, &value); err != nil {
+			rows.Close()
+			return err
+		}
+		health[id] = value
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, id := range slices.Sorted(maps.Keys(health)) {
+		member, err := s.ownedFormationProfile(ctx, tx, account, id)
+		if err != nil {
+			return err
+		}
+		maximum := *member.Profile.Attributes.MaxHealth
+		if health[id] > maximum {
+			if err := saveCharacterHealth(ctx, tx, account, id, maximum); err != nil {
 				return err
 			}
 		}

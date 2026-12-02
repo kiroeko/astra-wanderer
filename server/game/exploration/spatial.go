@@ -11,7 +11,7 @@ import (
 // PrepareSpatial compiles static indexes for a map or a replay's room data.
 func (m *Layout) PrepareSpatial() error {
 	if !validKey(m.Key) || !validLabel(m.Name) || m.Capacity < 1 || m.Capacity > netcode.MaxRoomPlayers ||
-		m.Spatial == nil || m.Furnishing != nil || m.Home || m.PlayerStart != nil ||
+		m.Spatial == nil || m.Furnishing != nil || m.Home || len(m.AffinityDevices) != 0 || m.PlayerStart != nil ||
 		len(m.SafeReturns)+len(m.Guards)+len(m.Blockers)+
 			len(m.CriticalEncounters)+len(m.CollisionLayers)+len(m.CollisionTransitions) != 0 ||
 		!validGuardDrop(m.Drop) || m.DropAudience != "" {
@@ -55,6 +55,9 @@ func (m *Layout) PrepareSpatial() error {
 		return fmt.Errorf("spatial map %q ordinary_guard_respawn_seconds exceeds one day", m.Key)
 	}
 	if err := m.validateGuardSpawnKeys(); err != nil {
+		return err
+	}
+	if err := m.validateGuardAffinity(); err != nil {
 		return err
 	}
 	collections, err := buildCollectionIndex(m.CollectionNodes, m.InterestGrid(), func(node CollectionNode) (uint32, bool) {

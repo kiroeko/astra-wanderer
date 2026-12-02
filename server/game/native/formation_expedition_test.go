@@ -236,10 +236,6 @@ func TestExpeditionFormationHandsOffControlWithoutHandingOffCombat(t *testing.T)
 			if err := json.Unmarshal(history[bravo.ID].SeatData, &progress); err != nil || progress.Health["alpha"] >= healthA {
 				t.Fatalf("withdrawn character's own damage was not retained: %+v, %v", progress, err)
 			}
-			if progress.Control == nil || progress.Control.Since != 1 || progress.Control.Rate != cfg.TicksPerSecond ||
-				progress.Control.Ticks["alpha"] != 2 || progress.Control.Ticks["bravo"] != 1+uint64(cfg.TicksPerSecond)-disconnectedTicks {
-				t.Fatalf("only the live controlled body should earn time across switches, disconnect and restore: %+v", progress.Control)
-			}
 		})
 	}
 }

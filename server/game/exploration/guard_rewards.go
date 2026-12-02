@@ -57,6 +57,13 @@ type GuardDefeat struct {
 	Guard        netcode.ActorID `json:"guard_actor"`
 	Spawn        string          `json:"spawn,omitempty"`
 	Contributors []string        `json:"contributors"`
+	Rosters      []GuardRoster   `json:"rosters,omitempty"`
+	Affinity     *int64          `json:"affinity_experience,omitempty"`
+}
+
+type GuardRoster struct {
+	Principal  string   `json:"principal"`
+	Characters []string `json:"characters"`
 }
 
 // GuardRewards fixes eligibility and ownership at the defeat tick. Delivery
@@ -87,6 +94,7 @@ func (m Layout) ResolveGuardRewards(batch netcode.RoomEvents, defeated uint32) (
 		finisher   netcode.ActorID
 		worldLevel uint32
 		credit     []string
+		rosters    []GuardRoster
 	}
 	var seen map[netcode.ActorID]seenDefeat
 	for _, event := range batch.Events {
@@ -98,14 +106,22 @@ func (m Layout) ResolveGuardRewards(batch netcode.RoomEvents, defeated uint32) (
 			return GuardRewards{}, errors.New("invalid exploration defeat payload")
 		}
 		var credited []string
+		var rosters []GuardRoster
 		for _, member := range batch.Members {
-			if member.Actor != 0 && slices.Contains(defeat.participants, member.Actor) {
+			if member.Actor != 0 && slices.Contains(defeat.Participants, member.Actor) {
 				credited = append(credited, member.Principal)
+				formation, found := defeat.Rosters[member.Actor]
+				if !found {
+					formation = []string{member.Principal}
+				}
+				rosters = append(rosters, GuardRoster{Principal: member.Principal, Characters: formation})
 			}
 		}
 		if existing, ok := seen[event.Target]; ok {
-			if existing.position != defeat.position || existing.space != defeat.space || existing.finisher != defeat.finisher || existing.worldLevel != defeat.worldLevel ||
-				!slices.Equal(existing.credit, credited) {
+			if existing.position != defeat.position || existing.space != defeat.Space || existing.finisher != defeat.Finisher || existing.worldLevel != defeat.WorldLevel ||
+				!slices.Equal(existing.credit, credited) || !slices.EqualFunc(existing.rosters, rosters, func(a, b GuardRoster) bool {
+				return a.Principal == b.Principal && slices.Equal(a.Characters, b.Characters)
+			}) {
 				return GuardRewards{}, ErrDropConflict
 			}
 			continue
@@ -113,10 +129,15 @@ func (m Layout) ResolveGuardRewards(batch netcode.RoomEvents, defeated uint32) (
 		if seen == nil {
 			seen = make(map[netcode.ActorID]seenDefeat)
 		}
-		seen[event.Target] = seenDefeat{position: defeat.position, space: defeat.space, finisher: defeat.finisher, worldLevel: defeat.worldLevel, credit: credited}
-		result.Defeats = append(result.Defeats, GuardDefeat{Guard: event.Target, Spawn: m.guardSpawn(event.Target), Contributors: credited})
+		seen[event.Target] = seenDefeat{position: defeat.position, space: defeat.Space, finisher: defeat.Finisher, worldLevel: defeat.WorldLevel, credit: credited, rosters: rosters}
+		spawn := m.guardSpawn(event.Target)
+		resolved := GuardDefeat{Guard: event.Target, Spawn: spawn, Contributors: credited, Rosters: rosters}
+		if reward, authored := m.GuardAffinityExperience[spawn]; authored {
+			resolved.Affinity = &reward
+		}
+		result.Defeats = append(result.Defeats, resolved)
 		if rule, boss := m.bossReward(event.Target); boss {
-			fallen := BossDefeat{Guard: event.Target, Position: defeat.position, Space: defeat.space, Reward: rule}
+			fallen := BossDefeat{Guard: event.Target, Position: defeat.position, Space: defeat.Space, Reward: rule}
 			for _, member := range batch.Members {
 				if member.Actor != 0 && member.State != netcode.MemberReserved {
 					fallen.Characters = append(fallen.Characters, member.Principal)
@@ -129,14 +150,14 @@ func (m Layout) ResolveGuardRewards(batch netcode.RoomEvents, defeated uint32) (
 			}
 			continue
 		}
-		items := m.rollGuardLoot(event.Target, defeat.worldLevel, result.DefeatKey(event.Target))
+		items := m.rollGuardLoot(event.Target, defeat.WorldLevel, result.DefeatKey(event.Target))
 		if len(items) == 0 {
 			continue
 		}
 		critical := m.isCriticalGuard(event.Target)
 		for _, member := range batch.Members {
 			if member.Actor == 0 || member.State == netcode.MemberReserved ||
-				m.DropAudience == DropForFinisher && member.Actor != defeat.finisher {
+				m.DropAudience == DropForFinisher && member.Actor != defeat.Finisher {
 				continue
 			}
 			character := member.Principal
@@ -144,7 +165,7 @@ func (m Layout) ResolveGuardRewards(batch netcode.RoomEvents, defeated uint32) (
 				key := fmt.Sprintf("%s/%d/%d/%d/%s/%s", batch.Room, batch.Epoch, batch.Tick, event.Target, character, item.Item)
 				digest := sha256.Sum256([]byte(key))
 				result.Drops = append(result.Drops, PersonalDrop{ID: hex.EncodeToString(digest[:]), Character: character,
-					Position: Point{X: defeat.position.X, Z: defeat.position.Z}, Height: defeat.position.Y, Space: defeat.space,
+					Position: Point{X: defeat.position.X, Z: defeat.position.Z}, Height: defeat.position.Y, Space: defeat.Space,
 					Reward: item.Drop, Direct: item.Direct || critical, Guard: event.Target})
 			}
 		}
@@ -181,6 +202,15 @@ func (m Layout) HasGuardRewardSource(key string) bool {
 		return slices.Contains(m.GuardSpawnKeys, key)
 	}
 	return slices.Contains(m.DungeonGuardKeys(), key)
+}
+
+func (m Layout) validateGuardAffinity() error {
+	for key, experience := range m.GuardAffinityExperience {
+		if !validKey(key) || !m.HasGuardRewardSource(key) || experience < 0 || experience > MaxPlayerXPAward {
+			return fmt.Errorf("map %q: invalid affinity experience for guard %q", m.Key, key)
+		}
+	}
+	return nil
 }
 
 func (m Layout) CanPreviewGuardDrop(actor netcode.ActorID) bool {

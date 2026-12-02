@@ -230,8 +230,8 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 | `host.exploration_config` | 探索地图目录文件的路径。省略时读取随程序编入的地图。启用的室内地图需要同时启用父地图，启用的传送门需要同时启用目的地。 [默认地图目录](../../server/game/exploration/layouts.json) · [地形层和预热配置](../network/WORLD_RESIDENCY.md#作者配置与预算) |
 | 探索地图 `home` | 设为 `true` 时该地图使用独立的家园来访和编辑权限。父地图使用可持久化的永久世界，家园可通过存档菜单进入。显式配置 `gameplay.enabled_modes` 时，把家园和父地图一起启用。 [家园准入](PLAYER_WORLDS.md#家园准入) |
 | 家园地图 `furnishing` | `capacity` 定义最多同时摆放的数量，`items` 列出允许摆放的背包物品键 `item` 和显示名 `name`。林地家园默认可摆放 128 件。家具仍走正常的物品发放渠道。 [家园家具](PLAYER_WORLDS.md#家园家具) |
-| `gameplay.character_templates` | 角色模板列表。每项包含唯一的 `key`、显示名 `name` 和存档对象 `initial`。`projectile_actions` 最多列出 8 个授予角色的投射物动作编号，例如 `[9]` 授予远射蓄力。只对当前地图定义的动作生效。带 `unlock_cost` 的模板在大厅的角色成长中消耗已确认材料获得，费用填写物品 `key` 和 `quantity`。命座材料用 `constellation_material` 配置，各模板使用独立键，省略时为 `constellation.<模板键>`。至少保留一个可直接创角的模板。[投射物配置](../network/WORLD_RESIDENCY.md#远程攻击配置) |
-| `gameplay.growth` | 可覆盖成长规则。`per_level` 和 `per_refinement` 填 `max_health` 与 `attack_damage` 增量。`equipment` 各项包含 `key`、`name`、`slot`、材料 `cost` 和属性 `bonus`。`upgrade` 可设 `max_level`、每级材料 `cost`、每级属性增量 `per_level`。角色武器由模板决定，装备槽保留给徽章、护符等装备。`experience_materials` 按物品键配置每份经验。`duplicate_overflow` 可指定第八次起返还的 `draw_item`、积分 `currency` 与每次发放的 `points`。默认发 1 个 `character-draw` 与 1 点 `character-exchange`。抽取道具和命座材料使用独立于角色获取费用的物品键。 [首版成长规则](FIRST_RELEASE.md#角色成长) |
+| `gameplay.character_templates` | 角色模板列表。每项含创角存档、星级、类型、固定武器外观、逐级属性、突破、技能与好感解锁。至少保留一个可直接创建的模板。带 `unlock_cost` 的模板可以花费指定道具获得。[角色模板](CHARACTER_GROWTH.md#作者配置) |
+| `gameplay.growth` | 配置角色、光锥、圣物费用、突破门槛、经验材料类别与面额、装备、套装、重复获得和好感经验。省略时加载服务端样例配置。[作者配置](CHARACTER_GROWTH.md#作者配置) |
 | `gameplay.arena_victory` | 演练击败目标 NPC 时，给每名参与角色发放 `gold` 和 `item`。可只写金币或只写物品，例如 `{"gold":40}`。金币和道具数量各不超过 1,000,000，至少一项大于零。 |
 | `gameplay.arena_recovery` | 默认 `false`。将 `arena` 列为允许直接开房的特殊玩法，同时启用 `host.cluster` 后，可设为 `true` 以恢复原房间、角色席位和近期战斗状态。各宿主需使用相同玩法配置。接管条件和恢复窗口见 [权威房间检查点](REPLAY.md#权威房间检查点)。 |
 | `gameplay.expedition_recovery` | 默认 `false`。启用时需要 `host.cluster` 和至少一个顶层远征地图。所有匹配入口和宿主使用相同配置后，个人世界的顶层房支持原房间接管。新宿主验证检查点、原席、访问权及已提交世界修订。超出检查点窗口或地图子房丢失时使用安全重进。 [个人世界恢复](PLAYER_WORLDS.md#断线与宿主更替) |
@@ -239,11 +239,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 模板 `initial.level` 为 1，初始经验、重复获得次数和命座均为零。当前战斗世界从 `initial.attributes` 读取 `max_health`（1 至 1,000,000）、`move_units_per_tick`（0 至 2,000）、`attack_damage` 和 `attack_range`（均为 0 至 1,000,000）。省略的战斗属性取相应世界的默认值。模板可以添加其他具名属性和玩法存档字段，例如 `attributes.fishing_luck` 或 `quests`。创角时原样保留这些字段，其计算语义由使用它的玩法定义。探索地图的守卫、阻挡和掉落读取所选地图目录。
 
-`gameplay.growth.favor_seconds_per_point` 指定当前操控角色每增加一点好感度所需的有效秒数。默认 60。存档保留实际操控总时长，成长视图按当前配置转换成点数。
-
-角色模板可配置 `skill_growth`。每项填写稳定的 `key`、显示名 `name`、`action`、`max_level`、每级的材料 `cost` 和伤害增量 `damage_per_level`。动作 `1` 对应近战，投射物动作与地图 `ranged_skills` 中的编号对应。技能从 1 级起算，等级和效果独立保存。配置升级项后，投射物仍沿用地图和角色原有的使用条件。
-
-省略 `gameplay.character_templates` 时，海军先锋（`vanguard`）可直接创建，远射手（`farshot`）消耗两枚 `forest-mark` 获取。两者初始等级为 1，生命 200、移速 80、攻击 10、范围 1000，远射手拥有探索远射蓄力技能。演练胜利默认发放 25 金币和 1 枚 `arena-medal`。多节点部署时，同一玩法的规则、模板、成长和奖励应随同一批配置部署。客户端访问的入口节点决定它可以看到和申请的模式，分配器跳过未启用该模式的候选宿主。
+省略 `gameplay.character_templates` 时，海军先锋（`vanguard`）可直接创建，远射手（`farshot`）消耗两枚 `forest-mark` 获取。两者初始等级为 1，生命 200、移速 80、攻击 10、范围 1000。内置远射手可使用地图上编号为 9 的蓄力攻击。演练胜利默认发放 25 金币和 1 枚 `arena-medal`。多节点部署时，同一玩法的规则、模板、成长和奖励应随同一批配置部署。客户端访问的入口节点决定它可以看到和申请的模式，分配器跳过未启用该模式的候选宿主。
 
 `initial` 是创角时写入的实例初始存档。启动校验和入房读取使用同一份等级、经验、成长、位置和战斗属性定义，自定义字段随实例保留。省略的战斗属性使用大厅、成长计算和模拟共用的玩法默认值，显式填写的 `0` 按该属性允许的取值处理。投射物授权始终按实例的模板键从服务器模板读取。[角色模板](../../server/game/template.go)
 

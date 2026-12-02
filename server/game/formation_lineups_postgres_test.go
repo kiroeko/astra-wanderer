@@ -93,7 +93,7 @@ func TestPostgresDungeonChoosesOneRunLineupAndKeepsLockedTrial(t *testing.T) {
 		{Key: "guide", Template: owner.Template, Profile: json.RawMessage(`{"attributes":{"attack_damage":87}}`)},
 		{Key: "visitor", Template: owner.Template, Profile: json.RawMessage(`{}`)},
 	}}
-	if err := lineup.validate(s.templates); err != nil {
+	if err := lineup.validate(s.templates, s.layouts["forest-trial"].ProjectileSkills()); err != nil {
 		t.Fatal(err)
 	}
 	activity := Activity{Key: "forest-trial", ActivityRule: ActivityRule{Dungeon: &DungeonRule{Lineup: lineup}}}

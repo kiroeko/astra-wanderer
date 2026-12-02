@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -15,47 +16,129 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
+const maxSkillGrowthLevel = 10
+
+var skillCharacterLevels = [...]int{1, 5, 10, 20, 30, 40, 50, 60, 70, 80}
+
 var errSkillLevel = &httpapi.HTTPError{Status: http.StatusConflict, Code: "skill_level_max", Message: "this character skill is at its maximum level"}
+var errSkillCharacterLevel = &httpapi.HTTPError{Status: http.StatusConflict, Code: "skill_character_level", Message: "the character has not reached the required level"}
+
+type ExplorationSkillSpec struct {
+	Key         string `json:"key"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+func (c TemplateCatalog) ValidateMapSkills(layouts []exploration.Layout) error {
+	for _, layout := range layouts {
+		if skills := layout.ProjectileSkills(); len(skills) > combat.MaxFighterProjectileActions {
+			for _, spec := range c.entries {
+				if err := skills.ValidateFighterActions(spec.ProjectileActions); err != nil {
+					return fmt.Errorf("map %q template %q: %w", layout.Key, spec.Key, err)
+				}
+			}
+		}
+		for _, node := range layout.CollectionNodes {
+			if key := node.RequiresExplorationSkill; key != "" && !slices.ContainsFunc(c.entries, func(spec TemplateSpec) bool {
+				return spec.ExplorationSkill.Key == key
+			}) {
+				return fmt.Errorf("map %q collection %q uses unknown exploration skill %q", layout.Key, node.Key, key)
+			}
+		}
+	}
+	return nil
+}
 
 type SkillGrowthSpec struct {
-	Key            string           `json:"key"`
-	Name           string           `json:"name"`
-	Action         uint32           `json:"action"`
-	MaxLevel       int              `json:"max_level"`
-	Cost           assets.ItemStack `json:"cost"`
-	DamagePerLevel int32            `json:"damage_per_level"`
+	Key            string `json:"key"`
+	Name           string `json:"name"`
+	Action         uint32 `json:"action"`
+	DamagePerLevel int32  `json:"damage_per_level"`
+}
+
+type SkillUpgradePrice struct {
+	Materials []assets.ItemStack `json:"materials"`
+	Gold      int64              `json:"gold"`
 }
 
 type growthSkill struct {
-	Key         string           `json:"key"`
-	Name        string           `json:"name"`
-	Action      uint32           `json:"action"`
-	Level       int              `json:"level"`
-	MaxLevel    int              `json:"max_level"`
-	DamageBonus int32            `json:"damage_bonus"`
-	Cost        assets.ItemStack `json:"cost"`
-	Available   bool             `json:"available"`
+	Key            string             `json:"key"`
+	Name           string             `json:"name"`
+	Action         uint32             `json:"action"`
+	Level          int                `json:"level"`
+	EffectiveLevel int                `json:"effective_level"`
+	MaxLevel       int                `json:"max_level"`
+	DamageBonus    int32              `json:"damage_bonus"`
+	CharacterLevel int                `json:"required_character_level,omitempty"`
+	Cost           *SkillUpgradePrice `json:"next_upgrade,omitempty"`
+	Available      bool               `json:"available"`
 }
 
-func validateSkillGrowth(skills []SkillGrowthSpec) error {
-	if len(skills) > combat.MaxProjectileActions+1 {
-		return fmt.Errorf("too many skills for one character template")
+func (spec *TemplateSpec) prepareSkills() error {
+	if spec.ExplorationSkill == (ExplorationSkillSpec{}) {
+		spec.ExplorationSkill = ExplorationSkillSpec{Key: "survey", Name: "勘察"}
 	}
-	byKey, byAction := make(map[string]bool, len(skills)), make(map[uint32]bool, len(skills))
-	for _, skill := range skills {
+	if !keys.Valid(spec.ExplorationSkill.Key, 64) || !keys.ValidDisplayName(spec.ExplorationSkill.Name) ||
+		len([]rune(spec.ExplorationSkill.Description)) > 512 {
+		return postgres.ErrInvalid
+	}
+	if spec.SkillGrowth == nil {
+		ultimate := uint32(exploration.BurstAction)
+		for _, action := range spec.ProjectileActions {
+			if action != exploration.OrdinaryArrowAction {
+				ultimate = action
+				break
+			}
+		}
+		spec.SkillGrowth = []SkillGrowthSpec{
+			{Key: "normal-attack", Name: "普通攻击", Action: combat.MeleeAction, DamagePerLevel: 1},
+			{Key: "skill", Name: "战技", Action: exploration.OrdinaryArrowAction, DamagePerLevel: 2},
+			{Key: "ultimate", Name: "大招", Action: ultimate, DamagePerLevel: 3},
+		}
+	}
+	if len(spec.SkillGrowth) != 3 || spec.SkillGrowth[0].Action != combat.MeleeAction {
+		return postgres.ErrInvalid
+	}
+	byKey, byAction := make(map[string]bool, 3), make(map[uint32]bool, 3)
+	for i, skill := range spec.SkillGrowth {
 		if !keys.Valid(skill.Key, 64) || !keys.ValidDisplayName(skill.Name) || byKey[skill.Key] || byAction[skill.Action] ||
-			skill.Action != combat.MeleeAction && skill.Action < combat.MinProjectileAction ||
-			skill.MaxLevel < 2 || skill.MaxLevel > 10_000 || skill.DamagePerLevel < 1 || skill.DamagePerLevel > 1_000_000 ||
-			!validGrowthCost(skill.Cost) {
-			return fmt.Errorf("invalid or duplicate skill %q", skill.Key)
+			i > 0 && skill.Action < combat.MinProjectileAction || skill.DamagePerLevel < 0 || skill.DamagePerLevel > 1_000_000 {
+			return postgres.ErrInvalid
 		}
 		byKey[skill.Key], byAction[skill.Action] = true, true
+		if i > 0 && !slices.Contains(spec.ProjectileActions, skill.Action) {
+			spec.ProjectileActions = append(spec.ProjectileActions, skill.Action)
+		}
+	}
+	slices.Sort(spec.ProjectileActions)
+	if err := combat.ValidateProjectileActions(spec.ProjectileActions); err != nil {
+		return err
+	}
+	if spec.SkillCosts == nil {
+		spec.SkillCosts = make([]SkillUpgradePrice, maxSkillGrowthLevel-1)
+		for i := range spec.SkillCosts {
+			spec.SkillCosts[i] = SkillUpgradePrice{Materials: []assets.ItemStack{{Key: "skill-manual", Quantity: int64(i + 1)}}, Gold: int64(5 * (i + 1))}
+		}
+	}
+	if len(spec.SkillCosts) != maxSkillGrowthLevel-1 {
+		return postgres.ErrInvalid
+	}
+	for i, cost := range spec.SkillCosts {
+		items, err := normalizedCosts(cost.Materials)
+		if err != nil || len(items) == 0 || cost.Gold < 1 || cost.Gold > 1_000_000 {
+			return postgres.ErrInvalid
+		}
+		spec.SkillCosts[i].Materials = items
 	}
 	return nil
 }
 
 func (spec SkillGrowthSpec) level(growth characterGrowth) int {
-	return min(spec.MaxLevel, max(1, growth.SkillLevels[spec.Key]))
+	return max(1, growth.SkillLevels[spec.Key])
+}
+
+func (spec SkillGrowthSpec) effectiveLevel(growth characterGrowth) int {
+	return spec.level(growth) + (growth.Refinement/2)*2
 }
 
 func (spec SkillGrowthSpec) damageBonus(level int) int32 {
@@ -64,29 +147,25 @@ func (spec SkillGrowthSpec) damageBonus(level int) int32 {
 
 func (spec TemplateSpec) addSkillBonuses(profile *combat.PlayerProfile, growth characterGrowth) {
 	for _, skill := range spec.SkillGrowth {
-		bonus := skill.damageBonus(skill.level(growth))
-		if bonus == 0 {
-			continue
-		}
-		if skill.Action == combat.MeleeAction {
-			updated := min(1_000_000, *profile.Attributes.Damage+bonus)
-			profile.Attributes.Damage = &updated
-			continue
-		}
-		if profile.ProjectileDamageBonus == nil {
-			profile.ProjectileDamageBonus = make(map[uint32]int32)
-		}
-		profile.ProjectileDamageBonus[skill.Action] = bonus
+		profile.AddActionDamage(skill.Action, skill.damageBonus(skill.effectiveLevel(growth)))
 	}
 }
 
-func (spec TemplateSpec) skillGrowthView(growth characterGrowth, materials map[string]int64) []growthSkill {
+func (spec TemplateSpec) skillGrowthView(saved growthSave, materials map[string]int64, gold uint64) []growthSkill {
 	result := make([]growthSkill, 0, len(spec.SkillGrowth))
 	for _, skill := range spec.SkillGrowth {
-		level := skill.level(growth)
-		result = append(result, growthSkill{Key: skill.Key, Name: skill.Name, Action: skill.Action, Level: level,
-			MaxLevel: skill.MaxLevel, DamageBonus: skill.damageBonus(level), Cost: skill.Cost,
-			Available: level < skill.MaxLevel && materials[skill.Cost.Key] >= skill.Cost.Quantity})
+		level := skill.level(saved.Growth)
+		effective := skill.effectiveLevel(saved.Growth)
+		row := growthSkill{Key: skill.Key, Name: skill.Name, Action: skill.Action, Level: level, EffectiveLevel: effective,
+			MaxLevel: maxSkillGrowthLevel, DamageBonus: skill.damageBonus(effective)}
+		if level < maxSkillGrowthLevel && materials != nil {
+			row.CharacterLevel = skillCharacterLevels[level]
+			cost := spec.SkillCosts[level-1]
+			row.Cost = &cost
+			row.Available = saved.level() >= row.CharacterLevel && gold >= uint64(cost.Gold) &&
+				!slices.ContainsFunc(cost.Materials, func(item assets.ItemStack) bool { return materials[item.Key] < item.Quantity })
+		}
+		result = append(result, row)
 	}
 	return result
 }
@@ -103,10 +182,14 @@ func (s *Service) upgradeCharacterSkill(ctx context.Context, tx *sql.Tx, charact
 		return growthView{}, err
 	}
 	level := skill.level(saved.Growth)
-	if level == skill.MaxLevel {
+	if level == maxSkillGrowthLevel {
 		return growthView{}, errSkillLevel
 	}
-	if _, err := spendGrowthMaterial(ctx, tx, character, receipt, skill.Cost); err != nil {
+	if saved.level() < skillCharacterLevels[level] {
+		return growthView{}, errSkillCharacterLevel
+	}
+	cost := template.SkillCosts[level-1]
+	if _, err := spendGrowthBundle(ctx, tx, character, receipt, cost.Gold, cost.Materials); err != nil {
 		return growthView{}, err
 	}
 	if saved.Growth.SkillLevels == nil {

@@ -12,7 +12,7 @@ import (
 )
 
 var errQuestLocked = &httpapi.HTTPError{Status: http.StatusForbidden, Code: "quest_locked",
-	Message: "unlock the required regions and reach the required player level"}
+	Message: "the quest prerequisites have not been met"}
 
 type QuestRequirements struct {
 	MinPlayerLevel int           `json:"min_player_level,omitempty"`
@@ -69,6 +69,13 @@ func (r QuestRequirements) met(ctx context.Context, db questRowReader, account s
 }
 
 func (s *Service) requireQuestUnlock(ctx context.Context, db questRowReader, account string, quest QuestDefinition) error {
+	affinity, err := s.questAffinityMet(ctx, db, account, quest.Key)
+	if err != nil {
+		return err
+	}
+	if !affinity {
+		return errQuestLocked
+	}
 	if quest.Requirements == nil {
 		return nil
 	}

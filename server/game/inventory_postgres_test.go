@@ -143,7 +143,10 @@ func TestPostgresSharedBackpackAndMail(t *testing.T) {
 	request(http.MethodPost, inventory+"/destroy", access, "free-ore", discard, 200)
 	request(http.MethodPost, inventory+"/destroy", access, "free-ore", discard, 200)
 	request(http.MethodPost, inventory+"/destroy", access, "free-ore", fmt.Sprintf(`{"equipment":%q}`, bag.Equipment[0].ID), 409)
-	request(http.MethodPost, inventory+"/destroy", access, "free-gear", fmt.Sprintf(`{"equipment":%q}`, bag.Equipment[0].ID), 200)
+	destroyGear := fmt.Sprintf(`{"equipment":%q}`, bag.Equipment[0].ID)
+	request(http.MethodPost, inventory+"/destroy", access, "free-gear", destroyGear, 200)
+	request(http.MethodPost, inventory+"/destroy", access, "free-gear", destroyGear, 200)
+	request(http.MethodPost, inventory+"/destroy", access, "free-gear", discard, 409)
 	repo, _ := assets.NewRepository(store.DB(), assets.GoldCurrency)
 	if spent, err := repo.Spend(ctx, alt.ID, "fixture", "unlock-slot", assets.WalletAmounts{"gold": 1}, assets.ItemStack{Key: task, Quantity: 1}); err != nil || !spent {
 		t.Fatalf("could not use task item and currency: %t %v", spent, err)
@@ -172,7 +175,7 @@ func TestPostgresSharedBackpackAndMail(t *testing.T) {
 		t.Fatal(err)
 	}
 	imported := assertBag(visitor.AccountID)
-	if imported.Currencies["gold"] != math.MaxUint64 || !slices.Equal(imported.Equipment, assertBag(owner.AccountID).Equipment) {
+	if imported.Currencies["gold"] != math.MaxUint64 || !reflect.DeepEqual(imported.Equipment, assertBag(owner.AccountID).Equipment) {
 		t.Fatalf("archive lost exact balance or equipment: %+v", imported)
 	}
 	if messages, err := assets.ReadMail(ctx, store.DB(), visitor.ID, 0); err != nil || len(messages) != 1 ||

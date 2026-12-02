@@ -85,11 +85,19 @@ func TestPostgresQuestRequirementsAndDirectReward(t *testing.T) {
 	ctx := t.Context()
 	finishFixtureTutorial(t, store, player.AccountID)
 	user := fixtureGameSession(t, store, player.AccountID).Identity
+	specs := append(s.templates.Definitions(), TemplateSpec{Key: "quest-companion", Name: "Quest companion",
+		RequiresAcquisition: true, Initial: json.RawMessage(`{"level":1}`)})
+	templates, err := NewTemplateCatalog(specs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.templates = templates
 	const region, objective = "fixture-region", "giant-stone"
 	quest := QuestDefinition{Key: "region-reward", Kind: "side", Name: "Region reward", Entry: &QuestEntry{Trigger: questEnterOnAccept},
 		Requirements: &QuestRequirements{MinPlayerLevel: 2, Regions: []QuestRegion{{World: region}}},
 		Reward: &QuestReward{Currencies: assets.WalletAmounts{"silver": 7},
-			Items: []assets.ItemStack{{Key: "quest-page", Quantity: 2}, {Key: "quest-crystal", Quantity: 1}}},
+			Items:             []assets.ItemStack{{Key: "quest-page", Quantity: 2}, {Key: "quest-crystal", Quantity: 1}},
+			CharacterTemplate: "quest-companion"},
 		Steps: []QuestStep{{Key: "stone", Text: "Inspect the stone", Mode: save.WorldMode,
 			Interaction: &exploration.DungeonInteraction{Key: objective, Position: spatial.Point(save.Position), Radius: 400}}}}
 	s.quests = append(s.quests, quest)
@@ -160,6 +168,11 @@ func TestPostgresQuestRequirementsAndDirectReward(t *testing.T) {
 	if mail, err := assets.ReadMail(ctx, store.DB(), player.ID, 0); err != nil || len(mail) != 0 {
 		t.Fatalf("aborted quest settlement left mail: %+v (%v)", mail, err)
 	}
+	var companions int
+	const countCompanions = `SELECT count(*) FROM characters WHERE account_id=$1 AND template_key='quest-companion'`
+	if err := store.DB().QueryRowContext(ctx, countCompanions, player.AccountID).Scan(&companions); err != nil || companions != 0 {
+		t.Fatalf("aborted quest settlement left %d companion characters (%v)", companions, err)
+	}
 	first := complete(objective, false, nil)
 	second := complete(objective, false, nil)
 	if first.Status != "completed" || first.RewardReceipt == nil || second.RewardReceipt == nil ||
@@ -168,6 +181,17 @@ func TestPostgresQuestRequirementsAndDirectReward(t *testing.T) {
 		first.RewardReceipt.MailID == 0 || first.RewardReceipt.MailID != second.RewardReceipt.MailID ||
 		len(first.RewardReceipt.Mailed) != 1 || first.RewardReceipt.Mailed[0].Key != full.Key {
 		t.Fatalf("completion and retry returned different or missing rewards: %+v, %+v", first, second)
+	}
+	if given, replay := first.RewardReceipt.Character, second.RewardReceipt.Character; given == nil || replay == nil ||
+		*given != *replay || !given.Created || given.CopiesReceived != 1 || given.CharacterID == "" {
+		t.Fatalf("quest reward did not create and replay one companion: %+v / %+v", given, replay)
+	}
+	if err := store.DB().QueryRowContext(ctx, countCompanions, player.AccountID).Scan(&companions); err != nil || companions != 1 {
+		t.Fatalf("replaying quest reward left %d companion characters (%v)", companions, err)
+	}
+	given := first.RewardReceipt.Character
+	if view, err := s.characterGrowth(ctx, player.AccountID, given.CharacterID); err != nil || view.Level != 1 || view.Template != quest.Reward.CharacterTemplate {
+		t.Fatalf("wrong quest companion growth: %+v (%v)", view, err)
 	}
 	var pages, crystals int64
 	if err := store.DB().QueryRowContext(ctx, `SELECT

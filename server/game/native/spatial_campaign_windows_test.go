@@ -20,6 +20,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
 
@@ -104,6 +105,29 @@ func TestPostgresSpatialCampaignTravelFormationAndBeacon(t *testing.T) {
 	}) {
 		t.Fatalf("room roster edit was not persisted: %+v", saves)
 	}
+	bag, err := assets.NewRepository(store.DB(), assets.GoldCurrency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := assets.ItemStack{Key: "character-exp-large", Quantity: 1}
+	if err := bag.CreditReward(ctx, owner.character, "test", "live-growth", assets.WalletAmounts{assets.GoldCurrency: 10}, book); err != nil {
+		t.Fatal(err)
+	}
+	change := map[string]any{"character": alt.ID, "operation": "experience", "materials": []assets.ItemStack{book}}
+	growth := map[string]any{"seat_character_id": owner.character, "change": change}
+	fixture.call(t, http.MethodPost, "/v1/characters/"+alt.ID+"/growth/experience", token,
+		map[string]any{"materials": []assets.ItemStack{book}}, nil, http.StatusConflict, "offline-path")
+	for range 2 {
+		fixture.call(t, http.MethodPost, base+"/character-growth", token, growth, nil, http.StatusOK, "live-level")
+	}
+	waitForUDP(t, ctx, link, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(packet *wire.Packet) bool {
+		actor := controlledFixtureActor(packet.GetSnapshot())
+		if actor == nil {
+			return false
+		}
+		fighter := combat.ReadView(netcode.ActorState{Data: actor.Data})
+		return fighter.CharacterId == alt.ID && fighter.Health == 205 && fighter.MaxHealth == 205
+	})
 	moveDungeonSpatial(t, ctx, link, conn, welcome, 1, spatial.Point{X: portal.X})
 	fixture.call(t, http.MethodPost, base+"/portals/sanctum", token, ownerInput, nil, http.StatusConflict, "wrong-height")
 	moveDungeonSpatial(t, ctx, link, conn, welcome, 2, spawn)
@@ -169,9 +193,15 @@ func TestPostgresSpatialCampaignTravelFormationAndBeacon(t *testing.T) {
 	waitForUDP(t, ctx, link, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(packet *wire.Packet) bool {
 		return slices.ContainsFunc(packet.GetSnapshot().GetActors(), func(actor *wire.Actor) bool {
 			guard := combat.ReadView(netcode.ActorState{Data: actor.Data})
-			return actor.Id == uint32(spatialGuardBase+1) && guard.MaxHealth == 59 && guard.Health == guard.MaxHealth-24
+			return actor.Id == uint32(spatialGuardBase+1) && guard.MaxHealth == 59 && guard.Health == guard.MaxHealth-25
 		})
 	})
+	var growthFailure struct{ Code string }
+	status, err := fixture.request(http.MethodPost, base+"/character-growth", token, growth, nil, "in-combat")
+	if status != http.StatusConflict || err == nil || json.Unmarshal([]byte(err.Error()), &growthFailure) != nil ||
+		growthFailure.Code != "character_growth_in_combat" {
+		t.Fatalf("growth in combat was not stopped by the room: %d %v", status, err)
+	}
 	fixture.call(t, http.MethodPut, base+"/formation", token, map[string]any{
 		"character_id": owner.character, "formation_id": team.ID, "character_ids": []string{owner.character},
 	}, nil, http.StatusConflict)

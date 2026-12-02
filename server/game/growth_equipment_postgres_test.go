@@ -29,6 +29,10 @@ func TestPostgresCharacterEquipmentIsSharedByFormations(t *testing.T) {
 	if err := bag.CreditReward(ctx, owner.ID, "test", "craft-materials", nil, assets.ItemStack{Key: "forest-supply", Quantity: 3}); err != nil {
 		t.Fatal(err)
 	}
+	if err := bag.CreditReward(ctx, owner.ID, "test", "cone-experience", assets.WalletAmounts{assets.GoldCurrency: 100},
+		assets.ItemStack{Key: "cone-exp-large", Quantity: 1}); err != nil {
+		t.Fatal(err)
+	}
 	mutate := func(key string, request growthRequest) growthView {
 		t.Helper()
 		request.Character = owner.ID
@@ -47,7 +51,17 @@ func TestPostgresCharacterEquipmentIsSharedByFormations(t *testing.T) {
 		}
 		return result
 	}
-	equip := growthRequest{Operation: "equipment", Slot: "badge", Item: "trail-emblem"}
+	raw, err := s.mutateGrowth(ctx, owner.AccountID, "craft-only", growthRequest{Character: owner.ID, Operation: "equipment-craft", Item: "trail-emblem"})
+	var gear growthGear
+	if err != nil || json.Unmarshal(raw, &gear) != nil || gear.InstanceID == "" {
+		t.Fatalf("craft failed: %s (%v)", raw, err)
+	}
+	if detail, err := s.growthEquipmentDetails(ctx, owner.AccountID, gear.InstanceID); err != nil || detail.Locked ||
+		detail.Level != 1 || detail.NextLevel == nil || detail.NextLevel.Experience != 75 || detail.MaterialExperience != 25 ||
+		detail.NextBreakthrough == nil || detail.NextBreakthrough.Level != 10 || len(detail.RefinementGold) != maxRefinement {
+		t.Fatalf("unequipped instance is missing its growth preview: %+v (%v)", detail, err)
+	}
+	equip := growthRequest{Operation: "equipment", Slot: lightConeSlot, Item: gear.InstanceID}
 	crafted := mutate("craft-emblem", equip)
 	if len(crafted.Equipment) != 1 || crafted.Equipment[0].Level != 1 || crafted.Stats.AttackDamage != 15 {
 		t.Fatalf("crafting did not equip the character: %+v", crafted)
@@ -77,18 +91,23 @@ func TestPostgresCharacterEquipmentIsSharedByFormations(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if removed := mutate("remove-emblem", growthRequest{Operation: "equipment", Slot: "badge"}); len(removed.Equipment) != 0 || !removed.Options[0].Owned {
+	if removed := mutate("remove-emblem", growthRequest{Operation: "equipment", Slot: lightConeSlot}); len(removed.Equipment) != 0 || !removed.Options[0].Owned {
 		t.Fatalf("unequipping removed the owned equipment: %+v", removed)
 	}
-	if fitted := mutate("equip-instance", growthRequest{Operation: "equipment", Slot: "badge", Item: instance}); len(fitted.Equipment) != 1 || fitted.Equipment[0].InstanceID != instance {
+	if fitted := mutate("equip-instance", growthRequest{Operation: "equipment", Slot: lightConeSlot, Item: instance}); len(fitted.Equipment) != 1 || fitted.Equipment[0].InstanceID != instance {
 		t.Fatalf("equipping did not reuse the owned instance: %+v", fitted)
 	}
-	upgrade := growthRequest{Character: owner.ID, Operation: "equipment-upgrade", Item: instance}
+	upgrade := growthRequest{Character: owner.ID, Operation: "equipment-upgrade", Item: instance,
+		Materials: []assets.ItemStack{{Key: "cone-exp-large", Quantity: 1}}}
 	for range 2 {
 		if grown := mutate("upgrade-emblem", upgrade); len(grown.Equipment) != 1 || grown.Equipment[0].Level != 2 ||
 			grown.Stats.AttackDamage != 16 || grown.Experience != 0 {
 			t.Fatalf("an upgrade failed to change the shared instance exactly once: %+v", grown)
 		}
+	}
+	if detail, err := s.growthEquipmentDetails(ctx, owner.AccountID, instance); err != nil || !detail.Locked ||
+		detail.Level != 2 || detail.Experience != 25 || detail.MaterialExperience != 110 {
+		t.Fatalf("owned instance has the wrong inherited experience value: %+v (%v)", detail, err)
 	}
 	if _, err := s.mutateGrowth(ctx, owner.AccountID, "upgrade-without-materials", upgrade); !errors.Is(err, errGrowthMaterial) {
 		t.Fatalf("upgrade used unavailable materials: %v", err)
@@ -167,6 +186,11 @@ func TestPostgresCharacterEquipmentIsSharedByFormations(t *testing.T) {
 		t.Fatalf("archive did not restore the character's equipment: %+v (%v)", importedGrowth, err)
 	}
 	destroy := growthRequest{Character: owner.ID, Operation: "equipment-destroy", Item: instance}
+	if _, err := s.mutateGrowth(ctx, owner.AccountID, "destroy-locked", destroy); !errors.Is(err, errEquipmentLocked) {
+		t.Fatalf("equipped & locked gear was not protected: %v", err)
+	}
+	locked := false
+	mutate("unlock-emblem", growthRequest{Operation: "equipment-lock", Item: instance, Locked: &locked})
 	func() {
 		if _, err := store.DB().ExecContext(ctx, `ALTER TABLE character_growth_actions ADD CONSTRAINT reject_destroy_receipt
 			CHECK (request_id <> 'destroy-emblem') NOT VALID`); err != nil {

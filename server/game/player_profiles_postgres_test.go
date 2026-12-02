@@ -60,19 +60,25 @@ func TestPostgresPublicPlayerProfileAndRenamePolicy(t *testing.T) {
 	var initialized playerProfileView
 	if err := json.Unmarshal(request(http.MethodGet, mine, me.AccessToken, "", "", 200), &initialized); err != nil ||
 		initialized.Avatar != "default-avatar" || initialized.Background != "default-background" ||
-		len(initialized.Showcase) != 8 || len(initialized.Unlocked["avatar"]) != 1 {
+		len(initialized.Showcase) != 9 || len(initialized.Unlocked["avatar"]) != 1 {
 		t.Fatalf("profile initialization failed: %+v (%v)", initialized, err)
 	}
 	request(http.MethodPatch, mine, me.AccessToken, "", `{"frame":"trial-frame"}`, 400)
 	request(http.MethodPatch, mine, me.AccessToken, "", fmt.Sprintf(`{"showcase":[%q]}`, visitor.ID), 409)
 	adminPath := "/v1/admin/accounts/" + owner.AccountID + "/player-profile"
 	request(http.MethodPut, adminPath+"/cosmetics/frame/trial-frame", operator.AccessToken, "grant-frame", `{"reason":"test reward"}`, 200)
-	data := fmt.Sprintf(`{"frame":"trial-frame","signature":"Hello","birthday":{"month":2,"day":29},"showcase":["",%q]}`, owner.ID)
+	ninth := make([]string, 9)
+	ninth[8] = owner.ID
+	entries, err := json.Marshal(ninth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := fmt.Sprintf(`{"frame":"trial-frame","signature":"Hello","birthday":{"month":2,"day":29},"showcase":%s}`, entries)
 	request(http.MethodPatch, mine, me.AccessToken, "", data, 200)
 	request(http.MethodPatch, mine, me.AccessToken, "", `{"birthday":{"month":3,"day":1}}`, 409)
 	visible := request(http.MethodGet, public, guest.AccessToken, "", "", 200)
 	var card PlayerProfileCard
-	if err := json.Unmarshal(visible, &card); err != nil || card.Showcase[1] != owner.ID ||
+	if err := json.Unmarshal(visible, &card); err != nil || len(card.Showcase) != 9 || card.Showcase[8] != owner.ID ||
 		card.Birthday == nil || card.Birthday.Day != 29 || card.Frame != "trial-frame" {
 		t.Fatalf("unexpected public card: %s (%v)", visible, err)
 	}

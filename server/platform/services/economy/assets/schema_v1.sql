@@ -34,6 +34,8 @@ CREATE TABLE asset_equipment (
     item_key VARCHAR(64) COLLATE "C" NOT NULL,
     category VARCHAR(12) COLLATE "C" NOT NULL CHECK (category IN ('light_cone','relic')),
     level INTEGER NOT NULL DEFAULT 1 CHECK (level BETWEEN 1 AND 10000),
+    locked BOOLEAN NOT NULL DEFAULT FALSE,
+    data JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(data) = 'object'),
     PRIMARY KEY (character_id, id)
 );
 CREATE INDEX asset_equipment_category ON asset_equipment (character_id, category);

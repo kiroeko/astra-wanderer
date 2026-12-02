@@ -1,6 +1,7 @@
 package game
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -9,66 +10,79 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
 func TestPostgresCharacterSkillsSpendConfirmedMaterialsAndAffectOnlyTheirAction(t *testing.T) {
 	store := testStore(t)
 	s, owner, _ := progressionFixture(t, store)
 	ctx := t.Context()
-	const material = "forest-supply"
 	const shot = exploration.OrdinaryArrowAction
-	specs := s.templates.Definitions()
-	specs[0].SkillGrowth = []SkillGrowthSpec{
-		{Key: "slash", Name: "Slash", Action: combat.MeleeAction, MaxLevel: 2, DamagePerLevel: 4, Cost: assets.ItemStack{Key: material, Quantity: 1}},
-		{Key: "shot", Name: "Shot", Action: shot, MaxLevel: 10, DamagePerLevel: 7, Cost: assets.ItemStack{Key: material, Quantity: 1}},
+	request := growthRequest{Character: owner.ID, Operation: "skill", Skill: "skill"}
+	if _, err := s.mutateGrowth(ctx, owner.AccountID, "too-soon", request); !errors.Is(err, errSkillCharacterLevel) {
+		t.Fatalf("underleveled character could upgrade skill: %v", err)
 	}
-	var err error
-	s.templates, err = NewTemplateCatalog(specs)
-	if err != nil {
+	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (characters.Profile, error) {
+		return writeCharacterLevels(ctx, tx, owner, levelGrowth{Level: 5})
+	}); err != nil {
 		t.Fatal(err)
 	}
-	request := growthRequest{Character: owner.ID, Operation: "skill", Skill: "shot"}
-	if _, err := s.mutateGrowth(ctx, owner.AccountID, "shot-upgrade", request); !errors.Is(err, errGrowthMaterial) {
-		t.Fatalf("a skill was upgraded without confirmed materials: %v", err)
+	if _, err := s.mutateGrowth(ctx, owner.AccountID, "ranged", request); !errors.Is(err, errGrowthMaterial) {
+		t.Fatalf("skill was upgraded without confirmed costs: %v", err)
 	}
 	bag, err := assets.NewRepository(store.DB(), assets.GoldCurrency)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := bag.CreditReward(ctx, owner.ID, "test", "skill-books", nil, assets.ItemStack{Key: material, Quantity: 3}); err != nil {
+	if err := bag.CreditReward(ctx, owner.ID, "test", "skill-manual", assets.WalletAmounts{assets.GoldCurrency: 11},
+		assets.ItemStack{Key: "skill-manual", Quantity: 3}); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
-		result, err := s.mutateGrowth(ctx, owner.AccountID, "shot-upgrade", request)
-		var upgraded growthView
-		if err != nil || json.Unmarshal(result, &upgraded) != nil || upgraded.Level != 1 || upgraded.Experience != 0 ||
-			len(upgraded.Skills) != 2 || upgraded.Skills[0].Level != 1 || upgraded.Skills[1].Level != 2 ||
-			upgraded.Skills[1].DamageBonus != 7 || upgraded.Stats.AttackDamage != 10 {
-			t.Fatalf("ranged upgrade affected the wrong progression or returned the wrong receipt: %s (%v)", result, err)
+		result, err := s.mutateGrowth(ctx, owner.AccountID, "ranged", request)
+		var grown growthView
+		if err != nil || json.Unmarshal(result, &grown) != nil || grown.Level != 5 || len(grown.Skills) != 3 ||
+			grown.Skills[0].Level != 1 || grown.Skills[1].Level != 2 || grown.Skills[2].Level != 1 || grown.Skills[1].DamageBonus != 2 {
+			t.Fatalf("skill upgrade was not independent and replayable: %s (%v)", result, err)
 		}
 	}
-	request.Skill = "slash"
-	if _, err := s.mutateGrowth(ctx, owner.AccountID, "shot-upgrade", request); !errors.Is(err, postgres.ErrConflict) {
-		t.Fatalf("a different skill reused the same receipt: %v", err)
+	request.Skill = "normal-attack"
+	if _, err := s.mutateGrowth(ctx, owner.AccountID, "ranged", request); !errors.Is(err, postgres.ErrConflict) {
+		t.Fatalf("different skill reused the idempotency key: %v", err)
 	}
-	if _, err := s.mutateGrowth(ctx, owner.AccountID, "slash-upgrade", request); err != nil {
+	if _, err := s.mutateGrowth(ctx, owner.AccountID, "normal", request); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.mutateGrowth(ctx, owner.AccountID, "slash-at-max", request); !errors.Is(err, errSkillLevel) {
-		t.Fatalf("a skill exceeded its configured maximum: %v", err)
+	if _, err := s.mutateGrowth(ctx, owner.AccountID, "normal-next", request); !errors.Is(err, errSkillCharacterLevel) {
+		t.Fatalf("the next skill level should require character level 10: %v", err)
 	}
 	items, err := assets.ReadItems(ctx, store.DB(), owner.ID)
-	if err != nil || len(items) != 1 || items[0].Key != material || items[0].Quantity != 1 {
+	if err != nil || len(items) != 1 || items[0].Key != "skill-manual" || items[0].Quantity != 1 {
 		t.Fatalf("only two skill materials should have been spent: %+v (%v)", items, err)
 	}
-	saved, err := store.Character(ctx, owner.AccountID, owner.ID)
+	wallet, err := assets.ReadWallet(ctx, store.DB(), owner.ID)
+	if err != nil || wallet[assets.GoldCurrency] != 1 {
+		t.Fatalf("wrong skill gold charge: %+v (%v)", wallet, err)
+	}
+	withConstellation, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (characters.Profile, error) {
+		saved, err := characters.LockOwned(ctx, tx, owner.AccountID, owner.ID)
+		if err != nil {
+			return characters.Profile{}, err
+		}
+		growth, err := readGrowthSave(saved)
+		if err != nil {
+			return characters.Profile{}, err
+		}
+		growth.Growth.Refinement, growth.Growth.DuplicateAcquisitions = 6, 6
+		return writeGrowthSave(ctx, tx, saved, growth.Growth)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	admission, err := PersonalPositionAdmission(s.templates, s.growth)(saved.Profile, nil)
+	admission, err := PersonalPositionAdmission(s.templates, s.growth)(withConstellation, nil)
 	var profile combat.PlayerProfile
 	if err != nil || json.Unmarshal(admission, &profile) != nil || profile.Attributes.Damage == nil || *profile.Attributes.Damage != 14 ||
-		profile.RangedDamageBonus != 0 || len(profile.ProjectileDamageBonus) != 1 || profile.ProjectileDamageBonus[shot] != 7 {
-		t.Fatalf("admission merged independent skill bonuses incorrectly: %s (%v)", admission, err)
+		profile.MeleeDamageBonus != 7 || profile.ProjectileDamageBonus[shot] != 14 || profile.ProjectileDamageBonus[exploration.BurstAction] != 18 {
+		t.Fatalf("constellations did not boost every action independently: %s (%v)", admission, err)
 	}
 }

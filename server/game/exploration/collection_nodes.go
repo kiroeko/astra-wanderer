@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
@@ -18,16 +19,17 @@ const (
 
 // CollectionNode is the immutable definition of a shared map object and its reward.
 type CollectionNode struct {
-	Key               string `json:"key"`
-	Name              string `json:"name"`
-	Kind              string `json:"kind"`
-	Position          Point  `json:"position"`
-	Height            int32  `json:"height,omitempty"`
-	Radius            int32  `json:"radius"`
-	RespawnSeconds    uint32 `json:"respawn_seconds,omitempty"`
-	RequiresMechanism string `json:"requires_mechanism,omitempty"`
-	Reward            Drop   `json:"reward"`
-	PlayerXP          int64  `json:"player_xp,omitempty"`
+	Key                      string `json:"key"`
+	Name                     string `json:"name"`
+	Kind                     string `json:"kind"`
+	Position                 Point  `json:"position"`
+	Height                   int32  `json:"height,omitempty"`
+	Radius                   int32  `json:"radius"`
+	RespawnSeconds           uint32 `json:"respawn_seconds,omitempty"`
+	RequiresMechanism        string `json:"requires_mechanism,omitempty"`
+	RequiresExplorationSkill string `json:"requires_exploration_skill,omitempty"`
+	Reward                   Drop   `json:"reward"`
+	PlayerXP                 int64  `json:"player_xp,omitempty"`
 }
 
 type collectionIndex struct {
@@ -54,6 +56,9 @@ func buildCollectionIndex(nodes []CollectionNode, grid netcode.RecordGrid, locat
 		}
 		if node.RequiresMechanism != "" && (hasMechanism == nil || !hasMechanism(node.RequiresMechanism)) {
 			return collectionIndex{}, fmt.Errorf("collection node %q requires an unknown mechanism %q", node.Key, node.RequiresMechanism)
+		}
+		if node.RequiresExplorationSkill != "" && !keys.Valid(node.RequiresExplorationSkill, 64) {
+			return collectionIndex{}, fmt.Errorf("collection node %q has an invalid exploration skill key", node.Key)
 		}
 		cell := grid.ChunkAt(space, node.Position.X, node.Position.Z)
 		if len(index.cells[cell]) >= maxNodesPerCell {

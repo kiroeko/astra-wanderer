@@ -176,6 +176,16 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 	for _, cursor := range archive.Quests {
 		var receipt []byte
 		if cursor.RewardReceipt != nil {
+			if claimed := cursor.RewardReceipt.Character; claimed != nil {
+				reward := *cursor.RewardReceipt
+				character := *claimed
+				character.CharacterID = mapping[character.CharacterID]
+				if character.CharacterID == "" {
+					return postgres.ErrInvalid
+				}
+				reward.Character = &character
+				cursor.RewardReceipt = &reward
+			}
 			var err error
 			receipt, err = json.Marshal(cursor.RewardReceipt)
 			if err != nil {
@@ -208,22 +218,24 @@ func validateRestoredEquipment(ctx context.Context, tx *sql.Tx, account string, 
 	for _, item := range items {
 		owned[item.ID] = true
 	}
+	equipped := make(map[string]bool)
 	for _, character := range roster {
 		saved, err := readGrowthSave(character)
 		if err != nil {
 			return errors.Join(postgres.ErrInvalid, err)
 		}
 		for _, instance := range saved.Growth.Equipment {
-			if !owned[instance] {
+			if !owned[instance] || equipped[instance] {
 				return postgres.ErrInvalid
 			}
+			equipped[instance] = true
 		}
 	}
 	return nil
 }
 
 func validImportedContinuity(archive accountPlayerSaveExport, sourceCharacters []string) bool {
-	if len(archive.Formations) > maxSavedFormations || len(archive.Vitals) > len(sourceCharacters) || len(archive.BondMicros) > len(sourceCharacters) ||
+	if len(archive.Formations) > maxSavedFormations || len(archive.Vitals) > len(sourceCharacters) || len(archive.AffinityExperience) > len(sourceCharacters) ||
 		len(archive.Objectives)+len(archive.Statistics) > 100_000 {
 		return false
 	}
@@ -232,8 +244,8 @@ func validImportedContinuity(archive accountPlayerSaveExport, sourceCharacters [
 			return false
 		}
 	}
-	for character, micros := range archive.BondMicros {
-		if !slices.Contains(sourceCharacters, character) || micros < 0 {
+	for character, experience := range archive.AffinityExperience {
+		if !slices.Contains(sourceCharacters, character) || experience < 0 || experience > maxGrowthXP {
 			return false
 		}
 	}
@@ -281,7 +293,7 @@ func validImportedContinuity(archive accountPlayerSaveExport, sourceCharacters [
 func restoreAccountContinuity(ctx context.Context, tx *sql.Tx, account string, archive accountPlayerSaveExport, mapping map[string]string) error {
 	for _, query := range []string{
 		`DELETE FROM player_character_vitals v USING characters c WHERE v.character_id=c.id AND c.account_id=$1`,
-		`DELETE FROM player_character_bonds b USING characters c WHERE b.character_id=c.id AND c.account_id=$1`,
+		`DELETE FROM player_character_affinity b USING characters c WHERE b.character_id=c.id AND c.account_id=$1`,
 		`DELETE FROM player_objective_progress WHERE account_id=$1`,
 		`DELETE FROM player_stat_counts WHERE account_id=$1`,
 	} {
@@ -294,9 +306,9 @@ func restoreAccountContinuity(ctx context.Context, tx *sql.Tx, account string, a
 			return err
 		}
 	}
-	for _, character := range slices.Sorted(maps.Keys(archive.BondMicros)) {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO player_character_bonds (character_id,control_micros) VALUES ($1,$2)`,
-			mapping[character], archive.BondMicros[character]); err != nil {
+	for _, character := range slices.Sorted(maps.Keys(archive.AffinityExperience)) {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO player_character_affinity (character_id,experience) VALUES ($1,$2)`,
+			mapping[character], archive.AffinityExperience[character]); err != nil {
 			return err
 		}
 	}

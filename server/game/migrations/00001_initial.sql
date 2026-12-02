@@ -49,7 +49,7 @@ CREATE TABLE player_profile_unlocks (
 
 CREATE TABLE player_showcase (
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_profiles(account_id) ON DELETE CASCADE,
-    slot SMALLINT NOT NULL CHECK (slot BETWEEN 1 AND 8),
+    slot SMALLINT NOT NULL CHECK (slot BETWEEN 1 AND 9),
     character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
     PRIMARY KEY (account_id,slot)
 );
@@ -111,13 +111,34 @@ CREATE TABLE player_character_vitals (
     health INTEGER NOT NULL CHECK (health BETWEEN 0 AND 1000000)
 );
 
-CREATE TABLE player_character_bonds (
+CREATE TABLE player_character_affinity (
     character_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
-    control_micros BIGINT NOT NULL CHECK (control_micros >= 0),
-    room_id VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
-    seat_actor BIGINT NOT NULL DEFAULT 0 CHECK (seat_actor BETWEEN 0 AND 4294967295),
-    control_start BIGINT NOT NULL DEFAULT 0 CHECK (control_start >= 0),
-    sample_micros BIGINT NOT NULL DEFAULT 0 CHECK (sample_micros BETWEEN 0 AND control_micros)
+    experience BIGINT NOT NULL CHECK (experience BETWEEN 0 AND 1000000000000)
+);
+
+CREATE TABLE player_affinity_grants (
+    character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    source VARCHAR(64) COLLATE "C" NOT NULL,
+    PRIMARY KEY (character_id,source)
+);
+
+CREATE TABLE player_growth_room_projections (
+    room_id VARCHAR(64) COLLATE "C" NOT NULL,
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    revision BIGINT NOT NULL CHECK (revision > 0),
+    payload JSONB NOT NULL CHECK (jsonb_typeof(payload)='object'),
+    applied_host VARCHAR(64) COLLATE "C",
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (room_id,account_id)
+);
+
+CREATE TABLE player_affinity_device_use (
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
+    map_key VARCHAR(64) COLLATE "C" NOT NULL,
+    device_key VARCHAR(64) COLLATE "C" NOT NULL,
+    next_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (account_id,world_id,map_key,device_key)
 );
 
 CREATE TABLE dungeon_completions (

@@ -118,7 +118,8 @@
       "record_grid": { "cell_size": 8000 },
       "ranged_skills": {
         "8": { "key": "ordinary-bow", "speed": 24000, "lifetime_ms": 500, "cooldown_ms": 1000, "damage": 24 },
-        "9": { "key": "charged-bow", "requires_grant": true, "speed": 24000, "lifetime_ms": 6000, "cooldown_ms": 8000, "charge_ms": 1000, "damage": 55 }
+        "9": { "key": "charged-bow", "requires_grant": true, "speed": 24000, "lifetime_ms": 6000, "cooldown_ms": 8000, "charge_ms": 1000, "damage": 55 },
+        "10": { "key": "burst", "requires_grant": true, "speed": 24000, "lifetime_ms": 500, "cooldown_ms": 12000, "damage": 65 }
       },
       "spatial": {
         "scenes": "skyway-v1",

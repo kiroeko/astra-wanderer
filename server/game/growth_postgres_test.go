@@ -40,7 +40,7 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 		t.Fatal(err)
 	}
 	rules := DefaultGrowthRules()
-	rules.ExperienceMaterials = append(rules.ExperienceMaterials, ExperienceMaterialSpec{Key: "forest-mark", Experience: 125})
+	rules.ExperienceMaterials = append(rules.ExperienceMaterials, ExperienceMaterialSpec{Key: "forest-mark", Track: characterXPTrack, Experience: 125})
 	service := &Service{Store: store, growth: rules, templates: templates}
 	api, err := backend.NewAPI(store, &backend.Rooms{}, backend.APIOptions{Templates: templates.Public()})
 	if err != nil {
@@ -92,11 +92,11 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 	var character backend.Character
 	request("POST", "/v1/characters", token, "", `{"template":"vanguard","name":"Vanguard"}`, 201, &character)
 	path := "/v1/characters/" + character.ID + "/growth"
-	equipment := `{"slot":"badge","item":"trail-emblem"}`
+	const recipe = `{"item":"trail-emblem"}`
 	request("GET", path, stranger, "", "", 404, nil)
-	request("POST", path+"/equipment", token, "before-drop", equipment, 409, nil)
+	request("POST", path+"/equipment/craft", token, "before-drop", recipe, 409, nil)
 	request("POST", path+"/acquire", token, "too-early", `{"template":"farshot"}`, 409, nil)
-	const useMaterial = `{"item":"forest-mark","quantity":1}`
+	const useMaterial = `{"materials":[{"key":"forest-mark","quantity":1}]}`
 	request("POST", path+"/experience", token, "experience", useMaterial, 409, nil)
 	world := rand.Text()
 	if _, err := store.DB().ExecContext(ctx, `INSERT INTO world_states (id,owner_id,mode_key,format_version,state_data,personal)
@@ -117,6 +117,13 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 			t.Fatal(err)
 		}
 	}
+	bag, err := assets.NewRepository(store.DB(), assets.GoldCurrency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bag.CreditReward(ctx, character.ID, "test", "training-gold", assets.WalletAmounts{assets.GoldCurrency: 100}, assets.ItemStack{}); err != nil {
+		t.Fatal(err)
+	}
 	var grown, replayed growthView
 	before, err := store.Character(ctx, account, character.ID)
 	if err != nil {
@@ -134,7 +141,7 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 				t.Error(err)
 			}
 		}()
-		request("POST", path+"/equipment", token, "equip", equipment, 500, nil)
+		request("POST", path+"/equipment/craft", token, "equip", recipe, 500, nil)
 		current, err := store.Character(ctx, account, character.ID)
 		if err != nil || current.Revision != before.Revision {
 			t.Fatalf("failed growth receipt left a changed character: revision %d (%v)", current.Revision, err)
@@ -148,19 +155,26 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 			t.Fatalf("failed growth receipt leaked a spend: materials=%d ledger=%d receipts=%d (%v)", materials, ledger, receipts, err)
 		}
 	}()
-	request("POST", path+"/equipment", token, "equip", equipment, 200, &grown)
-	request("POST", path+"/equipment", token, "equip", equipment, 200, &replayed)
+	var crafted, craftRetry growthGear
+	request("POST", path+"/equipment/craft", token, "equip", recipe, 200, &crafted)
+	request("POST", path+"/equipment/craft", token, "equip", recipe, 200, &craftRetry)
+	if crafted.InstanceID == "" || crafted.InstanceID != craftRetry.InstanceID {
+		t.Fatalf("craft retry returned different items: %+v, %+v", crafted, craftRetry)
+	}
+	equipment := fmt.Sprintf(`{"slot":"light-cone","item":%q}`, crafted.InstanceID)
+	request("POST", path+"/equipment", token, "wear", equipment, 200, &grown)
+	request("POST", path+"/equipment", token, "wear", equipment, 200, &replayed)
 	if grown.Level != 1 || grown.Experience != 0 {
 		t.Fatalf("collecting items automatically applied character experience: %+v", grown)
 	}
 	var materialRetry growthView
 	request("POST", path+"/experience", token, "experience", useMaterial, 200, &grown)
 	request("POST", path+"/experience", token, "experience", useMaterial, 200, &materialRetry)
-	request("POST", path+"/experience", token, "experience", `{"item":"forest-mark","quantity":2}`, 409, nil)
+	request("POST", path+"/experience", token, "experience", `{"materials":[{"key":"forest-mark","quantity":2}]}`, 409, nil)
 	if materialRetry.Experience != grown.Experience || materialRetry.Level != grown.Level {
 		t.Fatalf("experience material replay changed the result: %+v", materialRetry)
 	}
-	if grown.Level != 2 || grown.Experience != 125 || grown.Stats.MaxHealth != 205 || grown.Stats.AttackDamage != 16 ||
+	if grown.Level != 2 || grown.Experience != 25 || grown.Stats.MaxHealth != 205 || grown.Stats.AttackDamage != 16 ||
 		grown.Stats.RangedDamageBonus != 6 || len(grown.Equipment) != 1 || len(replayed.Equipment) != 1 ||
 		grown.Equipment[0].InstanceID == "" || grown.Equipment[0].InstanceID != replayed.Equipment[0].InstanceID {
 		t.Fatalf("incorrect growth or replay: %+v / %+v", grown, replayed)
@@ -168,7 +182,7 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 	if err := store.SaveCharacter(ctx, account, character.ID, character.Revision, character.Save.Data); !errors.Is(err, backend.ErrConflict) {
 		t.Fatalf("stale checkpoint could overwrite growth: %v", err)
 	}
-	request("POST", path+"/equipment", token, "equip", `{"slot":"badge","item":""}`, 409, nil)
+	request("POST", path+"/equipment", token, "wear", `{"slot":"light-cone","item":""}`, 409, nil)
 	assertProfile := func(id string, expectedDamage, expectedRanged int32, hasCharged bool) {
 		t.Helper()
 		current, err := store.Character(ctx, account, id)
@@ -185,7 +199,7 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 		}
 	}
 	assertProfile(character.ID, 16, 6, false)
-	request("POST", path+"/equipment", token, "unequip", `{"slot":"badge","item":""}`, 200, &grown)
+	request("POST", path+"/equipment", token, "unequip", `{"slot":"light-cone","item":""}`, 200, &grown)
 	if grown.Stats.AttackDamage != 11 || len(grown.Equipment) != 0 {
 		t.Fatalf("unequip changed earned level or left attack bonus: %+v", grown)
 	}
@@ -280,7 +294,8 @@ func TestPostgresCharacterCopiesGrantMaterialsThenOverflow(t *testing.T) {
 		t.Helper()
 		view, err := s.characterGrowth(ctx, account, first.CharacterID)
 		if err != nil || view.Level != 1 || view.CopiesReceived != copies || view.Refinement != rank ||
-			view.Stats.AttackDamage != 10+int32(2*rank) || view.Constellation == nil || view.Constellation.Quantity != materials ||
+			view.Stats.AttackDamage != 10 || len(view.Skills) != 3 || view.Skills[0].EffectiveLevel != 1+(rank/2)*2 ||
+			view.Constellation == nil || view.Constellation.Quantity != materials ||
 			view.Constellation.Available != (materials > 0 && rank < maxRefinement) {
 			t.Fatalf("growth view = %+v, constellation = %+v (%v)", view, view.Constellation, err)
 		}
@@ -356,7 +371,9 @@ func TestPostgresExperienceMaterialUsesCampaignBackpack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := growthRequest{Character: learner.ID, Operation: "experience", Item: "forest-supply", Quantity: 1}
+	request := growthRequest{Character: learner.ID, Operation: "experience", Materials: []assets.ItemStack{
+		{Key: "character-exp-large", Quantity: 1}, {Key: "character-exp-small", Quantity: 1},
+	}}
 	if _, err := s.mutateGrowth(ctx, owner.AccountID, "training", request); !errors.Is(err, errGrowthMaterial) {
 		t.Fatalf("experience was granted without a confirmed material: %v", err)
 	}
@@ -364,16 +381,25 @@ func TestPostgresExperienceMaterialUsesCampaignBackpack(t *testing.T) {
 	if !found {
 		t.Fatal("missing forest supplies")
 	}
+	node.Reward = exploration.Drop{Item: "character-exp-large", Quantity: 1}
 	_, err = backend.InTx(ctx, store, func(tx *sql.Tx) (CollectionReceipt, error) {
 		return s.claimCollectionTx(ctx, tx, lootLocation{worldID: save.WorldID, mapKey: save.WorldMode}, owner, node, 1, true, nil)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	bag, err := assets.NewRepository(store.DB(), assets.GoldCurrency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bag.CreditReward(ctx, owner.ID, "test", "training-bundle", assets.WalletAmounts{assets.GoldCurrency: 100},
+		assets.ItemStack{Key: "character-exp-small", Quantity: 1}); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		result, err := s.mutateGrowth(ctx, owner.AccountID, "training", request)
 		var learned growthView
-		if err != nil || json.Unmarshal(result, &learned) != nil || learned.CharacterID != learner.ID || learned.Experience != 25 {
+		if err != nil || json.Unmarshal(result, &learned) != nil || learned.CharacterID != learner.ID || learned.Level != 2 || learned.Experience != 25 {
 			t.Fatalf("training did not apply the confirmed material to the selected character: %+v, %v", learned, err)
 		}
 	}

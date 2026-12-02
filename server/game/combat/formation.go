@@ -17,6 +17,7 @@ const (
 type FormationMember struct {
 	ID       string        `json:"id"`
 	Template string        `json:"template"`
+	Trial    bool          `json:"trial,omitempty"`
 	Profile  PlayerProfile `json:"profile"`
 }
 
@@ -58,19 +59,12 @@ type FormationPassage struct {
 }
 
 type FormationProgress struct {
-	ID       string            `json:"id"`
-	Active   string            `json:"active"`
-	Slots    []string          `json:"slots"`
-	Revision uint64            `json:"revision,omitempty"`
-	Health   map[string]int32  `json:"health"`
-	Control  *FormationControl `json:"control,omitempty"`
-	Dungeon  *DungeonProgress  `json:"dungeon,omitempty"`
-}
-
-type FormationControl struct {
-	Since netcode.Tick      `json:"since"`
-	Rate  uint32            `json:"rate"`
-	Ticks map[string]uint64 `json:"ticks"`
+	ID       string           `json:"id"`
+	Active   string           `json:"active"`
+	Slots    []string         `json:"slots"`
+	Revision uint64           `json:"revision,omitempty"`
+	Health   map[string]int32 `json:"health"`
+	Dungeon  *DungeonProgress `json:"dungeon,omitempty"`
 }
 
 func (p FormationProgress) AllDefeated() bool {

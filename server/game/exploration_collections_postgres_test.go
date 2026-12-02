@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -81,6 +82,21 @@ func TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration(t *testing.T) {
 	if _, err := claim(firstWorld, visitor, chest, 1, true); !errors.Is(err, identity.ErrForbidden) {
 		t.Fatalf("a visitor claimed an unopened host chest: %v", err)
 	}
+	service.templates, err = NewTemplateCatalog([]TemplateSpec{{Key: "vanguard", Name: "Vanguard", Initial: []byte(`{"level":1}`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chest.RequiresExplorationSkill = "survey"
+	if _, err := claim(firstWorld, owner, chest, 1, true); !errors.Is(err, errCollectionSkill) {
+		t.Fatalf("claim without the skill: %v", err)
+	}
+	incorrect := firstWorld
+	incorrect.member.Actor = combat.WithView(netcode.ActorState{}, &combat.View{CharacterTemplate: "vanguard", Health: 0})
+	if _, err := claim(incorrect, owner, chest, 1, true); !errors.Is(err, errCollectionSkill) {
+		t.Fatalf("defeated character used an exploration skill: %v", err)
+	}
+	firstWorld.member.Actor = combat.WithView(firstWorld.member.Actor, &combat.View{CharacterTemplate: "vanguard", Health: 100})
+	secondWorld.member.Actor = firstWorld.member.Actor
 	type outcome struct {
 		receipt CollectionReceipt
 		err     error
@@ -105,7 +121,7 @@ func TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration(t *testing.T) {
 		}
 		return receipt
 	}
-	if later := claimOK(firstWorld, owner, chest, 1, false); !reflect.DeepEqual(later, one.receipt) {
+	if later := claimOK(incorrect, owner, chest, 1, false); !reflect.DeepEqual(later, one.receipt) {
 		t.Fatalf("claim did not replay its receipt: %+v", later)
 	}
 	if _, err := claim(firstWorld, owner, chest, 2, true); !errors.Is(err, errCollectionUnavailable) {

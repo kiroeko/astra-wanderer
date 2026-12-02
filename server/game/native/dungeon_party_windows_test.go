@@ -158,6 +158,14 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 	joinCampaignFixture(t, ctx, client, guestHall, nil)
 
 	var badge string
+	equipment := "/v1/characters/" + guestSave.ProtagonistID + "/growth/equipment"
+	roomGrowth := "/v1/rooms/" + hall.Room.ID + "/character-growth"
+	changeGear := func(key string, change map[string]string) {
+		t.Helper()
+		change["character"] = guestSave.ProtagonistID
+		request(http.MethodPost, roomGrowth, guest.AccessToken, key,
+			map[string]any{"seat_character_id": guestSave.ProtagonistID, "change": change}, nil, http.StatusOK)
+	}
 	if !lateEntry && !ownerLeaves {
 		bag, err := assets.NewRepository(store.DB(), assets.GoldCurrency)
 		if err != nil {
@@ -167,17 +175,16 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 			assets.ItemStack{Key: "forest-supply", Quantity: 1}); err != nil {
 			t.Fatal(err)
 		}
-		var growth struct {
-			Equipment []struct {
-				Instance string `json:"instance_id"`
-			}
+		var crafted struct {
+			Instance string `json:"instance_id"`
 		}
-		request(http.MethodPost, "/v1/characters/"+guestSave.ProtagonistID+"/growth/equipment", guest.AccessToken, "craft-badge",
-			map[string]string{"slot": "badge", "item": "trail-emblem"}, &growth, http.StatusOK)
-		if len(growth.Equipment) != 1 || growth.Equipment[0].Instance == "" {
-			t.Fatalf("missing crafted badge: %+v", growth)
+		request(http.MethodPost, equipment+"/craft", guest.AccessToken, "craft-badge",
+			map[string]string{"item": "trail-emblem"}, &crafted, http.StatusOK)
+		if crafted.Instance == "" {
+			t.Fatal("missing crafted light cone")
 		}
-		badge = growth.Equipment[0].Instance
+		badge = crafted.Instance
+		changeGear("equip-badge", map[string]string{"operation": "equipment", "slot": "light-cone", "item": badge})
 	}
 
 	parties := "/v1/rooms/" + hall.Room.ID + "/dungeon-parties"
@@ -213,8 +220,9 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 			"lineup": game.DungeonSelection{Slots: []game.DungeonSlot{{Character: guestSave.ProtagonistID}}}}
 		request(http.MethodPut, partyPath+"/ready", guest.AccessToken, "", guestReady, nil, http.StatusOK)
 		if badge != "" && key == "first-visit-trial" {
-			request(http.MethodPost, "/v1/characters/"+guestSave.ProtagonistID+"/growth/equipment/"+badge+"/destroy",
-				guest.AccessToken, "destroy-before-start", nil, nil, http.StatusOK)
+			request(http.MethodPost, equipment+"/"+badge+"/lock", guest.AccessToken, "unlock-before-start",
+				map[string]bool{"locked": false}, nil, http.StatusOK)
+			changeGear("destroy-before-start", map[string]string{"operation": "equipment-destroy", "item": badge})
 			request(http.MethodPut, partyPath+"/ready", guest.AccessToken, "", guestReady, nil, http.StatusOK)
 		}
 		request(http.MethodPut, partyPath+"/ready", owner.AccessToken, "", map[string]any{

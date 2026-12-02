@@ -106,6 +106,8 @@
       {
         "key": "vanguard",
         "name": "海军先锋",
+        "rarity": 4,
+        "element": "ice",
         "initial": {
           "level": 1,
           "attributes": { "max_health": 200, "move_units_per_tick": 80, "attack_damage": 10, "attack_range": 1000 }
@@ -114,12 +116,10 @@
       {
         "key": "farshot",
         "name": "远射手",
+        "rarity": 5,
+        "element": "wind",
         "projectile_actions": [9],
         "unlock_cost": { "key": "forest-mark", "quantity": 2 },
-        "skill_growth": [
-          { "key": "charged-shot", "name": "蓄力射击", "action": 9, "max_level": 10,
-            "cost": { "key": "ruins-token", "quantity": 1 }, "damage_per_level": 3 }
-        ],
         "initial": {
           "level": 1,
           "attributes": { "max_health": 200, "move_units_per_tick": 80, "attack_damage": 10, "attack_range": 1000 }

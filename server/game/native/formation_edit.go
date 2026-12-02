@@ -15,6 +15,12 @@ func (w *formationExpedition) stageFormationSignals(input netcode.TickInput, tra
 	results := make([]netcode.RoomSignalResult, len(input.Signals))
 	for index, signal := range input.Signals {
 		switch signal.Name {
+		case combat.GrowthSignal:
+			result, err := w.updatePlanarGrowth(signal.Payload, translated)
+			if err != nil {
+				return nil, nil, err
+			}
+			results[index] = result
 		case combat.DungeonInteractSignal:
 			results[index].Rejected = !w.dungeonInteraction(signal.Payload, input.Players)
 		case combat.DungeonReturnSignal:
@@ -137,7 +143,7 @@ func (w *formationExpedition) formationRevival(form *formationSeat, revive comba
 
 func (w *formationExpedition) editFormation(input *netcode.TickInput, edit combat.FormationEdit) (bool, error) {
 	form := w.forms[edit.Seat]
-	if form == nil || edit.Formation.Revision <= form.Revision || w.layout.ForbidCharacterSwitch ||
+	if form == nil || form.Growth.Held(input.Tick) || edit.Formation.Revision <= form.Revision || w.layout.ForbidCharacterSwitch ||
 		form.Activity != nil && form.Activity.LockCharacterSwitch {
 		return false, nil
 	}
@@ -166,6 +172,9 @@ func (w *formationExpedition) editFormation(input *netcode.TickInput, edit comba
 		if form.Fighters[member.ID] == nil {
 			form.Fighters[member.ID] = &formationFighter{FormationMember: member}
 			introduced = append(introduced, member.ID)
+		} else if body := form.Fighters[member.ID]; !slices.Contains(form.Slots, member.ID) && body.Actor == 0 {
+			member.Profile.Passage = body.Profile.Passage
+			body.FormationMember = member
 		}
 	}
 	oldSlots := form.Slots

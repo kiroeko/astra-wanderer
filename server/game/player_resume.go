@@ -89,9 +89,6 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 			} else {
 				active = save.ResumeCharacterID
 			}
-			if err := saveCharacterBonds(ctx, tx, profile.AccountID, room.ID, actor.ControlledBy, formation.Control); err != nil {
-				return err
-			}
 			if _, questDungeon := s.questDungeon(room.Mode); !questDungeon {
 				for _, character := range slices.Sorted(maps.Keys(formation.Health)) {
 					if err := saveCharacterHealth(ctx, tx, profile.AccountID, character, formation.Health[character]); err != nil {
@@ -147,11 +144,15 @@ func (s *Service) restorePlayerActor(ctx context.Context, room directory.RoomVie
 		if err := json.Unmarshal(raw, &current); err != nil {
 			return nil, err
 		}
-		withEquipment := s.growth.profile(saved)
 		template, _ := s.templates.lookup(profile.Template)
-		template.addSkillBonuses(&withEquipment, saved.Growth)
+		withEquipment, err := s.growth.profile(saved, template)
+		if err != nil {
+			return nil, err
+		}
 		current.Attributes = withEquipment.Attributes
 		current.RangedDamageBonus = withEquipment.RangedDamageBonus
+		current.MeleeDamageBonus = withEquipment.MeleeDamageBonus
+		current.ProjectileDamageBonus = withEquipment.ProjectileDamageBonus
 		return json.Marshal(current)
 	}
 	var restore combat.PlayerProfile

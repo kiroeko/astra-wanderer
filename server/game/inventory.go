@@ -34,13 +34,16 @@ func (start PlayerStart) WithInventory(input *assets.InventoryRules, growth Grow
 		}
 	}
 	for _, spec := range growth.Equipment {
-		if item, defined := rules.Items[spec.Key]; defined {
-			if item.Category != assets.LightCone && item.Category != assets.Relic {
-				return PlayerStart{}, fmt.Errorf("equipment recipe %q needs light_cone or relic", spec.Key)
-			}
-			continue
+		item, defined := rules.Items[spec.Key]
+		if defined && item.Category != spec.category() {
+			return PlayerStart{}, fmt.Errorf("equipment %q must use category %s", spec.Key, spec.category())
 		}
-		rules.Items[spec.Key] = assets.ItemDefinition{Category: assets.Relic}
+		rules.Items[spec.Key] = spec.assetDefinition()
+	}
+	for _, material := range growth.ExperienceMaterials {
+		if rules.Definition(material.Key).Category != assets.Material {
+			return PlayerStart{}, fmt.Errorf("experience item %q must be a backpack material", material.Key)
+		}
 	}
 	start.inventory = rules
 	return start, nil
@@ -63,6 +66,8 @@ func inventoryError(err error) error {
 		return errBackpackFull
 	case errors.Is(err, assets.ErrProtectedItem):
 		return errProtectedStack
+	case errors.Is(err, assets.ErrEquipmentLocked):
+		return errEquipmentLocked
 	case errors.Is(err, assets.ErrMailHasAttachments):
 		return errMailPending
 	case errors.Is(err, assets.ErrReceiptConflict):
@@ -99,6 +104,9 @@ func (s *Service) readBackpack(ctx context.Context, account string) (assets.Back
 	if err != nil {
 		return assets.Backpack{}, err
 	}
+	for i := range result.Equipment {
+		result.Equipment[i].Data = nil // The growth view exposes the unlocked rolls.
+	}
 	return result, tx.Commit()
 }
 
@@ -131,13 +139,20 @@ func (s *Service) destroyInventoryStock(w http.ResponseWriter, r *http.Request, 
 		return postgres.ErrInvalid
 	}
 	ctx := r.Context()
+	if input.Equipment != "" {
+		backpack, err := assets.AccountBackpack(ctx, s.Store.DB(), user.ID)
+		if err != nil {
+			return err
+		}
+		_, err = s.executeGrowth(ctx, user.ID, growthReceipt("inventory-destroy/"+key, 0),
+			growthRequest{Character: backpack, Operation: "equipment-destroy", Item: input.Equipment},
+			growthAuthority{caller: &user, inventoryReceipt: key})
+		return httpjson.OK(w, input, inventoryError(err))
+	}
 	result, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (destroyStockRequest, error) {
 		writer, err := lockSessionBackpack(ctx, tx, user)
 		if err != nil {
 			return destroyStockRequest{}, err
-		}
-		if input.Equipment != "" {
-			return input, s.destroyEquipmentInstance(ctx, tx, writer, user.ID, input.Equipment, key)
 		}
 		destroyed, err := writer.DestroyStack(ctx, key, assets.ItemStack{Key: input.Item, Quantity: input.Quantity})
 		if err == nil && !destroyed {

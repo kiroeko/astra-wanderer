@@ -35,7 +35,7 @@ type accountPlayerSaveExport struct {
 	Objectives         []objectiveTally       `json:"objectives,omitempty"`
 	Statistics         []playerStatistic      `json:"statistics,omitempty"`
 	Vitals             map[string]int32       `json:"vitals"`
-	BondMicros         map[string]int64       `json:"bond_control_micros,omitempty"`
+	AffinityExperience map[string]int64       `json:"affinity_experience,omitempty"`
 	Formations         []Formation            `json:"formations"`
 	Backpack           assets.BackpackArchive `json:"backpack"`
 }
@@ -139,27 +139,27 @@ func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.Ra
 }
 
 func readAccountContinuity(ctx context.Context, tx *sql.Tx, account string, archive *accountPlayerSaveExport) error {
-	rows, err := tx.QueryContext(ctx, `SELECT c.id,v.health,b.control_micros FROM characters c
-		LEFT JOIN player_character_vitals v ON c.id=v.character_id LEFT JOIN player_character_bonds b ON c.id=b.character_id
-		WHERE c.account_id=$1 AND (v.health IS NOT NULL OR b.control_micros IS NOT NULL)`, account)
+	rows, err := tx.QueryContext(ctx, `SELECT c.id,v.health,b.experience FROM characters c
+		LEFT JOIN player_character_vitals v ON c.id=v.character_id LEFT JOIN player_character_affinity b ON c.id=b.character_id
+		WHERE c.account_id=$1 AND (v.health IS NOT NULL OR b.experience IS NOT NULL)`, account)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	archive.Vitals = make(map[string]int32)
-	archive.BondMicros = make(map[string]int64)
+	archive.AffinityExperience = make(map[string]int64)
 	for rows.Next() {
 		var character string
 		var health sql.NullInt32
-		var bond sql.NullInt64
-		if err := rows.Scan(&character, &health, &bond); err != nil {
+		var affinity sql.NullInt64
+		if err := rows.Scan(&character, &health, &affinity); err != nil {
 			return err
 		}
 		if health.Valid {
 			archive.Vitals[character] = health.Int32
 		}
-		if bond.Valid {
-			archive.BondMicros[character] = bond.Int64
+		if affinity.Valid {
+			archive.AffinityExperience[character] = affinity.Int64
 		}
 	}
 	if err := rows.Err(); err != nil {
