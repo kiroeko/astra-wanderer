@@ -294,10 +294,11 @@ func (d DungeonRule) validatePuzzle(layout *exploration.Layout) error {
 const DungeonRewardStation = "station"
 
 type DungeonReward struct {
-	Delivery string              `json:"delivery"`
-	Grant    DungeonAssets       `json:"grant"`
-	Cost     *DungeonAssets      `json:"cost,omitempty"`
-	Point    *DungeonRewardPoint `json:"point,omitempty"`
+	Delivery    string              `json:"delivery"`
+	Grant       DungeonAssets       `json:"grant"`
+	Cost        *DungeonAssets      `json:"cost,omitempty"`
+	StaminaCost int64               `json:"stamina_cost,omitempty"`
+	Point       *DungeonRewardPoint `json:"point,omitempty"`
 }
 
 type DungeonRewardPoint struct {
@@ -334,7 +335,7 @@ func (d *DungeonReward) clone() *DungeonReward {
 }
 
 func (d DungeonReward) validate() error {
-	if !assets.ValidBundle(d.Grant.Currencies, d.Grant.Item) ||
+	if d.StaminaCost < 0 || !assets.ValidBundle(d.Grant.Currencies, d.Grant.Item) ||
 		d.Cost != nil && !assets.ValidBundle(d.Cost.Currencies, d.Cost.Item) {
 		return fmt.Errorf("invalid dungeon reward or cost bundle")
 	}

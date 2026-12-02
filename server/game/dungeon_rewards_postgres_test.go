@@ -32,7 +32,7 @@ func TestPostgresDungeonClaimsAreAtomicAndIdempotent(t *testing.T) {
 	}
 	activity := Activity{Key: "trial-test", ActivityRule: ActivityRule{Dungeon: &DungeonRule{
 		Quota: &DungeonQuota{Count: 1},
-		Reward: &DungeonReward{Delivery: DungeonRewardStation, Cost: &DungeonAssets{Item: token},
+		Reward: &DungeonReward{Delivery: DungeonRewardStation, Cost: &DungeonAssets{Item: token}, StaminaCost: 40,
 			Point: &DungeonRewardPoint{Radius: 1000}, Grant: DungeonAssets{Currencies: assets.WalletAmounts{"gold": 3}}},
 	}}}
 	batch := netcode.RoomEvents{Room: rand.Text(), Epoch: 42, Tick: 200, OccurredAt: time.Now().UTC(),
@@ -57,7 +57,7 @@ func TestPostgresDungeonClaimsAreAtomicAndIdempotent(t *testing.T) {
 			if err != nil {
 				return DungeonRewardReceipt{}, err
 			}
-			return claimDungeonRewardTx(ctx, tx, writer, activity, room, batch.Epoch, profile.AccountID, profile.ID,
+			return service.claimDungeonRewardTx(ctx, tx, writer, activity, room, batch.Epoch, profile.AccountID, profile.ID,
 				func(*DungeonRewardPoint) bool { return true })
 		})
 	}
@@ -71,6 +71,9 @@ func TestPostgresDungeonClaimsAreAtomicAndIdempotent(t *testing.T) {
 	if err := store.DB().QueryRowContext(ctx, "SELECT count(*) FROM dungeon_reward_usage WHERE account_id=$1", player.AccountID).Scan(&usage); err != nil || usage != 0 {
 		t.Fatalf("a rejected claim consumed quota: %d (%v)", usage, err)
 	}
+	if balance, _, err := readStamina(ctx, store.DB(), player.AccountID, false); err != nil || balance.Balance != 300 {
+		t.Fatalf("a rejected claim spent stamina: %+v (%v)", balance, err)
+	}
 	if spent, err := bag.Spend(ctx, player.ID, "fixture", rand.Text(), assets.WalletAmounts{"gold": 3}, assets.ItemStack{}); err != nil || !spent {
 		t.Fatalf("free wallet space: %t (%v)", spent, err)
 	}
@@ -78,6 +81,9 @@ func TestPostgresDungeonClaimsAreAtomicAndIdempotent(t *testing.T) {
 	second, again := claim(player, batch.Room)
 	if err != nil || again != nil || first.ID == "" || second.ID != first.ID || !first.ClaimedAt.Equal(second.ClaimedAt) {
 		t.Fatalf("claim retry changed the receipt: %+v (%v) / %+v (%v)", first, err, second, again)
+	}
+	if balance, _, err := readStamina(ctx, store.DB(), player.AccountID, false); err != nil || balance.Balance != 260 || first.StaminaCost != 40 {
+		t.Fatalf("stamina was not charged exactly once: %+v (%v)", balance, err)
 	}
 	batch.Tick++
 	if err := commit(ctx, batch); !errors.Is(err, postgres.ErrConflict) {

@@ -41,16 +41,17 @@ type DungeonRewardView struct {
 }
 
 type DungeonRewardReceipt struct {
-	ID        string         `json:"id"`
-	Grant     DungeonAssets  `json:"grant"`
-	Cost      *DungeonAssets `json:"cost,omitempty"`
-	ClaimedAt time.Time      `json:"claimed_at"`
+	ID          string         `json:"id"`
+	Grant       DungeonAssets  `json:"grant"`
+	Cost        *DungeonAssets `json:"cost,omitempty"`
+	StaminaCost int64          `json:"stamina_cost,omitempty"`
+	ClaimedAt   time.Time      `json:"claimed_at"`
 }
 
 func dungeonRewardReceipt(room string, epoch uint64, character string, rule DungeonReward, at time.Time) DungeonRewardReceipt {
 	key := fmt.Sprintf("%s/%016x/%s", room, epoch, character)
 	digest := sha256.Sum256([]byte(key))
-	return DungeonRewardReceipt{ID: hex.EncodeToString(digest[:]), Grant: rule.Grant, Cost: rule.Cost, ClaimedAt: at.UTC()}
+	return DungeonRewardReceipt{ID: hex.EncodeToString(digest[:]), Grant: rule.Grant, Cost: rule.Cost, StaminaCost: rule.StaminaCost, ClaimedAt: at.UTC()}
 }
 
 func readDungeonCompletion(ctx context.Context, db worldStateReader, room, mode string, epoch uint64,
@@ -125,7 +126,7 @@ func (s *Service) claimDungeonReward(ctx context.Context, room string, user iden
 			if err != nil {
 				return DungeonRewardReceipt{}, err
 			}
-			return claimDungeonRewardTx(ctx, tx, writer, activity, room, seat.AuthorityEpoch(), user.ID, character,
+			return s.claimDungeonRewardTx(ctx, tx, writer, activity, room, seat.AuthorityEpoch(), user.ID, character,
 				func(point *DungeonRewardPoint) bool {
 					return reachable(actor, point.Position, point.Radius)
 				})
@@ -135,7 +136,7 @@ func (s *Service) claimDungeonReward(ctx context.Context, room string, user iden
 	return receipt, err
 }
 
-func claimDungeonRewardTx(ctx context.Context, tx *sql.Tx, writer assets.Writer, activity Activity, room string, epoch uint64,
+func (s *Service) claimDungeonRewardTx(ctx context.Context, tx *sql.Tx, writer assets.Writer, activity Activity, room string, epoch uint64,
 	account, character string, canUsePoint func(*DungeonRewardPoint) bool) (DungeonRewardReceipt, error) {
 	view, err := readDungeonCompletion(ctx, tx, room, activity.Key, epoch, character)
 	if err != nil {
@@ -162,6 +163,9 @@ func claimDungeonRewardTx(ctx context.Context, tx *sql.Tx, writer assets.Writer,
 		return DungeonRewardReceipt{}, errInteractionOutOfRange
 	}
 	if err := activity.spendDungeonClaim(ctx, tx, account, at); err != nil {
+		return DungeonRewardReceipt{}, err
+	}
+	if err := s.stamina.spend(ctx, tx, account, rule.StaminaCost); err != nil {
 		return DungeonRewardReceipt{}, err
 	}
 	receipt := dungeonRewardReceipt(room, epoch, character, rule, time.Time{})

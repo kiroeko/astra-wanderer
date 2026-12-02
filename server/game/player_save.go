@@ -54,6 +54,7 @@ type PlayerStart struct {
 	quests        questCatalog
 	objectives    objectiveCatalog
 	progression   PlayerProgressRules
+	stamina       StaminaRules
 	worldPolicies map[string]WorldPolicy
 	homeParents   map[string]string
 }
@@ -65,13 +66,14 @@ type PlayerStartDefinition struct {
 	Quests        []QuestDefinition       `json:"quests"`
 	Objectives    []ObjectiveDefinition   `json:"objectives,omitempty"`
 	Progression   PlayerProgressRules     `json:"player_progression"`
+	Stamina       StaminaRules            `json:"stamina"`
 	WorldPolicies map[string]WorldPolicy  `json:"world_policies"`
 }
 
 func (start PlayerStart) Definition() PlayerStartDefinition {
 	return PlayerStartDefinition{Template: start.template.Key, World: start.mode, Position: start.position,
 		Quests: cloneQuests(start.quests), Objectives: cloneObjectives(start.objectives), Progression: start.progression.clone(),
-		WorldPolicies: maps.Clone(start.worldPolicies)}
+		Stamina: start.stamina.clone(), WorldPolicies: maps.Clone(start.worldPolicies)}
 }
 
 func NewPlayerStart(templates TemplateCatalog, templateKey string, layout exploration.Layout) (PlayerStart, error) {
@@ -88,7 +90,7 @@ func NewPlayerStart(templates TemplateCatalog, templateKey string, layout explor
 	}
 	return PlayerStart{template: spec.public(), mode: layout.Key,
 		position: worlds.PersonalPosition{X: spawn.X, Z: spawn.Z}, quests: defaultQuests(layout, spawn),
-		progression: DefaultPlayerProgressRules()}, nil
+		progression: DefaultPlayerProgressRules(), stamina: defaultStaminaRules()}, nil
 }
 
 func (start PlayerStart) Initialize(ctx context.Context, tx *sql.Tx, account identity.Account) (characters.Profile, error) {
@@ -105,6 +107,9 @@ func (start PlayerStart) Initialize(ctx context.Context, tx *sql.Tx, account ide
 	}
 	if err := writePlayerSave(ctx, tx, account.ID, PlayerSave{ProtagonistID: character.ID, WorldID: world.ID, ResumeMap: start.mode,
 		ResumeCharacterID: character.ID}); err != nil {
+		return characters.Profile{}, err
+	}
+	if err := start.stamina.initialize(ctx, tx, account.ID); err != nil {
 		return characters.Profile{}, err
 	}
 	if _, err := writeFormation(ctx, tx, account.ID, Formation{Name: "编队 1", Characters: []string{character.ID}, Active: true}); err != nil {

@@ -53,7 +53,7 @@ func prepareAccountImportData(raw json.RawMessage, sourceCharacters []string, st
 	if player != nil {
 		if !keys.Valid(player.WorldID, 64) || !keys.Valid(player.WorldMode, 64) || !keys.Valid(player.ResumeMap, 64) ||
 			!slices.Contains(sourceCharacters, player.ProtagonistID) || !slices.Contains(sourceCharacters, player.ResumeCharacterID) ||
-			!validArchivedPlayerRank(player.WorldProgress) || player.Health != nil ||
+			!validArchivedPlayerRank(player.WorldProgress) || !player.Stamina.valid() || player.Health != nil ||
 			player.RequiredQuest != nil || player.MainQuest != nil || len(player.ActiveQuests) != 0 || player.Dialogue != nil ||
 			!validImportedQuests(start.quests, player.Quests) ||
 			!validImportedContinuity(*player, sourceCharacters) || !validImportedWorlds(start, *player, sourceCharacters) {
@@ -119,6 +119,9 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 	}
 	save.WorldID = active
 	if err := writePlayerSave(ctx, tx, account, save); err != nil {
+		return err
+	}
+	if err := writeStamina(ctx, tx, account, archive.Stamina); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET player_experience=$2,world_level=$3,unlocked_world_level=$4,

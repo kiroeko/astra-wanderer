@@ -26,6 +26,7 @@ type accountGameExport struct {
 
 type accountPlayerSaveExport struct {
 	PlayerSave
+	Stamina    staminaBalance       `json:"stamina"`
 	Worlds     []accountWorldExport `json:"worlds"`
 	Quests     []questCursor        `json:"quests"`
 	Objectives []objectiveTally     `json:"objectives,omitempty"`
@@ -67,6 +68,10 @@ func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.Ra
 		}
 		player.Health = nil // The archive preserves vitals for the entire roster below.
 		archive.PlayerSave = &accountPlayerSaveExport{PlayerSave: player, Worlds: savedWorlds, Quests: quests}
+		archive.PlayerSave.Stamina, _, err = readStamina(ctx, tx, account, false)
+		if err != nil {
+			return nil, fmt.Errorf("export player stamina: %w", err)
+		}
 		archive.PlayerSave.Formations, err = readFormations(ctx, tx, account)
 		if err != nil {
 			return nil, fmt.Errorf("export formations: %w", err)

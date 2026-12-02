@@ -26,6 +26,21 @@ CREATE INDEX player_saves_protagonist_fk ON player_saves (protagonist_id);
 CREATE INDEX player_saves_world_fk ON player_saves (world_id);
 CREATE INDEX player_saves_resume_character_fk ON player_saves (resume_character_id);
 
+CREATE TABLE player_stamina (
+    account_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES player_saves(account_id) ON DELETE CASCADE,
+    balance BIGINT NOT NULL CHECK (balance >= 0),
+    progress BIGINT NOT NULL CHECK (progress >= 0 AND progress < 86400000),
+    settled_at TIMESTAMPTZ(3) NOT NULL
+);
+
+CREATE TABLE player_stamina_restorations (
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_stamina(account_id) ON DELETE CASCADE,
+    request_id VARCHAR(96) COLLATE "C" NOT NULL,
+    item_key VARCHAR(64) COLLATE "C" NOT NULL,
+    response JSONB NOT NULL CHECK (jsonb_typeof(response) = 'object'),
+    PRIMARY KEY (account_id, request_id)
+);
+
 CREATE TABLE player_formations (
     id VARCHAR(64) COLLATE "C" PRIMARY KEY,
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,
