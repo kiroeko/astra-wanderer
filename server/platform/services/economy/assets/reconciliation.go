@@ -252,11 +252,11 @@ func (w Writer) rebuildAssetBalance(ctx context.Context, difference Reconciliati
 		return err
 	}
 	if expected > actual {
-		space, _, err := w.itemSpace(ctx, rules, difference.Asset, 0)
+		space, err := w.itemSpace(ctx, rules, difference.Asset, 0, nil)
 		if err != nil {
 			return err
 		}
-		if expected-actual > space {
+		if expected-actual > space.quantity {
 			return ErrInventoryLimit
 		}
 	}

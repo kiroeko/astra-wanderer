@@ -1,0 +1,179 @@
+# 玩法差异验收
+
+本清单对应 [玩法需求核对记录](../requirements/REVIEW.md) 的两组目标行为。交叉验收采用 [共用玩法规则](../requirements/COMMON_RULES.md)。
+
+服务端条目通过生产入口验收后记录证据。标为客户端的条目列出接入归属。涉及通信协议或模拟的条目验证当前 v1 的宿主及相应的协议接收方。
+
+## 影响第一版
+
+### 账号与游戏会话
+
+| 子单元 | 验收状态与证据 |
+| --- | --- |
+| [首轮试玩的账号开通](../requirements/REVIEW.md#首轮试玩的账号开通) | 待核对。 |
+| [注销后的账号数据](../requirements/REVIEW.md#注销后的账号数据) | 待核对。 |
+
+### 玩家存档与续玩
+
+| 子单元 | 验收状态与证据 |
+| --- | --- |
+| [开始游戏的入口名称](../requirements/REVIEW.md#开始游戏的入口名称) | 客户端。游戏开始按钮文案。 |
+| [大世界 Boss 战退出后的落点](../requirements/REVIEW.md#大世界-boss-战退出后的落点) | 待核对。 |
+| [安全点的记录条件](../requirements/REVIEW.md#安全点的记录条件) | 待核对。 |
+| [重新入场的安全落点](../requirements/REVIEW.md#重新入场的安全落点) | 待核对。 |
+| [从他人世界返回自己主世界的位置](../requirements/REVIEW.md#从他人世界返回自己主世界的位置) | 待核对。 |
+| [主线进入秘境前的存档进度](../requirements/REVIEW.md#主线进入秘境前的存档进度) | 待核对。 |
+| [主线和支线的任务场景续玩](../requirements/REVIEW.md#主线和支线的任务场景续玩) | 待核对。 |
+| [带动画演出的剧情对话续接](../requirements/REVIEW.md#带动画演出的剧情对话续接) | 待核对。 |
+
+### 玩家资料卡
+
+| 子单元 | 验收状态与证据 |
+| --- | --- |
+| [改名道具的首版范围](../requirements/REVIEW.md#改名道具的首版范围) | 待核对。 |
+
+### 好友
+
+| 子单元 | 验收状态与证据 |
+| --- | --- |
+| [好友功能的解锁等级](../requirements/REVIEW.md#好友功能的解锁等级) | 待核对。 |
+| [待处理的好友申请](../requirements/REVIEW.md#待处理的好友申请) | 待核对。 |
+| [秘境内解除好友的限制](../requirements/REVIEW.md#秘境内解除好友的限制) | 待核对。 |
+| [登录后尚未入场的在线状态](../requirements/REVIEW.md#登录后尚未入场的在线状态) | 待核对。 |
+
+### 玩家等级与世界等级
+
+| 子单元 | 验收状态与证据 |
+| --- | --- |
+| [突破与手动调档的来访前提](../requirements/REVIEW.md#突破与手动调档的来访前提) | 待核对。 |
+| [三维探索的定档时机](../requirements/REVIEW.md#三维探索的定档时机) | 待核对。 |
+
+### 角色成长
+
+| 子单元 | 验收状态与证据 |
+| --- | --- |
+| [秘境的角色养成限制](../requirements/REVIEW.md#秘境的角色养成限制) | 待核对。 |
+
+### 角色装备
+
+| 子单元 | 验收状态与证据 |
+| --- | --- |
+| [角色的攻击附加属性与光锥的命途关联](../requirements/REVIEW.md#角色的攻击附加属性与光锥的命途关联) | 待核对。 |
+| [秘境的换装和装备养成限制](../requirements/REVIEW.md#秘境的换装和装备养成限制) | 待核对。 |
+
+### 常用配队与出战
+
+| 子单元 | 验收状态与证据 |
+| --- | --- |
+| [已保存配队的删除与清空](../requirements/REVIEW.md#已保存配队的删除与清空) | 待核对。 |
+
+### 实时战斗
+
+| 子单元 | 验收状态与证据 |
+| --- | --- |
+| [攻击者本机的受击反馈和伤害数字](../requirements/REVIEW.md#攻击者本机的受击反馈和伤害数字) | 待核对。 |
+| [仇恨锁定与玩家战斗状态](../requirements/REVIEW.md#仇恨锁定与玩家战斗状态) | 待核对。 |
+| [怪物脱战后的恢复与重新定档](../requirements/REVIEW.md#怪物脱战后的恢复与重新定档) | 待核对。 |
+| [近战静态攻击体积的遮挡判定](../requirements/REVIEW.md#近战静态攻击体积的遮挡判定) | 待核对。 |
+| [跨地图传送时保留已射出的箭](../requirements/REVIEW.md#跨地图传送时保留已射出的箭) | 待核对。 |
+| [蓄力普攻和蓄力技能](../requirements/REVIEW.md#蓄力普攻和蓄力技能) | 待核对。 |
+
+### 阵亡与复活
+
+| 子单元 | 验收状态与证据 |
+| --- | --- |
+| [大世界意外死亡后的复活](../requirements/REVIEW.md#大世界意外死亡后的复活) | 待核对。 |
+| [整队阵亡后重新进入游戏](../requirements/REVIEW.md#整队阵亡后重新进入游戏) | 待核对。 |
+| [主世界整队复活后的血量](../requirements/REVIEW.md#主世界整队复活后的血量) | 待核对。 |
+| [重生信标内的即时回血](../requirements/REVIEW.md#重生信标内的即时回血) | 待核对。 |
+| [重生信标的解锁与生效](../requirements/REVIEW.md#重生信标的解锁与生效) | 待核对。 |
+| [地图怪物禁区](../requirements/REVIEW.md#地图怪物禁区) | 待核对。 |
+| [主世界的起始重生信标](../requirements/REVIEW.md#主世界的起始重生信标) | 待核对。 |
+| [玩家在来访世界的信标和安全点记录](../requirements/REVIEW.md#玩家在来访世界的信标和安全点记录) | 待核对。 |
+| [任务场景的重生信标](../requirements/REVIEW.md#任务场景的重生信标) | 待核对。 |
+| [整队阵亡后的复活提示](../requirements/REVIEW.md#整队阵亡后的复活提示) | 待核对。 |
+
+### 世界来访
+
+| 子单元 | 验收状态与证据 |
+| --- | --- |
+| [主世界来访的解锁与默认权限](../requirements/REVIEW.md#主世界来访的解锁与默认权限) | 待核对。 |
+| [主世界之间的来访](../requirements/REVIEW.md#主世界之间的来访) | 待核对。 |
+| [来访申请的审批时限与数量](../requirements/REVIEW.md#来访申请的审批时限与数量) | 待核对。 |
+| [来访的传送与入场落点](../requirements/REVIEW.md#来访的传送与入场落点) | 待核对。 |
+| [来访档位变更时的在场访客](../requirements/REVIEW.md#来访档位变更时的在场访客) | 待核对。 |
+| [房主短时断网时的访客](../requirements/REVIEW.md#房主短时断网时的访客) | 待核对。 |
+
+### 世界探索与奖励
+
+| 子单元 | 验收状态与证据 |
+| --- | --- |
+| [大世界宝箱的击杀解锁条件](../requirements/REVIEW.md#大世界宝箱的击杀解锁条件) | 待核对。 |
+| [怪物是否刷新与出现条件](../requirements/REVIEW.md#怪物是否刷新与出现条件) | 待核对。 |
+| [主世界各地图的地面素材掉落](../requirements/REVIEW.md#主世界各地图的地面素材掉落) | 待核对。 |
+| [主世界普通怪掉落与 Boss 领奖资格](../requirements/REVIEW.md#主世界普通怪掉落与-boss-领奖资格) | 待核对。 |
+| [地图重开后的地面掉落与 Boss 领奖](../requirements/REVIEW.md#地图重开后的地面掉落与-boss-领奖) | 待核对。 |
+| [地面拾取与 Boss 领奖的服务端校验](../requirements/REVIEW.md#地面拾取与-boss-领奖的服务端校验) | 待核对。 |
+| [房主与访客重进时的大世界 Boss 状态](../requirements/REVIEW.md#房主与访客重进时的大世界-boss-状态) | 待核对。 |
+
+### 任务
+
+| 子单元 | 验收状态与证据 |
+| --- | --- |
+| [离开任务地图时的回程落点](../requirements/REVIEW.md#离开任务地图时的回程落点) | 待核对。 |
+| [主线动画剧情的场景边界](../requirements/REVIEW.md#主线动画剧情的场景边界) | 待核对。 |
+
+### 秘境
+
+| 子单元 | 验收状态与证据 |
+| --- | --- |
+| [秘境内切换操控角色](../requirements/REVIEW.md#秘境内切换操控角色) | 待核对。 |
+| [本世界秘境邀请的弹窗与接受](../requirements/REVIEW.md#本世界秘境邀请的弹窗与接受) | 待核对。 |
+| [本世界秘境组队的准备地点](../requirements/REVIEW.md#本世界秘境组队的准备地点) | 待核对。 |
+| [进入秘境待准备状态前的资格校验](../requirements/REVIEW.md#进入秘境待准备状态前的资格校验) | 待核对。 |
+| [普通秘境入场前的安全点记录与正常回程](../requirements/REVIEW.md#普通秘境入场前的安全点记录与正常回程) | 待核对。 |
+
+### 背包
+
+| 子单元 | 验收状态与证据 |
+| --- | --- |
+| [背包和货币的玩家归属](../requirements/REVIEW.md#背包和货币的玩家归属) | 原已符合。建号绑定账号唯一背包，切换角色仍读写同一资产和回执。已核验两个角色与另一个账号的隔离。[PostgreSQL 背包回归](../../server/game/inventory_postgres_test.go) |
+| [直接奖励整份入账或寄送](../requirements/REVIEW.md#直接奖励整份入账或寄送) | 已修正并验证。资产模块一次预留整笔格数、堆叠及币种空间。通过任务、成就、普通秘境和大世界 Boss 的结算，核验原回执、整份溢出和扣费失败回滚。[秘境事务](../../server/game/dungeon_rewards_postgres_test.go) · [GNS 秘境领奖](../../server/game/native/dungeon_rewards_windows_test.go) |
+
+### 游戏内邮件
+
+| 子单元 | 验收状态与证据 |
+| --- | --- |
+| [邮件附件整份领取](../requirements/REVIEW.md#邮件附件整份领取) | 已修正并验证。经 `/v1/player-save/mail/{mail}/claim` 验证其他账号无权领取、缺一格整笔拒绝、腾出空间后重试，以及两个并发请求只入账一次。[PostgreSQL 背包回归](../../server/game/inventory_postgres_test.go) |
+| [邮件附件按类别和星级过期](../requirements/REVIEW.md#邮件附件按类别和星级过期) | 已修正并验证。四星和五星光锥及圣物分别跟随对应期限，跨账号档案保持期限，清理只移除到期附件。[PostgreSQL 背包回归](../../server/game/inventory_postgres_test.go) |
+| [邮件按附件有效期分封](../requirements/REVIEW.md#邮件按附件有效期分封) | 已修正并验证。v1 邮件保存共同期限，回执记录各封邮件。注入第二封写入失败后整笔回滚，移除故障后原键可成功重试。客户端协议模型及现有使用处同步通过 C# 构建。[PostgreSQL 背包回归](../../server/game/inventory_postgres_test.go) |
+
+### 商城兑换
+
+| 子单元 | 验收状态与证据 |
+| --- | --- |
+| [商城商品的奖励范围](../requirements/REVIEW.md#商城商品的奖励范围) | 已修正并验证。启动入口以实际背包配置拒绝含唯一重要物品的商品。经兑换入口重查原回执，验证同键并发、余额不足及保存回执失败时回滚。[启动配置校验](../../server/cmd/astra/gameplay_test.go) · [兑换事务](../../server/game/shop_quest_items_postgres_test.go) |
+
+## 已确认但不影响第一版
+
+### 账号与游戏会话
+
+| 子单元 | 验收状态与证据 |
+| --- | --- |
+| [玩家自助注销的冷却期](../requirements/REVIEW.md#玩家自助注销的冷却期) | 待核对。 |
+| [网页玩家中心的注销和恢复](../requirements/REVIEW.md#网页玩家中心的注销和恢复) | 客户端。网页玩家中心内的注销和取消申请入口。 |
+
+### 实时战斗
+
+| 子单元 | 验收状态与证据 |
+| --- | --- |
+| [抗打断状态与蓄力受击](../requirements/REVIEW.md#抗打断状态与蓄力受击) | 待核对。 |
+
+### 家园
+
+| 子单元 | 验收状态与证据 |
+| --- | --- |
+| [家园的世界归属](../requirements/REVIEW.md#家园的世界归属) | 待核对。 |
+| [家园来访的场景和回程](../requirements/REVIEW.md#家园来访的场景和回程) | 待核对。 |
+| [家园的血量与阵亡](../requirements/REVIEW.md#家园的血量与阵亡) | 待核对。 |
+| [家园中的秘境准备](../requirements/REVIEW.md#家园中的秘境准备) | 待核对。 |

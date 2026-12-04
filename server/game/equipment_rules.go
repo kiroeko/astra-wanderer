@@ -88,7 +88,7 @@ func (item EquipmentSpec) category() assets.Category {
 }
 
 func (item EquipmentSpec) assetDefinition() assets.ItemDefinition {
-	result := assets.ItemDefinition{Category: item.category()}
+	result := assets.ItemDefinition{Category: item.category(), Rarity: item.Rarity}
 	if item.Relic != nil {
 		result.EquipmentData, _ = json.Marshal(equipmentGrowth{Relic: item.Relic})
 	}
@@ -102,7 +102,8 @@ func (item EquipmentSpec) valid() bool {
 		return false
 	}
 	if item.category() == assets.Relic {
-		return item.Relic != nil && item.Rarity == 0 && item.Element == "" && len(item.Breakthroughs) == 0 && len(item.Refinement) == 0 && item.Relic.valid()
+		return item.Relic != nil && item.Rarity >= 0 && item.Rarity <= 5 && item.Element == "" &&
+			len(item.Breakthroughs) == 0 && len(item.Refinement) == 0 && item.Relic.valid()
 	}
 	if item.Relic != nil || !validGrowthElement(item.Element) || !validGrowthRarity(item.Rarity) ||
 		!validBreakthroughCosts(item.Breakthroughs) || len(item.Refinement) != maxRefinement {

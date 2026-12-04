@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -177,9 +178,11 @@ func TestPostgresQuestRequirementsAndDirectReward(t *testing.T) {
 	second := complete(objective, false, nil)
 	if first.Status != "completed" || first.RewardReceipt == nil || second.RewardReceipt == nil ||
 		!first.RewardReceipt.GrantedAt.Equal(second.RewardReceipt.GrantedAt) ||
-		!slices.Equal(first.RewardReceipt.Items, quest.Reward.Items[:1]) || first.RewardReceipt.Currencies["silver"] != 7 ||
-		first.RewardReceipt.MailID == 0 || first.RewardReceipt.MailID != second.RewardReceipt.MailID ||
-		len(first.RewardReceipt.Mailed) != 1 || first.RewardReceipt.Mailed[0].Key != full.Key {
+		len(first.RewardReceipt.Items) != 0 || len(first.RewardReceipt.Currencies) != 0 ||
+		!reflect.DeepEqual(first.RewardReceipt.Mail, second.RewardReceipt.Mail) || len(first.RewardReceipt.Mail) != 2 ||
+		first.RewardReceipt.Mail[0].ExpiresAt == nil || len(first.RewardReceipt.Mail[0].Attachments) != 2 ||
+		first.RewardReceipt.Mail[0].Attachments[1].Key != full.Key || first.RewardReceipt.Mail[1].ExpiresAt != nil ||
+		len(first.RewardReceipt.Mail[1].Attachments) != 1 || first.RewardReceipt.Mail[1].Attachments[0].Quantity != 7 {
 		t.Fatalf("completion and retry returned different or missing rewards: %+v, %+v", first, second)
 	}
 	if given, replay := first.RewardReceipt.Character, second.RewardReceipt.Character; given == nil || replay == nil ||
@@ -195,13 +198,13 @@ func TestPostgresQuestRequirementsAndDirectReward(t *testing.T) {
 	}
 	var pages, crystals int64
 	if err := store.DB().QueryRowContext(ctx, `SELECT
-		(SELECT quantity FROM item_stacks WHERE character_id=$1 AND item_key='quest-page'),
+		COALESCE((SELECT quantity FROM item_stacks WHERE character_id=$1 AND item_key='quest-page'),0),
 		(SELECT quantity FROM item_stacks WHERE character_id=$1 AND item_key='quest-crystal')`, player.ID).
-		Scan(&pages, &crystals); err != nil || pages != 2 || crystals != assets.StackLimit {
+		Scan(&pages, &crystals); err != nil || pages != 0 || crystals != assets.StackLimit {
 		t.Fatalf("loot was applied incorrectly: %d pages, %d crystals (%v)", pages, crystals, err)
 	}
-	if wallet, err := assets.ReadWallet(ctx, store.DB(), player.ID); err != nil || wallet["silver"] != 7 {
-		t.Fatalf("currency was not awarded exactly once: %+v (%v)", wallet, err)
+	if wallet, err := assets.ReadWallet(ctx, store.DB(), player.ID); err != nil || wallet["silver"] != 0 {
+		t.Fatalf("mailed currency also appeared in the wallet: %+v (%v)", wallet, err)
 	}
 	var notifications int
 	if err := store.DB().QueryRowContext(ctx, `SELECT count(*) FROM notifications WHERE account_id=$1`,

@@ -7,12 +7,12 @@ public sealed record BackendInventoryEquipment(string Id, string Item, string Ca
 public sealed record BackendCategoryUse(int Used, int Limit);
 public sealed record BackendBackpack(IReadOnlyDictionary<string, ulong> Currencies, BackendStock[] Items,
     BackendInventoryEquipment[] Equipment, IReadOnlyDictionary<string, BackendCategoryUse> Categories);
-public sealed record BackendMailAttachment(string Category, string Key, ulong Quantity, DateTimeOffset? ExpiresAt);
-public sealed record BackendInventoryMail(long Id, string Source, DateTimeOffset SentAt, BackendMailAttachment[] Attachments);
-public sealed record BackendMailClaim(BackendItem[]? Items, IReadOnlyDictionary<string, ulong>? Currencies,
-    BackendMailAttachment[]? Remaining);
+public sealed record BackendMailAttachment(string Category, string Key, ulong Quantity);
+public sealed record BackendInventoryMail(long Id, string Source, DateTimeOffset SentAt, BackendMailAttachment[] Attachments,
+    DateTimeOffset? ExpiresAt = null);
+public sealed record BackendMailClaim(BackendItem[]? Items, IReadOnlyDictionary<string, ulong>? Currencies);
 public sealed record BackendDelivery(BackendItem[]? Items, IReadOnlyDictionary<string, ulong>? Currencies,
-    BackendMailAttachment[]? Mailed = null, long? MailId = null);
+    BackendInventoryMail[]? Mail = null);
 public sealed record BackendDestroyStock(string? Item = null, long Quantity = 0, string? Equipment = null);
 
 public sealed partial class BackendClient

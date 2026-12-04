@@ -7,60 +7,112 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 )
 
 type Attachment struct {
-	Category  Category   `json:"category"`
-	Key       string     `json:"key"`
-	Quantity  uint64     `json:"quantity,string"`
-	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Category Category `json:"category"`
+	Key      string   `json:"key"`
+	Quantity uint64   `json:"quantity,string"`
 }
 
 type Mail struct {
 	ID          int64        `json:"id,string"`
 	Source      string       `json:"source"`
 	SentAt      time.Time    `json:"sent_at"`
+	ExpiresAt   *time.Time   `json:"expires_at,omitempty"`
 	Attachments []Attachment `json:"attachments"`
-}
-
-type MailClaim struct {
-	RewardBundle
-	Remaining []Attachment `json:"remaining"`
 }
 
 const mailLimit = 50
 const attachmentLifetime = 30 * 24 * time.Hour
 
-func (w Writer) queueMail(ctx context.Context, source string, attachments []Attachment) (int64, []Attachment, error) {
-	var mail int64
-	var sent time.Time
-	err := w.tx.QueryRowContext(ctx, `INSERT INTO asset_mail (character_id,source) VALUES ($1,$2) RETURNING id,created_at`,
-		w.character, source).Scan(&mail, &sent)
-	if err != nil {
-		return 0, nil, err
+func (message Mail) valid() bool {
+	if message.ID <= 0 || message.SentAt.IsZero() || !validLedgerKey(message.Source, 16) || len(message.Attachments) > 128+MaxWalletCurrencies ||
+		message.ExpiresAt != nil && !message.ExpiresAt.Equal(message.SentAt.Add(attachmentLifetime)) {
+		return false
 	}
-	expires := sent.Add(attachmentLifetime).UTC()
-	for i, line := range attachments {
-		if line.Category != Currency && line.Category != Important {
-			line.ExpiresAt = &expires
+	seen := make(map[[2]string]bool, len(message.Attachments))
+	for _, line := range message.Attachments {
+		key := [2]string{string(line.Category), line.Key}
+		if !keys.Valid(line.Key, 64) || line.Quantity == 0 || seen[key] {
+			return false
 		}
-		_, err := w.tx.ExecContext(ctx, `INSERT INTO asset_mail_lines (mail_id,category,asset_key,quantity,expires_at)
-			VALUES ($1,$2,$3,$4::text::numeric,$5)`, mail, line.Category, line.Key, strconv.FormatUint(line.Quantity, 10), line.ExpiresAt)
-		if err != nil {
-			return 0, nil, err
+		seen[key] = true
+		switch line.Category {
+		case Currency, Important:
+			if message.ExpiresAt != nil || line.Category == Important && line.Quantity != 1 {
+				return false
+			}
+		case Material, Food:
+			if message.ExpiresAt == nil || line.Quantity > MaxWalletBalance {
+				return false
+			}
+		case LightCone, Relic:
+			if line.Quantity > MaxWalletBalance {
+				return false
+			}
+		default:
+			return false
 		}
-		attachments[i] = line
 	}
-	return mail, attachments, nil
+	return true
+}
+
+func (w Writer) queueRewardMail(ctx context.Context, rules InventoryRules, source string, lines []Attachment) ([]Mail, error) {
+	var longTerm, temporary []Attachment
+	for _, line := range lines {
+		if line.Category == Currency || line.Category == Important || line.Category.equipment() && rules.Definition(line.Key).Rarity == 5 {
+			longTerm = append(longTerm, line)
+		} else {
+			temporary = append(temporary, line)
+		}
+	}
+	var messages []Mail
+	for index, attachments := range [][]Attachment{temporary, longTerm} {
+		if len(attachments) == 0 {
+			continue
+		}
+		message := Mail{Source: source, Attachments: attachments}
+		if err := w.tx.QueryRowContext(ctx, `INSERT INTO asset_mail (character_id,source,expires_at)
+			VALUES ($1,$2,CASE WHEN $3::boolean THEN statement_timestamp()+interval '720 hours' END)
+			RETURNING id,created_at,expires_at`, w.character, source, index == 0).Scan(&message.ID, &message.SentAt, &message.ExpiresAt); err != nil {
+			return nil, err
+		}
+		message.useUTC()
+		if err := w.insertAttachments(ctx, message.ID, attachments); err != nil {
+			return nil, err
+		}
+		messages = append(messages, message)
+	}
+	return messages, nil
+}
+
+func (w Writer) insertAttachments(ctx context.Context, mail int64, lines []Attachment) error {
+	for _, line := range lines {
+		if _, err := w.tx.ExecContext(ctx, `INSERT INTO asset_mail_lines (mail_id,category,asset_key,quantity)
+			VALUES ($1,$2,$3,$4::text::numeric)`, mail, line.Category, line.Key, strconv.FormatUint(line.Quantity, 10)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (message *Mail) useUTC() {
+	message.SentAt = message.SentAt.UTC()
+	if message.ExpiresAt != nil {
+		expires := message.ExpiresAt.UTC()
+		message.ExpiresAt = &expires
+	}
 }
 
 func ReadMail(ctx context.Context, query inventoryReader, character string, before int64) ([]Mail, error) {
 	rows, err := query.QueryContext(ctx, `WITH page AS (
-		SELECT id,source,created_at FROM asset_mail WHERE character_id=$1 AND ($2::bigint=0 OR id<$2)
+		SELECT id,source,created_at,expires_at FROM asset_mail WHERE character_id=$1 AND ($2::bigint=0 OR id<$2)
 		ORDER BY id DESC LIMIT $3
-	) SELECT m.id,m.source,m.created_at,l.category,l.asset_key,l.quantity::text,l.expires_at
-	FROM page m LEFT JOIN asset_mail_lines l ON l.mail_id=m.id AND (l.expires_at IS NULL OR l.expires_at>statement_timestamp())
+	) SELECT m.id,m.source,m.created_at,m.expires_at,l.category,l.asset_key,l.quantity::text
+	FROM page m LEFT JOIN asset_mail_lines l ON l.mail_id=m.id AND (m.expires_at IS NULL OR m.expires_at>statement_timestamp())
 	ORDER BY m.id DESC,l.category,l.asset_key`, character, before, mailLimit)
 	if err != nil {
 		return nil, err
@@ -70,12 +122,11 @@ func ReadMail(ctx context.Context, query inventoryReader, character string, befo
 	for rows.Next() {
 		var message Mail
 		var category, key, quantity sql.NullString
-		var expires *time.Time
-		if err := rows.Scan(&message.ID, &message.Source, &message.SentAt, &category, &key, &quantity, &expires); err != nil {
+		if err := rows.Scan(&message.ID, &message.Source, &message.SentAt, &message.ExpiresAt, &category, &key, &quantity); err != nil {
 			return nil, err
 		}
 		if len(mail) == 0 || mail[len(mail)-1].ID != message.ID {
-			message.SentAt = message.SentAt.UTC()
+			message.useUTC()
 			message.Attachments = make([]Attachment, 0)
 			mail = append(mail, message)
 		}
@@ -84,66 +135,59 @@ func ReadMail(ctx context.Context, query inventoryReader, character string, befo
 			if err != nil {
 				return nil, err
 			}
-			if expires != nil {
-				instant := expires.UTC()
-				expires = &instant
-			}
 			page := &mail[len(mail)-1]
-			page.Attachments = append(page.Attachments, Attachment{Category: Category(category.String), Key: key.String, Quantity: amount, ExpiresAt: expires})
+			page.Attachments = append(page.Attachments, Attachment{Category: Category(category.String), Key: key.String, Quantity: amount})
 		}
 	}
 	return mail, rows.Err()
 }
 
-func (w Writer) ClaimMail(ctx context.Context, id int64, request string) (MailClaim, error) {
+func (w Writer) ClaimMail(ctx context.Context, id int64, request string) (RewardBundle, error) {
 	const source = "mail-claim"
 	if w.tx == nil || !w.shared || id <= 0 || !validReceipt(source, request) {
-		return MailClaim{}, ErrInvalid
+		return RewardBundle{}, ErrInvalid
 	}
-	var claim MailClaim
+	var claim RewardBundle
 	if found, err := w.readDelivery(ctx, source, request, id, &claim); err != nil || found {
 		return claim, err
 	}
-	var now time.Time
-	err := w.tx.QueryRowContext(ctx, `SELECT clock_timestamp() FROM asset_mail WHERE id=$1 AND character_id=$2 FOR UPDATE`, id, w.character).Scan(&now)
+	var expired bool
+	err := w.tx.QueryRowContext(ctx, `SELECT COALESCE(expires_at<=clock_timestamp(),false)
+		FROM asset_mail WHERE id=$1 AND character_id=$2 FOR UPDATE`, id, w.character).Scan(&expired)
 	if postgres.IsMissing(err) {
-		return MailClaim{}, postgres.ErrNotFound
+		return RewardBundle{}, postgres.ErrNotFound
 	}
 	if err != nil {
-		return MailClaim{}, err
+		return RewardBundle{}, err
 	}
-	lines, err := w.mailAttachments(ctx, id, now)
-	if err != nil {
-		return MailClaim{}, err
-	}
-	rules, err := w.inventoryRules(ctx)
-	if err != nil {
-		return MailClaim{}, err
-	}
-	claim.RewardBundle, claim.Remaining, err = w.receive(ctx, rules, GoldCurrency, source, request, lines, id)
-	if err != nil {
-		return MailClaim{}, err
-	}
-	if len(lines) > 0 && len(claim.Items)+len(claim.Currencies) == 0 {
-		return MailClaim{}, ErrInventoryLimit
+	if !expired {
+		lines, err := w.mailAttachments(ctx, id)
+		if err != nil {
+			return RewardBundle{}, err
+		}
+		rules, err := w.inventoryRules(ctx)
+		if err != nil {
+			return RewardBundle{}, err
+		}
+		plan, err := w.planReward(ctx, rules, GoldCurrency, lines, id)
+		if err != nil {
+			return RewardBundle{}, err
+		}
+		if err := w.applyReward(ctx, rules, source, request, plan); err != nil {
+			return RewardBundle{}, err
+		}
+		claim = plan.bundle
 	}
 	if _, err := w.tx.ExecContext(ctx, `DELETE FROM asset_mail_lines WHERE mail_id=$1`, id); err != nil {
-		return MailClaim{}, err
-	}
-	for _, line := range claim.Remaining {
-		_, err := w.tx.ExecContext(ctx, `INSERT INTO asset_mail_lines (mail_id,category,asset_key,quantity,expires_at)
-			VALUES ($1,$2,$3,$4::text::numeric,$5)`, id, line.Category, line.Key, strconv.FormatUint(line.Quantity, 10), line.ExpiresAt)
-		if err != nil {
-			return MailClaim{}, err
-		}
+		return RewardBundle{}, err
 	}
 	err = w.recordDelivery(ctx, source, request, id, claim)
 	return claim, err
 }
 
-func (w Writer) mailAttachments(ctx context.Context, id int64, now time.Time) ([]Attachment, error) {
-	rows, err := w.tx.QueryContext(ctx, `SELECT category,asset_key,quantity::text,expires_at FROM asset_mail_lines
-		WHERE mail_id=$1 AND (expires_at IS NULL OR expires_at>$2) ORDER BY category,asset_key`, id, now)
+func (w Writer) mailAttachments(ctx context.Context, id int64) ([]Attachment, error) {
+	rows, err := w.tx.QueryContext(ctx, `SELECT category,asset_key,quantity::text FROM asset_mail_lines
+		WHERE mail_id=$1 ORDER BY category,asset_key`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -151,12 +195,8 @@ func (w Writer) mailAttachments(ctx context.Context, id int64, now time.Time) ([
 	var lines []Attachment
 	for rows.Next() {
 		var line Attachment
-		if err := rows.Scan(&line.Category, &line.Key, &line.Quantity, &line.ExpiresAt); err != nil {
+		if err := rows.Scan(&line.Category, &line.Key, &line.Quantity); err != nil {
 			return nil, err
-		}
-		if line.ExpiresAt != nil {
-			instant := line.ExpiresAt.UTC()
-			line.ExpiresAt = &instant
 		}
 		lines = append(lines, line)
 	}
@@ -170,8 +210,9 @@ func (w Writer) DeleteMail(ctx context.Context, id int64) error {
 		return ErrInvalid
 	}
 	var pending bool
-	err := w.tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM asset_mail_lines l WHERE l.mail_id=m.id
-		AND (l.expires_at IS NULL OR l.expires_at>statement_timestamp())) FROM asset_mail m WHERE m.id=$1 AND m.character_id=$2`, id, w.character).Scan(&pending)
+	err := w.tx.QueryRowContext(ctx, `SELECT (m.expires_at IS NULL OR m.expires_at>statement_timestamp())
+		AND EXISTS(SELECT 1 FROM asset_mail_lines l WHERE l.mail_id=m.id)
+		FROM asset_mail m WHERE m.id=$1 AND m.character_id=$2`, id, w.character).Scan(&pending)
 	if postgres.IsMissing(err) {
 		return postgres.ErrNotFound
 	}
@@ -187,9 +228,9 @@ func (w Writer) DeleteMail(ctx context.Context, id int64) error {
 
 func PruneExpiredMail(ctx context.Context, db *sql.DB) error {
 	_, err := db.ExecContext(ctx, `WITH expired AS (
-		SELECT mail_id,category,asset_key FROM asset_mail_lines WHERE expires_at<=statement_timestamp()
-		ORDER BY expires_at,mail_id LIMIT 1024 FOR UPDATE SKIP LOCKED
-	) DELETE FROM asset_mail_lines l USING expired e
-	WHERE (l.mail_id,l.category,l.asset_key)=(e.mail_id,e.category,e.asset_key)`)
+		SELECT m.id FROM asset_mail m WHERE m.expires_at<=statement_timestamp()
+		AND EXISTS(SELECT 1 FROM asset_mail_lines l WHERE l.mail_id=m.id)
+		ORDER BY m.expires_at,m.id LIMIT 64 FOR UPDATE OF m SKIP LOCKED
+	) DELETE FROM asset_mail_lines l USING expired e WHERE l.mail_id=e.id`)
 	return err
 }

@@ -28,11 +28,15 @@ var (
 )
 
 type AchievementClaimReceipt struct {
-	Key       string              `json:"key"`
-	Reward    []assets.ItemStack  `json:"reward"`
-	ClaimedAt time.Time           `json:"claimed_at"`
-	MailID    int64               `json:"mail_id,string,omitempty"`
-	Mailed    []assets.Attachment `json:"mailed,omitempty"`
+	Key       string             `json:"key"`
+	Reward    []assets.ItemStack `json:"reward"`
+	ClaimedAt time.Time          `json:"claimed_at"`
+	Mail      []assets.Mail      `json:"mail,omitempty"`
+}
+
+func (receipt AchievementClaimReceipt) validDelivery() bool {
+	delivery := assets.Delivery{RewardBundle: assets.RewardBundle{Items: receipt.Reward}, Mail: receipt.Mail}
+	return (len(receipt.Reward) == 0 || validRewardItems(receipt.Reward)) && delivery.Valid()
 }
 
 func validRewardItems(reward []assets.ItemStack) bool {
@@ -179,7 +183,7 @@ func (s *Service) claimAchievementTx(ctx context.Context, tx *sql.Tx, user ident
 	if delivery.Items == nil {
 		delivery.Items = []assets.ItemStack{}
 	}
-	claim, err := json.Marshal(AchievementClaimReceipt{Key: key, Reward: delivery.Items, MailID: delivery.MailID, Mailed: delivery.Mailed})
+	claim, err := json.Marshal(AchievementClaimReceipt{Key: key, Reward: delivery.Items, Mail: delivery.Mail})
 	if err != nil {
 		return AchievementClaimReceipt{}, err
 	}

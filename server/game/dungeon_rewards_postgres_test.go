@@ -105,8 +105,9 @@ func TestPostgresDungeonClaimsAreAtomicAndIdempotent(t *testing.T) {
 	first, err := claim(player, batch.Room)
 	second, again := claim(player, batch.Room)
 	if err != nil || again != nil || first.ID == "" || second.ID != first.ID || !first.ClaimedAt.Equal(second.ClaimedAt) ||
-		first.Delivery.MailID == 0 || second.Delivery.MailID != first.Delivery.MailID || len(first.Delivery.Mailed) != 1 ||
-		first.Delivery.Mailed[0].Quantity != 3 || first.Delivery.Mailed[0].ExpiresAt != nil {
+		len(first.Delivery.Mail) != 1 || len(second.Delivery.Mail) != 1 || second.Delivery.Mail[0].ID != first.Delivery.Mail[0].ID ||
+		len(first.Delivery.Mail[0].Attachments) != 1 || first.Delivery.Mail[0].Attachments[0].Quantity != 3 ||
+		first.Delivery.Mail[0].ExpiresAt != nil {
 		t.Fatalf("claim retry changed the receipt: %+v (%v) / %+v (%v)", first, err, second, again)
 	}
 	if balance, _, err := readStamina(ctx, store.DB(), player.AccountID, false); err != nil || balance.Balance != 260 || first.StaminaCost != 40 {

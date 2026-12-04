@@ -45,21 +45,21 @@ CREATE TABLE asset_mail (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
     source VARCHAR(16) COLLATE "C" NOT NULL,
-    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp()
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    expires_at TIMESTAMPTZ(6),
+    CHECK (expires_at IS NULL OR expires_at = created_at + interval '720 hours')
 );
 CREATE INDEX asset_mail_inbox ON asset_mail (character_id, id DESC);
+CREATE INDEX asset_mail_expiry ON asset_mail (expires_at,id) WHERE expires_at IS NOT NULL;
 
 CREATE TABLE asset_mail_lines (
     mail_id BIGINT NOT NULL REFERENCES asset_mail(id) ON DELETE CASCADE,
     category VARCHAR(12) COLLATE "C" NOT NULL CHECK (category IN ('currency','material','food','important','light_cone','relic')),
     asset_key VARCHAR(64) COLLATE "C" NOT NULL,
     quantity NUMERIC(20,0) NOT NULL CHECK (quantity BETWEEN 1 AND 18446744073709551615),
-    expires_at TIMESTAMPTZ(6),
     PRIMARY KEY (mail_id, category, asset_key),
-    CHECK ((expires_at IS NULL) = (category IN ('currency','important'))),
     CHECK (category <> 'important' OR quantity = 1)
 );
-CREATE INDEX asset_mail_lines_expiry ON asset_mail_lines (expires_at,mail_id) WHERE expires_at IS NOT NULL;
 
 CREATE TABLE asset_deliveries (
     character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,

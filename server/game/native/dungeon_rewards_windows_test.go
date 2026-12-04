@@ -423,12 +423,14 @@ func TestPostgresDungeonRewardsUseCompletionRoster(t *testing.T) {
 			}
 			first, second := <-replies, <-replies
 			if first.status != http.StatusOK || second.status != http.StatusOK || first.err != nil || second.err != nil ||
-				first.receipt.ID == "" || !reflect.DeepEqual(first.receipt, second.receipt) || first.receipt.Delivery.MailID == 0 ||
-				len(first.receipt.Delivery.Mailed) != 1 || first.receipt.Delivery.Mailed[0].Quantity != 3 {
+				first.receipt.ID == "" || !reflect.DeepEqual(first.receipt, second.receipt) || len(first.receipt.Delivery.Items) != 0 ||
+				len(first.receipt.Delivery.Mail) != 2 || len(first.receipt.Delivery.Mail[0].Attachments) != 1 ||
+				first.receipt.Delivery.Mail[0].Attachments[0].Key != "chosen-trophy" ||
+				len(first.receipt.Delivery.Mail[1].Attachments) != 1 || first.receipt.Delivery.Mail[1].Attachments[0].Quantity != 3 {
 				t.Fatalf("concurrent station claims did not return the same receipt: %+v / %+v", first, second)
 			}
 			finalBag, err := fixture.store.Inventory(ctx, one.session.ID, one.character)
-			if err != nil || itemQuantity(finalBag.Items, "trial-token") != 0 || itemQuantity(finalBag.Items, "chosen-trophy") != 2 ||
+			if err != nil || itemQuantity(finalBag.Items, "trial-token") != 0 || itemQuantity(finalBag.Items, "chosen-trophy") != 0 ||
 				finalBag.Currencies["gold"] != math.MaxUint64 {
 				t.Fatalf("the claimant was debited or credited more than once: %+v (%v)", finalBag, err)
 			}

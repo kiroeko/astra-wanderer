@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"fmt"
 	"slices"
-	"strconv"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
@@ -86,33 +85,16 @@ func (archive BackpackArchive) Valid() bool {
 	}
 	mailIDs := make(map[int64]bool, len(archive.Mail))
 	for _, message := range archive.Mail {
-		if message.ID <= 0 || mailIDs[message.ID] || message.SentAt.IsZero() || !validLedgerKey(message.Source, 16) || len(message.Attachments) > 192 {
+		if mailIDs[message.ID] || !message.valid() {
 			return false
 		}
 		mailIDs[message.ID] = true
-		seen := make(map[[2]string]bool, len(message.Attachments))
 		for _, line := range message.Attachments {
-			key := [2]string{string(line.Category), line.Key}
-			if !keys.Valid(line.Key, 64) || line.Quantity == 0 || seen[key] {
-				return false
-			}
-			seen[key] = true
-			switch line.Category {
-			case Currency:
-				if line.ExpiresAt != nil {
-					return false
-				}
-			case Important:
-				if line.Quantity != 1 || line.ExpiresAt != nil || unique[line.Key] {
+			if line.Category == Important {
+				if unique[line.Key] {
 					return false
 				}
 				unique[line.Key] = true
-			case LightCone, Relic, Material, Food:
-				if line.Quantity > MaxWalletBalance || line.ExpiresAt == nil || !line.ExpiresAt.Equal(message.SentAt.Add(attachmentLifetime)) {
-					return false
-				}
-			default:
-				return false
 			}
 		}
 	}
@@ -169,18 +151,17 @@ func (w Writer) RestoreBackpack(ctx context.Context, archive BackpackArchive) er
 	}
 	for _, message := range slices.Backward(archive.Mail) {
 		var id int64
-		if err := w.tx.QueryRowContext(ctx, `INSERT INTO asset_mail (character_id,source,created_at) VALUES ($1,$2,$3) RETURNING id`,
-			w.character, message.Source, message.SentAt).Scan(&id); err != nil {
+		if err := w.tx.QueryRowContext(ctx, `INSERT INTO asset_mail (character_id,source,created_at,expires_at) VALUES ($1,$2,$3,$4) RETURNING id`,
+			w.character, message.Source, message.SentAt, message.ExpiresAt).Scan(&id); err != nil {
 			return err
 		}
 		for _, line := range message.Attachments {
 			if line.Category != Currency && rules.Definition(line.Key).Category != line.Category {
 				return ErrInvalid
 			}
-			if _, err := w.tx.ExecContext(ctx, `INSERT INTO asset_mail_lines (mail_id,category,asset_key,quantity,expires_at)
-				VALUES ($1,$2,$3,$4::text::numeric,$5)`, id, line.Category, line.Key, strconv.FormatUint(line.Quantity, 10), line.ExpiresAt); err != nil {
-				return err
-			}
+		}
+		if err := w.insertAttachments(ctx, id, message.Attachments); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -41,7 +41,6 @@ type ShopExchange struct {
 var (
 	errShopClosed = &httpapi.HTTPError{Status: http.StatusConflict, Code: "shop_offer_closed", Message: "this offer is not available now"}
 	errShopFunds  = &httpapi.HTTPError{Status: http.StatusConflict, Code: "shop_currency_missing", Message: "the account cannot afford this offer"}
-	errShopOwned  = &httpapi.HTTPError{Status: http.StatusConflict, Code: "shop_reward_owned", Message: "the account already owns this reward"}
 )
 
 func (start PlayerStart) WithShop(offers []ShopOffer) (PlayerStart, error) {
@@ -49,6 +48,7 @@ func (start PlayerStart) WithShop(offers []ShopOffer) (PlayerStart, error) {
 		return PlayerStart{}, fmt.Errorf("too many shop offers")
 	}
 	seen := make(map[string]bool, len(offers))
+	inventory := start.inventoryRules()
 	for _, offer := range offers {
 		if !keys.Valid(offer.Key, 64) || seen[offer.Key] || strings.TrimSpace(offer.Name) != offer.Name ||
 			!utf8.ValidString(offer.Name) || offer.Name == "" || utf8.RuneCountInString(offer.Name) > 64 ||
@@ -56,6 +56,11 @@ func (start PlayerStart) WithShop(offers []ShopOffer) (PlayerStart, error) {
 			offer.StartsAt != nil && offer.StartsAt.IsZero() || offer.EndsAt != nil && offer.EndsAt.IsZero() ||
 			offer.StartsAt != nil && offer.EndsAt != nil && !offer.StartsAt.Before(*offer.EndsAt) {
 			return PlayerStart{}, fmt.Errorf("invalid shop offer %q", offer.Key)
+		}
+		for _, item := range offer.Reward.Items {
+			if inventory.Definition(item.Key).Category == assets.Important {
+				return PlayerStart{}, fmt.Errorf("shop offer %q rewards unique important item %q", offer.Key, item.Key)
+			}
 		}
 		seen[offer.Key] = true
 	}
@@ -148,9 +153,6 @@ func (s *Service) exchangeShopOffer(ctx context.Context, user identity.Identity,
 		delivery, err := writer.Deliver(ctx, assets.GoldCurrency, "shop", request, offer.Reward)
 		if err != nil {
 			return ShopExchange{}, err
-		}
-		if len(delivery.Items)+len(delivery.Currencies)+len(delivery.Mailed) == 0 {
-			return ShopExchange{}, errShopOwned
 		}
 		result := ShopExchange{Offer: key, Currency: offer.Currency, Price: offer.Price, ExchangedAt: at.UTC(), Delivery: delivery}
 		raw, err = json.Marshal(result)

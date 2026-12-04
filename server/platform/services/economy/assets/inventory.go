@@ -122,42 +122,59 @@ func (w Writer) inventoryRules(ctx context.Context) (InventoryRules, error) {
 	return readInventoryRules(ctx, w.tx, true)
 }
 
-// itemSpace also reports whether a unique item is already held or reserved in mail.
-func (w Writer) itemSpace(ctx context.Context, rules InventoryRules, key string, fromMail int64) (int64, bool, error) {
+type itemCapacity struct {
+	quantity  int64
+	needsSlot bool
+	duplicate bool
+}
+
+// openSlots can include capacity already reserved for other lines of a reward.
+func (w Writer) itemSpace(ctx context.Context, rules InventoryRules, key string, fromMail int64, openSlots map[Category]int64) (itemCapacity, error) {
 	category := rules.Definition(key).Category
 	var quantity int64
 	if !category.equipment() {
 		var err error
 		quantity, err = ReadItemQuantity(ctx, w.tx, w.character, key)
 		if err != nil {
-			return 0, false, err
+			return itemCapacity{}, err
 		}
 	}
 	if !w.shared {
-		return MaxWalletBalance - quantity, false, nil
+		return itemCapacity{quantity: MaxWalletBalance - quantity}, nil
 	}
 	if category == Important {
 		var reserved bool
 		err := w.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM asset_mail_lines l JOIN asset_mail m ON m.id=l.mail_id
-			WHERE m.character_id=$1 AND l.category='important' AND l.asset_key=$2 AND m.id<>$3)`, w.character, key, fromMail).Scan(&reserved)
+			WHERE m.character_id=$1 AND l.category='important' AND l.asset_key=$2 AND m.id<>$3
+			AND (m.expires_at IS NULL OR m.expires_at>statement_timestamp()))`, w.character, key, fromMail).Scan(&reserved)
 		if err != nil || quantity > 0 || reserved {
-			return 0, quantity > 0 || reserved, err
+			return itemCapacity{duplicate: quantity > 0 || reserved}, err
 		}
 	}
 	if quantity > 0 {
-		return max(0, StackLimit-quantity), false, nil
+		return itemCapacity{quantity: max(0, StackLimit-quantity)}, nil
 	}
-	used, err := countCategory(ctx, w.tx, w.character, category)
-	if err != nil || used >= rules.Limits[category] {
-		return 0, false, err
+	slots, counted := openSlots[category]
+	if !counted {
+		used, err := countCategory(ctx, w.tx, w.character, category)
+		if err != nil {
+			return itemCapacity{}, err
+		}
+		slots = int64(rules.Limits[category] - used)
+		if openSlots != nil {
+			openSlots[category] = slots
+		}
+	}
+	if slots <= 0 {
+		return itemCapacity{}, nil
 	}
 	switch {
 	case category.equipment():
-		return int64(rules.Limits[category] - used), false, nil
+		return itemCapacity{quantity: slots, needsSlot: true}, nil
 	case category == Important:
-		return 1, false, nil
+		return itemCapacity{quantity: 1, needsSlot: true}, nil
 	default:
-		return StackLimit, false, nil
+		return itemCapacity{quantity: StackLimit, needsSlot: true}, nil
 	}
 }
 
@@ -176,11 +193,11 @@ func (w Writer) addWholeItem(ctx context.Context, item ItemStack) error {
 	if err != nil {
 		return err
 	}
-	space, _, err := w.itemSpace(ctx, rules, item.Key, 0)
+	space, err := w.itemSpace(ctx, rules, item.Key, 0, nil)
 	if err != nil {
 		return err
 	}
-	if item.Quantity > space {
+	if item.Quantity > space.quantity {
 		return ErrInventoryLimit
 	}
 	return w.addStock(ctx, item, rules.Definition(item.Key).Category)

@@ -156,8 +156,9 @@ func TestPostgresAchievementClaimsAreAtomicAndReplayable(t *testing.T) {
 	group.Wait()
 	checkReceipt := func(got AchievementClaimReceipt, err error) {
 		t.Helper()
-		if err != nil || got.Key != "patrol" || !slices.Equal(got.Reward, reward[:1]) ||
-			got.MailID == 0 || got.MailID != receipts[0].MailID || len(got.Mailed) != 1 || got.Mailed[0].Key != full.Key ||
+		if err != nil || got.Key != "patrol" || len(got.Reward) != 0 ||
+			len(got.Mail) != 1 || len(receipts[0].Mail) != 1 || got.Mail[0].ID != receipts[0].Mail[0].ID ||
+			len(got.Mail[0].Attachments) != 2 || got.Mail[0].Attachments[0].Key != reward[0].Key || got.Mail[0].Attachments[1].Key != full.Key ||
 			got.ClaimedAt.IsZero() || !got.ClaimedAt.Equal(receipts[0].ClaimedAt) {
 			t.Fatalf("claim changed the original receipt: %+v (%v)", got, err)
 		}
@@ -165,7 +166,7 @@ func TestPostgresAchievementClaimsAreAtomicAndReplayable(t *testing.T) {
 	for i, got := range receipts {
 		checkReceipt(got, failures[i])
 	}
-	assertInventory(2, 1)
+	assertInventory(0, 0)
 	assertProgress(user.ID, "patrol", achievementClaimed, 1)
 	changed := cloneObjectives(s.objectives)
 	index := slices.IndexFunc(changed, func(rule ObjectiveDefinition) bool { return rule.Key == "patrol" })
@@ -202,5 +203,5 @@ func TestPostgresAchievementClaimsAreAtomicAndReplayable(t *testing.T) {
 	record(defeat)
 	assertProgress(user.ID, "patrol-repeat", achievementInProgress, 1)
 	checkReceipt(claim(user, "patrol"))
-	assertInventory(2, 1)
+	assertInventory(0, 0)
 }

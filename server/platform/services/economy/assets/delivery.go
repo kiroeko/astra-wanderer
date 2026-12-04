@@ -24,26 +24,29 @@ func (reward RewardBundle) Valid() bool { return validReward(reward) }
 
 type Delivery struct {
 	RewardBundle
-	MailID int64        `json:"mail_id,string,omitempty"`
-	Mailed []Attachment `json:"mailed,omitempty"`
+	Mail []Mail `json:"mail,omitempty"`
 }
 
 func (result Delivery) Valid() bool {
-	if (result.MailID > 0) != (len(result.Mailed) > 0) || result.MailID < 0 {
-		return false
+	if len(result.Items)+len(result.Currencies) > 0 {
+		return len(result.Mail) == 0 && validReward(result.RewardBundle)
 	}
-	if len(result.Items)+len(result.Currencies) > 0 && !validReward(result.RewardBundle) {
-		return false
-	}
-	for _, line := range result.Mailed {
-		if !keys.Valid(line.Key, 64) || line.Quantity == 0 {
+	var periods [2]bool
+	ids := make(map[int64]bool, len(result.Mail))
+	for _, message := range result.Mail {
+		period := 0
+		if message.ExpiresAt != nil {
+			period = 1
+		}
+		if len(message.Attachments) == 0 || !message.valid() || periods[period] || ids[message.ID] {
 			return false
 		}
+		ids[message.ID], periods[period] = true, true
 	}
 	return true
 }
 
-// DeliverReward applies an authored grant; direct awards can split into stock and mail.
+// DeliverReward applies a whole authored grant to stock or to attachment mail.
 func (w Writer) DeliverReward(ctx context.Context, primary, source, receipt string, credits WalletAmounts, items []ItemStack) (Delivery, error) {
 	reward, err := authoredReward(credits, items)
 	if err != nil {
@@ -83,37 +86,25 @@ func (w Writer) deliver(ctx context.Context, primary, source, receipt string, re
 	if err != nil {
 		return Delivery{}, err
 	}
-	lines := rewardLines(rules, reward)
-	if mailOnly {
-		for _, line := range lines {
-			if line.Category == Important {
-				_, duplicate, err := w.itemSpace(ctx, rules, line.Key, 0)
-				if err != nil {
-					return Delivery{}, err
-				}
-				if duplicate {
-					continue
-				}
-			}
-			result.Mailed = append(result.Mailed, line)
-		}
-	} else {
-		result.RewardBundle, result.Mailed, err = w.receive(ctx, rules, primary, source, receipt, lines, 0)
-	}
+	lines, err := w.rewardLines(ctx, rules, reward)
 	if err != nil {
 		return Delivery{}, err
 	}
-	if len(result.Mailed) > 0 {
-		if !w.shared {
-			if result.Mailed[0].Category == Currency {
-				return Delivery{}, ErrBalanceLimit
-			}
-			return Delivery{}, ErrInventoryLimit
+	if mailOnly {
+		result.Mail, err = w.queueRewardMail(ctx, rules, source, lines)
+	} else {
+		var plan rewardPlan
+		plan, err = w.planReward(ctx, rules, primary, lines, 0)
+		switch {
+		case err == nil:
+			result.RewardBundle = plan.bundle
+			err = w.applyReward(ctx, rules, source, receipt, plan)
+		case w.shared && (errors.Is(err, ErrInventoryLimit) || errors.Is(err, ErrBalanceLimit)):
+			result.Mail, err = w.queueRewardMail(ctx, rules, source, lines)
 		}
-		result.MailID, result.Mailed, err = w.queueMail(ctx, source, result.Mailed)
-		if err != nil {
-			return Delivery{}, err
-		}
+	}
+	if err != nil {
+		return Delivery{}, err
 	}
 	err = w.recordDelivery(ctx, source, receipt, request, result)
 	return result, err
@@ -138,12 +129,19 @@ func validReward(reward RewardBundle) bool {
 	return true
 }
 
-func rewardLines(rules InventoryRules, reward RewardBundle) []Attachment {
+func (w Writer) rewardLines(ctx context.Context, rules InventoryRules, reward RewardBundle) ([]Attachment, error) {
 	lines := make([]Attachment, 0, len(reward.Items)+len(reward.Currencies))
 	for _, item := range reward.Items {
 		category := rules.Definition(item.Key).Category
 		quantity := uint64(item.Quantity)
 		if category == Important {
+			space, err := w.itemSpace(ctx, rules, item.Key, 0, nil)
+			if err != nil {
+				return nil, err
+			}
+			if space.duplicate {
+				continue
+			}
 			quantity = 1
 		}
 		lines = append(lines, Attachment{Category: category, Key: item.Key, Quantity: quantity})
@@ -151,87 +149,86 @@ func rewardLines(rules InventoryRules, reward RewardBundle) []Attachment {
 	for _, key := range slices.Sorted(maps.Keys(reward.Currencies)) {
 		lines = append(lines, Attachment{Category: Currency, Key: key, Quantity: reward.Currencies[key]})
 	}
-	return lines
+	return lines, nil
 }
 
-func (w Writer) receive(ctx context.Context, rules InventoryRules, primary, source, receipt string, lines []Attachment, mailID int64) (RewardBundle, []Attachment, error) {
-	var credited RewardBundle
-	var remaining []Attachment
-	var err error
-	var wallet WalletBalances
-	var updated WalletBalances
+type rewardPlan struct {
+	bundle        RewardBundle
+	wallet, after WalletBalances
+}
+
+func (w Writer) planReward(ctx context.Context, rules InventoryRules, primary string, lines []Attachment, mailID int64) (rewardPlan, error) {
+	var plan rewardPlan
+	openSlots := make(map[Category]int64)
 	for _, line := range lines {
-		var accepted uint64
 		if line.Category == Currency {
-			if wallet == nil {
-				wallet, err = ReadWallet(ctx, w.tx, w.character)
+			if plan.wallet == nil {
+				var err error
+				plan.wallet, err = ReadWallet(ctx, w.tx, w.character)
 				if err != nil {
-					return RewardBundle{}, nil, err
+					return rewardPlan{}, err
 				}
-				updated = make(WalletBalances)
+				plan.after = make(WalletBalances)
+				plan.bundle.Currencies = make(WalletBalances)
 			}
-			before := wallet[line.Key]
-			cap := w.walletLimit()
-			if before < cap {
-				accepted = min(line.Quantity, cap-before)
+			before, cap := plan.wallet[line.Key], w.walletLimit()
+			if before > cap || line.Quantity > cap-before {
+				return rewardPlan{}, ErrBalanceLimit
 			}
-			if accepted > 0 {
-				if credited.Currencies == nil {
-					credited.Currencies = make(WalletBalances)
-				}
-				updated[line.Key] = before + accepted
-				credited.Currencies[line.Key] = accepted
-			}
-		} else {
-			space, duplicate, err := w.itemSpace(ctx, rules, line.Key, mailID)
-			if err != nil {
-				return RewardBundle{}, nil, err
-			}
-			if duplicate && mailID == 0 {
-				continue
-			}
-			accepted = min(uint64(space), line.Quantity)
-			if accepted > 0 {
-				item := ItemStack{Key: line.Key, Quantity: int64(accepted)}
-				if err := w.addStock(ctx, item, line.Category); err != nil {
-					return RewardBundle{}, nil, err
-				}
-				credited.Items = append(credited.Items, item)
-			}
+			plan.after[line.Key] = before + line.Quantity
+			plan.bundle.Currencies[line.Key] = line.Quantity
+			continue
 		}
-		if accepted < line.Quantity {
-			line.Quantity -= accepted
-			remaining = append(remaining, line)
+		space, err := w.itemSpace(ctx, rules, line.Key, mailID, openSlots)
+		if err != nil {
+			return rewardPlan{}, err
+		}
+		if rules.Definition(line.Key).Category != line.Category || space.duplicate || line.Quantity > uint64(space.quantity) {
+			return rewardPlan{}, ErrInventoryLimit
+		}
+		if space.needsSlot {
+			slots := int64(1)
+			if line.Category.equipment() {
+				slots = int64(line.Quantity)
+			}
+			openSlots[line.Category] -= slots
+		}
+		plan.bundle.Items = append(plan.bundle.Items, ItemStack{Key: line.Key, Quantity: int64(line.Quantity)})
+	}
+	if !w.shared && len(plan.after) > 0 {
+		deltas := make(WalletAmounts, len(plan.bundle.Currencies))
+		for key, amount := range plan.bundle.Currencies {
+			deltas[key] = int64(amount)
+		}
+		if _, err := w.planWallet(ctx, primary, deltas); err != nil {
+			return rewardPlan{}, err
+		}
+	}
+	return plan, nil
+}
+
+func (w Writer) applyReward(ctx context.Context, rules InventoryRules, source, receipt string, plan rewardPlan) error {
+	for _, item := range plan.bundle.Items {
+		if err := w.addStock(ctx, item, rules.Definition(item.Key).Category); err != nil {
+			return err
 		}
 	}
 	var firstItem ItemStack
-	if len(credited.Items) > 0 {
-		firstItem = credited.Items[0]
-		for _, item := range credited.Items[1:] {
+	if len(plan.bundle.Items) > 0 {
+		firstItem = plan.bundle.Items[0]
+		for _, item := range plan.bundle.Items[1:] {
 			if err := recordItemChange(ctx, w.tx, w.character, source, deliveryLedgerKey(receipt, "item/"+item.Key), item); err != nil {
-				return RewardBundle{}, nil, err
+				return err
 			}
 		}
 	}
-	if len(updated) > 0 {
-		if !w.shared {
-			deltas := make(WalletAmounts, len(credited.Currencies))
-			for key, amount := range credited.Currencies {
-				deltas[key] = int64(amount)
-			}
-			if _, err := w.planWallet(ctx, primary, deltas); err != nil {
-				return RewardBundle{}, nil, err
-			}
-		}
-		if err := w.writeExactWallet(ctx, source, receipt, wallet, updated, firstItem); err != nil {
-			return RewardBundle{}, nil, err
-		}
-	} else if firstItem.Quantity > 0 {
-		if err := recordItemChange(ctx, w.tx, w.character, source, receipt, firstItem); err != nil {
-			return RewardBundle{}, nil, err
-		}
+	if len(plan.after) > 0 {
+		return w.writeExactWallet(ctx, source, receipt, plan.wallet, plan.after, firstItem)
 	}
-	return credited, remaining, nil
+	if firstItem.Quantity > 0 {
+		return recordItemChange(ctx, w.tx, w.character, source, receipt, firstItem)
+	}
+	return nil
 }
 
 // Ledger lines remain signed. A uint64 credit or restoration may need two extra lines.

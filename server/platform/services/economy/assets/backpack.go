@@ -29,6 +29,7 @@ func (category Category) equipment() bool { return category == LightCone || cate
 type ItemDefinition struct {
 	Category      Category        `json:"category"`
 	Protected     bool            `json:"protected,omitempty"`
+	Rarity        int             `json:"rarity,omitempty"`
 	EquipmentData json.RawMessage `json:"equipment_data,omitempty"`
 }
 
@@ -52,6 +53,7 @@ func (input InventoryRules) Normalize() (InventoryRules, error) {
 	}
 	for key, item := range input.Items {
 		if !keys.Valid(key, 64) || rules.Limits[item.Category] == 0 || item.Protected && item.Category != Important ||
+			item.Rarity < 0 || item.Rarity > 5 || item.Rarity != 0 && !item.Category.equipment() ||
 			len(item.EquipmentData) != 0 && (!item.Category.equipment() || !validEquipmentData(item.EquipmentData)) {
 			return InventoryRules{}, fmt.Errorf("invalid inventory item %q", key)
 		}
@@ -96,7 +98,8 @@ func ConfigureInventory(ctx context.Context, db *sql.DB, input InventoryRules) e
 		err = tx.QueryRowContext(ctx, `SELECT stock.item FROM (
 			SELECT s.item_key AS item,s.category FROM item_stacks s JOIN asset_backpacks b USING(character_id) WHERE s.quantity>0
 			UNION SELECT e.item_key,e.category FROM asset_equipment e JOIN asset_backpacks b USING(character_id)
-			UNION SELECT asset_key,category FROM asset_mail_lines WHERE category<>'currency' AND (expires_at IS NULL OR expires_at>statement_timestamp())
+			UNION SELECT l.asset_key,l.category FROM asset_mail_lines l JOIN asset_mail m ON m.id=l.mail_id
+				WHERE l.category<>'currency' AND (m.expires_at IS NULL OR m.expires_at>statement_timestamp())
 		) stock WHERE stock.category<>COALESCE($1::jsonb->stock.item->>'category','material') LIMIT 1`, items).Scan(&item)
 		if errors.Is(err, sql.ErrNoRows) {
 			return struct{}{}, nil

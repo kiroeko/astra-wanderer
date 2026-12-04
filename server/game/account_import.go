@@ -256,7 +256,7 @@ func validImportedContinuity(archive accountPlayerSaveExport, sourceCharacters [
 			return false
 		}
 		if claim := tally.Claim; claim != nil && (claim.Key != tally.Key || claim.ClaimedAt.IsZero() ||
-			tally.CompletedAt == nil || claim.ClaimedAt.Before(*tally.CompletedAt) || !validRewardItems(claim.Reward)) {
+			tally.CompletedAt == nil || claim.ClaimedAt.Before(*tally.CompletedAt) || !claim.validDelivery()) {
 			return false
 		}
 		objectives[tally.Key] = true

@@ -188,10 +188,10 @@ func (s *Service) claimInventoryMail(w http.ResponseWriter, r *http.Request, use
 		return postgres.ErrInvalid
 	}
 	ctx := r.Context()
-	result, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (assets.MailClaim, error) {
+	result, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (assets.RewardBundle, error) {
 		writer, err := lockSessionBackpack(ctx, tx, user)
 		if err != nil {
-			return assets.MailClaim{}, err
+			return assets.RewardBundle{}, err
 		}
 		return writer.ClaimMail(ctx, mail, key)
 	})

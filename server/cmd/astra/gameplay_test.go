@@ -78,6 +78,8 @@ func TestGameplayInvalidRules(t *testing.T) {
 		"negative gold":                     `"arena_victory":{"gold":-1}`,
 		"missing item":                      `"arena_victory":{"item":{"quantity":12}}`,
 		"reward range":                      `"arena_victory":{"item":{"key":"prize","quantity":1000001}}`,
+		"shop grants unique important item": `"inventory":{"items":{"keepsake":{"category":"important"}}},
+		     "shop":[{"key":"unique","name":"Keepsake","currency":"gold","price":"1","reward":{"items":[{"key":"keepsake","quantity":1}]}}]`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			file := writeServeConfig(t, `{"format_version":1,"gameplay":{`+rules+`}}`)

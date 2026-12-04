@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,9 +32,13 @@ func TestPostgresSharedBackpackAndMail(t *testing.T) {
 		t.Fatal(err)
 	}
 	suffix := strings.ToLower(rand.Text()[:8])
-	ore, food, cone, task, keepsake := "ore-"+suffix, "food-"+suffix, "cone-"+suffix, "task-"+suffix, "keepsake-"+suffix
-	rules := assets.InventoryRules{Limits: map[assets.Category]int{assets.Material: 1, assets.Important: 1, assets.LightCone: 2}, Items: map[string]assets.ItemDefinition{
-		food: {Category: assets.Food}, cone: {Category: assets.LightCone}, task: {Category: assets.Important}, keepsake: {Category: assets.Important, Protected: true},
+	ore, filler, a, b, food := "ore-"+suffix, "filler-"+suffix, "a-"+suffix, "b-"+suffix, "food-"+suffix
+	cone4, cone5, relic4, relic5 := "cone4-"+suffix, "cone5-"+suffix, "relic4-"+suffix, "relic5-"+suffix
+	task, keepsake := "task-"+suffix, "keepsake-"+suffix
+	rules := assets.InventoryRules{Limits: map[assets.Category]int{assets.Material: 3, assets.Important: 1, assets.LightCone: 2}, Items: map[string]assets.ItemDefinition{
+		food: {Category: assets.Food}, cone4: {Category: assets.LightCone, Rarity: 4}, cone5: {Category: assets.LightCone, Rarity: 5},
+		relic4: {Category: assets.Relic, Rarity: 4}, relic5: {Category: assets.Relic, Rarity: 5},
+		task: {Category: assets.Important}, keepsake: {Category: assets.Important, Protected: true},
 	}}
 	start, err := (PlayerStart{}).WithInventory(&rules, DefaultGrowthRules())
 	if err != nil {
@@ -61,39 +66,68 @@ func TestPostgresSharedBackpackAndMail(t *testing.T) {
 		}
 	})
 
-	issue := func(profile characters.Profile, key string, reward assets.RewardBundle) assets.Delivery {
-		t.Helper()
-		result, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (assets.Delivery, error) {
+	deliver := func(profile characters.Profile, key string, reward assets.RewardBundle) (assets.Delivery, error) {
+		return postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (assets.Delivery, error) {
 			writer, err := assets.LockOwnedActiveCharacterTx(ctx, tx, profile.AccountID, profile.ID)
 			if err != nil {
 				return assets.Delivery{}, err
 			}
 			return writer.Deliver(ctx, assets.GoldCurrency, "inventory-test", key, reward)
 		})
+	}
+	issue := func(profile characters.Profile, key string, reward assets.RewardBundle) assets.Delivery {
+		t.Helper()
+		result, err := deliver(profile, key, reward)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return result
 	}
-	issue(owner, "seed", assets.RewardBundle{Items: []assets.ItemStack{{Key: ore, Quantity: 998}, {Key: task, Quantity: 1}},
-		Currencies: assets.WalletBalances{"gold": math.MaxUint64 - 2}})
-	reward := assets.RewardBundle{Items: []assets.ItemStack{{Key: ore, Quantity: 3}, {Key: food, Quantity: 1000}, {Key: cone, Quantity: 3},
-		{Key: keepsake, Quantity: 2}, {Key: "second-material-" + suffix, Quantity: 1}}, Currencies: assets.WalletBalances{"gold": 5}}
+	seed := issue(owner, "seed", assets.RewardBundle{Items: []assets.ItemStack{
+		{Key: ore, Quantity: 998}, {Key: filler, Quantity: 1}, {Key: task, Quantity: 1}, {Key: "trail-emblem", Quantity: 1},
+	}, Currencies: assets.WalletBalances{"gold": math.MaxUint64 - 2}})
+	if len(seed.Mail) != 0 || len(seed.Items) != 4 || seed.Currencies["gold"] != math.MaxUint64-2 {
+		t.Fatalf("a grant with enough space did not land together: %+v", seed)
+	}
+	reward := assets.RewardBundle{Items: []assets.ItemStack{{Key: ore, Quantity: 3}, {Key: a, Quantity: 1}, {Key: b, Quantity: 1},
+		{Key: food, Quantity: 2}, {Key: cone4, Quantity: 1}, {Key: cone5, Quantity: 1}, {Key: relic4, Quantity: 1},
+		{Key: relic5, Quantity: 1}, {Key: keepsake, Quantity: 2}}, Currencies: assets.WalletBalances{"gold": 5}}
+	if _, err := store.DB().ExecContext(ctx, `ALTER TABLE asset_mail ADD CONSTRAINT reject_long_term_fixture
+		CHECK (source <> 'inventory-test' OR expires_at IS NOT NULL) NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	_, rejected := deliver(alt.Profile, "mixed", reward)
+	if _, err := store.DB().ExecContext(ctx, `ALTER TABLE asset_mail DROP CONSTRAINT reject_long_term_fixture`); err != nil {
+		t.Fatal(err)
+	}
+	if messages, err := assets.ReadMail(ctx, store.DB(), owner.ID, 0); rejected == nil || err != nil || len(messages) != 0 {
+		t.Fatalf("failure to write the second envelope left a partial reward: %+v (%v / %v)", messages, rejected, err)
+	}
 	result := issue(alt.Profile, "mixed", reward)
-	if result.MailID == 0 || result.Currencies["gold"] != 2 || len(result.Items) != 3 || len(result.Mailed) != 6 ||
-		result.Items[0].Quantity != 1 || result.Items[1].Quantity != 999 || result.Items[2].Quantity != 2 {
-		t.Fatalf("wrong capacity split: %+v", result)
+	if !result.Valid() || len(result.Items)+len(result.Currencies) != 0 || len(result.Mail) != 2 {
+		t.Fatalf("whole reward did not move to mail: %+v", result)
+	}
+	expiring, durable := result.Mail[0], result.Mail[1]
+	assertAttachments := func(mail assets.Mail, expected map[string]uint64) {
+		t.Helper()
+		actual := make(map[string]uint64)
+		for _, line := range mail.Attachments {
+			actual[line.Key] = line.Quantity
+		}
+		if !reflect.DeepEqual(actual, expected) {
+			t.Fatalf("mail %d has attachments %v, want %v", mail.ID, actual, expected)
+		}
+	}
+	assertAttachments(expiring, map[string]uint64{ore: 3, a: 1, b: 1, food: 2, cone4: 1, relic4: 1})
+	assertAttachments(durable, map[string]uint64{cone5: 1, relic5: 1, keepsake: 1, "gold": 5})
+	if expiring.ExpiresAt == nil || !expiring.ExpiresAt.Equal(expiring.SentAt.Add(30*24*time.Hour)) || durable.ExpiresAt != nil {
+		t.Fatalf("inconsistent expiry groups: %+v / %+v", expiring, durable)
 	}
 	if again := issue(owner, "mixed", reward); !reflect.DeepEqual(again, result) {
 		t.Fatalf("character change altered delivery replay: %+v", again)
 	}
-	if duplicate := issue(owner, "unique-again", assets.RewardBundle{Items: []assets.ItemStack{{Key: keepsake, Quantity: 1}}}); duplicate.MailID != 0 || len(duplicate.Items) != 0 {
+	if duplicate := issue(owner, "unique-again", assets.RewardBundle{Items: []assets.ItemStack{{Key: keepsake, Quantity: 1}}}); len(duplicate.Mail)+len(duplicate.Items) != 0 {
 		t.Fatalf("duplicate unique mail: %+v", duplicate)
-	}
-	for _, line := range result.Mailed {
-		if (line.ExpiresAt == nil) != (line.Category == assets.Important || line.Category == assets.Currency) {
-			t.Fatalf("wrong attachment lifetime: %+v", line)
-		}
 	}
 	assertBag := func(account string) assets.Backpack {
 		t.Helper()
@@ -104,11 +138,11 @@ func TestPostgresSharedBackpackAndMail(t *testing.T) {
 		return result
 	}
 	bag := assertBag(owner.AccountID)
-	if bag.Currencies["gold"] != math.MaxUint64 || len(bag.Equipment) != 2 || bag.Equipment[0].ID == bag.Equipment[1].ID ||
-		bag.Categories[assets.LightCone] != (assets.CategoryUse{Used: 2, Limit: 2}) || bag.Categories[assets.Material].Used != 1 {
+	if bag.Currencies["gold"] != math.MaxUint64-2 || len(bag.Equipment) != 1 ||
+		bag.Categories[assets.LightCone] != (assets.CategoryUse{Used: 1, Limit: 2}) || bag.Categories[assets.Material].Used != 2 {
 		t.Fatalf("wrong shared inventory: %+v", bag)
 	}
-	if secondary, err := store.Inventory(ctx, owner.AccountID, alt.ID); err != nil || secondary.Currencies["gold"] != math.MaxUint64 || len(secondary.Items) != 3 {
+	if secondary, err := store.Inventory(ctx, owner.AccountID, alt.ID); err != nil || secondary.Currencies["gold"] != math.MaxUint64-2 || len(secondary.Items) != 3 {
 		t.Fatalf("alternate character read did not use the shared backpack: %+v, %v", secondary, err)
 	}
 	api, err := backend.NewAPI(store, &backend.Rooms{}, backend.APIOptions{Templates: s.templates.Public()})
@@ -119,7 +153,8 @@ func TestPostgresSharedBackpackAndMail(t *testing.T) {
 	access := fixtureGameSession(t, store, owner.AccountID).AccessToken
 	other := fixtureGameSession(t, store, visitor.AccountID).AccessToken
 	const inventory = "/v1/player-save/inventory"
-	mail := fmt.Sprintf("/v1/player-save/mail/%d", result.MailID)
+	mailPath := func(id int64) string { return fmt.Sprintf("/v1/player-save/mail/%d", id) }
+	temporaryMail, durableMail := mailPath(expiring.ID), mailPath(durable.ID)
 	request := func(method, path, token, key, body string, status int) []byte {
 		t.Helper()
 		req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
@@ -133,13 +168,11 @@ func TestPostgresSharedBackpackAndMail(t *testing.T) {
 		}
 		return out.Body.Bytes()
 	}
-	if raw := request(http.MethodGet, inventory, access, "", "", 200); !strings.Contains(string(raw), `"gold":"18446744073709551615"`) {
-		t.Fatalf("wallet lost exact digits over HTTP: %s", raw)
-	}
-	request(http.MethodPost, mail+"/claim", other, "foreign", "", 404)
-	request(http.MethodDelete, mail, access, "", "", 409)
-	request(http.MethodPost, mail+"/claim", access, "no-space", "", 409)
-	discard := fmt.Sprintf(`{"item":%q,"quantity":1}`, ore)
+	request(http.MethodPost, temporaryMail+"/claim", other, "foreign", "", 404)
+	request(http.MethodDelete, temporaryMail, access, "", "", 409)
+	request(http.MethodPost, temporaryMail+"/claim", access, "claim-temporary", "", 409)
+	request(http.MethodPost, durableMail+"/claim", access, "claim-durable", "", 409)
+	discard := fmt.Sprintf(`{"item":%q,"quantity":2}`, ore)
 	request(http.MethodPost, inventory+"/destroy", access, "free-ore", discard, 200)
 	request(http.MethodPost, inventory+"/destroy", access, "free-ore", discard, 200)
 	request(http.MethodPost, inventory+"/destroy", access, "free-ore", fmt.Sprintf(`{"equipment":%q}`, bag.Equipment[0].ID), 409)
@@ -147,20 +180,14 @@ func TestPostgresSharedBackpackAndMail(t *testing.T) {
 	request(http.MethodPost, inventory+"/destroy", access, "free-gear", destroyGear, 200)
 	request(http.MethodPost, inventory+"/destroy", access, "free-gear", destroyGear, 200)
 	request(http.MethodPost, inventory+"/destroy", access, "free-gear", discard, 409)
+	request(http.MethodPost, temporaryMail+"/claim", access, "claim-temporary", "", 409)
+	if kept := assertBag(owner.AccountID); kept.Categories[assets.Material].Used != 2 || len(kept.Equipment) != 0 {
+		t.Fatalf("claim with one free slot partially applied multiple attachments: %+v", kept)
+	}
 	repo, _ := assets.NewRepository(store.DB(), assets.GoldCurrency)
-	if spent, err := repo.Spend(ctx, alt.ID, "fixture", "unlock-slot", assets.WalletAmounts{"gold": 1}, assets.ItemStack{Key: task, Quantity: 1}); err != nil || !spent {
+	if spent, err := repo.Spend(ctx, alt.ID, "fixture", "unlock-slot", assets.WalletAmounts{"gold": 3}, assets.ItemStack{Key: task, Quantity: 1}); err != nil || !spent {
 		t.Fatalf("could not use task item and currency: %t %v", spent, err)
 	}
-	first := request(http.MethodPost, mail+"/claim", access, "claim-part", "", 200)
-	if again := request(http.MethodPost, mail+"/claim", access, "claim-part", "", 200); !slices.Equal(first, again) {
-		t.Fatalf("claim retry changed the subset: %s / %s", first, again)
-	}
-	var claimed assets.MailClaim
-	if err := json.Unmarshal(first, &claimed); err != nil || claimed.Currencies["gold"] != 1 || len(claimed.Items) != 3 || len(claimed.Remaining) != 4 {
-		t.Fatalf("partial claim mismatch: %s (%v)", first, err)
-	}
-	request(http.MethodPost, inventory+"/destroy", access, "protected", fmt.Sprintf(`{"item":%q,"quantity":1}`, keepsake), 403)
-	request(http.MethodDelete, mail, access, "", "", 409)
 	archive, err := assets.ExportBackpack(ctx, store.DB(), owner.ID)
 	if err != nil || !archive.Valid() {
 		t.Fatalf("could not export shared backpack: %v", err)
@@ -175,28 +202,48 @@ func TestPostgresSharedBackpackAndMail(t *testing.T) {
 		t.Fatal(err)
 	}
 	imported := assertBag(visitor.AccountID)
-	if imported.Currencies["gold"] != math.MaxUint64 || !reflect.DeepEqual(imported.Equipment, assertBag(owner.AccountID).Equipment) {
+	if imported.Currencies["gold"] != math.MaxUint64-5 || !reflect.DeepEqual(imported.Equipment, assertBag(owner.AccountID).Equipment) {
 		t.Fatalf("archive lost exact balance or equipment: %+v", imported)
 	}
-	if messages, err := assets.ReadMail(ctx, store.DB(), visitor.ID, 0); err != nil || len(messages) != 1 ||
-		messages[0].ID == result.MailID || !reflect.DeepEqual(messages[0].Attachments, claimed.Remaining) {
-		t.Fatalf("archive lost remaining attachments: %+v (%v)", messages, err)
+	messages, err := assets.ReadMail(ctx, store.DB(), visitor.ID, 0)
+	if err != nil || len(messages) != 2 || messages[0].ID == durable.ID || messages[0].ExpiresAt != nil ||
+		messages[1].ID == expiring.ID || messages[1].ExpiresAt == nil || !messages[1].ExpiresAt.Equal(*expiring.ExpiresAt) {
+		t.Fatalf("archive lost envelope identity or expiry: %+v (%v)", messages, err)
 	}
-	if _, err := store.DB().ExecContext(ctx, `UPDATE asset_mail_lines SET expires_at=statement_timestamp()-interval '1 second'
-		WHERE mail_id=$1 AND expires_at IS NOT NULL`, result.MailID); err != nil {
+	if _, err := store.DB().ExecContext(ctx, `UPDATE asset_mail SET created_at=statement_timestamp()-interval '721 hours',
+		expires_at=statement_timestamp()-interval '1 hour' WHERE id=$1`, messages[1].ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.PruneInventoryMail(ctx); err != nil {
 		t.Fatal(err)
 	}
-	request(http.MethodDelete, mail, access, "", "", 409)
-	if spent, err := repo.Spend(ctx, owner.ID, "fixture", "wallet-space", assets.WalletAmounts{"gold": 2}, assets.ItemStack{}); err != nil || !spent {
-		t.Fatalf("could not free remaining wallet amount: %t %v", spent, err)
+	if messages, err := assets.ReadMail(ctx, store.DB(), visitor.ID, 0); err != nil || len(messages) != 2 ||
+		len(messages[0].Attachments) != 4 || len(messages[1].Attachments) != 0 {
+		t.Fatalf("expiry discarded the wrong envelope: %+v (%v)", messages, err)
 	}
-	request(http.MethodPost, mail+"/claim", access, "claim-rest", "", 200)
-	request(http.MethodDelete, mail, access, "", "", 204)
-	request(http.MethodPost, mail+"/claim", access, "claim-rest", "", 200)
-	if final := assertBag(owner.AccountID); final.Currencies["gold"] != math.MaxUint64 || final.Categories[assets.Important].Used != 1 {
+	request(http.MethodPost, inventory+"/destroy", access, "free-slot", fmt.Sprintf(`{"item":%q,"quantity":1}`, filler), 200)
+	var claims [2][]byte
+	var pending sync.WaitGroup
+	for i := range claims {
+		pending.Go(func() {
+			claims[i] = request(http.MethodPost, temporaryMail+"/claim", access, "claim-temporary", "", 200)
+		})
+	}
+	pending.Wait()
+	var claimed assets.RewardBundle
+	if !slices.Equal(claims[0], claims[1]) || json.Unmarshal(claims[0], &claimed) != nil || len(claimed.Items) != 6 {
+		t.Fatalf("whole attachment claim was split or replay changed: %s / %s", claims[0], claims[1])
+	}
+	request(http.MethodPost, durableMail+"/claim", access, "claim-temporary", "", 409)
+	request(http.MethodPost, durableMail+"/claim", access, "claim-durable", "", 200)
+	request(http.MethodPost, inventory+"/destroy", access, "protected", fmt.Sprintf(`{"item":%q,"quantity":1}`, keepsake), 403)
+	request(http.MethodDelete, temporaryMail, access, "", "", 204)
+	request(http.MethodPost, temporaryMail+"/claim", access, "claim-temporary", "", 200)
+	if raw := request(http.MethodGet, inventory, access, "", "", 200); !strings.Contains(string(raw), `"gold":"18446744073709551615"`) {
+		t.Fatalf("wallet lost exact digits over HTTP: %s", raw)
+	}
+	if final := assertBag(owner.AccountID); final.Currencies["gold"] != math.MaxUint64 ||
+		final.Categories[assets.Important].Used != 1 || len(final.Equipment) != 4 {
 		t.Fatalf("incorrect final bag: %+v", final)
 	}
 	operator := rand.Text()
@@ -213,7 +260,7 @@ func TestPostgresSharedBackpackAndMail(t *testing.T) {
 	input := assets.Grant{Currencies: assets.WalletAmounts{"compensation": 5}, Reason: "Compensation fixture", ByMail: true}
 	firstGrant, err := grant(input)
 	secondGrant, again := grant(input)
-	if err != nil || again != nil || firstGrant.Delivery == nil || firstGrant.Delivery.MailID == 0 || !reflect.DeepEqual(firstGrant, secondGrant) ||
+	if err != nil || again != nil || firstGrant.Delivery == nil || len(firstGrant.Delivery.Mail) != 1 || !reflect.DeepEqual(firstGrant, secondGrant) ||
 		assertBag(owner.AccountID).Currencies["compensation"] != 0 {
 		t.Fatalf("mailed compensation entered the bag or changed on retry: %+v %+v (%v %v)", firstGrant, secondGrant, err, again)
 	}

@@ -3,13 +3,17 @@ package game
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -19,12 +23,13 @@ func TestPostgresShopUsesExactBalanceAndAtomicReceipt(t *testing.T) {
 	store := testStore(t)
 	service, profile, _ := progressionFixture(t, store)
 	ctx := t.Context()
-	user := fixtureGameSession(t, store, profile.AccountID).Identity
+	session := fixtureGameSession(t, store, profile.AccountID)
+	user := session.Identity
 	const credit = "duplicate-credit"
 	const reward = "shop-bundle"
 	start, err := (PlayerStart{}).WithShop([]ShopOffer{
 		{Key: "bundle", Name: "Bundle", Currency: credit, Price: math.MaxUint64 - 3,
-			Reward: assets.RewardBundle{Items: []assets.ItemStack{{Key: reward, Quantity: 1000}}}},
+			Reward: assets.RewardBundle{Items: []assets.ItemStack{{Key: reward, Quantity: 2}}}},
 		{Key: "voucher", Name: "Voucher", Currency: credit, Price: 3,
 			Reward: assets.RewardBundle{Items: []assets.ItemStack{{Key: "market-voucher", Quantity: 1}}}},
 	})
@@ -32,7 +37,8 @@ func TestPostgresShopUsesExactBalanceAndAtomicReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	service.shop = start.shop
-	grantBackpackForTest(t, service, profile.AccountID, "shop-funds", assets.RewardBundle{Currencies: assets.WalletBalances{credit: math.MaxUint64}})
+	grantBackpackForTest(t, service, profile.AccountID, "shop-funds", assets.RewardBundle{
+		Currencies: assets.WalletBalances{credit: math.MaxUint64}, Items: []assets.ItemStack{{Key: reward, Quantity: 998}}})
 
 	type outcome struct {
 		receipt ShopExchange
@@ -47,7 +53,8 @@ func TestPostgresShopUsesExactBalanceAndAtomicReceipt(t *testing.T) {
 	}
 	first, repeat := <-replies, <-replies
 	if first.err != nil || repeat.err != nil || !reflect.DeepEqual(first.receipt, repeat.receipt) ||
-		first.receipt.Delivery.MailID == 0 || len(first.receipt.Delivery.Mailed) != 1 || first.receipt.Delivery.Mailed[0].Quantity != 1 {
+		len(first.receipt.Delivery.Items) != 0 || len(first.receipt.Delivery.Mail) != 1 ||
+		len(first.receipt.Delivery.Mail[0].Attachments) != 1 || first.receipt.Delivery.Mail[0].Attachments[0].Quantity != 2 {
 		t.Fatalf("exchange did not replay one full-precision purchase and overflow: %+v / %+v", first, repeat)
 	}
 	if _, err := service.exchangeShopOffer(ctx, user, "voucher", "same-purchase"); !errors.Is(err, postgres.ErrConflict) {
@@ -71,7 +78,7 @@ func TestPostgresShopUsesExactBalanceAndAtomicReceipt(t *testing.T) {
 	}
 	backpack, err := service.readBackpack(ctx, profile.AccountID)
 	if err != nil || backpack.Currencies[credit] != 3 || len(backpack.Items) != 1 ||
-		backpack.Items[0].Key != reward || backpack.Items[0].Quantity != assets.StackLimit {
+		backpack.Items[0].Key != reward || backpack.Items[0].Quantity != 998 {
 		t.Fatalf("failed purchase left balances or stock changed: %+v (%v)", backpack, err)
 	}
 	closed := time.Now().Add(-time.Minute)
@@ -81,6 +88,20 @@ func TestPostgresShopUsesExactBalanceAndAtomicReceipt(t *testing.T) {
 	}
 	if _, err := service.exchangeShopOffer(ctx, user, "bundle", "after-close"); !errors.Is(err, errShopClosed) {
 		t.Fatalf("closed offer accepted an exchange: %v", err)
+	}
+	api, err := backend.NewAPI(store, &backend.Rooms{}, backend.APIOptions{Templates: service.templates.Public()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.RegisterRoutes(api)
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/player-save/shop/bundle/exchange", nil)
+	req.Header.Set("Authorization", "Bearer "+session.AccessToken)
+	req.Header.Set("Idempotency-Key", "same-purchase")
+	out := httptest.NewRecorder()
+	api.ServeHTTP(out, req)
+	var replay ShopExchange
+	if out.Code != http.StatusOK || json.Unmarshal(out.Body.Bytes(), &replay) != nil || !reflect.DeepEqual(replay, first.receipt) {
+		t.Fatalf("the exchange endpoint changed the saved receipt: %d %s", out.Code, out.Body)
 	}
 }
 

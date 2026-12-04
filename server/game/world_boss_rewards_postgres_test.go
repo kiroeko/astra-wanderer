@@ -3,6 +3,7 @@ package game
 import (
 	"database/sql"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -89,9 +90,9 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 	second, retry := claim(place, owner.AccountID)
 	if err != nil || retry != nil || first.ClaimedAt == nil || second.ClaimedAt == nil || !first.ClaimedAt.Equal(*second.ClaimedAt) ||
 		!first.ExpiresAt.Equal(kill.Add(3*time.Minute)) || first.Delivery == nil || second.Delivery == nil ||
-		first.Delivery.MailID == 0 || first.Delivery.MailID != second.Delivery.MailID ||
-		len(first.Delivery.Items) != 1 || first.Delivery.Items[0].Key != "boss-material" ||
-		len(first.Delivery.Mailed) != 1 || first.Delivery.Mailed[0].Key != full.Key {
+		!reflect.DeepEqual(first.Delivery, second.Delivery) || len(first.Delivery.Mail) != 1 ||
+		len(first.Delivery.Items) != 0 || len(first.Delivery.Mail[0].Attachments) != 2 ||
+		first.Delivery.Mail[0].Attachments[0].Key != "boss-material" || first.Delivery.Mail[0].Attachments[1].Key != full.Key {
 		t.Fatalf("receipt timing or replay failed: %+v (%v), %+v (%v)", first, err, second, retry)
 	}
 	if stamina, _, err := readStamina(ctx, store.DB(), owner.AccountID, false); err != nil || stamina.Balance != 260 {

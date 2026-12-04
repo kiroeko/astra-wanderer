@@ -35,7 +35,7 @@ public sealed record BackendQuestRegion(string World, string? Map, string? Gate)
 public sealed record BackendQuestRequirements(int MinPlayerLevel, BackendQuestRegion[]? Regions);
 public sealed record BackendQuestReward(BackendItem[]? Items, IReadOnlyDictionary<string, long>? Currencies);
 public sealed record BackendQuestRewardReceipt(BackendItem[]? Items, IReadOnlyDictionary<string, ulong>? Currencies,
-    DateTimeOffset GrantedAt, BackendMailAttachment[]? Mailed = null, long? MailId = null);
+    DateTimeOffset GrantedAt, BackendInventoryMail[]? Mail = null);
 public sealed record BackendQuestArea(string Mode, BackendQuestAreaBounds Bounds);
 public sealed record BackendQuestAreaBounds(BackendPlayerPosition Min, BackendPlayerPosition Max, int MinY, int MaxY);
 

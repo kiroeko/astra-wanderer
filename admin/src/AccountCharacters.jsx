@@ -260,8 +260,8 @@ function AssetGrantForm({ character, path, action, setError, shared }) {
       method: 'POST',
       body: { currencies: Object.fromEntries(currencies), item: { key, quantity }, reason, ...(byMail ? { by_mail: true } : {}) },
       requestKey,
-      onSuccess: (receipt) => ({ key: receipt.delivery?.mail_id ? 'grant.savedMail' : 'grant.saved',
-        values: { id: receipt.id, mail: receipt.delivery?.mail_id } }),
+      onSuccess: (receipt) => ({ key: receipt.delivery?.mail?.length ? 'grant.savedMail' : 'grant.saved',
+        values: { id: receipt.id, mail: receipt.delivery?.mail?.map((message) => message.id).join(', ') } }),
     });
   }
 

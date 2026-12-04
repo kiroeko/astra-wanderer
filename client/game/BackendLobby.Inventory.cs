@@ -134,7 +134,7 @@ public partial class BackendLobby
         var mail = Picked(_bagMail, _inventoryMail);
         var pending = mail is { Attachments.Length: > 0 };
         _mailContents.Text = pending ? string.Join("\n", mail!.Attachments.Select(item =>
-            $"{item.Key} × {item.Quantity} · {(item.ExpiresAt is { } expires ? expires.ToLocalTime().ToString("MM-dd HH:mm") + " 到期" : "长期保留")}")) : "";
+            $"{item.Key} × {item.Quantity} · {(mail.ExpiresAt is { } expires ? expires.ToLocalTime().ToString("MM-dd HH:mm") + " 到期" : "长期保留")}")) : "";
         _claimMail.Disabled = !pending;
         _deleteMail.Disabled = mail is null || pending;
     }
@@ -145,8 +145,7 @@ public partial class BackendLobby
             return;
         var key = Guid.NewGuid().ToString("N");
         var claim = await ConfirmItemAcquisitionAsync((backend, token) => backend.ClaimInventoryMailAsync(mail.Id, key, token));
-        var status = DescribeDelivery(new(claim.Items, claim.Currencies));
-        _message.Text = claim.Remaining is { Length: > 0 } ? $"{status} · 其余附件留在原邮件" : status;
+        _message.Text = DescribeDelivery(new(claim.Items, claim.Currencies));
         await RefreshItemsAsync(stop);
         await LoadBackpackMailAsync(false, stop);
     }
@@ -165,11 +164,10 @@ public partial class BackendLobby
         var currencies = delivery.Currencies?.OrderBy(entry => entry.Key)
             .Select(entry => $"{entry.Key} × {entry.Value}") ?? [];
         var credited = string.Join("、", items.Concat(currencies));
-        var mailed = string.Join("、", delivery.Mailed?.Select(item => $"{item.Key} × {item.Quantity}") ?? []);
-        if (credited.Length == 0 && mailed.Length == 0)
-            return "结算完成";
-        if (credited.Length == 0)
+        var mailed = string.Join("、", delivery.Mail?.SelectMany(message => message.Attachments)
+            .Select(item => $"{item.Key} × {item.Quantity}") ?? []);
+        if (mailed.Length > 0)
             return $"已寄邮件 {mailed}";
-        return mailed.Length == 0 ? $"已获得 {credited}" : $"已获得 {credited} · 已寄邮件 {mailed}";
+        return credited.Length > 0 ? $"已获得 {credited}" : "结算完成";
     }
 }

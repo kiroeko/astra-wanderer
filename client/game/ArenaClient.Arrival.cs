@@ -73,7 +73,7 @@ public partial class ArenaClient
                     var feedback = "新手教程已完成，可以自由探索";
                     if (quest.RewardReceipt is { } reward)
                     {
-                        feedback += $" · {BackendLobby.DescribeDelivery(new(reward.Items, reward.Currencies, reward.Mailed, reward.MailId))}";
+                        feedback += $" · {BackendLobby.DescribeDelivery(new(reward.Items, reward.Currencies, reward.Mail))}";
                     }
                     _hud.ShowFeedback(feedback);
                 }
