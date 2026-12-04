@@ -165,6 +165,10 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 	assertStrength(owner.welcome.Baseline, ArenaNPC, 50, 8, 0)
 	second, _ := startProductionRecoveryHost(t, ctx, executable, config, work, rand.Text())
 	visitor, visitorCharacter := createPlayer(second)
+	if _, err := store.DB().ExecContext(ctx, "UPDATE player_saves SET player_experience=$1 WHERE account_id=ANY($2::varchar[])",
+		progression.ExperienceThresholds[4], []string{player.ID, visitor.ID}); err != nil {
+		t.Fatal(err)
+	}
 	worldPath := "/v1/personal-worlds/" + room.WorldID
 	enter := "/v1/player-save/world-visits/" + player.ID + "/enter"
 	change(second, http.MethodPost, "/v1/social/friends/"+visitor.ID+"/request", player.AccessToken, "", http.StatusNoContent)
@@ -191,6 +195,8 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 		t.Fatal("missing breakthrough quest")
 	}
 	questBody := fmt.Sprintf(`{"character_id":%q,"attempt":%d}`, protagonist, quests[index].Attempt)
+	change(origin, http.MethodPut, roomPath+gate+"/participation", player.AccessToken, questBody, http.StatusConflict)
+	change(origin, http.MethodDelete, roomPath+"/members/"+visitorCharacter, visitor.AccessToken, "", http.StatusNoContent)
 	change(origin, http.MethodPut, roomPath+gate+"/participation", player.AccessToken, questBody, http.StatusOK)
 	change(origin, http.MethodPut, roomPath+gate+"/steps/camp/complete", player.AccessToken, questBody, http.StatusOK)
 	var save game.PlayerSave
@@ -198,6 +204,8 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 	if save.WorldLevel != 2 || save.UnlockedWorldLevel != 2 {
 		t.Fatalf("the breakthrough did not immediately apply world rank two: %+v", save.WorldProgress)
 	}
+	call(second, enter, visitor.AccessToken, struct{}{}, &guestGrant, http.StatusOK)
+	guest = join(guestGrant)
 	readSnapshot := func(link *fighterLink, until func(*wire.Snapshot) bool) *wire.Snapshot {
 		t.Helper()
 		step, stop := context.WithTimeout(ctx, 5*time.Second)

@@ -69,16 +69,38 @@ type MemberRoom struct {
 // HasAccountSeat includes held reservations and reconnect windows. A change to
 // an account's admission data can use the same transaction that locked it.
 func (r *Rooms) HasAccountSeat(ctx context.Context, tx *sql.Tx, account string) (bool, error) {
+	return r.hasAccountSeat(ctx, tx, account, nil)
+}
+
+// HasAccountSeatInModes limits the reservation check to selected gameplay modes.
+func (r *Rooms) HasAccountSeatInModes(ctx context.Context, tx *sql.Tx, account string, modes []string) (bool, error) {
+	if len(modes) == 0 {
+		return false, nil
+	}
+	return r.hasAccountSeat(ctx, tx, account, modes)
+}
+
+func (r *Rooms) hasAccountSeat(ctx context.Context, tx *sql.Tx, account string, modes []string) (bool, error) {
 	if r.directory != nil {
 		var held bool
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS (
 			SELECT 1 FROM characters c JOIN hosted_seats s ON s.character_id=c.id
 			JOIN hosted_rooms r ON r.id=s.room_id JOIN room_hosts h ON h.id=r.host_id
-			WHERE c.account_id=$1 AND h.lease_until>statement_timestamp())`, account).Scan(&held)
+			WHERE c.account_id=$1 AND h.lease_until>statement_timestamp()
+				AND ($2 OR r.mode_key=ANY($3::varchar[])))`, account, modes == nil, modes).Scan(&held)
 		return held, err
 	}
 	for _, placed := range r.placementSnapshot() {
-		if placed.account == account {
+		if placed.account != account {
+			continue
+		}
+		if modes == nil {
+			return true, nil
+		}
+		r.mu.RLock()
+		item, found := r.items[placed.room.Name()]
+		r.mu.RUnlock()
+		if found && !placed.room.Closed() && slices.Contains(modes, item.definition.Mode) {
 			return true, nil
 		}
 	}

@@ -49,6 +49,7 @@ type APIOptions struct {
 	DisableRegistration     bool
 	DisableSelfDeletion     bool
 	DisablePlayerBlocking   bool
+	Friends                 PlayerFriendPolicy
 	GameDeviceTakeover      bool
 	Rewards                 *RewardQueue
 	EffectStats             func() outbox.Stats
@@ -79,6 +80,7 @@ type APIOptions struct {
 
 type API struct {
 	store                     *Store
+	friends                   PlayerFriendPolicy
 	rooms                     *Rooms
 	mux                       *http.ServeMux
 	origin                    string
@@ -164,6 +166,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	matcher.bindPartyDeviceSessions = options.GameDeviceTakeover
 	api := &API{
 		store: store, rooms: rooms, mux: http.NewServeMux(), logger: options.Logger,
+		friends:                 options.Friends,
 		metricsKey:              newMetricsScrapeKey(options.MetricsScrapeToken),
 		applicationMetrics:      options.ApplicationMetrics,
 		initializePlayer:        options.InitializePlayer,

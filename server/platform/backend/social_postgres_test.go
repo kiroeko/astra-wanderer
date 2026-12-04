@@ -43,10 +43,11 @@ func TestPostgresFriendChatAndNotificationVisibility(t *testing.T) {
 	if _, err := store.sendChat(ctx, a, chat, rand.Text(), "你好"); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("unapproved direct chat: %v", err)
 	}
-	for range 2 {
-		if err := store.RequestFriend(ctx, a.ID, b.ID); err != nil {
-			t.Fatal(err)
-		}
+	if err := store.RequestFriend(ctx, a.ID, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RequestFriend(ctx, a.ID, b.ID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("duplicate pending request = %v, want conflict", err)
 	}
 	notices, err := store.Inbox.List(ctx, b.ID, 0, true)
 	if err != nil || len(notices) != 1 || notices[0].Kind != "friend_request" {

@@ -30,22 +30,22 @@
 
 | 子单元 | 验收状态与证据 |
 | --- | --- |
-| [改名道具的首版范围](../requirements/REVIEW.md#改名道具的首版范围) | 待核对。 |
+| [改名道具的首版范围](../requirements/REVIEW.md#改名道具的首版范围) | 已修正并验证。默认发放被拒，已有背包物品仍可在实际改名接口消耗。重试只扣一件。[资料卡回归](../../server/game/player_profiles_postgres_test.go) |
 
 ### 好友
 
 | 子单元 | 验收状态与证据 |
 | --- | --- |
-| [好友功能的解锁等级](../requirements/REVIEW.md#好友功能的解锁等级) | 待核对。 |
-| [待处理的好友申请](../requirements/REVIEW.md#待处理的好友申请) | 待核对。 |
-| [秘境内解除好友的限制](../requirements/REVIEW.md#秘境内解除好友的限制) | 待核对。 |
-| [登录后尚未入场的在线状态](../requirements/REVIEW.md#登录后尚未入场的在线状态) | 待核对。 |
+| [好友功能的解锁等级](../requirements/REVIEW.md#好友功能的解锁等级) | 已修正并验证。玩家 4 级仍禁止访问，5 级可申请好友及关注游戏状态。[好友入口回归](../../server/game/player_social_postgres_test.go) |
+| [待处理的好友申请](../requirements/REVIEW.md#待处理的好友申请) | 已修正并验证。原申请与通知保留，双宿主上的重复提交返回 409，批量中存在冲突时整批回滚。[好友批量回归](../../server/platform/backend/social_batches_postgres_test.go) |
+| [秘境内解除好友的限制](../requirements/REVIEW.md#秘境内解除好友的限制) | 已修正并验证。单人及批量请求在关系事务内拒绝。使用正式宿主、PostgreSQL 和 GNS 在秘境内尝试解除，原好友关系保留。[好友入口回归](../../server/game/player_social_postgres_test.go) · [正式秘境联测](../../server/game/native/dungeon_party_windows_test.go) |
+| [登录后尚未入场的在线状态](../requirements/REVIEW.md#登录后尚未入场的在线状态) | 已修正并验证。跨宿主登录及发大厅心跳保持离线，实际 GNS 入场后显示在线，投影过期后大厅心跳不能续为在线。[好友状态回归](../../server/game/player_social_postgres_test.go) · [正式秘境联测](../../server/game/native/dungeon_party_windows_test.go) |
 
 ### 玩家等级与世界等级
 
 | 子单元 | 验收状态与证据 |
 | --- | --- |
-| [突破与手动调档的来访前提](../requirements/REVIEW.md#突破与手动调档的来访前提) | 待核对。 |
+| [突破与手动调档的来访前提](../requirements/REVIEW.md#突破与手动调档的来访前提) | 手动调档原已符合，已修正突破入场。真实房间内有访客时拒绝入场，离席后完成任务即应用新档位。手动调档沿用相同的占用判定。[世界等级回归](../../server/game/player_world_level_postgres_test.go) · [正式世界联测](../../server/game/native/world_combat_windows_test.go) |
 | [三维探索的定档时机](../requirements/REVIEW.md#三维探索的定档时机) | 待核对。 |
 
 ### 角色成长

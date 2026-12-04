@@ -29,6 +29,7 @@ func (category Category) equipment() bool { return category == LightCone || cate
 type ItemDefinition struct {
 	Category      Category        `json:"category"`
 	Protected     bool            `json:"protected,omitempty"`
+	GrantDisabled bool            `json:"grant_disabled,omitempty"`
 	Rarity        int             `json:"rarity,omitempty"`
 	EquipmentData json.RawMessage `json:"equipment_data,omitempty"`
 }

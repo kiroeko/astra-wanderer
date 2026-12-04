@@ -254,7 +254,8 @@ func (s *Service) changeRoomQuest(w http.ResponseWriter, r *http.Request, user i
 			return err
 		}
 		var err error
-		if quest.Kind == "main" && member.Personal {
+		breakthrough := action == enterQuest && s.progression.breakthroughRank(quest.Key) != 0
+		if member.Personal && (quest.Kind == "main" || breakthrough) {
 			if s.EditableWorld == nil {
 				return errQuestActivity
 			}
@@ -320,6 +321,11 @@ func (s *Service) changeRoomQuestTx(ctx context.Context, tx *sql.Tx, account, st
 	if action == enterQuest && !cursor.Entered && !cursor.Completed {
 		if err := s.requireQuestUnlock(ctx, tx, account, quest); err != nil {
 			return QuestView{}, policy, err
+		}
+		if s.progression.breakthroughRank(quest.Key) != 0 {
+			if err := s.checkBreakthroughWorld(ctx, tx, account, member); err != nil {
+				return QuestView{}, policy, err
+			}
 		}
 	}
 	if member.Mode == quest.RoomVariant && !cursor.Completed && (cursor.Key == "" || member.Personal && cursor.WorldID != member.WorldID) {

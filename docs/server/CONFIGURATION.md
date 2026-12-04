@@ -409,7 +409,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 ### 玩家资料卡与体力
 
-`gameplay.profiles` 的 `default_avatar`、`default_background` 和 `rename_item` 分别是默认头像键、默认背景键和改名道具键。默认使用 `default-avatar`、`default-background` 和 `rename-card`。`cosmetics` 按 `avatar`、`background`、`frame`、`title` 声明各类可解锁内容的键数组。自定义配置时，所选默认头像和背景须列在各自类别中。[资料卡接口](GAMEPLAY_DESIGN.md#玩家资料卡)
+`gameplay.profiles` 的 `default_avatar`、`default_background` 和 `rename_item` 分别是默认头像键、默认背景键和改名道具键。默认使用 `default-avatar`、`default-background` 和 `rename-card`。`distribute_rename_item` 首版保持 `false`，禁用该物品的发放。改名事务仍可消耗已到账的物品。`cosmetics` 按 `avatar`、`background`、`frame`、`title` 声明各类可解锁内容的键数组。自定义配置时，所选默认头像和背景须列在各自类别中。[资料卡接口](GAMEPLAY_DESIGN.md#玩家资料卡)
 
 `gameplay.stamina` 的 `natural_cap` 和 `daily_recovery` 默认是 300 和 400。自然上限必须为正数，每日恢复量必须为 10 的正整数倍。`consumables` 将背包道具键映射到单件恢复的点数，默认 `stamina-tonic` 恢复 60 点。显式配置 `gameplay.stamina` 时应填写当前上限、恢复量和所用道具。可选的 `phases` 按 RFC 3339 的 `starts_at` 升序列出后续阶段，每个阶段填写新的 `natural_cap` 和 `daily_recovery`。跨阶段补算体力时，各时段按当时的数值结算。部署时为共用数据库的节点使用相同阶段表。[体力接口](GAMEPLAY_DESIGN.md#账号体力与大世界-boss)
 

@@ -476,7 +476,7 @@ C# SDK 通过 `BackendClient.RoomMembershipAsync` 接收类型化事件，`Backe
 
 游戏会话调用 `PUT /v1/presence/follows/{account}` 关注当前好友，调用 `DELETE` 取消。每个会话可关注 64 人，刷新凭证保留关注，另一次登录使用独立的关注名单。解除好友或任一方拉黑会删除双方所有会话之间的关注，重建好友关系后需要重新关注。`GET /v1/presence/follows` 返回当前可见好友的 `account_id`、`online` 和可选的 `text`。
 
-客户端调用 `POST /v1/presence` 续期 45 秒。`PUT /v1/presence/status` 接受 `{"text":"探索中"}`，更新状态文字并续期。文字最多 160 个 Unicode 字符，提交空串清空。只要账号还有有效的在线会话就显示在线，状态文字取各在线会话中最近一次发布。`DELETE /v1/presence` 让当前会话立即离线并丢弃它的状态文字。异常断线由心跳超时处理，注销后该会话不再计入在线状态。
+客户端调用 `POST /v1/presence` 续期 45 秒供大厅服务使用。`PUT /v1/presence/status` 更新状态文字并续期，最多 160 个 Unicode 字符，空串清空。Astra 的好友列表和订阅只把由权威房间确认已建立实时连接的游戏会话计为在线。房间宿主每两秒续期该投影，投影最长保留六秒。玩家在「开始游戏」前的大厅心跳只影响大厅服务。好友状态文字取计为在线的会话中最近一次发布，注销令牌后会话立即失效。
 
 `GET /v1/presence/live` 首先返回 `presence_snapshot`（`accounts` 数组），之后发送 `presence_delta`（`upsert` 和 `remove` 数组）。客户端用快照替换本地视图，按账号 ID 写入 `upsert`，再移除 `remove` 中的账号。各宿主从共享 PostgreSQL 检查变化，默认轮询周期为 750 毫秒。推送前会重新验证凭证、好友与屏蔽关系。断线重连使用新快照，短时间内的中间状态可以合并。C# SDK 提供 `FollowedPresenceAsync`、`FollowPresenceAsync`、`UnfollowPresenceAsync`、`SetPresenceStatusAsync`、`LeavePresenceAsync` 和 `PresenceLiveAsync`。
 

@@ -124,6 +124,10 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 	owner, ownerSave := player("Dungeon host")
 	guest, guestSave := player("Dungeon visitor")
 	outsider, outsiderSave := player("Dungeon outsider")
+	if _, err := store.DB().ExecContext(ctx, "UPDATE player_saves SET player_experience=$1 WHERE account_id=ANY($2::varchar[])",
+		game.DefaultPlayerProgressRules().ExperienceThresholds[4], []string{owner.ID, guest.ID, outsider.ID}); err != nil {
+		t.Fatal(err)
+	}
 	if lateEntry {
 		if _, err := store.DB().ExecContext(ctx, "INSERT INTO player_character_vitals(character_id,health) VALUES($1,1)", ownerSave.ProtagonistID); err != nil {
 			t.Fatal(err)
@@ -146,6 +150,13 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 	world := "/v1/personal-worlds/" + ownerSave.WorldID
 	request(http.MethodPost, "/v1/social/friends/"+guest.ID+"/request", owner.AccessToken, "", nil, nil, http.StatusNoContent)
 	request(http.MethodPost, "/v1/social/friends/"+owner.ID+"/accept", guest.AccessToken, "", nil, nil, http.StatusNoContent)
+	request(http.MethodPost, "/v1/presence", guest.AccessToken, "", nil, nil, http.StatusNoContent)
+	awaitRecovery(t, ctx, func() bool {
+		var fromGuest, fromOwner []backend.PublicAccount
+		request(http.MethodGet, "/v1/social/friends", guest.AccessToken, "", nil, &fromGuest, http.StatusOK)
+		request(http.MethodGet, "/v1/social/friends", owner.AccessToken, "", nil, &fromOwner, http.StatusOK)
+		return len(fromGuest) == 1 && fromGuest[0].Online && len(fromOwner) == 1 && !fromOwner[0].Online
+	})
 	request(http.MethodPut, world+"/visit-policy", owner.AccessToken, "", map[string]string{"policy": "friends_open"}, nil, http.StatusOK)
 	var guestRoot admission.Grant
 	request(http.MethodPost, "/v1/player-save/world-visits/"+owner.ID+"/enter", guest.AccessToken, "", nil, &guestRoot, http.StatusOK)
@@ -269,6 +280,7 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 	}
 	party, a, b := start("first-visit-trial")
 	peer, connection, first := joinCampaignFixture(t, ctx, client, b, nil)
+	request(http.MethodDelete, "/v1/social/friends/"+owner.ID, guest.AccessToken, "", nil, nil, http.StatusConflict)
 	if ownerLeaves {
 		source := "/v1/rooms/" + a.Room.ID
 		observe := source + "/exploration?character_id=" + guestSave.ProtagonistID

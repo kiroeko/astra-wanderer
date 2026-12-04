@@ -41,6 +41,7 @@ func TestPostgresWorldLevelUnlockAndAdjustment(t *testing.T) {
 		t.Helper()
 		commit(func(tx *sql.Tx) error { return s.awardPlayerExperience(ctx, tx, account, id, amount) })
 	}
+	realGuests := s.HasWorldGuests
 	member := RoomObservation{WorldID: save.WorldID, Mode: save.WorldMode, Owner: account, Personal: true, HasActor: true,
 		Actor: combat.WithView(netcode.ActorState{X: save.Position.X, Z: save.Position.Z}, &combat.View{Health: 100})}
 	gate := func(level int, expected error) {
@@ -135,6 +136,15 @@ func TestPostgresWorldLevelUnlockAndAdjustment(t *testing.T) {
 	}
 	read(20, 9, 1, 1)
 	gate(20, errBreakthroughLocked)
+	s.HasWorldGuests = func(_ context.Context, _ *sql.Tx, world, owner string) (bool, error) {
+		if world != save.WorldID || owner != account {
+			t.Fatalf("breakthrough queried the wrong world: %q %q", world, owner)
+		}
+		return true, nil
+	}
+	gate(10, errWorldLevelVisitors)
+	read(20, 9, 1, 1)
+	s.HasWorldGuests = realGuests
 	gate(10, nil)
 	read(20, 19, 2, 2)
 	gate(20, nil)

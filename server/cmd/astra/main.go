@@ -358,7 +358,9 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		DisableAccountSaveSlots: true, DisableGuestAccounts: true, DisablePersistentWorldGrants: true, GameDeviceTakeover: true,
 		DisableRegistration: !settings.Accounts.PublicRegistration, DisableSelfDeletion: !settings.Accounts.SelfServiceDeletion,
 		DisablePlayerBlocking: true,
-		Rewards:               room.rewards, EffectStats: effectStats, PasswordReset: services.resetSender, UDPAuthority: room.authority, Platforms: services.platforms,
+		Friends: backend.PlayerFriendPolicy{CheckAccess: gameService.RequireFriendAccess,
+			CheckRemoval: gameService.RequireFriendRemoval, RequireLiveSeat: true},
+		Rewards: room.rewards, EffectStats: effectStats, PasswordReset: services.resetSender, UDPAuthority: room.authority, Platforms: services.platforms,
 		VerifyEmail:    services.verifyEmailSender,
 		ExportGameData: game.ExportAccountData, ImportGameData: settings.catalog.PlayerStart().PrepareAccountImportData, PurgeGameData: game.PurgeAccountData,
 		AssetEvidence:      game.CheckAssetReconciliation,
@@ -392,6 +394,10 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	gameService.SignalRoom = rooms.Signal
 	gameService.OwnedPersonalRooms = rooms.OwnedPersonalRooms
 	gameService.HasFormationSeat = rooms.HasAccountSeat
+	dungeonModes := gameService.DungeonModes()
+	gameService.HasDungeonSeat = func(ctx context.Context, tx *sql.Tx, account string) (bool, error) {
+		return rooms.HasAccountSeatInModes(ctx, tx, account, dungeonModes)
+	}
 	gameService.HasWorldGuests = rooms.HasWorldGuestsTx
 	gameService.OpenOwnedWorld = rooms.OpenOwnedWorld
 	gameService.OpenOwnedWorldMap = rooms.OpenOwnedWorldMap
@@ -465,7 +471,7 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 		api.RunChatExpiry, api.RunOnlineNotificationExpiry, api.RunStreamExpiry, api.RunRealtimeDisconnectExpiry,
 		api.RunScoreboardResets, api.RunTournamentLifecycle, api.RunTournamentSettlements, api.RunAnnouncements, api.RunAnalyticsMaintenance,
 		api.RunPartyMaintenance, api.RunRewardDelivery, api.RunCommerceMaintenance,
-		api.RunRoomChatProjection, api.RunWorldProjection,
+		api.RunRoomChatProjection, api.RunRoomFriendPresence, api.RunWorldProjection,
 	} {
 		workers.Go(func() { run(runCtx) })
 	}

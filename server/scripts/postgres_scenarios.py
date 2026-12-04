@@ -163,8 +163,12 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
     with game_host(exe, native, directory, env, "membership-entry") as lobby:
         with game_host(exe, native, directory, env, "membership-worker") as worker:
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "room-membership", lobby, worker], check=True, timeout=26)
-    with game_host(exe, native, directory, env, "profile-entry") as lobby:
-        with game_host(exe, native, directory, env, "profile-worker") as worker:
+    profile_config = host_config(directory, "profile-fixture.json", gameplay={"profiles": {
+        "default_avatar": "default-avatar", "default_background": "default-background", "rename_item": "rename-card",
+        "distribute_rename_item": True, "cosmetics": {"avatar": ["default-avatar"], "background": ["default-background"]},
+    }})
+    with game_host(exe, native, directory, env, "profile-entry", config=profile_config) as lobby:
+        with game_host(exe, native, directory, env, "profile-worker", config=profile_config) as worker:
             check_account_profile(lobby, worker, operator_username, operator_password, postgres, env)
     with game_host(exe, native, directory, env, "data-entry") as lobby:
         with game_host(exe, native, directory, env, "data-worker") as worker:

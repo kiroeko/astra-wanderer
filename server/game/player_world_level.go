@@ -109,13 +109,13 @@ func (start PlayerStart) WithProgression(config *PlayerProgressRules) (PlayerSta
 		quest, found := start.quests.find(key)
 		if !found && key == defaultBreakthroughKey(level) && start.mode != "" {
 			quest = QuestDefinition{Key: key, Name: fmt.Sprintf("%d 级突破", level), Kind: "side",
-				Steps: []QuestStep{{Key: "camp", Text: "回到营地确认等级突破", Mode: start.mode,
+				Steps: []QuestStep{{Key: "camp", Text: "在指定地点确认等级突破", Mode: start.mode,
 					Reach: &QuestReach{Position: spatial.Point(start.position), Radius: 500}}}}
 			start.quests = append(start.quests, quest)
 			found = true
 		}
-		if !found || quest.AutoAccept {
-			return PlayerStart{}, fmt.Errorf("level %d breakthrough requires an existing nonautomatic quest", level)
+		if !found || quest.AutoAccept || quest.entryTrigger() == questEnterOnAccept {
+			return PlayerStart{}, fmt.Errorf("level %d breakthrough requires a quest entered from the world", level)
 		}
 	}
 	start.progression = rules
@@ -165,6 +165,40 @@ func (s *Service) checkBreakthrough(ctx context.Context, tx *sql.Tx, account, qu
 	}
 	if !s.progression.canStartBreakthrough(experience, unlocked, target) {
 		return errBreakthroughLocked
+	}
+	return nil
+}
+
+func (s *Service) checkBreakthroughWorld(ctx context.Context, tx *sql.Tx, account string, member RoomObservation) error {
+	if !member.Personal || member.Owner != account || member.WorldID == "" {
+		return errQuestEntry
+	}
+	world, err := readMainWorld(ctx, tx, account, member.WorldID)
+	if postgres.IsMissing(err) {
+		return errQuestEntry
+	}
+	if err != nil {
+		return err
+	}
+	layout := s.layouts[member.Mode]
+	if member.Mode != world.Mode && (layout == nil || layout.Parent != world.Mode) {
+		return errQuestEntry
+	}
+	return s.requireWorldsWithoutGuests(ctx, tx, account, []string{world.ID})
+}
+
+func (s *Service) requireWorldsWithoutGuests(ctx context.Context, tx *sql.Tx, owner string, worlds []string) error {
+	if s.HasWorldGuests == nil {
+		return errWorldLevelVisitors
+	}
+	for _, world := range worlds {
+		occupied, err := s.HasWorldGuests(ctx, tx, world, owner)
+		if err != nil {
+			return err
+		}
+		if occupied {
+			return errWorldLevelVisitors
+		}
 	}
 	return nil
 }
@@ -306,17 +340,8 @@ func (s *Service) changeWorldLevelTx(ctx context.Context, tx *sql.Tx, account st
 	if cooling {
 		return WorldProgress{}, errWorldLevelCooldown
 	}
-	if s.HasWorldGuests == nil {
-		return WorldProgress{}, errWorldLevelVisitors
-	}
-	for _, world := range worlds {
-		occupied, err := s.HasWorldGuests(ctx, tx, world, account)
-		if err != nil {
-			return WorldProgress{}, err
-		}
-		if occupied {
-			return WorldProgress{}, errWorldLevelVisitors
-		}
+	if err := s.requireWorldsWithoutGuests(ctx, tx, account, worlds); err != nil {
+		return WorldProgress{}, err
 	}
 	err = tx.QueryRowContext(ctx, `UPDATE player_saves SET world_level=$2,world_change_after=clock_timestamp()+interval '24 hours',
 		world_level_revision=world_level_revision+1

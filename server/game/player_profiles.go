@@ -29,10 +29,11 @@ var errBirthdaySet = &httpapi.HTTPError{Status: http.StatusConflict, Code: "birt
 	Message: "the player birthday has already been set"}
 
 type ProfileRules struct {
-	DefaultAvatar     string              `json:"default_avatar"`
-	DefaultBackground string              `json:"default_background"`
-	RenameItem        string              `json:"rename_item"`
-	Cosmetics         map[string][]string `json:"cosmetics"`
+	DefaultAvatar        string              `json:"default_avatar"`
+	DefaultBackground    string              `json:"default_background"`
+	RenameItem           string              `json:"rename_item"`
+	DistributeRenameItem bool                `json:"distribute_rename_item,omitempty"`
+	Cosmetics            map[string][]string `json:"cosmetics"`
 }
 
 func defaultProfileRules() ProfileRules {
@@ -53,7 +54,7 @@ func (start PlayerStart) WithProfiles(config *ProfileRules) (PlayerStart, error)
 	if config != nil {
 		rules = config.clone()
 	}
-	if !keys.Valid(rules.RenameItem, 64) ||
+	if !keys.Valid(rules.RenameItem, 64) || start.inventory.Definition(rules.RenameItem).Category != assets.Material ||
 		!slices.Contains(rules.Cosmetics["avatar"], rules.DefaultAvatar) ||
 		!slices.Contains(rules.Cosmetics["background"], rules.DefaultBackground) {
 		return PlayerStart{}, fmt.Errorf("invalid profile defaults or rename item")

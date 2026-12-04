@@ -124,10 +124,14 @@ func (s *Store) LeavePresence(ctx context.Context, user Identity) error {
 }
 
 func (s *Store) FollowedPresence(ctx context.Context, user Identity) ([]PresenceStatus, error) {
+	return s.followedPresence(ctx, user, false)
+}
+
+func (s *Store) followedPresence(ctx context.Context, user Identity, connectedOnly bool) ([]PresenceStatus, error) {
 	if err := checkPresenceSession(ctx, s.db, user); err != nil {
 		return nil, err
 	}
-	snapshots, err := s.presenceSnapshots(ctx, []string{user.SessionID})
+	snapshots, err := s.presenceSnapshots(ctx, []string{user.SessionID}, connectedOnly)
 	status := snapshots[user.SessionID]
 	if status == nil {
 		status = []PresenceStatus{}
@@ -135,21 +139,22 @@ func (s *Store) FollowedPresence(ctx context.Context, user Identity) ([]Presence
 	return status, err
 }
 
-func (s *Store) presenceSnapshots(ctx context.Context, sessions []string) (map[string][]PresenceStatus, error) {
+func (s *Store) presenceSnapshots(ctx context.Context, sessions []string, connectedOnly bool) (map[string][]PresenceStatus, error) {
 	snapshots := make(map[string][]PresenceStatus, len(sessions))
 	for batch := range slices.Chunk(sessions, 128) {
-		if err := s.readPresence(ctx, batch, snapshots); err != nil {
+		if err := s.readPresence(ctx, batch, snapshots, connectedOnly); err != nil {
 			return nil, err
 		}
 	}
 	return snapshots, nil
 }
 
-func (s *Store) readPresence(ctx context.Context, sessions []string, snapshots map[string][]PresenceStatus) error {
-	query := `SELECT f.session_id, a.id, ` + onlineSQL + `, COALESCE((
+func (s *Store) readPresence(ctx context.Context, sessions []string, snapshots map[string][]PresenceStatus, connectedOnly bool) error {
+	query := `SELECT f.session_id, a.id, EXISTS (SELECT 1 FROM online_game_presence p
+		WHERE p.account_id=a.id AND (NOT $2 OR p.in_game)), COALESCE((
 		SELECT st.status_text FROM online_game_presence p
 		JOIN presence_statuses st ON st.session_id = p.session_id
-		WHERE p.account_id = a.id
+		WHERE p.account_id = a.id AND (NOT $2 OR p.in_game)
 		ORDER BY st.updated_at DESC, st.session_id LIMIT 1), '')
 		FROM presence_follows f
 		JOIN auth_sessions watcher ON watcher.id = f.session_id AND watcher.account_id = f.watcher_id
@@ -162,7 +167,7 @@ func (s *Store) readPresence(ctx context.Context, sessions []string, snapshots m
 		AND NOT EXISTS (SELECT 1 FROM account_blocks b WHERE (b.blocker_id = f.watcher_id AND b.target_id = f.target_id)
 			OR (b.blocker_id = f.target_id AND b.target_id = f.watcher_id))
 		ORDER BY f.session_id, a.id`
-	rows, err := s.db.QueryContext(ctx, query, sessions)
+	rows, err := s.db.QueryContext(ctx, query, sessions, connectedOnly)
 	if err != nil {
 		return err
 	}
@@ -179,17 +184,17 @@ func (s *Store) readPresence(ctx context.Context, sessions []string, snapshots m
 }
 
 func (a *API) registerPresenceRoutes() {
-	a.Protect("GET /v1/presence/follows", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		status, err := a.store.FollowedPresence(r.Context(), user)
+	a.protectFriends("GET /v1/presence/follows", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		status, err := a.store.followedPresence(r.Context(), user, a.friends.RequireLiveSeat)
 		return Respond(w, status, err)
 	})
-	a.Protect("PUT /v1/presence/follows/{account}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+	a.protectFriends("PUT /v1/presence/follows/{account}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		return emptyResponse(w, a.store.FollowPresence(r.Context(), user, r.PathValue("account")))
 	})
-	a.Protect("DELETE /v1/presence/follows/{account}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+	a.protectFriends("DELETE /v1/presence/follows/{account}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		return emptyResponse(w, a.store.UnfollowPresence(r.Context(), user, r.PathValue("account")))
 	})
-	a.Protect("PUT /v1/presence/status", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+	a.protectFriends("PUT /v1/presence/status", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		var input struct {
 			Text *string `json:"text"`
 		}

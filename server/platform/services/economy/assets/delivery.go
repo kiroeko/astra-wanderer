@@ -132,7 +132,11 @@ func validReward(reward RewardBundle) bool {
 func (w Writer) rewardLines(ctx context.Context, rules InventoryRules, reward RewardBundle) ([]Attachment, error) {
 	lines := make([]Attachment, 0, len(reward.Items)+len(reward.Currencies))
 	for _, item := range reward.Items {
-		category := rules.Definition(item.Key).Category
+		definition := rules.Definition(item.Key)
+		if definition.GrantDisabled {
+			return nil, ErrInvalid
+		}
+		category := definition.Category
 		quantity := uint64(item.Quantity)
 		if category == Important {
 			space, err := w.itemSpace(ctx, rules, item.Key, 0, nil)

@@ -40,8 +40,8 @@ func IsFriend(ctx context.Context, db rowQuery, left, right string) (bool, error
 	return exists, err
 }
 
-// Request returns the new request ID. An existing identical relationship
-// returns an empty ID so the caller can avoid a duplicate notification.
+// Request returns the new request ID. A pending request in either direction
+// is a conflict. Already accepted friends need no new invitation.
 func Request(ctx context.Context, tx *sql.Tx, sender, target string) (string, error) {
 	if err := RequireUnblocked(ctx, tx, sender, target); err != nil {
 		return "", err
@@ -50,14 +50,11 @@ func Request(ctx context.Context, tx *sql.Tx, sender, target string) (string, er
 	if err != nil || friend {
 		return "", err
 	}
-	var from string
-	err = tx.QueryRowContext(ctx, `SELECT sender_id FROM friend_requests WHERE (sender_id = $1 AND target_id = $2)
-		OR (sender_id = $2 AND target_id = $1) LIMIT 1`, sender, target).Scan(&from)
+	var existing string
+	err = tx.QueryRowContext(ctx, `SELECT id FROM friend_requests WHERE (sender_id = $1 AND target_id = $2)
+		OR (sender_id = $2 AND target_id = $1) LIMIT 1`, sender, target).Scan(&existing)
 	if err == nil {
-		if from != sender {
-			return "", ErrConflict
-		}
-		return "", nil
+		return "", ErrConflict
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err

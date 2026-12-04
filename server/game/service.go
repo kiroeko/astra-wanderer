@@ -114,6 +114,7 @@ type Service struct {
 	SignalRoom         func(context.Context, string, string, []byte) ([]byte, error)
 	OwnedPersonalRooms func(context.Context, string) ([]directory.RoomView, error)
 	HasFormationSeat   func(context.Context, *sql.Tx, string) (bool, error)
+	HasDungeonSeat     func(context.Context, *sql.Tx, string) (bool, error)
 	HasWorldGuests     func(context.Context, *sql.Tx, string, string) (bool, error)
 	CloseQuestRoom     func(context.Context, string, string) error
 	OpenOwnedWorld     func(context.Context, identity.Identity, string, string) (admission.Grant, error)

@@ -193,6 +193,10 @@ func (w Writer) addWholeItem(ctx context.Context, item ItemStack) error {
 	if err != nil {
 		return err
 	}
+	definition := rules.Definition(item.Key)
+	if definition.GrantDisabled {
+		return ErrInvalid
+	}
 	space, err := w.itemSpace(ctx, rules, item.Key, 0, nil)
 	if err != nil {
 		return err
@@ -200,7 +204,7 @@ func (w Writer) addWholeItem(ctx context.Context, item ItemStack) error {
 	if item.Quantity > space.quantity {
 		return ErrInventoryLimit
 	}
-	return w.addStock(ctx, item, rules.Definition(item.Key).Category)
+	return w.addStock(ctx, item, definition.Category)
 }
 
 func ReadEquipment(ctx context.Context, query inventoryOwnerReader, character string, instances []string) ([]Equipment, error) {
@@ -280,7 +284,7 @@ func (w Writer) CraftEquipment(ctx context.Context, key, receipt string, definit
 		return Equipment{}, err
 	}
 	category := definition.Category
-	if registered, defined := rules.Items[key]; defined && registered.Category != category {
+	if registered, defined := rules.Items[key]; defined && (registered.GrantDisabled || registered.Category != category) {
 		return Equipment{}, ErrInvalid
 	}
 	if w.shared {

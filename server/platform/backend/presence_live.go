@@ -44,7 +44,7 @@ func (a *API) pollPresence(ctx context.Context, clients []*liveClient) error {
 	if len(subscribers) == 0 {
 		return nil
 	}
-	snapshots, err := a.store.presenceSnapshots(ctx, slices.Sorted(maps.Keys(subscribers)))
+	snapshots, err := a.store.presenceSnapshots(ctx, slices.Sorted(maps.Keys(subscribers)), a.friends.RequireLiveSeat)
 	if err != nil {
 		return err
 	}
@@ -71,12 +71,15 @@ func (a *API) streamPresence(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if err := a.checkFriendAccess(setup, user.ID); err != nil {
+		return err
+	}
 	client, err := a.live.subscribe(user.ID, liveSubscription{presenceSession: user.SessionID})
 	if err != nil {
 		return err
 	}
 	defer a.live.unsubscribe(client)
-	current, err := a.store.FollowedPresence(setup, user)
+	current, err := a.store.followedPresence(setup, user, a.friends.RequireLiveSeat)
 	if err != nil {
 		return err
 	}
@@ -117,7 +120,7 @@ func (a *API) streamPresence(w http.ResponseWriter, r *http.Request) error {
 			return nil
 		}
 		query, done := context.WithTimeout(r.Context(), 3*time.Second)
-		next, err := a.store.FollowedPresence(query, user)
+		next, err := a.store.followedPresence(query, user, a.friends.RequireLiveSeat)
 		done()
 		if err != nil {
 			reason = realtimeFailureReason(err)

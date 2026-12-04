@@ -17,10 +17,12 @@ import (
 )
 
 func (start PlayerStart) inventoryRules() assets.InventoryRules {
-	if start.inventory.Limits == nil {
-		return assets.DefaultInventoryRules()
-	}
 	rules, _ := start.inventory.Normalize()
+	if start.profiles.RenameItem != "" && !start.profiles.DistributeRenameItem {
+		item := rules.Definition(start.profiles.RenameItem)
+		item.GrantDisabled = true
+		rules.Items[start.profiles.RenameItem] = item
+	}
 	return rules
 }
 

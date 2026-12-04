@@ -2,6 +2,7 @@ CREATE TABLE account_presence (
     session_id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(session_id) = char_length(session_id)),
     account_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(account_id) = char_length(account_id)),
     expires_at TIMESTAMPTZ(6) NOT NULL,
+    play_until TIMESTAMPTZ(6),
     FOREIGN KEY (session_id) REFERENCES auth_sessions(id) ON DELETE CASCADE,
     FOREIGN KEY (account_id) REFERENCES accounts(id)
 );
@@ -9,7 +10,8 @@ CREATE INDEX presence_account_expiry ON account_presence (account_id, expires_at
 CREATE INDEX presence_expiry ON account_presence (expires_at);
 
 CREATE VIEW online_game_presence AS
-    SELECT p.account_id, p.session_id FROM account_presence p
+    SELECT p.account_id, p.session_id, COALESCE(p.play_until > statement_timestamp(), FALSE) AS in_game
+    FROM account_presence p
     JOIN auth_sessions s ON s.id = p.session_id AND s.account_id = p.account_id
     JOIN accounts a ON a.id = p.account_id
     WHERE p.expires_at > statement_timestamp() AND s.scope = 'game'
@@ -52,7 +54,9 @@ BEGIN
                 RETURN NULL;
             END IF;
         ELSIF NEW.account_id = OLD.account_id AND
-              (NEW.expires_at > statement_timestamp()) = (OLD.expires_at > statement_timestamp()) THEN
+              (NEW.expires_at > statement_timestamp()) = (OLD.expires_at > statement_timestamp()) AND
+              COALESCE(NEW.play_until > statement_timestamp(), FALSE) =
+              COALESCE(OLD.play_until > statement_timestamp(), FALSE) THEN
             RETURN NULL;
         END IF;
     WHEN 'presence_statuses' THEN

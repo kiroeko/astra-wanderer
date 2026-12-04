@@ -102,7 +102,7 @@ func TestPostgresSocialBatchRoutes(t *testing.T) {
 	single(first, actor, http.MethodDelete, friends+"/"+right.ID+"/request", 204)
 
 	batch(first, actor, http.MethodPost, requests, 204, right.ID, left.ID, right.ID)
-	batch(second, actor, http.MethodPost, requests, 204, left.ID, right.ID)
+	batch(second, actor, http.MethodPost, requests, 409, left.ID, right.ID)
 	assertRequests(left, 1)
 	assertRequests(right, 1)
 	assertNotices(left, 1)
@@ -180,10 +180,11 @@ func TestPostgresSocialBatchQuotaRollback(t *testing.T) {
 		}
 	}
 	assertCounts(49, 249, 0)
-	for _, host := range []*Store{store, peer} {
-		if err := host.RequestFriends(ctx, actor.ID, []string{left.ID, left.ID}); err != nil {
-			t.Fatal(err)
-		}
+	if err := store.RequestFriends(ctx, actor.ID, []string{left.ID, left.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := peer.RequestFriends(ctx, actor.ID, []string{left.ID}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("duplicate in-flight batch across hosts = %v", err)
 	}
 	assertCounts(50, 249, 1)
 	if err := store.BlockAccounts(ctx, actor.ID, []string{right.ID, left.ID}); !errors.Is(err, ErrConflict) {

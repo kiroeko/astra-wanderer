@@ -33,7 +33,7 @@ type Queryer interface {
 
 // ListRelations pages one relationship state from the account's perspective.
 func ListRelations(ctx context.Context, db Queryer, account, state, after string, limit int,
-	includeOwnedMetadata bool) (SocialRelationPage, error) {
+	includeOwnedMetadata, connectedOnly bool) (SocialRelationPage, error) {
 	if !keys.Valid(account, 64) || limit < 1 || limit > 100 {
 		return SocialRelationPage{}, ErrInvalid
 	}
@@ -49,7 +49,7 @@ func ListRelations(ctx context.Context, db Queryer, account, state, after string
 			FROM friendships WHERE first_id = $1 AND second_id > $2
 			UNION ALL SELECT first_id, created_at, ''::varchar, ` + secondMetadata + `
 			FROM friendships WHERE second_id = $1 AND first_id > $2`
-		presence = `(a.banned_until IS NULL OR a.banned_until <= statement_timestamp()) AND ` + onlineSQL
+		presence = `(a.banned_until IS NULL OR a.banned_until <= statement_timestamp()) AND ` + onlineSQL(connectedOnly)
 	case "incoming":
 		edges = `SELECT sender_id AS peer_id, created_at, id AS request_id, NULL::jsonb AS metadata
 			FROM friend_requests WHERE target_id = $1 AND sender_id > $2`

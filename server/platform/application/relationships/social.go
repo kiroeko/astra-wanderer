@@ -25,8 +25,10 @@ type Effects struct {
 }
 
 type Social struct {
-	db      *sql.DB
-	effects Effects
+	db            *sql.DB
+	effects       Effects
+	canRemove     func(context.Context, *sql.Tx, string) error
+	connectedOnly bool
 }
 
 func New(db *sql.DB, effects Effects) (*Social, error) {
@@ -34,6 +36,13 @@ func New(db *sql.DB, effects Effects) (*Social, error) {
 		return nil, errors.New("social relationships require a database")
 	}
 	return &Social{db: db, effects: effects}, nil
+}
+
+// WithPlayerPolicy configures the player-facing adapter. Operator moderation
+// and account cleanup use the base use cases with their own authorization.
+func (s Social) WithPlayerPolicy(canRemove func(context.Context, *sql.Tx, string) error, connectedOnly bool) *Social {
+	s.canRemove, s.connectedOnly = canRemove, connectedOnly
+	return &s
 }
 
 func (s Social) notify(ctx context.Context, tx *sql.Tx, account, key, kind string, data any) error {
@@ -51,12 +60,12 @@ func (s Social) changed(ctx context.Context, tx *sql.Tx, pair relationship, remo
 }
 
 func (s Social) SearchAccounts(ctx context.Context, viewer, name string) ([]PublicAccount, error) {
-	accounts, err := relationships.SearchAccounts(ctx, s.db, viewer, name)
+	accounts, err := relationships.SearchAccounts(ctx, s.db, viewer, name, s.connectedOnly)
 	return accounts, DomainError(err)
 }
 
 func (s Social) Friends(ctx context.Context, viewer string) ([]PublicAccount, error) {
-	return relationships.Friends(ctx, s.db, viewer)
+	return relationships.Friends(ctx, s.db, viewer, s.connectedOnly)
 }
 
 func (s Social) Blocks(ctx context.Context, viewer string) ([]PublicAccount, error) {
@@ -93,6 +102,11 @@ func (s Social) AcceptFriend(ctx context.Context, recipient, sender string) erro
 
 func (s Social) RemoveFriend(ctx context.Context, account, other string, pendingOnly bool) error {
 	return s.changeRelationship(ctx, account, other, func(tx *sql.Tx, pair relationship) error {
+		if !pendingOnly && s.canRemove != nil {
+			if err := s.canRemove(ctx, tx, account); err != nil {
+				return err
+			}
+		}
 		return s.removeFriendRelationship(ctx, tx, pair, pendingOnly)
 	})
 }
@@ -158,33 +172,33 @@ func DomainError(err error) error {
 	}
 }
 func (s Social) LookupPublicAccounts(ctx context.Context, viewer string, targets []string) ([]PublicAccount, error) {
-	accounts, err := relationships.LookupPublicAccounts(ctx, s.db, viewer, targets)
+	accounts, err := relationships.LookupPublicAccounts(ctx, s.db, viewer, targets, s.connectedOnly)
 	return accounts, DomainError(err)
 }
 
 // RequestFriends sends invitations together. Accepting an incoming invitation
 // remains an explicit operation.
 func (s Social) RequestFriends(ctx context.Context, sender string, targets []string) error {
-	return s.changeSocialBatch(ctx, sender, targets, func(tx *sql.Tx, _ relationship, target string) error {
+	return s.changeSocialBatch(ctx, sender, targets, nil, func(tx *sql.Tx, _ relationship, target string) error {
 		return s.requestFriend(ctx, tx, sender, target)
 	})
 }
 
 // RemoveFriends clears friendships or pending requests with the supplied accounts.
 func (s Social) RemoveFriends(ctx context.Context, account string, targets []string) error {
-	return s.changeSocialBatch(ctx, account, targets, func(tx *sql.Tx, pair relationship, _ string) error {
+	return s.changeSocialBatch(ctx, account, targets, s.canRemove, func(tx *sql.Tx, pair relationship, _ string) error {
 		return s.removeFriendRelationship(ctx, tx, pair, false)
 	})
 }
 
 // BlockAccounts adds blocks and clears the affected friendships and requests together.
 func (s Social) BlockAccounts(ctx context.Context, account string, targets []string) error {
-	return s.changeSocialBatch(ctx, account, targets, func(tx *sql.Tx, pair relationship, target string) error {
+	return s.changeSocialBatch(ctx, account, targets, nil, func(tx *sql.Tx, pair relationship, target string) error {
 		return s.blockAccount(ctx, tx, pair, account, target)
 	})
 }
 
-func (s Social) changeSocialBatch(ctx context.Context, account string, targets []string,
+func (s Social) changeSocialBatch(ctx context.Context, account string, targets []string, check func(context.Context, *sql.Tx, string) error,
 	change func(*sql.Tx, relationship, string) error) error {
 	if len(targets) == 0 || len(targets) > relationships.MaxBatchTargets {
 		return postgres.ErrInvalid
@@ -203,6 +217,11 @@ func (s Social) changeSocialBatch(ctx context.Context, account string, targets [
 		// Acquire the same account lock order as individual relationship changes.
 		if err := lockAccounts(ctx, tx, lockOrder...); err != nil {
 			return struct{}{}, err
+		}
+		if check != nil {
+			if err := check(ctx, tx, account); err != nil {
+				return struct{}{}, err
+			}
 		}
 		for _, target := range targets {
 			if err := change(tx, orderedPair(account, target), target); err != nil {
@@ -241,7 +260,7 @@ func (s Social) RemoveFriendTx(ctx context.Context, tx *sql.Tx, left, right stri
 }
 
 func (s Social) SocialRelations(ctx context.Context, account, state, after string, limit int) (SocialRelationPage, error) {
-	page, err := relationships.ListRelations(ctx, s.db, account, state, after, limit, true)
+	page, err := relationships.ListRelations(ctx, s.db, account, state, after, limit, true, s.connectedOnly)
 	return page, DomainError(err)
 }
 

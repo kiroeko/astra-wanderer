@@ -58,7 +58,11 @@ func (start PlayerStart) WithShop(offers []ShopOffer) (PlayerStart, error) {
 			return PlayerStart{}, fmt.Errorf("invalid shop offer %q", offer.Key)
 		}
 		for _, item := range offer.Reward.Items {
-			if inventory.Definition(item.Key).Category == assets.Important {
+			definition := inventory.Definition(item.Key)
+			if definition.GrantDisabled {
+				return PlayerStart{}, fmt.Errorf("shop offer %q rewards unavailable item %q", offer.Key, item.Key)
+			}
+			if definition.Category == assets.Important {
 				return PlayerStart{}, fmt.Errorf("shop offer %q rewards unique important item %q", offer.Key, item.Key)
 			}
 		}

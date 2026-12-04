@@ -269,6 +269,25 @@ func buildProductionRecoveryHost(t *testing.T, ctx context.Context, work string)
 
 func startProductionRecoveryHost(t *testing.T, ctx context.Context, binary, config, work, key string, flags ...string) (string, *exec.Cmd) {
 	t.Helper()
+	data, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings map[string]json.RawMessage
+	if err := json.Unmarshal(data, &settings); err != nil {
+		t.Fatal(err)
+	}
+	if len(settings["accounts"]) == 0 {
+		settings["accounts"] = json.RawMessage(`{"public_registration":true}`)
+		data, err = json.Marshal(settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		config = filepath.Join(filepath.Dir(config), "fixture-"+key+".json")
+		if err := os.WriteFile(config, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	log := filepath.Join(work, key+".log")
 	file, err := os.Create(log)
 	if err != nil {

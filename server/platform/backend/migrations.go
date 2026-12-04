@@ -257,6 +257,7 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 			LEFT JOIN party_data_messages d ON d.party_id = p.id LIMIT 0`},
 		{"presence subscriptions", `SELECT f.session_id, f.watcher_id, f.target_id, t.status_text, t.updated_at
 			FROM presence_follows f LEFT JOIN presence_statuses t ON t.session_id = f.session_id LIMIT 0`},
+		{"connected game presence", `SELECT in_game FROM online_game_presence LIMIT 0`},
 	}
 	var platformTriggers int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pg_catalog.pg_trigger

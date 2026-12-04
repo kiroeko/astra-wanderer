@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -98,7 +99,23 @@ func TestPostgresPublicPlayerProfileAndRenamePolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	start := PlayerStart{profiles: s.profiles}
+	if err := start.PrepareInventory(ctx, store.DB()); err != nil {
+		t.Fatal(err)
+	}
+	if err := bag.CreditReward(ctx, owner.ID, "fixture", "rename-cards-blocked", nil,
+		assets.ItemStack{Key: s.profiles.RenameItem, Quantity: 2}); !errors.Is(err, assets.ErrInvalid) {
+		t.Fatalf("trial allowed issuing an unavailable name change item: %v", err)
+	}
+	start.profiles.DistributeRenameItem = true
+	if err := start.PrepareInventory(ctx, store.DB()); err != nil {
+		t.Fatal(err)
+	}
 	if err := bag.CreditReward(ctx, owner.ID, "fixture", "rename-cards", nil, assets.ItemStack{Key: s.profiles.RenameItem, Quantity: 2}); err != nil {
+		t.Fatal(err)
+	}
+	start.profiles.DistributeRenameItem = false
+	if err := start.PrepareInventory(ctx, store.DB()); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {

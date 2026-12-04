@@ -18,7 +18,9 @@
 
 两种关系列表按账号 ID 顺序分页，`limit` 默认 32，可设为 1 至 100。用 `after` 传回 `next_cursor`，并保留原查询的账号和关系类型。每页读取请求时的数据库状态。关系接口返回 `relations`，每项包含 `account`、`state`、`created_at`，待处理申请还带 `request_id`。只有已接受的好友关系返回实际在线状态。推荐接口返回 `suggestions`，只提供账号 ID 和昵称用于发现，`online` 固定为 `false`。推荐排除本人、直接好友、互有申请或屏蔽的账号，以及当前遭全服封禁的账号。[关系查询实现](../../server/platform/backend/social_directory.go)
 
-三个批量写入接口都接收 `{"account_ids":[…]}`，每批提交 1 至 64 个 ID，重复 ID 合并，成功返回 204。任一目标缺失或触发权限、屏蔽及数量约束时，整个批次撤回。已经存在的同向申请沿用原状态，因此重复请求只生成一条申请通知。解除好友和屏蔽会删除双方间的在线关注并撤销私聊权限。[批量实现](../../server/platform/backend/social_batches.go)
+三个批量写入接口都接收 `{"account_ids":[…]}`，每批提交 1 至 64 个 ID，重复 ID 合并，成功返回 204。任一目标缺失或触发权限、屏蔽及数量约束时，整批撤回。已有待处理申请时返回 409，原申请与通知保留。解除好友和屏蔽会删除双方间的在线关注并撤销私聊权限。[批量回归](../../server/platform/backend/social_batches_postgres_test.go)
+
+Astra 玩法用玩家等级 5 级作为好友列表、好友写入及在线关注的准入条件。申请者身处秘境时，单人和批量解除操作均返回 409，并保持现有关系。具体秘境模式由玩法装配提供，服务端在关系事务内检查该账号的有效席位。[玩法准入回归](../../server/game/player_social_postgres_test.go)
 
 C# SDK 提供 `SocialRelationsAsync`、`FriendSuggestionsAsync`、`RequestFriendsAsync`、`RemoveFriendsAsync` 和 `BlockAccountsAsync`。[SDK 双宿主验收](../../client/network/Astra.Network.Tests/SocialDirectoryChecks.cs)
 
