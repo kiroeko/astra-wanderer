@@ -56,7 +56,7 @@ const viewTables = ` FROM platform_subscriptions s
 		LIMIT 1
 	) p ON TRUE
 	CROSS JOIN LATERAL (
-		SELECT COALESCE(p.state = 'paid' AND p.period_end > statement_timestamp(), false) AS entitled
+		SELECT s.account_id <> '' AND COALESCE(p.state = 'paid' AND p.period_end > statement_timestamp(), false) AS entitled
 	) access
 	CROSS JOIN LATERAL (
 		SELECT CASE

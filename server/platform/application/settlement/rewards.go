@@ -95,14 +95,14 @@ func ApplyRoomReward(ctx context.Context, db *sql.DB, currency string, notify No
 	}
 	digest := sha256.Sum256(encoded)
 	_, err = postgres.InTx(ctx, db, func(tx *sql.Tx) (struct{}, error) {
-		return struct{}{}, results.SettleRewardTx(ctx, tx, result.ResultKey(), digest, func() ([]results.RewardRecipient, error) {
-			return deliverRoomReward(ctx, tx, currency, notify, result)
+		return struct{}{}, results.SettleRewardTx(ctx, tx, result.ResultKey(), digest, func(staged bool) ([]results.RewardRecipient, error) {
+			return deliverRoomReward(ctx, tx, currency, notify, result, staged)
 		})
 	})
 	return err
 }
 
-func deliverRoomReward(ctx context.Context, tx *sql.Tx, currency string, notify Notify, result RoomReward) ([]results.RewardRecipient, error) {
+func deliverRoomReward(ctx context.Context, tx *sql.Tx, currency string, notify Notify, result RoomReward, staged bool) ([]results.RewardRecipient, error) {
 	var targets []tournaments.WinTarget
 	var season string
 	if result.CountWin {
@@ -121,8 +121,8 @@ func deliverRoomReward(ctx context.Context, tx *sql.Tx, currency string, notify 
 	if err != nil {
 		return nil, err
 	}
-	if err := economy.LockAccounts(ctx, tx, owners, nil, nil); err != nil {
-		return nil, err
+	if !staged && len(ids) != len(result.Characters) {
+		return nil, postgres.ErrNotFound
 	}
 	writers, err := assets.LockCharactersTx(ctx, tx, ids)
 	if err != nil {

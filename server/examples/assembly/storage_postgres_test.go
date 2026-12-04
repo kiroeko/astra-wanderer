@@ -68,19 +68,23 @@ func TestPostgresAccountsAndStorageFromEmptyDatabase(t *testing.T) {
 	}
 	client.request(t, http.MethodPut, profile+"/runner", staying.AccessToken, `{"value":{"rank":8}}`, http.StatusOK, nil)
 
-	key, _ := credentials.NewToken()
+	key, digest := credentials.NewToken()
 	const receipt = "/v1/account-deletions/current"
 	request := `{"confirm_account_id":"` + leaving.ID + `","deletion_key":"` + key + `","password":"`
 	client.request(t, http.MethodDelete, "/v1/accounts/me", leaving.AccessToken, request+`wrong"}`, http.StatusForbidden, nil)
 	client.request(t, http.MethodGet, receipt, key, "", http.StatusNotFound, nil)
 	var status deletion.Status
 	client.request(t, http.MethodDelete, "/v1/accounts/me", leaving.AccessToken, request+testPassword+`"}`, http.StatusAccepted, &status)
-	if status.State != "pending" || status.RequestedAt.IsZero() {
+	if status.State != "cooldown" || status.RequestedAt.IsZero() {
 		t.Fatalf("unexpected deletion request: %+v", status)
 	}
 	client.request(t, http.MethodGet, profile+"/runner", leaving.AccessToken, "", http.StatusUnauthorized, nil)
 	client.request(t, http.MethodGet, "/v1/rooms", staying.AccessToken, "", http.StatusNotFound, nil)
 
+	if _, err := db.ExecContext(ctx, `UPDATE account_deletions SET purge_after = statement_timestamp(),
+		cancel_until = statement_timestamp() WHERE account_id = $1`, leaving.ID); err != nil {
+		t.Fatal(err)
+	}
 	work, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -112,14 +116,14 @@ func TestPostgresAccountsAndStorageFromEmptyDatabase(t *testing.T) {
 	if len(results.Objects) != 1 || results.Objects[0].Owner != staying.ID {
 		t.Fatal("cleanup affected another account's storage")
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE account_deletions SET completed_at = statement_timestamp() - INTERVAL '31 days' WHERE account_id = $1`, leaving.ID); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE account_deletions SET completed_at = statement_timestamp() - INTERVAL '31 days' WHERE request_hash = $1`, digest[:]); err != nil {
 		t.Fatal(err)
 	}
 	if err := deletions.PruneReceipts(ctx); err != nil {
 		t.Fatal(err)
 	}
 	var receiptPresent bool
-	if err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM account_deletions WHERE account_id = $1)", leaving.ID).
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM account_deletions WHERE request_hash = $1)", digest[:]).
 		Scan(&receiptPresent); err != nil || receiptPresent {
 		t.Fatalf("expired deletion receipt still stored: %t (%v)", receiptPresent, err)
 	}

@@ -56,6 +56,7 @@ func (a *API) registerOperatorAccountRoutes() {
 	a.operator("POST "+path+"/{account}/export", "accounts.export", a.exportOperatorAccount)
 	a.operator("DELETE "+path+"/{account}", "accounts.delete", a.deleteOperatorAccount)
 	a.operator("GET "+path+"/{account}/deletion", "accounts.delete", a.operatorAccountDeletion)
+	a.operator("GET /v1/admin/account-deletions/{receipt}", "accounts.delete", a.operatorAccountDeletion)
 	a.registerOperatorAccountImport(path)
 	if !a.disableAccountSaveSlots {
 		a.registerOperatorSaveSlotRoutes(path + "/{account}/save-slots")

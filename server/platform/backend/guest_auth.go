@@ -31,7 +31,8 @@ func (s *Store) guestSession(ctx context.Context, key, displayName string) (Sess
 		}
 		var account Account
 		err := tx.QueryRowContext(ctx, `SELECT id, display_name, role, guest FROM accounts
-			WHERE guest_key_hash = $1 AND guest AND (banned_until IS NULL OR banned_until <= statement_timestamp()) FOR UPDATE`,
+			WHERE guest_key_hash = $1 AND guest AND deletion_requested_at IS NULL
+			AND (banned_until IS NULL OR banned_until <= statement_timestamp()) FOR UPDATE`,
 			hash[:]).Scan(&account.ID, &account.DisplayName, &account.Role, &account.Guest)
 		if IsMissing(err) {
 			return Session{}, ErrUnauthorized
@@ -54,7 +55,8 @@ func (s *Store) upgradeGuest(ctx context.Context, user Identity, key, username, 
 		var account Account
 		var guestHash, passwordHash []byte
 		err := tx.QueryRowContext(ctx, `SELECT id, email, username, display_name, role, guest, profile_revision::text, guest_key_hash, password_hash
-			FROM accounts WHERE id = $1 AND (banned_until IS NULL OR banned_until <= statement_timestamp()) FOR UPDATE`, user.ID).
+			FROM accounts WHERE id = $1 AND deletion_requested_at IS NULL
+			AND (banned_until IS NULL OR banned_until <= statement_timestamp()) FOR UPDATE`, user.ID).
 			Scan(&account.ID, &account.Email, &account.Username, &account.DisplayName, &account.Role, &account.Guest, &account.ProfileRevision,
 				&guestHash, &passwordHash)
 		if IsMissing(err) {

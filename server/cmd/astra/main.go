@@ -356,6 +356,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		InitializePlayer:        settings.catalog.PlayerStart().Initialize,
 		UpdatePlayerDisplayName: gameService.RenamePlayerTx,
 		DisableAccountSaveSlots: true, DisableGuestAccounts: true, DisablePersistentWorldGrants: true, GameDeviceTakeover: true,
+		DisableRegistration: !settings.Accounts.PublicRegistration, DisableSelfDeletion: !settings.Accounts.SelfServiceDeletion,
 		DisablePlayerBlocking: true,
 		Rewards:               room.rewards, EffectStats: effectStats, PasswordReset: services.resetSender, UDPAuthority: room.authority, Platforms: services.platforms,
 		VerifyEmail:    services.verifyEmailSender,

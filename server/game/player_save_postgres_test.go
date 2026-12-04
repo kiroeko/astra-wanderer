@@ -12,7 +12,78 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 )
+
+func TestPostgresTrialAccountAccess(t *testing.T) {
+	store := testStore(t)
+	templates, err := NewTemplateCatalog([]TemplateSpec{{Key: "starter", Name: "Hero", Initial: json.RawMessage(`{"level":1}`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	layouts, err := exploration.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, err := NewPlayerStart(templates, "starter", layouts[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := backend.NewAPI(store, &backend.Rooms{}, backend.APIOptions{
+		Templates: templates.Public(), InitializePlayer: start.Initialize, DisableGuestAccounts: true,
+		DisableAccountSaveSlots: true, DisableRegistration: true, DisableSelfDeletion: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	(&Service{Store: store, quests: start.quests}).registerPlayerSave(api)
+	adminUser, adminPassword := strings.ToLower(rand.Text()), rand.Text()
+	if _, err := store.CreateAccount(t.Context(), identity.PasswordRegistration{
+		Username: adminUser, Password: adminPassword, DisplayName: "Trial operator",
+	}, backend.Admin); err != nil {
+		t.Fatal(err)
+	}
+	admin, err := identity.LoginPasswordOnlyOperator(t.Context(), store.DB(), credentials.NewPasswords(), adminUser, adminPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(method, path, token string, body any, want int, dest any) {
+		t.Helper()
+		data, _ := json.Marshal(body)
+		req := httptest.NewRequestWithContext(t.Context(), method, path, bytes.NewReader(data))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Idempotency-Key", rand.Text())
+		out := httptest.NewRecorder()
+		api.ServeHTTP(out, req)
+		if out.Code != want {
+			t.Fatalf("%s %s = %d, want %d: %s", method, path, out.Code, want, out.Body)
+		}
+		if dest != nil {
+			if err := json.NewDecoder(out.Body).Decode(dest); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	player := map[string]string{
+		"username": strings.ToLower(rand.Text()), "password": rand.Text(), "display_name": "Trial player",
+	}
+	call(http.MethodPost, "/v1/accounts", "", player, http.StatusNotFound, nil)
+	player["reason"] = "Open first trial account"
+	call(http.MethodPost, "/v1/admin/accounts", "", player, http.StatusUnauthorized, nil)
+	call(http.MethodPost, "/v1/admin/accounts", admin.AccessToken, player, http.StatusCreated, nil)
+	var session backend.Session
+	call(http.MethodPost, "/v1/sessions", "", map[string]string{
+		"username": player["username"], "password": player["password"],
+	}, http.StatusCreated, &session)
+	var save PlayerSave
+	call(http.MethodGet, "/v1/player-save", session.AccessToken, nil, http.StatusOK, &save)
+	if save.ProtagonistID == "" || save.RequiredQuest == nil || save.RequiredQuest.Status != "entered" {
+		t.Fatalf("operator did not create the playable save: %+v", save)
+	}
+	call(http.MethodDelete, "/v1/accounts/me", session.AccessToken, nil, http.StatusMethodNotAllowed, nil)
+	call(http.MethodPost, "/v1/account-deletions/current/cancel", "", nil, http.StatusNotFound, nil)
+}
 
 func TestPostgresRegistrationCreatesOneIndependentPlayerSave(t *testing.T) {
 	store := testStore(t)

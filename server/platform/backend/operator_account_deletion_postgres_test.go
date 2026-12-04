@@ -26,7 +26,8 @@ func TestPostgresOperatorAccountDeletionAcrossHosts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	peer := startGuestFixture(t, ctx, worker, guestTestKey(), "Remaining account")
+	peerKey := guestTestKey()
+	peer := startGuestFixture(t, ctx, worker, peerKey, "Remaining account")
 	const path = "/v1/admin/accounts/"
 	const reason = "approved support case"
 	requestKey := rand.Text()
@@ -40,12 +41,16 @@ func TestPostgresOperatorAccountDeletionAcrossHosts(t *testing.T) {
 		host.Config.Handler.ServeHTTP(response, r)
 		return response
 	}
-	expect := func(response *httptest.ResponseRecorder, want int) AccountDeletionStatus {
+	type outcome struct {
+		AccountDeletionStatus
+		Receipt string
+	}
+	expect := func(response *httptest.ResponseRecorder, want int) outcome {
 		t.Helper()
 		if response.Code != want {
 			t.Fatalf("account deletion returned HTTP %d, want %d: %s", response.Code, want, response.Body)
 		}
-		var status AccountDeletionStatus
+		var status outcome
 		if want == http.StatusAccepted {
 			raw := response.Body.Bytes()
 			if err := json.Unmarshal(raw, &status); err != nil {
@@ -98,10 +103,15 @@ func TestPostgresOperatorAccountDeletionAcrossHosts(t *testing.T) {
 	if pending.State != "pending" || !pending.RequestedAt.Equal(first.RequestedAt) {
 		t.Fatalf("pending receipt on second host: %+v", pending)
 	}
+	if first.Receipt == "" || first.Receipt != duplicate.Receipt {
+		t.Fatalf("opaque receipt differs across hosts: %+v, %+v", first, duplicate)
+	}
 	if err := worker.Config.Handler.(*API).deletions.ProcessNext(ctx); err != nil {
 		t.Fatal(err)
 	}
 	var complete AccountDeletionStatus
+	guestTestRequest(t, ctx, entrance, http.MethodGet, receiptPath, admin.AccessToken, nil, http.StatusNotFound, nil)
+	receiptPath = "/v1/admin/account-deletions/" + first.Receipt
 	guestTestRequest(t, ctx, entrance, http.MethodGet, receiptPath, admin.AccessToken, nil, http.StatusOK, &complete)
 	if complete.State != "complete" || complete.CompletedAt == nil || complete.CompletedAt.Before(first.RequestedAt) {
 		t.Fatalf("completed receipt: %+v", complete)
@@ -113,24 +123,31 @@ func TestPostgresOperatorAccountDeletionAcrossHosts(t *testing.T) {
 	expect(remove(worker, admin.AccessToken, owner.ID, owner.ID, requestKey, "other reason"), http.StatusConflict)
 	guestTestRequest(t, ctx, worker, http.MethodGet, "/v1/accounts/me", peer.AccessToken, nil, http.StatusOK, nil)
 
-	var accounts, characters, audits int
-	var auditedReason, auditedKey string
+	var accounts, characters, audits, linkedReceipts int
 	err = right.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM accounts WHERE id = $1),
-		(SELECT count(*) FROM characters WHERE id = $2), COUNT(*), COALESCE(MAX(details->>'reason'), ''),
-		COALESCE(MAX(details->>'request_key'), '') FROM audit_log
+		(SELECT count(*) FROM characters WHERE id = $2), COUNT(*),
+		(SELECT count(*) FROM account_deletions WHERE account_id = $1) FROM audit_log
 		WHERE actor_id = $3 AND action = $4 AND target = $1`, owner.ID, character.ID, admin.ID, deletePlayerAccountAction).
-		Scan(&accounts, &characters, &audits, &auditedReason, &auditedKey)
-	if err != nil || accounts != 0 || characters != 0 || audits != 1 || auditedReason != reason || auditedKey != requestKey {
-		t.Fatalf("purge or audit mismatch: accounts %d, characters %d, audits %d, reason %q, request key %q (%v)",
-			accounts, characters, audits, auditedReason, auditedKey, err)
+		Scan(&accounts, &characters, &audits, &linkedReceipts)
+	if err != nil || accounts != 0 || characters != 0 || audits != 0 || linkedReceipts != 0 {
+		t.Fatalf("retained personal records: accounts %d, characters %d, audits %d, linked receipts %d (%v)",
+			accounts, characters, audits, linkedReceipts, err)
 	}
 
 	execAccountPurgeFixture(t, right, `UPDATE account_deletions SET completed_at =
-		statement_timestamp() - INTERVAL '30 days 1 second' WHERE account_id = $1`, owner.ID)
+		statement_timestamp() - INTERVAL '30 days 1 second' WHERE operator_receipt = $1`, first.Receipt)
 	guestTestRequest(t, ctx, worker, http.MethodGet, receiptPath, admin.AccessToken, nil, http.StatusNotFound, nil)
 
-	execAccountPurgeFixture(t, right, `UPDATE accounts SET banned_until = statement_timestamp() + INTERVAL '1 day' WHERE id = $1`, peer.ID)
-	expect(remove(worker, admin.AccessToken, peer.ID, peer.ID, rand.Text(), reason), http.StatusAccepted)
+	selfReceipt := guestTestKey()
+	guestTestRequest(t, ctx, worker, http.MethodDelete, "/v1/accounts/me", peer.AccessToken, map[string]string{
+		"confirm_account_id": peer.ID, "guest_key": peerKey, "deletion_key": selfReceipt,
+	}, http.StatusAccepted, nil)
+	status := expect(remove(worker, admin.AccessToken, peer.ID, peer.ID, rand.Text(), reason), http.StatusAccepted)
+	if status.State != "pending" || time.Until(status.PurgeAfter) > time.Minute {
+		t.Fatalf("operator did not expedite the cooldown: %+v", status)
+	}
+	guestTestRequest(t, ctx, worker, http.MethodPost, "/v1/account-deletions/current/cancel", selfReceipt,
+		map[string]string{"guest_key": peerKey}, http.StatusConflict, nil)
 	if err := worker.Config.Handler.(*API).deletions.ProcessNext(ctx); err != nil {
 		t.Fatal(err)
 	}

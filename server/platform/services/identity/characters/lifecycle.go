@@ -87,12 +87,6 @@ func RestoreSnapshots(ctx context.Context, tx *sql.Tx, account string,
 	return mapping, nil
 }
 
-// RecordDeletedIDs keeps tombstones for independently committed effects.
-func RecordDeletedIDs(ctx context.Context, tx *sql.Tx, ids []string) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO deleted_characters (id) SELECT unnest($1::varchar[]) ON CONFLICT (id) DO NOTHING`, ids)
-	return err
-}
-
 // DeleteOwned deletes an account's character records in its purge transaction.
 func DeleteOwned(ctx context.Context, tx *sql.Tx, account string) error {
 	_, err := tx.ExecContext(ctx, `DELETE FROM characters WHERE account_id = $1`, account)

@@ -13,10 +13,14 @@ type RewardResultKey struct {
 	Epoch, Tick    uint64
 }
 
-func registerReward(ctx context.Context, tx *sql.Tx, key RewardResultKey, digest [32]byte) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO room_reward_results (id, room_id, room_epoch, tick, mode_key, digest)
+func registerReward(ctx context.Context, tx *sql.Tx, key RewardResultKey, digest [32]byte) (bool, error) {
+	result, err := tx.ExecContext(ctx, `INSERT INTO room_reward_results (id, room_id, room_epoch, tick, mode_key, digest)
 		VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING`, key.ID, key.Room, key.Epoch, key.Tick, key.Mode, digest[:])
-	return err
+	if err != nil {
+		return false, err
+	}
+	inserted, err := result.RowsAffected()
+	return inserted != 0, err
 }
 
 func readRewardStatus(ctx context.Context, tx *sql.Tx, id string, digest [32]byte) (bool, error) {
@@ -42,8 +46,9 @@ type RewardRecipient struct {
 // The use case applies its effects in this transaction. The result is only
 // committed alongside every recipient receipt.
 func SettleRewardTx(ctx context.Context, tx *sql.Tx, key RewardResultKey, digest [32]byte,
-	deliver func() ([]RewardRecipient, error)) error {
-	if err := registerReward(ctx, tx, key, digest); err != nil {
+	deliver func(staged bool) ([]RewardRecipient, error)) error {
+	inserted, err := registerReward(ctx, tx, key, digest)
+	if err != nil {
 		return err
 	}
 	committed, err := scanRewardStatus(tx.QueryRowContext(ctx,
@@ -51,7 +56,7 @@ func SettleRewardTx(ctx context.Context, tx *sql.Tx, key RewardResultKey, digest
 	if err != nil || committed {
 		return err
 	}
-	recipients, err := deliver()
+	recipients, err := deliver(!inserted)
 	if err != nil {
 		return err
 	}

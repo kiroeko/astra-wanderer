@@ -57,7 +57,7 @@ func TestPostgresInboxFromEmptyDatabase(t *testing.T) {
 		t.Fatalf("expected exactly two notices, got %+v", visible)
 	}
 	client.request(t, http.MethodPost, notices+"/"+strconv.FormatUint(visible[0].ID, 10)+"/read", recipient.AccessToken, "", http.StatusNoContent, nil)
-	client.deleteAccount(t, deleteAccounts, sender)
+	client.deleteAccount(t, db, deleteAccounts, sender)
 	client.request(t, http.MethodGet, notices, recipient.AccessToken, "", http.StatusOK, &visible)
 	if len(visible) != 1 || visible[0].Kind != "reward" {
 		t.Fatalf("account removal changed unrelated inbox data: %+v", visible)

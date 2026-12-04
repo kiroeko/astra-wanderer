@@ -3,14 +3,14 @@ package backend
 import (
 	"crypto/rand"
 	"database/sql"
-	"github.com/kiroeko/astra-wanderer/server/platform/application/accountretirement"
 	"net/http"
 	"strings"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/deletion"
 )
 
-const deletePlayerAccountAction = accountretirement.OperatorAction
+const deletePlayerAccountAction = "delete_player_account"
 
 func (a *API) deleteOperatorAccount(w http.ResponseWriter, r *http.Request, actor Identity) error {
 	account := r.PathValue("account")
@@ -36,45 +36,58 @@ func (a *API) deleteOperatorAccount(w http.ResponseWriter, r *http.Request, acto
 		return ErrUnauthorized
 	}
 	ctx := r.Context()
-	_, err := recordOperatorChange(ctx, a.store, actor, "accounts.delete", r.Header.Get("Idempotency-Key"),
-		deletePlayerAccountAction, account, body.Reason, nil, func(tx *sql.Tx) (struct{}, error) {
+	receipt, err := recordOperatorChange(ctx, a.store, actor, "accounts.delete", r.Header.Get("Idempotency-Key"),
+		deletePlayerAccountAction, account, body.Reason, nil, func(tx *sql.Tx) (string, error) {
 			pair := orderedPair(actor.ID, account)
-			if err := lockAccounts(ctx, tx, pair.first, pair.second); err != nil {
-				return struct{}{}, err
+			var role Role
+			for _, id := range []string{pair.first, pair.second} {
+				if id == actor.ID {
+					if err := lockAccounts(ctx, tx, id); err != nil {
+						return "", err
+					}
+					continue
+				}
+				if err := tx.QueryRowContext(ctx, `SELECT role FROM accounts WHERE id = $1 FOR UPDATE`, id).Scan(&role); err != nil {
+					if IsMissing(err) {
+						return "", ErrNotFound
+					}
+					return "", err
+				}
 			}
 			if err := requireOperatorPermissions(ctx, tx, actor, "accounts.delete"); err != nil {
-				return struct{}{}, err
+				return "", err
 			}
 			if err := lockAccessSession(ctx, tx, actor, access); err != nil {
-				return struct{}{}, err
-			}
-			var role Role
-			if err := tx.QueryRowContext(ctx, `SELECT role FROM accounts WHERE id = $1 FOR UPDATE`, account).Scan(&role); err != nil {
-				return struct{}{}, err
+				return "", err
 			}
 			if role != Player {
-				return struct{}{}, ErrForbidden
+				return "", ErrForbidden
 			}
-			// Console users query by account ID. No player receipt is issued.
-			var receipt [32]byte
-			rand.Read(receipt[:])
-			_, err := a.deletions.EnqueueTx(ctx, tx, account, receipt)
-			return struct{}{}, err
+			_, digest := credentials.NewToken()
+			return a.deletions.ExpediteTx(ctx, tx, account, rand.Text(), digest)
 		})
 	if err != nil {
 		return err
 	}
-	status, err := deletion.ByAccount(ctx, a.store.db, account)
+	status, err := deletion.ByOperatorReceipt(ctx, a.store.db, receipt)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusAccepted, status)
+	if status.State == "pending" {
+		a.expediteRoomAccessCleanup(ctx, account)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusAccepted, struct {
+		AccountDeletionStatus
+		Receipt string `json:"receipt"`
+	}{status, receipt})
 	return nil
 }
 
 func (a *API) operatorAccountDeletion(w http.ResponseWriter, r *http.Request, actor Identity) error {
 	account := r.PathValue("account")
-	if !ValidKey(account, 64) || r.URL.RawQuery != "" {
+	receipt := r.PathValue("receipt")
+	if r.URL.RawQuery != "" || !ValidKey(account, 64) && !ValidKey(receipt, 32) {
 		return ErrInvalid
 	}
 	ctx := r.Context()
@@ -82,7 +95,11 @@ func (a *API) operatorAccountDeletion(w http.ResponseWriter, r *http.Request, ac
 		if err := requireOperatorPermissions(ctx, tx, actor, "accounts.delete"); err != nil {
 			return AccountDeletionStatus{}, err
 		}
+		if receipt != "" {
+			return deletion.ByOperatorReceipt(ctx, tx, receipt)
+		}
 		return deletion.ByAccount(ctx, tx, account)
 	})
+	w.Header().Set("Cache-Control", "no-store")
 	return Respond(w, status, err)
 }

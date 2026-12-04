@@ -64,7 +64,8 @@ def check_release(directory, native, env, database, package):
         path = directory / (name + ".json")
         host = {"release": release, "cluster_key": cluster_key, "dll": str(native), "effect_journal_directory": str(directory / "effects"),
                 "release_artifacts": {"server_sha256": sha256(server), "native_sha256": native_digest, "client_manifests": clients}}
-        path.write_text(json.dumps({"format_version": 1, "database": {"dsn": database.dsn}, "host": host}), encoding="utf-8")
+        path.write_text(json.dumps({"format_version": 1, "database": {"dsn": database.dsn},
+                                    "accounts": {"public_registration": True}, "host": host}), encoding="utf-8")
         return path
 
     cluster_key = secrets.token_hex(32)
@@ -150,7 +151,8 @@ class WindowsRelease:
                 "effect_journal_directory": str(directory / "release-effects"),
                 "release_artifacts": {"server_sha256": self.server_digest, "native_sha256": self.native_digest,
                                       "client_manifests": [self.manifest_digest]}}
-        path.write_text(json.dumps({"format_version": 1, "database": {"dsn": dsn}, "host": host}), encoding="utf-8")
+        path.write_text(json.dumps({"format_version": 1, "database": {"dsn": dsn},
+                                    "accounts": {"public_registration": True}, "host": host}), encoding="utf-8")
         return path
 
 

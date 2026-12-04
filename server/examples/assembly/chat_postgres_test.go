@@ -101,6 +101,6 @@ func TestPostgresChatAndRelationshipsFromEmptyDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkCount(t, ctx, db, 0, "SELECT (SELECT count(*) FROM chat_channel_presence) + (SELECT count(*) FROM chat_live_deliveries)")
-	client.deleteAccount(t, deleteAccounts, first)
+	client.deleteAccount(t, db, deleteAccounts, first)
 	checkCount(t, ctx, db, 0, "SELECT (SELECT count(*) FROM chat_messages) + (SELECT count(*) FROM friendships)")
 }

@@ -8,6 +8,7 @@ type AccessState struct {
 	Session    string
 	Valid      bool // May be used for new grants.
 	Revoked    bool // A durable request to close an existing seat.
+	Suspended  bool
 }
 
 func (r Seats) AccessStates(ctx context.Context, members []Member) ([]AccessState, error) {
@@ -23,10 +24,11 @@ func (r Seats) AccessStates(ctx context.Context, members []Member) ([]AccessStat
 		}
 	}
 	rows, err := r.db.QueryContext(ctx, `SELECT candidate.ordinal, COALESCE(a.room_access_generation, -1),
-		(candidate.session = '' OR (s.id IS NOT NULL AND s.revoked_at IS NULL)),
-		COALESCE(s.room_access_revoked, FALSE)
+		(a.id IS NOT NULL AND a.deletion_requested_at IS NULL
+			AND (candidate.session = '' OR (s.id IS NOT NULL AND s.revoked_at IS NULL))),
+		COALESCE(s.room_access_revoked, FALSE), a.deletion_requested_at IS NOT NULL
 		FROM unnest($1::varchar[], $2::varchar[]) WITH ORDINALITY AS candidate(account, session, ordinal)
-		LEFT JOIN accounts a ON a.id = candidate.account AND a.deletion_requested_at IS NULL
+		LEFT JOIN accounts a ON a.id = candidate.account
 		LEFT JOIN auth_sessions s ON s.id = candidate.session AND s.account_id = a.id AND s.scope = 'game'`,
 		accounts, sessions)
 	if err != nil {
@@ -36,7 +38,7 @@ func (r Seats) AccessStates(ctx context.Context, members []Member) ([]AccessStat
 	for rows.Next() {
 		var ordinal int
 		var state AccessState
-		if err := rows.Scan(&ordinal, &state.Generation, &state.Valid, &state.Revoked); err != nil {
+		if err := rows.Scan(&ordinal, &state.Generation, &state.Valid, &state.Revoked, &state.Suspended); err != nil {
 			return nil, err
 		}
 		state.Session = sessions[ordinal-1]
@@ -52,7 +54,7 @@ func (r Seats) CheckAccess(ctx context.Context, members []Member) ([]AccessState
 	}
 	for i, member := range members {
 		state := states[i]
-		if state.Generation < 0 {
+		if state.Generation < 0 || state.Suspended {
 			return nil, ErrForbidden
 		}
 		if !state.Valid {

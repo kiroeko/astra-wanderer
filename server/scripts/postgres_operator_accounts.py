@@ -128,7 +128,7 @@ def check_operator_account_data(entry, worker, admin, *, request, expect_http, c
     expect_http(404, lambda: request(worker, path + "/export", {"reason": "Check account deletion"}, admin))
     deadline = time.monotonic() + 24
     while time.monotonic() < deadline:
-        status = request(entry, path + "/deletion", token=admin)
+        status = request(entry, "/v1/admin/account-deletions/" + accepted["receipt"], token=admin)
         if status["requested_at"] != accepted["requested_at"]:
             raise RuntimeError("the other host did not read the original deletion")
         if status["state"] == "complete" and status.get("completed_at"):
@@ -141,11 +141,11 @@ def check_operator_account_data(entry, worker, admin, *, request, expect_http, c
         raise RuntimeError("cross-host retry did not return the completed deletion")
     expect_http(409, lambda: request(entry, path, {**command, "reason": "Changed request"}, admin, "DELETE", key))
     audit = request(worker, f"/v1/admin/audit?target={account}&action=delete_player_account", token=admin)
-    if len(audit) != 1 or audit[0]["details"]["reason"] != command["reason"] or audit[0]["details"]["request_key"] != key:
-        raise RuntimeError("deletion lost or duplicated its audit after the account was erased")
+    if audit:
+        raise RuntimeError("deletion retained audit data linked to an erased account")
     if request(worker, "/v1/accounts/me", token=peer)["id"] != peer_character["account_id"]:
         raise RuntimeError("operator deletion affected another player's login")
-    print("Operator player archive, live account revocation, durable deletion and audited cross-host retry verified.")
+    print("Operator player archive, live account revocation, durable deletion and opaque cross-host retry verified.")
 
 
 def check_operator_account_import(entry, worker, admin, *, request, expect_http, create_player):

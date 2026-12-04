@@ -198,8 +198,8 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		{"platform merchant scope", `SELECT provider_key, commerce_scope FROM platform_commerce_scopes LIMIT 0`},
 		{"platform refund requests", `SELECT provider_key, order_id, status, requested_at, updated_at, next_attempt_at,
 			attempt_count, submitted_at, lease_key, lease_until FROM platform_refund_requests LIMIT 0`},
-		{"account deletions", `SELECT account_id, request_hash, requested_at, retry_at, completed_at FROM account_deletions LIMIT 0`},
-		{"deleted characters", `SELECT id FROM deleted_characters LIMIT 0`},
+		{"account deletions", `SELECT account_id, request_hash, operator_receipt, requested_at, purge_after, cancel_until,
+			retry_at, completed_at, cancelled_at FROM account_deletions LIMIT 0`},
 		{"account email verification", `SELECT account_id, email, token_hash, created_at, expires_at, verified_at
 			FROM account_email_verifications LIMIT 0`},
 		{"chat channel presence", `SELECT channel_scope, channel_key, session_id, presence_id, owner_id, access_hash,

@@ -75,6 +75,7 @@ export function AccountDeletionTracker({ api, accountsPath, tracking, onTrack, o
   const [result, setResult] = useState(null);
   const current = result?.tracking === tracking ? result : {};
   const receipt = current.receipt ?? tracking.receipt;
+  const receiptKey = tracking.receipt?.receipt;
 
   useEffect(() => {
     if (!account || tracking.receipt?.state === 'complete') return;
@@ -82,10 +83,12 @@ export function AccountDeletionTracker({ api, accountsPath, tracking, onTrack, o
     let timer;
     async function check() {
       try {
-        const receipt = await api(`${accountsPath}/${encodeURIComponent(account)}/deletion`);
+        const path = receiptKey ? `/v1/admin/account-deletions/${encodeURIComponent(receiptKey)}`
+          : `${accountsPath}/${encodeURIComponent(account)}/deletion`;
+        const receipt = await api(path);
         if (!active) return;
         setResult({ tracking, receipt });
-        if (receipt.state === 'pending') timer = setTimeout(check, 2000);
+        if (receipt.state === 'pending' || receipt.state === 'cooldown') timer = setTimeout(check, 2000);
       } catch (error) {
         if (!active) return;
         setResult((previous) => ({ tracking, receipt: previous?.tracking === tracking ? previous.receipt : undefined,
@@ -94,7 +97,7 @@ export function AccountDeletionTracker({ api, accountsPath, tracking, onTrack, o
     }
     check();
     return () => { active = false; clearTimeout(timer); };
-  }, [account, accountsPath, api, tracking]);
+  }, [account, accountsPath, api, receiptKey, tracking]);
 
   return <Card title={t('accountData.tracker')} action={<button className="secondary" onClick={onClose}>{t('common.close')}</button>}>
     <div className="details">
@@ -119,7 +122,7 @@ export function AccountDeletionTracker({ api, accountsPath, tracking, onTrack, o
         <p className="notice error" role="alert">
           {current.error.status === 404 ? t('accountData.deletionMissing') : errorText(current.error)}
         </p>
-        <button className="secondary" onClick={() => onTrack({ id: account, receipt })}>{t('common.retry')}</button>
+        <button className="secondary" onClick={() => onTrack({ id: account, receipt: { ...receipt, receipt: receiptKey } })}>{t('common.retry')}</button>
       </div>}
     </div>
   </Card>;

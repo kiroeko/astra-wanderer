@@ -51,14 +51,32 @@ func RegisterDeletion(public httpapi.Public, player httpapi.Player, service *del
 		return nil
 	})
 	public("GET /v1/account-deletions/current", func(w http.ResponseWriter, r *http.Request) error {
-		scheme, token, found := strings.Cut(r.Header.Get("Authorization"), " ")
-		receipt, valid := credentials.TokenHash(token)
-		if !found || !strings.EqualFold(scheme, "Bearer") || !valid {
+		receipt, valid := deletionReceipt(r)
+		if !valid {
 			return deletion.ErrNotFound
 		}
 		status, err := service.ByReceipt(r.Context(), receipt)
 		w.Header().Set("Cache-Control", "no-store")
 		return httpjson.OK(w, status, err)
 	})
+	public("POST /v1/account-deletions/current/cancel", func(w http.ResponseWriter, r *http.Request) error {
+		receipt, valid := deletionReceipt(r)
+		if !valid {
+			return deletion.ErrNotFound
+		}
+		var input identity.AccountProofInput
+		if err := httpjson.Read(w, r, &input); err != nil {
+			return err
+		}
+		status, err := service.Cancel(r.Context(), receipt, input)
+		w.Header().Set("Cache-Control", "no-store")
+		return httpjson.OK(w, status, err)
+	})
 	return nil
+}
+
+func deletionReceipt(r *http.Request) ([32]byte, bool) {
+	scheme, token, found := strings.Cut(r.Header.Get("Authorization"), " ")
+	receipt, valid := credentials.TokenHash(token)
+	return receipt, found && strings.EqualFold(scheme, "Bearer") && valid
 }

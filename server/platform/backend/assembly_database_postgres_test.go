@@ -72,8 +72,5 @@ func retireTestCharacters(ctx context.Context, tx *sql.Tx, account string, depen
 			return err
 		}
 	}
-	if err := characters.RecordDeletedIDs(ctx, tx, ids); err != nil {
-		return err
-	}
 	return characters.DeleteOwned(ctx, tx, account)
 }

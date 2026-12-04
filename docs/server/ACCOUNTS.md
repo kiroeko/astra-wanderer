@@ -10,13 +10,13 @@
 
 | 请求 | 输入 | 结果 |
 | --- | --- | --- |
-| `POST /v1/accounts` | `username`、`display_name`、`password`，可选 `email` | 在同一事务创建账号、主角和唯一的玩家存档。 |
+| `POST /v1/accounts` | `username`、`display_name`、`password`，可选 `email` | 自助注册开放后可用。在同一事务创建账号、主角和唯一的玩家存档。 |
 | `POST /v1/sessions` | `username`、`password`，确认接管时带 `replace_session` | 签发游戏会话，已有活跃会话时要求确认。 |
 | `POST /v1/admin/accounts` | `accounts.create`、注册字段、`reason` 和 `Idempotency-Key` 请求头 | 执行相同的初始化并写入审计，返回 `account` 与主角 `character`。 |
 | `GET /v1/player-save` | 当前游戏会话 | 返回本账号的主角 ID、世界 ID、世界等级、进度和主角在主地图的保存位置。 |
 | `GET /v1/quests` | 当前游戏会话 | 返回接取和参与状态、当前节点和完成记录。新角色创建时自动接取并进入新手教程。 |
 
-试玩时，管理员在「账号 → 开通试玩账号」填写昵称、用户名和初始密码，再把游戏服务地址和凭据交给玩家。首次登录自动进入教程。主角模板和出生点由玩法目录提供，开通重试沿用原请求键时返回原回执。[账号需求](../requirements/ACCOUNTS.md) · [玩家存档的数据归属](DATA.md#玩家存档) · [新手教程](../requirements/QUESTS.md#新手教程) · [注册与存档验收](../../server/game/player_save_postgres_test.go)
+首轮试玩只开放运营开通接口。运营填写昵称、用户名和初始密码，再把游戏服务地址和凭据交给玩家。首次开始游戏进入教程。主角模板和出生点由玩法目录提供，开通重试沿用原请求键时返回原回执。[账号需求](../requirements/ACCOUNTS.md) · [玩家存档的数据归属](DATA.md#玩家存档) · [新手教程](../requirements/QUESTS.md#新手教程) · [注册与存档验收](../../server/game/player_save_postgres_test.go)
 
 ## 双设备接管
 
@@ -63,19 +63,20 @@ Godot 登录后在「玩家面板 → 账号」验证邮箱。运营详情只展
 
 ## 自助导出与删除
 
-导出与删除需要玩家自己的游戏会话，并用 `password` 再次核对当前密码。
+导出和首次提交注销申请需要本人的会话及当前密码。自助注销默认关闭，开放时通过网页玩家中心调用下列注销和恢复接口。
 
 | 请求 | C# SDK | 结果 |
 | --- | --- | --- |
 | `POST /v1/accounts/me/export` | `ExportAccountDataAsync` | 下载 `astra-account-v1.json`，其 `format_version` 为 1。 |
-| `DELETE /v1/accounts/me` | `DeleteAccountAsync` | 另外提交本人账号 ID `confirm_account_id` 和 `deletion_key`。HTTP 202 表示已接单，状态为 `pending`。 |
-| `GET /v1/account-deletions/current` | `AccountDeletionAsync` | 通过 `Authorization: Bearer <deletion_key>` 查询。返回 `pending` 或 `complete`、请求时间和完成时间。回执键未知或结案已满 30 天时返回 404。 |
+| `DELETE /v1/accounts/me` | `DeleteAccountAsync` | 提交本人账号 ID `confirm_account_id` 和 `deletion_key`。HTTP 202 和 `cooldown` 表示进入 30 天冷却。 |
+| `GET /v1/account-deletions/current` | `AccountDeletionAsync` | 通过 `Authorization: Bearer <deletion_key>` 查询。响应包含状态、申请和可清理时间，以及已经发生的取消或完成时间。回执键未知或结案满 30 天返回 404。 |
+| `POST /v1/account-deletions/current/cancel` | `CancelAccountDeletionAsync` | 凭回执键和现有密码取消。成功为 `cancelled`，过期或被运营加速后返回 409。 |
 
 导出从一次 PostgreSQL 只读快照读取本人资料、角色、存档、对象、资产、成绩、社交关系、自己发出的消息和个人通知。字段按白名单选取，登录密钥、渠道收据原文、运营备注与别人发来的私聊正文不在归档内。玩法可在同一快照附加 `game_data`，包含个人世界和主角存档、个人探索掉落、自己的农场操作与自有农场的作物状态。快照超过数据预算时返回 `413 account_export_too_large`，没有部分下载。[平台归档格式](../../server/platform/backend/account_export.go) · [玩法归档格式](../../server/game/account_data.go)
 
-提交前用 `CreateAccountDeletionKey()` 生成并保存随机回执键。服务端仅保留摘要。若提交后连接中断，可先用这把键确认是否已接单。需要持续展示进度时，每两秒查询一次。请求提交的同一事务会撤销所有 HTTP 会话、刷新令牌、登录绑定与密码重置凭据。后台宿主接手断开房间连接、撤回房间席位和关闭该账号自有的房间，然后删除活跃数据库中的账号、角色、存档及关联资料。宿主中断后其他节点可以继续处理。[后台接手与回执过期回归](../../server/platform/backend/account_deletion_worker_postgres_test.go)
+提交前用 `CreateAccountDeletionKey()` 生成并保存随机回执键。服务端保存其摘要。请求提交的事务暂停登录、撤销游戏会话和刷新令牌，并发布房间准入撤销。冷却期保留账号和存档。取消后使用新会话重新登录，旧会话及席位保持失效。申请到期进入 `pending`，后台回收剩余席位和自有房间后在事务中删除账号；其他宿主可接手重试。[冷却、取消和后台接手回归](../../server/platform/backend/account_deletion_worker_postgres_test.go)
 
-队伍与公会有其他成员时会移交所有权。其他玩家自己的聊天和已发资产保留，同一次战斗的延迟发奖也仍可为其他玩家完成。保留去重所需的订单记录、摘要、已删除角色的标识和部分运营审计记录。旧备份和历史房间录制按各自的保留流程管理。[数据库回归](../../server/platform/backend/account_delete_store_postgres_test.go) · [Windows 双宿主 GNS 联测](../../client/network/Astra.Network.Tests/AccountDataChecks.cs)
+队伍与公会有其他成员时会移交所有权。其他玩家的聊天、资产和同次战斗的延迟发奖继续有效。实际删除时仅保留订单的账号和角色关联。好友关系、角色、关联审计及订阅身份绑定随账号清除。后台保留无法按账号检索的去重摘要与限期回执。备份和房间录制遵循各自的保留流程。[数据库回归](../../server/platform/backend/account_delete_store_postgres_test.go) · [C# 双宿主接口验收](../../client/network/Astra.Network.Tests/AccountDataChecks.cs)
 
 ## 运营撤销会话和解除渠道绑定
 
@@ -102,10 +103,11 @@ Godot 登录后在「玩家面板 → 账号」验证邮箱。运营详情只展
 | 请求 | 请求内容 | 结果 |
 | --- | --- | --- |
 | `POST /v1/admin/accounts/{account}/export` | JSON 字段 `reason` | 下载同一格式的 v1 归档。下载响应禁止缓存，记录操作者、目标、原因和版本。 |
-| `DELETE /v1/admin/accounts/{account}` | `confirm_account_id` 必须等于路径账号 ID，同时提交 `reason` 和 `Idempotency-Key` 请求头 | 返回 HTTP 202 和当前清理状态。相同操作者、原请求键和参数可跨节点重试，参数变化返回 409。 |
-| `GET /v1/admin/accounts/{account}/deletion` | 目标账号 ID | 返回 `pending` 或 `complete`、请求时间和完成时间。结案后可查 30 天。 |
+| `DELETE /v1/admin/accounts/{account}` | `confirm_account_id` 必须等于路径账号 ID，同时提交 `reason` 和 `Idempotency-Key` 请求头 | 返回 HTTP 202、当前清理状态和随机 `receipt`。相同操作者、原请求键和参数可跨节点重试，参数变化返回 409。 |
+| `GET /v1/admin/accounts/{account}/deletion` | 目标账号 ID | 查询仍关联目标账号的进行中申请。 |
+| `GET /v1/admin/account-deletions/{receipt}` | 运营操作返回的回执 | 以随机回执查询清理完成情况，结案满 30 天过期。 |
 
-注销提交时撤销玩家会话并从运营账号目录移除该账号。后台使用玩家自助注销的同一清理流程。管理页面可通过「注销进度」按账号 ID 查询，结案后仍可按动作 `delete_player_account` 查看原因和请求键。运营导出在读取快照时和写审计前分别校验原会话与目标，导出内容由同一字段白名单控制。[运营台操作](../admin/README.md) · [真实双宿主验收](../../server/scripts/postgres_operator_accounts.py)
+运营注销提交时撤销游戏会话并从账号目录移除该账号。后台立即可以领取清理任务，已有自助申请的账号同时结束冷却。结案以随机回执查询，已删除账号的关联审计随清理事务移除。运营导出在读取快照时和写审计前分别校验原会话与目标，导出内容由同一字段白名单控制。[运营台操作](../admin/README.md) · [真实双宿主验收](../../server/scripts/postgres_operator_accounts.py)
 
 ## 导入账号归档
 

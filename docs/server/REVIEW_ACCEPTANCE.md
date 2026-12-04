@@ -10,8 +10,8 @@
 
 | 子单元 | 验收状态与证据 |
 | --- | --- |
-| [首轮试玩的账号开通](../requirements/REVIEW.md#首轮试玩的账号开通) | 待核对。 |
-| [注销后的账号数据](../requirements/REVIEW.md#注销后的账号数据) | 待核对。 |
+| [首轮试玩的账号开通](../requirements/REVIEW.md#首轮试玩的账号开通) | 已修正并验证。默认不挂公开注册及自助注销，具有开通权限的运营可以创建账号，玩家登录后取得主角和已进入教程的存档。[首轮场景回归](../../server/game/player_save_postgres_test.go) |
+| [注销后的账号数据](../requirements/REVIEW.md#注销后的账号数据) | 已修正并验证。PostgreSQL 双宿主测试覆盖运营权限、原键重试、审计与好友清除和随机回执。支付收据继续可查，其他参与者的延迟结算仍可重放。[运营注销](../../server/platform/backend/operator_account_deletion_postgres_test.go) · [跨域数据清理](../../server/platform/backend/account_delete_store_postgres_test.go) · [订单回归](../../server/platform/backend/operator_purchases_postgres_test.go) |
 
 ### 玩家存档与续玩
 
@@ -160,7 +160,7 @@
 
 | 子单元 | 验收状态与证据 |
 | --- | --- |
-| [玩家自助注销的冷却期](../requirements/REVIEW.md#玩家自助注销的冷却期) | 待核对。 |
+| [玩家自助注销的冷却期](../requirements/REVIEW.md#玩家自助注销的冷却期) | 已修正。通过 PostgreSQL 双宿主入口验证 30 天期限、登录暂停、原存档保留、跨宿主取消、到期执行、运营加速和清理中断重试。独立装配从空库运行账号与存储、聊天、收件箱和公会清理。[自助注销回归](../../server/platform/backend/account_deletion_worker_postgres_test.go) · [按需装配](../../server/examples/assembly) |
 | [网页玩家中心的注销和恢复](../requirements/REVIEW.md#网页玩家中心的注销和恢复) | 客户端。网页玩家中心内的注销和取消申请入口。 |
 
 ### 实时战斗

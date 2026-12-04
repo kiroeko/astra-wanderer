@@ -41,21 +41,23 @@ type RoomHandoff struct {
 // registrar may apply rate limiting. A host that gates login by its client
 // release may supply checkLogin, which runs before reading credentials.
 func RegisterPassword(public httpapi.Public, player httpapi.Player, use PasswordUseCases, checkLogin func(*http.Request) error) error {
-	if public == nil || player == nil || use.Create == nil || use.Login == nil && use.DeviceLogin == nil || use.Refresh == nil || use.Logout == nil {
-		return errors.New("password sessions require public and player policies and all session use cases")
+	if public == nil || player == nil || use.Login == nil && use.DeviceLogin == nil || use.Refresh == nil || use.Logout == nil {
+		return errors.New("password sessions require public and player policies, login, refresh and logout")
 	}
-	public("POST /v1/accounts", func(w http.ResponseWriter, r *http.Request) error {
-		var input identity.PasswordRegistration
-		if err := httpjson.Read(w, r, &input); err != nil {
-			return err
-		}
-		account, err := use.Create(r.Context(), input)
-		if err != nil {
-			return err
-		}
-		httpjson.Write(w, http.StatusCreated, account)
-		return nil
-	})
+	if use.Create != nil {
+		public("POST /v1/accounts", func(w http.ResponseWriter, r *http.Request) error {
+			var input identity.PasswordRegistration
+			if err := httpjson.Read(w, r, &input); err != nil {
+				return err
+			}
+			account, err := use.Create(r.Context(), input)
+			if err != nil {
+				return err
+			}
+			httpjson.Write(w, http.StatusCreated, account)
+			return nil
+		})
+	}
 	public("POST /v1/sessions", func(w http.ResponseWriter, r *http.Request) error {
 		if checkLogin != nil {
 			if err := checkLogin(r); err != nil {

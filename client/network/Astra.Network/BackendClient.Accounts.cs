@@ -13,7 +13,8 @@ public sealed record BackendAccount(string Id, string DisplayName, string Role, 
 
 public sealed record BackendEmailVerification(bool Available, bool Verified, DateTimeOffset? VerifiedAt = null);
 
-public sealed record BackendAccountDeletion(string State, DateTimeOffset RequestedAt, DateTimeOffset? CompletedAt = null);
+public sealed record BackendAccountDeletion(string State, DateTimeOffset RequestedAt, DateTimeOffset PurgeAfter,
+    DateTimeOffset? CompletedAt = null, DateTimeOffset? CancelledAt = null);
 
 public sealed partial class BackendClient
 {
@@ -64,6 +65,9 @@ public sealed partial class BackendClient
     /// <summary>Check the request with its deletion key. This operation works after the game session is revoked.</summary>
     public Task<BackendAccountDeletion> AccountDeletionAsync(string deletionKey, CancellationToken stop = default) =>
         SendAsync<BackendAccountDeletion>(HttpMethod.Get, "v1/account-deletions/current", null, deletionKey, stop);
+
+    public Task<BackendAccountDeletion> CancelAccountDeletionAsync(string deletionKey, string password, CancellationToken stop = default) =>
+        SendAsync<BackendAccountDeletion>(HttpMethod.Post, "v1/account-deletions/current/cancel", new { Password = password }, deletionKey, stop);
 
     /// <summary>Add a username and password to the active guest account while keeping its current session.</summary>
     public Task<BackendAccount> UpgradeGuestAsync(string guestKey, string username, string password, string? email = null, CancellationToken stop = default) =>

@@ -41,7 +41,7 @@ func TestPostgresGuildsFromEmptyDatabase(t *testing.T) {
 	client.request(t, http.MethodPost, path+"/invites", owner.AccessToken, `{"account_id":"`+member.ID+`"}`, http.StatusNoContent, nil)
 	client.request(t, http.MethodPost, path+"/join", member.AccessToken, "", http.StatusOK, nil)
 	client.request(t, http.MethodGet, "/v1/social/notifications", member.AccessToken, "", http.StatusNotFound, nil)
-	client.deleteAccount(t, deleteAccounts, owner)
+	client.deleteAccount(t, db, deleteAccounts, owner)
 	var updated struct {
 		Guild *guilds.Guild `json:"guild"`
 	}

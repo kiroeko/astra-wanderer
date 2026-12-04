@@ -79,6 +79,11 @@ type metricsSettings struct {
 	ScrapeToken string `json:"scrape_token"`
 }
 
+type accountSettings struct {
+	PublicRegistration  bool `json:"public_registration"`
+	SelfServiceDeletion bool `json:"self_service_deletion"`
+}
+
 func (h hostSettings) effectJournalPath() string {
 	// Hex preserves case-sensitive node identities on Windows filesystems.
 	return filepath.Join(h.EffectJournalDirectory, fmt.Sprintf("node-%x.db", h.Node))
@@ -90,6 +95,7 @@ type serveSettings struct {
 	roomFingerprints               map[string]string
 	Version                        int                                 `json:"format_version"`
 	Administrators                 []backend.AdministratorDefinition   `json:"administrators"`
+	Accounts                       accountSettings                     `json:"accounts"`
 	Database                       databaseSettings                    `json:"database"`
 	Redis                          redisSettings                       `json:"redis"`
 	Gameplay                       catalog.Settings                    `json:"gameplay"`

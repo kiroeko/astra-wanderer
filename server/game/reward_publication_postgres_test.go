@@ -375,7 +375,11 @@ func TestPostgresGuardDropsReplayForDeletedCharacter(t *testing.T) {
 		t.Fatal(err)
 	}
 	deleted := rand.Text()
-	if _, err := store.DB().ExecContext(ctx, "INSERT INTO deleted_characters (id) VALUES ($1)", deleted); err != nil {
+	if _, err := store.DB().ExecContext(ctx, `INSERT INTO characters (id, account_id, name, template_key, save_data)
+		VALUES ($1, $2, '离开的旅人', 'vanguard', '{}')`, deleted, account.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB().ExecContext(ctx, "DELETE FROM characters WHERE id = $1", deleted); err != nil {
 		t.Fatal(err)
 	}
 	room := "loot-" + rand.Text()

@@ -375,6 +375,7 @@ def main() -> int:
 def run_tests(database: PostgreSQLFixture, directory: Path, args, native: Path, packages: list[str], *, redis=None) -> int:
     config = directory / "isolated.json"
     settings = {"format_version": 1, "database": {"dsn": database.dsn},
+                "accounts": {"public_registration": True, "self_service_deletion": True},
                 "host": {"record_directory": str(directory / "journals"), "cluster_key": secrets.token_hex(32)},
                 "smtp": {"enabled": False}, "steam": {"enabled": False},
                 # The optional framework scenarios exercise explicit room reservations.

@@ -8,7 +8,6 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
 type TournamentPayout struct {
@@ -28,16 +27,14 @@ func DeliverTournamentPayout(ctx context.Context, db *sql.DB, currency string, n
 			if !payout.Closed || payout.Gold != intent.Payout.Gold || payout.Item != intent.Payout.Item {
 				return postgres.ErrConflict
 			}
-			if payout.Winner != intent.Winner {
-				removed, err := characters.WasRetiredTx(ctx, tx, intent.Winner)
-				if err != nil {
-					return err
-				}
-				if payout.Winner != "" || !removed {
-					return postgres.ErrConflict
-				}
+			if payout.Winner == "" {
+				// Retirement has removed the recipient from this finished round.
+				return nil
 			}
-			if payout.Paid || payout.Winner == "" {
+			if payout.Winner != intent.Winner {
+				return postgres.ErrConflict
+			}
+			if payout.Paid {
 				return nil
 			}
 			winner := payout.Winner

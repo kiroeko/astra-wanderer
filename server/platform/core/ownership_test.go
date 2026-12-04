@@ -61,7 +61,6 @@ func TestDomainWriteOwnership(t *testing.T) {
 		"operator_grants":                assets,
 		"multi_update_receipts":          updates,
 		"characters":                     characters,
-		"deleted_characters":             characters,
 		"room_hosts":                     roomDirectory,
 		"hosted_rooms":                   roomDirectory,
 		"hosted_room_checkpoints":        roomDirectory,

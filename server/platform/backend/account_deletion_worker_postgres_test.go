@@ -8,12 +8,94 @@ import (
 	"errors"
 	"github.com/kiroeko/astra-wanderer/server/platform/application/accountretirement"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
+
+func TestPostgresSelfDeletionCooldownAndCancellation(t *testing.T) {
+	store, peerStore := testPostgresStore(t), testPostgresStore(t)
+	ctx := t.Context()
+	left := guestTestHost(t, store, enableGuestFixture)
+	right := guestTestHost(t, peerStore, enableGuestFixture)
+	username, password := strings.ToLower(rand.Text()), rand.Text()
+	account, err := store.CreateAccount(ctx, identity.PasswordRegistration{
+		Username: username, Password: password, DisplayName: "Restorable player",
+	}, Player)
+	if err != nil {
+		t.Fatal(err)
+	}
+	character, err := store.CreateCharacter(ctx, account.ID, "Saved character", "guest-fixture", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := func(want int) Session {
+		t.Helper()
+		var session Session
+		guestTestRequest(t, ctx, right, http.MethodPost, "/v1/sessions", "", map[string]string{
+			"username": username, "password": password,
+		}, want, &session)
+		return session
+	}
+	submit := func(session Session) string {
+		t.Helper()
+		key := guestTestKey()
+		var status AccountDeletionStatus
+		guestTestRequest(t, ctx, left, http.MethodDelete, "/v1/accounts/me", session.AccessToken, map[string]string{
+			"confirm_account_id": account.ID, "password": password, "deletion_key": key,
+		}, http.StatusAccepted, &status)
+		if status.State != "cooldown" || status.PurgeAfter.Sub(status.RequestedAt) != 30*24*time.Hour {
+			t.Fatalf("request does not have a full 30 day cooling period: %+v", status)
+		}
+		return key
+	}
+
+	old := login(http.StatusCreated)
+	key := submit(old)
+	worker := right.Config.Handler.(*API).deletions
+	if err := worker.ProcessNext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var retainedUsername, retainedName string
+	if err := store.db.QueryRowContext(ctx, `SELECT a.username, c.name FROM accounts a JOIN characters c ON c.account_id=a.id
+		WHERE c.id=$1`, character.ID).Scan(&retainedUsername, &retainedName); err != nil ||
+		retainedUsername != username || retainedName != "Saved character" {
+		t.Fatalf("cooldown changed the credentials or save: %q %q %v", retainedUsername, retainedName, err)
+	}
+	guestTestRequest(t, ctx, right, http.MethodGet, "/v1/accounts/me", old.AccessToken, nil, http.StatusUnauthorized, nil)
+	login(http.StatusUnauthorized)
+
+	const receiptPath = "/v1/account-deletions/current"
+	const cancelPath = receiptPath + "/cancel"
+	guestTestRequest(t, ctx, right, http.MethodPost, cancelPath, guestTestKey(), map[string]string{"password": password}, http.StatusNotFound, nil)
+	guestTestRequest(t, ctx, left, http.MethodPost, cancelPath, key, map[string]string{"password": "wrong-password"}, http.StatusForbidden, nil)
+	for _, host := range []*httptest.Server{left, right} {
+		var cancelled AccountDeletionStatus
+		guestTestRequest(t, ctx, host, http.MethodPost, cancelPath, key, map[string]string{"password": password}, http.StatusOK, &cancelled)
+		if cancelled.State != "cancelled" || cancelled.CancelledAt == nil {
+			t.Fatalf("lost the cancellation receipt: %+v", cancelled)
+		}
+	}
+	guestTestRequest(t, ctx, right, http.MethodGet, "/v1/accounts/me", old.AccessToken, nil, http.StatusUnauthorized, nil)
+	fresh := login(http.StatusCreated)
+	key = submit(fresh)
+	expireSelfDeletion(t, store, account.ID)
+	guestTestRequest(t, ctx, left, http.MethodPost, cancelPath, key, map[string]string{"password": password}, http.StatusConflict, nil)
+	if err := worker.ProcessNext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var completed AccountDeletionStatus
+	guestTestRequest(t, ctx, left, http.MethodGet, receiptPath, key, nil, http.StatusOK, &completed)
+	if completed.State != "complete" || completed.CompletedAt == nil {
+		t.Fatalf("expired account did not finish purging: %+v", completed)
+	}
+}
 
 func TestPostgresAccountDeletionRecoversOnAnotherHost(t *testing.T) {
 	first, second := testPostgresStore(t), testPostgresStore(t)
@@ -62,6 +144,7 @@ func TestPostgresAccountDeletionRecoversOnAnotherHost(t *testing.T) {
 		"confirm_account_id": session.ID, "guest_key": sessionKey, "deletion_key": deletionKey,
 	}, http.StatusAccepted, nil)
 
+	expireSelfDeletion(t, first, session.ID)
 	if err := left.Config.Handler.(*API).deletions.ProcessNext(ctx); !errors.Is(err, interrupted) {
 		t.Fatalf("first worker did not fail during cleanup: %v", err)
 	}
@@ -95,18 +178,25 @@ func TestPostgresAccountDeletionRecoversOnAnotherHost(t *testing.T) {
 		Scan(&exists); err != nil || exists {
 		t.Fatalf("deleted account still present: %t (%v)", exists, err)
 	}
+	digest, _ := credentials.TokenHash(deletionKey)
 	if _, err := second.DB().ExecContext(ctx, `UPDATE account_deletions SET completed_at =
-		statement_timestamp() - INTERVAL '30 days 1 second' WHERE account_id = $1`, session.ID); err != nil {
+		statement_timestamp() - INTERVAL '30 days 1 second' WHERE request_hash = $1`, digest[:]); err != nil {
 		t.Fatal(err)
 	}
 	guestTestRequest(t, ctx, left, http.MethodGet, receipt, deletionKey, nil, http.StatusNotFound, nil)
 	if err := worker.deletions.PruneReceipts(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := second.DB().QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM account_deletions WHERE account_id = $1)", session.ID).
+	if err := second.DB().QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM account_deletions WHERE request_hash = $1)", digest[:]).
 		Scan(&exists); err != nil || exists {
 		t.Fatalf("expired deletion receipt still present: %t (%v)", exists, err)
 	}
+}
+
+func expireSelfDeletion(t *testing.T, store *Store, account string) {
+	t.Helper()
+	execAccountPurgeFixture(t, store, `UPDATE account_deletions SET purge_after = statement_timestamp(),
+		cancel_until = statement_timestamp() WHERE account_id = $1`, account)
 }
 
 func TestPostgresAccountDeletionWaitsForLeasedRoom(t *testing.T) {

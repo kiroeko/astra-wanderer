@@ -45,10 +45,23 @@ func TestPostgresAccountPurgePreservesSharedState(t *testing.T) {
 	if err := store.RequestFriend(ctx, target.AccountID, peer.AccountID); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.AcceptFriend(ctx, peer.AccountID, target.AccountID); err != nil {
+		t.Fatal(err)
+	}
 	order := rand.Text()
 	execAccountPurgeFixture(t, store, `INSERT INTO platform_purchases (provider_key, order_id, account_id, character_id,
 		product_key, gold, item_key, quantity, amount, currency) VALUES ('fixture', $1, $2, $3, 'token', 10, '', 0, 50, 'USD')`,
 		order, target.AccountID, target.ID)
+	paidSubscription, unpaidSubscription := rand.Text(), rand.Text()
+	execAccountPurgeFixture(t, store, `INSERT INTO platform_subscriptions (provider_key,subscription_id,account_id,
+		product_key, external_owner_hash, currency,amount,entitlement,period_unit,period_count)
+		VALUES ('fixture',$1,$3,'monthly',$4,'USD',50,'premium','month',1),
+			('fixture',$2,$3,'monthly',$4,'USD',50,'premium','month',1)`,
+		paidSubscription, unpaidSubscription, target.AccountID, make([]byte, 32))
+	execAccountPurgeFixture(t, store, `INSERT INTO platform_subscription_payments
+		(provider_key,transaction_id,subscription_id,state,period_start,period_end,updated_at)
+		VALUES ('fixture',$1,$2,'paid',statement_timestamp()-interval '1 day',statement_timestamp()+interval '1 day',statement_timestamp())`,
+		rand.Text(), paidSubscription)
 	collection := StorageCollection{Key: "purge-" + rand.Text()}
 	operation := MultiUpdateRequest{
 		RequestKey: rand.Text(),
@@ -116,13 +129,24 @@ func TestPostgresAccountPurgePreservesSharedState(t *testing.T) {
 	err = store.db.QueryRowContext(ctx, `SELECT p.leader_id, g.owner_id,
 		(SELECT string_agg(body, ',' ORDER BY id) FROM chat_messages WHERE scope = 'guild' AND channel_key = $2),
 		NOT EXISTS (SELECT 1 FROM accounts WHERE id = $3) AND NOT EXISTS (SELECT 1 FROM characters WHERE id = $4)
-		AND NOT EXISTS (SELECT 1 FROM notifications WHERE body->'data'->>'account_id' = $3),
+		AND NOT EXISTS (SELECT 1 FROM notifications WHERE body->'data'->>'account_id' = $3)
+		AND NOT EXISTS (SELECT 1 FROM friendships WHERE first_id = $3 OR second_id = $3),
 		EXISTS (SELECT 1 FROM platform_purchases WHERE provider_key = 'fixture' AND order_id = $5)
 		FROM parties p CROSS JOIN guilds g WHERE p.id = $1 AND g.id = $2`,
 		party.ID, guild.ID, target.AccountID, target.ID, order).Scan(&ownedParty, &ownedGuild, &remainingMessage, &removed, &dedup)
 	if err != nil || ownedParty != peer.AccountID || ownedGuild != peer.AccountID || remainingMessage != "keep" || !removed || !dedup {
 		t.Fatalf("bad purge state party %q, guild %q, chat %q, removed %v, order reserved %v: %v",
 			ownedParty, ownedGuild, remainingMessage, removed, dedup, err)
+	}
+	var detached, paymentRetained, unpaidPurged bool
+	err = store.db.QueryRowContext(ctx, `SELECT
+		EXISTS (SELECT 1 FROM platform_subscriptions WHERE subscription_id = $1 AND account_id='' AND octet_length(external_owner_hash)=0),
+		EXISTS (SELECT 1 FROM platform_subscription_payments WHERE subscription_id = $1),
+		NOT EXISTS (SELECT 1 FROM platform_subscriptions WHERE subscription_id = $2)`,
+		paidSubscription, unpaidSubscription).Scan(&detached, &paymentRetained, &unpaidPurged)
+	if err != nil || !detached || !paymentRetained || !unpaidPurged {
+		t.Fatalf("unexpected subscription retention: detached %t, payment %t, unpaid purged %t (%v)",
+			detached, paymentRetained, unpaidPurged, err)
 	}
 	got, err := store.MultiUpdate(ctx, operation)
 	if err != nil || len(got.Wallets) != 2 || got.Wallets[0].CharacterID != peer.ID || got.Wallets[0].Current != 2 ||

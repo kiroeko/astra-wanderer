@@ -117,9 +117,12 @@ func (r *Rooms) checkRoomRevocation(ctx context.Context, account, character stri
 		return err
 	}
 	state := states[0]
-	// Account retirement also discards checkpoints and closes owned rooms.
+	// The permanent purge has its own cleanup for any remaining placement.
 	if state.Generation < 0 {
 		return nil
+	}
+	if state.Suspended {
+		return r.revokePlacement(ctx, character, placed)
 	}
 	if state.Revoked || placed.access.Generation != state.Generation {
 		applied, err := r.applyDeviceReplacement(ctx, character, placed)

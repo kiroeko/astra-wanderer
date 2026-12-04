@@ -18,7 +18,7 @@ type AccountDeletionStatus = deletion.Status
 
 var errAccountExportTooLarge = &HTTPError{Status: http.StatusRequestEntityTooLarge, Code: "account_export_too_large", Message: "account export exceeds the document budget"}
 
-func (a *API) registerAccountDataRoutes() error {
+func (a *API) registerAccountDataRoutes(allowSelfDeletion bool) error {
 	public := func(pattern string, handler httpapi.Endpoint) {
 		a.handle(pattern, a.rateAuth(handler))
 	}
@@ -61,9 +61,16 @@ func (a *API) registerAccountDataRoutes() error {
 		}
 		return writeAccountExport(w, data)
 	})
+	if !allowSelfDeletion {
+		return nil
+	}
 	return sessions.RegisterDeletion(public, player, a.deletions,
 		func(ctx context.Context, user Identity, input EmptyOperationInput,
 			execute func(context.Context, EmptyOperationInput) (AccountDeletionStatus, error)) (AccountDeletionStatus, error) {
-			return runGameOperation(a, ctx, user, "accounts.delete", input, execute)
+			status, err := runGameOperation(a, ctx, user, "accounts.delete", input, execute)
+			if err == nil {
+				a.expediteRoomAccessCleanup(ctx, user.ID)
+			}
+			return status, err
 		})
 }

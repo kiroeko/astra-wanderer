@@ -46,6 +46,8 @@ type APIOptions struct {
 	UpdatePlayerDisplayName PlayerDisplayNameUpdater
 	DisableAccountSaveSlots bool
 	DisableGuestAccounts    bool
+	DisableRegistration     bool
+	DisableSelfDeletion     bool
 	DisablePlayerBlocking   bool
 	GameDeviceTakeover      bool
 	Rewards                 *RewardQueue
@@ -220,7 +222,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	if err := api.registerPlatforms(options.Platforms); err != nil {
 		return nil, err
 	}
-	if err := api.registerPasswordSessions(options.GameDeviceTakeover); err != nil {
+	if err := api.registerPasswordSessions(options.GameDeviceTakeover, !options.DisableRegistration); err != nil {
 		return nil, err
 	}
 	api.registerAccountRoutes()
@@ -231,7 +233,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		api.registerGuestRoutes()
 	}
 	api.registerEmailVerificationRoutes()
-	if err := api.registerAccountDataRoutes(); err != nil {
+	if err := api.registerAccountDataRoutes(!options.DisableSelfDeletion); err != nil {
 		return nil, err
 	}
 	api.Protect("POST /v1/events", api.submitPlatformEvent)

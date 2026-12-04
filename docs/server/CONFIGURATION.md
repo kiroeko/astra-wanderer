@@ -59,6 +59,10 @@ go run ./cmd/astra serve
 
 `provision-admin` 把名单一次写入 PostgreSQL，库中存储加盐密码哈希。同一名单和密码可安全重跑，任何账号冲突会撤回本批操作。`serve` 读取已建立的账号，`check-config` 只报告常规启动信息。[运营人员登录与邀请](../admin/README.md)
 
+## 玩家账号功能开放
+
+顶层 `accounts.public_registration` 和 `accounts.self_service_deletion` 分别控制公开注册和网页玩家中心的自助注销接口。两项默认都是 `false`，首轮试玩使用默认值。开放后，在所有公开接入节点配置同一组值。已接受的注销申请由后台按期限处理。[账号与注销流程](ACCOUNTS.md)
+
 ## Redis 跨宿主通知
 
 在启动 JSON 的 `redis` 对象里填 `url`。本地实例可以填 `redis://127.0.0.1:6379/0`，远程 TLS 实例使用 `rediss://`。URL 支持账号、密码和结尾的库编号，凭据中的保留字符需百分号编码。`check-config` 用 `redis_configured` 表示已配置，并在本地校验格式。

@@ -24,7 +24,7 @@ func StageRoomRewardTx(ctx context.Context, tx *sql.Tx, key RewardResultKey, dig
 	if job.ID != key.ID || job.Mode != key.Mode {
 		return postgres.ErrInvalid
 	}
-	if err := registerReward(ctx, tx, key, digest); err != nil {
+	if _, err := registerReward(ctx, tx, key, digest); err != nil {
 		return err
 	}
 	paid, err := readRewardStatus(ctx, tx, key.ID, digest)

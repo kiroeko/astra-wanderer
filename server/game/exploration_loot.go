@@ -124,35 +124,6 @@ func (s *Service) stageDrops(ctx context.Context, drops []pendingDrop) error {
 		}
 	}
 	_, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
-		// Journal entries may outlive deleted accounts. Skip those recipients
-		// without dropping surviving players' rewards from the same batch.
-		recipients := make([]string, len(drops))
-		for i, drop := range drops {
-			recipients[i] = drop.character
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT id FROM deleted_characters WHERE id = ANY($1::varchar[])`, recipients)
-		if err != nil {
-			return struct{}{}, err
-		}
-		deleted := make(map[string]struct{})
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return struct{}{}, err
-			}
-			deleted[id] = struct{}{}
-		}
-		if err := rows.Err(); err != nil {
-			return struct{}{}, err
-		}
-		drops = slices.DeleteFunc(drops, func(drop pendingDrop) bool {
-			_, removed := deleted[drop.character]
-			return removed
-		})
-		if err := rows.Close(); err != nil {
-			return struct{}{}, err
-		}
 		worldIDs := make([]string, 0, len(drops))
 		for _, drop := range drops {
 			if drop.worldID != "" {
@@ -184,6 +155,17 @@ func (s *Service) stageDrops(ctx context.Context, drops []pendingDrop) error {
 				return drop.worldID != "" && !live[drop.worldID]
 			})
 		}
+		// Journal entries can outlive a recipient. Preserve the remaining
+		// players' drops and fence concurrent deletion until they are written.
+		recipients := make([]string, len(drops))
+		for i, drop := range drops {
+			recipients[i] = drop.character
+		}
+		live, err := characters.ExistingIDsTx(ctx, tx, recipients)
+		if err != nil {
+			return struct{}{}, err
+		}
+		drops = slices.DeleteFunc(drops, func(drop pendingDrop) bool { return !live[drop.character] })
 		return struct{}{}, insertDropBatchTx(ctx, tx, drops)
 	})
 	return err

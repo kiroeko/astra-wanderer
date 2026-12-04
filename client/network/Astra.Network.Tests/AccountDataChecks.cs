@@ -67,30 +67,22 @@ internal static class AccountDataChecks
         await ExpectStatusAsync(secondLogin.ExportAccountDataAsync(password, stop), HttpStatusCode.Unauthorized);
         await ExpectStatusAsync(secondLogin.LoginAsync(username, password, stop), HttpStatusCode.Unauthorized);
         await ExpectStatusAsync(secondLogin.AccountDeletionAsync(BackendClient.CreateAccountDeletionKey(), stop), HttpStatusCode.NotFound);
-        await WaitForDeletionAsync(secondLogin, deletionKey, pending, stop);
+        if (pending is not { State: "cooldown", CompletedAt: null } || pending.PurgeAfter - pending.RequestedAt != TimeSpan.FromDays(30) ||
+            pending != await secondLogin.AccountDeletionAsync(deletionKey, stop))
+            throw new InvalidOperationException("The hosts did not agree on the deletion cooldown.");
+        var cancelled = await secondLogin.CancelAccountDeletionAsync(deletionKey, password, stop);
+        if (cancelled is not { State: "cancelled", CancelledAt: not null } ||
+            cancelled != await account.AccountDeletionAsync(deletionKey, stop))
+            throw new InvalidOperationException("The cancellation receipt was not visible on both hosts.");
+        await account.LoginAsync(username, password, stop);
+        if (await account.PlayerSaveAsync(stop) != playerSave)
+            throw new InvalidOperationException("Cancelling deletion changed the saved game.");
         var peerExport = await peer.ExportAccountDataAsync(password, stop);
         if (peerExport.GetProperty("account").GetProperty("id").GetString() != peerId ||
             peerExport.GetProperty("storage_objects").EnumerateArray().Single().GetProperty("revision").GetString() != innocent.Revision)
             throw new InvalidOperationException("Deleting the current account changed an unrelated player's account or save.");
 
-        Console.WriteLine("C# account export, single player save, proof and durable deletion verified across hosts.");
-    }
-
-    private static async Task WaitForDeletionAsync(BackendClient remote, string key, BackendAccountDeletion pending, CancellationToken stop)
-    {
-        if (pending is not { State: "pending", CompletedAt: null } || pending.RequestedAt == default)
-            throw new InvalidOperationException("The accepted deletion did not return a pending receipt.");
-        while (true)
-        {
-            var status = await remote.AccountDeletionAsync(key, stop);
-            if (status.RequestedAt != pending.RequestedAt)
-                throw new InvalidOperationException("The remote deletion receipt did not preserve the original request time.");
-            if (status is { State: "complete", CompletedAt: { } completed } && completed >= status.RequestedAt)
-                return;
-            if (status is not { State: "pending", CompletedAt: null })
-                throw new InvalidOperationException("The deletion status returned an invalid state transition.");
-            await Task.Delay(TimeSpan.FromSeconds(2), stop);
-        }
+        Console.WriteLine("C# account export, single player save, deletion cooldown and cancellation verified across hosts.");
     }
 
     private static async Task ExpectStatusAsync(Task request, HttpStatusCode status, string? code = null)

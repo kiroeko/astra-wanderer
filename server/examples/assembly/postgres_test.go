@@ -252,11 +252,15 @@ func enableDeletion(t *testing.T, app routes, db *sql.DB, passwords *credentials
 	return service
 }
 
-func (c testClient) deleteAccount(t *testing.T, service *deletion.Service, account identity.Session) {
+func (c testClient) deleteAccount(t *testing.T, db *sql.DB, service *deletion.Service, account identity.Session) {
 	t.Helper()
 	key, _ := credentials.NewToken()
 	body := `{"confirm_account_id":"` + account.ID + `","deletion_key":"` + key + `","password":"` + testPassword + `"}`
 	c.request(t, http.MethodDelete, "/v1/accounts/me", account.AccessToken, body, http.StatusAccepted, nil)
+	if _, err := db.ExecContext(c.ctx, `UPDATE account_deletions SET purge_after = statement_timestamp(),
+		cancel_until = statement_timestamp() WHERE account_id = $1`, account.ID); err != nil {
+		t.Fatal(err)
+	}
 	if err := service.ProcessNext(c.ctx); err != nil {
 		t.Fatal(err)
 	}

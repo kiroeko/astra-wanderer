@@ -12,11 +12,13 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/subscriptions"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/trades"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/updates"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/deletion"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/gameaccess"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/announcements"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/realtime/presence"
@@ -26,9 +28,6 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/results"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
-
-// OperatorAction identifies the audit entry preserved after account deletion.
-const OperatorAction = "delete_player_account"
 
 type PurgeData func(context.Context, *sql.Tx, string) error
 
@@ -44,10 +43,7 @@ func FullPlatformEffects(retireGuild, game PurgeData, evict func(context.Context
 }
 
 func revokeDepartingAccount(ctx context.Context, tx *sql.Tx, account string) error {
-	if err := retireLinkedCredentials(ctx, tx, account); err != nil {
-		return err
-	}
-	if err := presence.RetireAccountTx(ctx, tx, account); err != nil {
+	if _, err := gameaccess.RevokeAccountGameSessionsTx(ctx, tx, account); err != nil {
 		return err
 	}
 	return inbox.AccountRetiringTx(ctx, tx, account)
@@ -154,6 +150,9 @@ func purgeAccountEconomy(ctx context.Context, tx *sql.Tx, account string, ids []
 	if err := assets.PurgeCharactersTx(ctx, tx, ids); err != nil {
 		return err
 	}
+	if err := subscriptions.RetireAccountTx(ctx, tx, account); err != nil {
+		return err
+	}
 	if err := results.RetireRoomRewardRecipientsTx(ctx, tx, ids); err != nil {
 		return err
 	}
@@ -166,11 +165,8 @@ func purgeAccountEconomy(ctx context.Context, tx *sql.Tx, account string, ids []
 	if err := tournaments.RetireCharactersTx(ctx, tx, ids); err != nil {
 		return err
 	}
-	if err := characters.RecordDeletedIDs(ctx, tx, ids); err != nil {
-		return err
-	}
 	if err := updates.ScrubCombinedUpdateReceiptsTx(ctx, tx, account, ids); err != nil {
 		return err
 	}
-	return staff.AnonymizeAccountHistoryTx(ctx, tx, account, ids, OperatorAction)
+	return staff.RetireAccountHistoryTx(ctx, tx, account, ids)
 }
