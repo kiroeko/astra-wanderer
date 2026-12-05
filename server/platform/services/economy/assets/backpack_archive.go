@@ -151,8 +151,9 @@ func (w Writer) RestoreBackpack(ctx context.Context, archive BackpackArchive) er
 	}
 	for _, message := range slices.Backward(archive.Mail) {
 		var id int64
-		if err := w.tx.QueryRowContext(ctx, `INSERT INTO asset_mail (character_id,source,created_at,expires_at) VALUES ($1,$2,$3,$4) RETURNING id`,
-			w.character, message.Source, message.SentAt, message.ExpiresAt).Scan(&id); err != nil {
+		if err := w.tx.QueryRowContext(ctx, `INSERT INTO asset_mail (character_id,source,title,body,created_at,expires_at)
+			VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+			w.character, message.Source, message.Title, message.Body, message.SentAt, message.ExpiresAt).Scan(&id); err != nil {
 			return err
 		}
 		for _, line := range message.Attachments {

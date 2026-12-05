@@ -16,7 +16,7 @@
 | --- | --- |
 | `GET /v1/player-save/inventory` | 返回 `items`、`equipment`、各类 `categories` 的已用格和上限、以及 `currencies` 余额。装备列表按实例返回 ID、物品键、类别和等级。 |
 | `POST /v1/player-save/inventory/destroy` | 提交 `item` 和 `quantity` 销毁指定数量，或提交 `equipment` 销毁单件实例。必填 `Idempotency-Key`。销毁装备时在同一事务清空引用它的角色装备槽。 |
-| `GET /v1/player-save/mail` | 每页至多 50 封，按最新先返回。使用上一页最后的邮件 ID 作 `before` 查询更早的邮件。每封邮件可带一个 `expires_at`，适用于附件全集。 |
+| `GET /v1/player-save/mail` | 每页至多 50 封，按最新先返回。使用上一页最后的邮件 ID 作 `before` 查询更早的邮件。每封邮件含纯文字 `title` 和 `body`，可带一个适用于全部附件的 `expires_at`。 |
 | `POST /v1/player-save/mail/{mail}/claim` | 整封附件能容纳时一次入账，返回 `items` 与 `currencies`。容量不足返回 `inventory_full`，原封保留。必填 `Idempotency-Key`，同键重试返回首次成功的结果。 |
 | `DELETE /v1/player-save/mail/{mail}` | 剩余有效附件全部领完后可删除，成功返回 204。 |
 
@@ -28,4 +28,6 @@
 
 五星光锥、五星圣物、货币和重要物品长期保留。其余附件从寄出起有效 30 天。有两种期限时，各用一封邮件。期限保存到邮件记录。运行维护和邮件接口按该期限处理过期。运营的 `by_mail` 补发沿用相同的分封规则和审计事务。[运营资产接口](BACKEND.md)
 
-当前 v1 的账号档案在 `game_data.player_save.backpack` 保存账号的余额、库存、装备实例与待领附件。恢复保留装备实例 ID 和附件有效期，邮件由目标账号取得新 ID。此版使用由当前 v1 初始化的空开发库。[数据与归属](DATA.md) · [共享背包和附件 PostgreSQL 验收](../../server/game/inventory_postgres_test.go)
+溢出邮件可以按发放来源使用 `gameplay.inventory.mail_templates` 中的 `title` 和 `body`，例如 `quest` 对应任务奖励。运营补偿请求使用 `by_mail: true`，可以同时提交 `mail_text` 的 `title`、`body`。运营台在勾选通过游戏内邮件发放后提供这两个字段。标题限 100 字符，正文限 2,000 字符，支持换行。分封使用同一份正文，原请求重放保存的邮件内容。
+
+当前 v1 的账号档案在 `game_data.player_save.backpack` 保存账号的余额、库存、装备实例、邮件内容与待领附件。恢复保留装备实例 ID、邮件内容和附件有效期，邮件由目标账号取得新 ID。此版使用由当前 v1 初始化的空开发库。[数据与归属](DATA.md) · [共享背包和附件 PostgreSQL 验收](../../server/game/inventory_postgres_test.go)

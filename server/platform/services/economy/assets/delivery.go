@@ -67,17 +67,19 @@ func authoredReward(credits WalletAmounts, items []ItemStack) (RewardBundle, err
 }
 
 func (w Writer) Deliver(ctx context.Context, primary, source, receipt string, reward RewardBundle) (Delivery, error) {
-	return w.deliver(ctx, primary, source, receipt, reward, false)
+	return w.deliver(ctx, primary, source, receipt, reward, false, nil)
 }
 
-func (w Writer) deliver(ctx context.Context, primary, source, receipt string, reward RewardBundle, mailOnly bool) (Delivery, error) {
-	if w.tx == nil || !ValidCurrency(primary) || !validReceipt(source, receipt) || !validReward(reward) || mailOnly && !w.shared {
+func (w Writer) deliver(ctx context.Context, primary, source, receipt string, reward RewardBundle, mailOnly bool, mailText *MailText) (Delivery, error) {
+	if w.tx == nil || !ValidCurrency(primary) || !validReceipt(source, receipt) || !validReward(reward) || mailOnly && !w.shared ||
+		mailText != nil && (!mailOnly || !mailText.valid()) {
 		return Delivery{}, ErrInvalid
 	}
 	request := struct {
 		RewardBundle
-		ByMail bool `json:"by_mail,omitempty"`
-	}{reward, mailOnly}
+		ByMail   bool      `json:"by_mail,omitempty"`
+		MailText *MailText `json:"mail_text,omitempty"`
+	}{reward, mailOnly, mailText}
 	var result Delivery
 	if found, err := w.readDelivery(ctx, source, receipt, request, &result); err != nil || found {
 		return result, err
@@ -96,7 +98,7 @@ func (w Writer) deliver(ctx context.Context, primary, source, receipt string, re
 		return Delivery{}, err
 	}
 	if mailOnly {
-		result.Mail, err = w.queueRewardMail(ctx, rules, source, lines)
+		result.Mail, err = w.queueRewardMail(ctx, rules, source, mailText, lines)
 	} else {
 		var plan rewardPlan
 		plan, err = w.planReward(ctx, rules, primary, lines, 0)
@@ -105,7 +107,7 @@ func (w Writer) deliver(ctx context.Context, primary, source, receipt string, re
 			result.RewardBundle = plan.bundle
 			err = w.applyReward(ctx, rules, source, receipt, plan)
 		case w.shared && (errors.Is(err, ErrInventoryLimit) || errors.Is(err, ErrBalanceLimit)):
-			result.Mail, err = w.queueRewardMail(ctx, rules, source, lines)
+			result.Mail, err = w.queueRewardMail(ctx, rules, source, nil, lines)
 		}
 	}
 	if err != nil {

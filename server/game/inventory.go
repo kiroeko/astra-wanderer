@@ -13,6 +13,15 @@ import (
 
 func (start PlayerStart) inventoryRules() assets.InventoryRules {
 	rules, _ := start.inventory.Normalize()
+	for source, title := range map[string]string{
+		"quest": "任务奖励", "achievement": "成就奖励", "dungeon-reward": "秘境奖励", "boss-reward": "首领奖励",
+		"collection": "探索奖励", "guard-reward": "战斗奖励", "encounter": "遭遇奖励", "shop": "商城兑换",
+		"growth-change": "养成材料返还", "character-copy": "重复角色兑换", "player-xp": "满级经验兑换", "grant": "运营补偿",
+	} {
+		if _, customized := rules.MailTemplates[source]; !customized {
+			rules.MailTemplates[source] = assets.MailText{Title: title, Body: "请在附件中领取本次发放的物品或货币。"}
+		}
+	}
 	if start.profiles.RenameItem != "" && !start.profiles.DistributeRenameItem {
 		item := rules.Definition(start.profiles.RenameItem)
 		item.GrantDisabled = true

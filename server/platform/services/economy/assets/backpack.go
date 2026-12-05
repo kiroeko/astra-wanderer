@@ -35,13 +35,14 @@ type ItemDefinition struct {
 }
 
 type InventoryRules struct {
-	Limits map[Category]int          `json:"limits"`
-	Items  map[string]ItemDefinition `json:"items"`
+	Limits        map[Category]int          `json:"limits"`
+	Items         map[string]ItemDefinition `json:"items"`
+	MailTemplates map[string]MailText       `json:"mail_templates,omitempty"`
 }
 
 func DefaultInventoryRules() InventoryRules {
 	return InventoryRules{Limits: map[Category]int{LightCone: 3000, Relic: 5000, Important: 1000, Material: 5000, Food: 2000},
-		Items: make(map[string]ItemDefinition)}
+		Items: make(map[string]ItemDefinition), MailTemplates: make(map[string]MailText)}
 }
 
 func (input InventoryRules) Normalize() (InventoryRules, error) {
@@ -60,6 +61,13 @@ func (input InventoryRules) Normalize() (InventoryRules, error) {
 		}
 		item.EquipmentData = append(json.RawMessage(nil), item.EquipmentData...)
 		rules.Items[key] = item
+	}
+	for source, text := range input.MailTemplates {
+		text = text.normalized()
+		if !validLedgerKey(source, 16) || !text.valid() {
+			return InventoryRules{}, fmt.Errorf("invalid mail template for %q", source)
+		}
+		rules.MailTemplates[source] = text
 	}
 	return rules, nil
 }
@@ -85,10 +93,15 @@ func ConfigureInventory(ctx context.Context, db *sql.DB, input InventoryRules) e
 	if err != nil {
 		return err
 	}
+	mailTemplates, err := json.Marshal(rules.MailTemplates)
+	if err != nil {
+		return err
+	}
 	_, err = postgres.InTx(ctx, db, func(tx *sql.Tx) (struct{}, error) {
-		changed, err := tx.ExecContext(ctx, `INSERT INTO asset_inventory_settings (limits,items) VALUES ($1::jsonb,$2::jsonb)
-			ON CONFLICT (singleton) DO UPDATE SET limits=EXCLUDED.limits, items=EXCLUDED.items
-			WHERE (asset_inventory_settings.limits,asset_inventory_settings.items) IS DISTINCT FROM (EXCLUDED.limits,EXCLUDED.items)`, limits, items)
+		changed, err := tx.ExecContext(ctx, `INSERT INTO asset_inventory_settings (limits,items,mail_templates) VALUES ($1::jsonb,$2::jsonb,$3::jsonb)
+			ON CONFLICT (singleton) DO UPDATE SET limits=EXCLUDED.limits, items=EXCLUDED.items, mail_templates=EXCLUDED.mail_templates
+			WHERE (asset_inventory_settings.limits,asset_inventory_settings.items,asset_inventory_settings.mail_templates)
+			IS DISTINCT FROM (EXCLUDED.limits,EXCLUDED.items,EXCLUDED.mail_templates)`, limits, items, mailTemplates)
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -153,12 +166,12 @@ func InventoryOwner(ctx context.Context, query inventoryOwnerReader, character s
 }
 
 func readInventoryRules(ctx context.Context, query inventoryReader, lock bool) (InventoryRules, error) {
-	statement := `SELECT limits,items FROM asset_inventory_settings WHERE singleton`
+	statement := `SELECT limits,items,mail_templates FROM asset_inventory_settings WHERE singleton`
 	if lock {
 		statement += ` FOR SHARE`
 	}
-	var limits, items []byte
-	err := query.QueryRowContext(ctx, statement).Scan(&limits, &items)
+	var limits, items, mailTemplates []byte
+	err := query.QueryRowContext(ctx, statement).Scan(&limits, &items, &mailTemplates)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DefaultInventoryRules(), nil
 	}
@@ -169,6 +182,9 @@ func readInventoryRules(ctx context.Context, query inventoryReader, lock bool) (
 	if err := json.Unmarshal(limits, &rules.Limits); err != nil {
 		return InventoryRules{}, err
 	}
-	err = json.Unmarshal(items, &rules.Items)
+	if err := json.Unmarshal(items, &rules.Items); err != nil {
+		return InventoryRules{}, err
+	}
+	err = json.Unmarshal(mailTemplates, &rules.MailTemplates)
 	return rules, err
 }

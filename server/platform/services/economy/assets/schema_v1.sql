@@ -6,7 +6,8 @@ CREATE TABLE asset_backpacks (
 CREATE TABLE asset_inventory_settings (
     singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
     limits JSONB NOT NULL,
-    items JSONB NOT NULL
+    items JSONB NOT NULL,
+    mail_templates JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(mail_templates) = 'object')
 );
 
 CREATE TABLE wallets (
@@ -45,6 +46,8 @@ CREATE TABLE asset_mail (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
     source VARCHAR(16) COLLATE "C" NOT NULL,
+    title VARCHAR(100) NOT NULL CHECK (char_length(title) > 0),
+    body VARCHAR(2000) NOT NULL CHECK (char_length(body) > 0),
     created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     expires_at TIMESTAMPTZ(6),
     CHECK (expires_at IS NULL OR expires_at = created_at + interval '720 hours')
@@ -80,6 +83,7 @@ CREATE TABLE operator_grants (
     quantity BIGINT NOT NULL,
     reason VARCHAR(512) NOT NULL,
     by_mail BOOLEAN NOT NULL DEFAULT FALSE,
+    mail_text JSONB CHECK (mail_text IS NULL OR (by_mail AND jsonb_typeof(mail_text) = 'object')),
     delivery JSONB,
     created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     CONSTRAINT operator_grants_request UNIQUE (character_id, request_key),

@@ -5,7 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -18,11 +21,28 @@ type Attachment struct {
 }
 
 type Mail struct {
-	ID          int64        `json:"id,string"`
-	Source      string       `json:"source"`
+	ID     int64  `json:"id,string"`
+	Source string `json:"source"`
+	MailText
 	SentAt      time.Time    `json:"sent_at"`
 	ExpiresAt   *time.Time   `json:"expires_at,omitempty"`
 	Attachments []Attachment `json:"attachments"`
+}
+
+type MailText struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+}
+
+func (text MailText) normalized() MailText {
+	return MailText{Title: strings.TrimSpace(text.Title), Body: strings.TrimSpace(strings.ReplaceAll(text.Body, "\r\n", "\n"))}
+}
+
+func (text MailText) valid() bool {
+	return text == text.normalized() && text.Title != "" && text.Body != "" && utf8.ValidString(text.Title) && utf8.ValidString(text.Body) &&
+		utf8.RuneCountInString(text.Title) <= 100 && utf8.RuneCountInString(text.Body) <= 2000 &&
+		!strings.ContainsFunc(text.Title, unicode.IsControl) &&
+		!strings.ContainsFunc(text.Body, func(r rune) bool { return r != '\n' && r != '\t' && unicode.IsControl(r) })
 }
 
 const mailLimit = 50
@@ -33,7 +53,8 @@ func permanentAttachment(category Category, rarity int) bool {
 }
 
 func (message Mail) valid() bool {
-	if message.ID <= 0 || message.SentAt.IsZero() || !validLedgerKey(message.Source, 16) || len(message.Attachments) > 128+MaxWalletCurrencies ||
+	if message.ID <= 0 || message.SentAt.IsZero() || !validLedgerKey(message.Source, 16) || !message.MailText.valid() ||
+		len(message.Attachments) > 128+MaxWalletCurrencies ||
 		message.ExpiresAt != nil && !message.ExpiresAt.Equal(message.SentAt.Add(attachmentLifetime)) {
 		return false
 	}
@@ -64,7 +85,13 @@ func (message Mail) valid() bool {
 	return true
 }
 
-func (w Writer) queueRewardMail(ctx context.Context, rules InventoryRules, source string, lines []Attachment) ([]Mail, error) {
+func (w Writer) queueRewardMail(ctx context.Context, rules InventoryRules, source string, text *MailText, lines []Attachment) ([]Mail, error) {
+	content := rules.MailTemplates[source]
+	if text != nil {
+		content = *text
+	} else if content == (MailText{}) {
+		content = MailText{Title: "Reward delivery", Body: "Your reward is available in the attachments."}
+	}
 	var longTerm, temporary []Attachment
 	for _, line := range lines {
 		if permanentAttachment(line.Category, rules.Definition(line.Key).Rarity) {
@@ -78,10 +105,10 @@ func (w Writer) queueRewardMail(ctx context.Context, rules InventoryRules, sourc
 		if len(attachments) == 0 {
 			continue
 		}
-		message := Mail{Source: source, Attachments: attachments}
-		if err := w.tx.QueryRowContext(ctx, `INSERT INTO asset_mail (character_id,source,expires_at)
-			VALUES ($1,$2,CASE WHEN $3::boolean THEN statement_timestamp()+interval '720 hours' END)
-			RETURNING id,created_at,expires_at`, w.character, source, index == 0).Scan(&message.ID, &message.SentAt, &message.ExpiresAt); err != nil {
+		message := Mail{Source: source, MailText: content, Attachments: attachments}
+		if err := w.tx.QueryRowContext(ctx, `INSERT INTO asset_mail (character_id,source,title,body,expires_at)
+			VALUES ($1,$2,$3,$4,CASE WHEN $5::boolean THEN statement_timestamp()+interval '720 hours' END)
+			RETURNING id,created_at,expires_at`, w.character, source, content.Title, content.Body, index == 0).Scan(&message.ID, &message.SentAt, &message.ExpiresAt); err != nil {
 			return nil, err
 		}
 		message.useUTC()
@@ -113,9 +140,9 @@ func (message *Mail) useUTC() {
 
 func ReadMail(ctx context.Context, query inventoryReader, character string, before int64) ([]Mail, error) {
 	rows, err := query.QueryContext(ctx, `WITH page AS (
-		SELECT id,source,created_at,expires_at FROM asset_mail WHERE character_id=$1 AND ($2::bigint=0 OR id<$2)
+		SELECT id,source,title,body,created_at,expires_at FROM asset_mail WHERE character_id=$1 AND ($2::bigint=0 OR id<$2)
 		ORDER BY id DESC LIMIT $3
-	) SELECT m.id,m.source,m.created_at,m.expires_at,l.category,l.asset_key,l.quantity::text
+	) SELECT m.id,m.source,m.title,m.body,m.created_at,m.expires_at,l.category,l.asset_key,l.quantity::text
 	FROM page m LEFT JOIN asset_mail_lines l ON l.mail_id=m.id AND (m.expires_at IS NULL OR m.expires_at>statement_timestamp())
 	ORDER BY m.id DESC,l.category,l.asset_key`, character, before, mailLimit)
 	if err != nil {
@@ -126,7 +153,7 @@ func ReadMail(ctx context.Context, query inventoryReader, character string, befo
 	for rows.Next() {
 		var message Mail
 		var category, key, quantity sql.NullString
-		if err := rows.Scan(&message.ID, &message.Source, &message.SentAt, &message.ExpiresAt, &category, &key, &quantity); err != nil {
+		if err := rows.Scan(&message.ID, &message.Source, &message.Title, &message.Body, &message.SentAt, &message.ExpiresAt, &category, &key, &quantity); err != nil {
 			return nil, err
 		}
 		if len(mail) == 0 || mail[len(mail)-1].ID != message.ID {

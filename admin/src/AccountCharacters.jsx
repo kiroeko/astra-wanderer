@@ -205,6 +205,7 @@ function AssetReceipt({ entry, expanded, toggle }) {
 function AssetGrantForm({ character, path, action, setError, shared }) {
   const { t, number } = useLocale();
   const [rows, setRows] = useState([0]);
+  const [sendMail, setSendMail] = useState(false);
   const nextRow = useRef(1);
 
   function requestGrant(event) {
@@ -234,6 +235,7 @@ function AssetGrantForm({ character, path, action, setError, shared }) {
     const reason = String(fields.get('reason')).trim();
     const requestKey = String(fields.get('request')).trim();
     const byMail = fields.has('by_mail');
+    const mailText = byMail ? { title: String(fields.get('mail_title')).trim(), body: String(fields.get('mail_body')).trim() } : null;
     if (!Number.isInteger(quantity) || quantity < 0 || quantity > maxGrantAmount ||
         (key ? !assetKey.test(key) || quantity === 0 : quantity > 0)) {
       setError({ key: 'grant.invalidItem' });
@@ -247,6 +249,10 @@ function AssetGrantForm({ character, path, action, setError, shared }) {
       setError({ key: 'grant.invalidReference' });
       return;
     }
+    if (mailText && (!mailText.title || !mailText.body)) {
+      setError({ key: 'grant.invalidMailText' });
+      return;
+    }
 
     setError(null);
     const assets = [...currencies].map(([currency, amount]) => t('economy.quantity', {
@@ -258,7 +264,8 @@ function AssetGrantForm({ character, path, action, setError, shared }) {
       target: { key: byMail ? 'grant.reviewMailTarget' : 'grant.reviewTarget', values: { name: character.name, assets: assets.join(', '), reason } },
       path: path + '/grants',
       method: 'POST',
-      body: { currencies: Object.fromEntries(currencies), item: { key, quantity }, reason, ...(byMail ? { by_mail: true } : {}) },
+      body: { currencies: Object.fromEntries(currencies), item: { key, quantity }, reason,
+        ...(mailText ? { by_mail: true, mail_text: mailText } : {}) },
       requestKey,
       onSuccess: (receipt) => ({ key: receipt.delivery?.mail?.length ? 'grant.savedMail' : 'grant.saved',
         values: { id: receipt.id, mail: receipt.delivery?.mail?.map((message) => message.id).join(', ') } }),
@@ -281,9 +288,13 @@ function AssetGrantForm({ character, path, action, setError, shared }) {
       <label>{t('economy.itemKey')}<input name="item" pattern={assetKeyPattern} maxLength={64} /></label>
       <label>{t('grant.itemCount')}<input name="quantity" type="number" min="0" max={maxGrantAmount} step="1" defaultValue="0" required /></label>
       <label>{t('grant.reason')}<input name="reason" maxLength={512} required /></label>
-      {shared && <label><input type="checkbox" name="by_mail" />{t('grant.byMail')}</label>}
-      <button className="primary">{t('grant.review')}</button>
+      {shared && <label><input type="checkbox" name="by_mail" checked={sendMail} onChange={(event) => setSendMail(event.target.checked)} />{t('grant.byMail')}</label>}
     </div>
+    {shared && sendMail && <div className="inline-form">
+      <label>{t('grant.mailTitle')}<input name="mail_title" maxLength={100} required /></label>
+      <label>{t('grant.mailBody')}<textarea name="mail_body" maxLength={2000} required /></label>
+    </div>}
+    <button className="primary">{t('grant.review')}</button>
   </form></section>;
 }
 

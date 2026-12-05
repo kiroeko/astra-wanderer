@@ -22,6 +22,7 @@ type Grant struct {
 	Item       ItemStack     `json:"item"`
 	Reason     string        `json:"reason"`
 	ByMail     bool          `json:"by_mail,omitempty"`
+	MailText   *MailText     `json:"mail_text,omitempty"`
 }
 
 type GrantReceipt struct {
@@ -51,21 +52,31 @@ func (grant Grant) Normalize() (Grant, error) {
 	if grant.Currencies == nil {
 		grant.Currencies = WalletAmounts{}
 	}
+	if grant.MailText != nil {
+		text := grant.MailText.normalized()
+		if !grant.ByMail || !text.valid() {
+			return Grant{}, ErrInvalid
+		}
+		grant.MailText = &text
+	}
 	return grant, nil
 }
 
-const grantColumns = "id, character_id, operator_id, request_key, currency_deltas, item_key, quantity, reason, created_at,by_mail,delivery"
+const grantColumns = "id, character_id, operator_id, request_key, currency_deltas, item_key, quantity, reason, created_at,by_mail,mail_text,delivery"
 
 func scanGrant(row interface{ Scan(...any) error }) (GrantReceipt, error) {
 	var result GrantReceipt
-	var currencies, delivery []byte
+	var currencies, mailText, delivery []byte
 	err := row.Scan(&result.ID, &result.CharacterID, &result.OperatorID, &result.RequestKey,
-		&currencies, &result.Item.Key, &result.Item.Quantity, &result.Reason, &result.At, &result.ByMail, &delivery)
+		&currencies, &result.Item.Key, &result.Item.Quantity, &result.Reason, &result.At, &result.ByMail, &mailText, &delivery)
 	if err == nil {
 		err = json.Unmarshal(currencies, &result.Currencies)
 	}
 	if err == nil && delivery != nil {
 		err = json.Unmarshal(delivery, &result.Delivery)
+	}
+	if err == nil && mailText != nil {
+		err = json.Unmarshal(mailText, &result.MailText)
 	}
 	return result, err
 }
@@ -85,7 +96,8 @@ func (w Writer) PostGrant(ctx context.Context, primaryCurrency, operator, reques
 	previous, err := scanGrant(w.tx.QueryRowContext(ctx, `SELECT `+grantColumns+` FROM operator_grants
 		WHERE character_id = $1 AND request_key = $2`, w.character, request))
 	if err == nil {
-		if previous.Item != input.Item || previous.Reason != input.Reason || previous.ByMail != input.ByMail || !maps.Equal(previous.Currencies, input.Currencies) {
+		if previous.Item != input.Item || previous.Reason != input.Reason || previous.ByMail != input.ByMail ||
+			!maps.Equal(previous.Currencies, input.Currencies) || !sameMailText(previous.MailText, input.MailText) {
 			return GrantReceipt{}, false, ErrReceiptConflict
 		}
 		return previous, false, nil
@@ -98,7 +110,13 @@ func (w Writer) PostGrant(ctx context.Context, primaryCurrency, operator, reques
 	if err != nil {
 		return GrantReceipt{}, false, err
 	}
-	var deliveryJSON []byte
+	var deliveryJSON, mailText []byte
+	if input.MailText != nil {
+		mailText, err = json.Marshal(input.MailText)
+		if err != nil {
+			return GrantReceipt{}, false, err
+		}
+	}
 	if w.shared {
 		var items []ItemStack
 		if input.Item.Quantity > 0 {
@@ -108,7 +126,7 @@ func (w Writer) PostGrant(ctx context.Context, primaryCurrency, operator, reques
 		if err != nil {
 			return GrantReceipt{}, false, err
 		}
-		delivery, err := w.deliver(ctx, primaryCurrency, "grant", id, reward, input.ByMail)
+		delivery, err := w.deliver(ctx, primaryCurrency, "grant", id, reward, input.ByMail, input.MailText)
 		if err != nil {
 			return GrantReceipt{}, false, err
 		}
@@ -122,8 +140,15 @@ func (w Writer) PostGrant(ctx context.Context, primaryCurrency, operator, reques
 		return GrantReceipt{}, false, err
 	}
 	receipt, err := scanGrant(w.tx.QueryRowContext(ctx, `INSERT INTO operator_grants
-		(id, character_id, operator_id, request_key, currency_deltas, item_key, quantity, reason,by_mail,delivery)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8,$9,$10::jsonb) RETURNING `+grantColumns,
-		id, w.character, operator, request, currencies, input.Item.Key, input.Item.Quantity, input.Reason, input.ByMail, deliveryJSON))
+		(id, character_id, operator_id, request_key, currency_deltas, item_key, quantity, reason,by_mail,mail_text,delivery)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8,$9,$10::jsonb,$11::jsonb) RETURNING `+grantColumns,
+		id, w.character, operator, request, currencies, input.Item.Key, input.Item.Quantity, input.Reason, input.ByMail, mailText, deliveryJSON))
 	return receipt, err == nil, err
+}
+
+func sameMailText(a, b *MailText) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }

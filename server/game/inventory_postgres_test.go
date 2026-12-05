@@ -37,11 +37,12 @@ func TestPostgresSharedBackpackAndMail(t *testing.T) {
 	ore, filler, a, b, food := "ore-"+suffix, "filler-"+suffix, "a-"+suffix, "b-"+suffix, "food-"+suffix
 	cone4, cone5, relic4, relic5 := "cone4-"+suffix, "cone5-"+suffix, "relic4-"+suffix, "relic5-"+suffix
 	task, keepsake := "task-"+suffix, "keepsake-"+suffix
+	template := assets.MailText{Title: "Exploration rewards", Body: "The whole reward is ready in the attachments."}
 	rules := assets.InventoryRules{Limits: map[assets.Category]int{assets.Material: 3, assets.Important: 1, assets.LightCone: 2}, Items: map[string]assets.ItemDefinition{
 		food: {Category: assets.Food}, cone4: {Category: assets.LightCone, Rarity: 4}, cone5: {Category: assets.LightCone, Rarity: 5},
 		relic4: {Category: assets.Relic, Rarity: 4}, relic5: {Category: assets.Relic, Rarity: 5},
 		task: {Category: assets.Important}, keepsake: {Category: assets.Important, Protected: true},
-	}}
+	}, MailTemplates: map[string]assets.MailText{"inventory-test": template}}
 	start, err := (PlayerStart{}).WithInventory(&rules, DefaultGrowthRules())
 	if err != nil {
 		t.Fatal(err)
@@ -110,6 +111,9 @@ func TestPostgresSharedBackpackAndMail(t *testing.T) {
 		t.Fatalf("whole reward did not move to mail: %+v", result)
 	}
 	expiring, durable := result.Mail[0], result.Mail[1]
+	if expiring.MailText != template || durable.MailText != template {
+		t.Fatalf("split mail did not use the configured text: %+v", result.Mail)
+	}
 	assertAttachments := func(mail assets.Mail, expected map[string]uint64) {
 		t.Helper()
 		actual := make(map[string]uint64)
@@ -171,6 +175,11 @@ func TestPostgresSharedBackpackAndMail(t *testing.T) {
 		return out.Body.Bytes()
 	}
 	request(http.MethodPost, temporaryMail+"/claim", other, "foreign", "", 404)
+	var mailbox []assets.Mail
+	if err := json.Unmarshal(request(http.MethodGet, "/v1/player-save/mail", access, "", "", 200), &mailbox); err != nil ||
+		len(mailbox) != 2 || mailbox[0].MailText != template || mailbox[1].MailText != template {
+		t.Fatalf("mail text did not reach the player's inbox: %+v (%v)", mailbox, err)
+	}
 	request(http.MethodDelete, temporaryMail, access, "", "", 409)
 	request(http.MethodPost, temporaryMail+"/claim", access, "claim-temporary", "", 409)
 	request(http.MethodPost, durableMail+"/claim", access, "claim-durable", "", 409)
@@ -209,7 +218,8 @@ func TestPostgresSharedBackpackAndMail(t *testing.T) {
 	}
 	messages, err := assets.ReadMail(ctx, store.DB(), visitor.ID, 0)
 	if err != nil || len(messages) != 2 || messages[0].ID == durable.ID || messages[0].ExpiresAt != nil ||
-		messages[1].ID == expiring.ID || messages[1].ExpiresAt == nil || !messages[1].ExpiresAt.Equal(*expiring.ExpiresAt) {
+		messages[1].ID == expiring.ID || messages[1].ExpiresAt == nil || !messages[1].ExpiresAt.Equal(*expiring.ExpiresAt) ||
+		messages[0].MailText != template || messages[1].MailText != template {
 		t.Fatalf("archive lost envelope identity or expiry: %+v (%v)", messages, err)
 	}
 	if _, err := store.DB().ExecContext(ctx, `UPDATE asset_mail SET created_at=statement_timestamp()-interval '721 hours',
@@ -259,13 +269,21 @@ func TestPostgresSharedBackpackAndMail(t *testing.T) {
 			return receipt, err
 		})
 	}
-	input := assets.Grant{Currencies: assets.WalletAmounts{"compensation": 5}, Reason: "Compensation fixture", ByMail: true}
+	compensation := assets.MailText{Title: "Travel compensation", Body: "Your route was interrupted.\nPlease accept these tokens."}
+	input := assets.Grant{Currencies: assets.WalletAmounts{"compensation": 5}, Reason: "Compensation fixture", ByMail: true, MailText: &compensation}
 	firstGrant, err := grant("compensation", input)
 	secondGrant, again := grant("compensation", input)
 	if err != nil || again != nil || firstGrant.Delivery == nil || len(firstGrant.Delivery.Mail) != 1 || !reflect.DeepEqual(firstGrant, secondGrant) ||
-		assertBag(owner.AccountID).Currencies["compensation"] != 0 {
+		firstGrant.Delivery.Mail[0].MailText != compensation || assertBag(owner.AccountID).Currencies["compensation"] != 0 {
 		t.Fatalf("mailed compensation entered the bag or changed on retry: %+v %+v (%v %v)", firstGrant, secondGrant, err, again)
 	}
+	changed := compensation
+	changed.Body = "Different message"
+	input.MailText = &changed
+	if _, err := grant("compensation", input); err != assets.ErrReceiptConflict {
+		t.Fatalf("grant retry changed only the mail text: %v", err)
+	}
+	input.MailText = nil
 	input.ByMail = false
 	if _, err := grant("compensation", input); err != assets.ErrReceiptConflict {
 		t.Fatalf("grant retry changed its delivery method: %v", err)
