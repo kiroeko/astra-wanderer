@@ -163,7 +163,7 @@ func (d DungeonRule) Compile(layout *exploration.Layout, start PlayerStart, layo
 				return nil, fmt.Errorf("invalid dungeon quest unlock %q", unlock.Quest)
 			}
 		} else if unlock.Objective != "" {
-			if !slices.ContainsFunc(start.objectives, func(objective ObjectiveDefinition) bool { return objective.Key == unlock.Objective }) ||
+			if !start.objectives.Contains(unlock.Objective) ||
 				unlock.Entrance != "" || unlock.Cost != nil {
 				return nil, fmt.Errorf("invalid dungeon objective unlock %q", unlock.Objective)
 			}

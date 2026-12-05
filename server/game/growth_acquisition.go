@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"math"
 
+	"github.com/kiroeko/astra-wanderer/server/game/objectives"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
@@ -74,12 +75,12 @@ func (s *Service) recordCharacterAcquisition(ctx context.Context, tx *sql.Tx, ac
 		if err := grantAffinityCosmetics(ctx, tx, s.profiles, account, spec.AffinityUnlocks, 1); err != nil {
 			return acquisitionReceipt{}, err
 		}
-		if s.objectives.tracksState(objectiveOwnedCharacters) {
+		if s.objectives.TracksState(objectives.OwnedCharacters) {
 			var owned int
 			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM characters WHERE account_id=$1`, account).Scan(&owned); err != nil {
 				return acquisitionReceipt{}, err
 			}
-			if err := s.objectives.recordState(ctx, tx, account, objectiveOwnedCharacters, owned); err != nil {
+			if err := s.objectives.RecordStateTx(ctx, tx, account, objectives.OwnedCharacters, owned); err != nil {
 				return acquisitionReceipt{}, err
 			}
 		}

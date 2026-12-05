@@ -9,6 +9,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -106,7 +107,7 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 				return postgres.ErrConflict
 			}
 			if formation.Dungeon == nil {
-				current, err := saveRoomFormation(ctx, tx, profile.AccountID, formation)
+				current, err := formations.ApplyRoomTx(ctx, tx, profile.AccountID, formation)
 				if err != nil || !current {
 					return err
 				}

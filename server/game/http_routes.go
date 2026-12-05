@@ -5,6 +5,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/mail"
+	"github.com/kiroeko/astra-wanderer/server/game/profile"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 )
 
@@ -33,7 +34,7 @@ func (s *Service) RegisterRoutes(routes GameplayRoutes) {
 	backpack.RegisterRoutes(routes.Protect, s.Store.DB(), s.destroyBackpackEquipment)
 	mail.RegisterRoutes(routes.Protect, s.Store.DB())
 	s.stamina.RegisterRoutes(routes.Protect, s.Store.DB())
-	s.registerProfiles(routes)
+	profile.RegisterRoutes(routes.Protect, s.Store.DB(), s.profiles, s.describeShowcasedCharacter)
 	s.registerWorldVisits(routes)
 	s.registerActivities(routes)
 	s.registerDungeonParties(routes)
@@ -42,7 +43,7 @@ func (s *Service) RegisterRoutes(routes GameplayRoutes) {
 	s.registerFormations(routes)
 	s.shop.RegisterRoutes(routes.Protect, s.Store.DB())
 	s.registerQuests(routes)
-	s.registerPlayerObjectives(routes)
+	s.objectives.RegisterRoutes(routes.Protect, s.Store.DB(), s.readObjectiveState)
 	s.registerRevival(routes)
 	s.RegisterFarmRoutes(routes)
 	s.RegisterExplorationRoutes(routes)

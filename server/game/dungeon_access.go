@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -86,15 +87,7 @@ func (s *Service) dungeonUnlocked(ctx context.Context, db dungeonReader, activit
 		return unlocked, err
 	}
 	if rule.Objective != "" {
-		objective, found := s.objectives.find(rule.Objective)
-		if !found {
-			return false, nil
-		}
-		tally, err := readObjectiveTally(ctx, db, account, objective.Key)
-		if err != nil {
-			return false, err
-		}
-		return s.objectiveCompleted(ctx, db, account, objective, tally)
+		return s.objectives.Completed(ctx, db, account, rule.Objective, s.readObjectiveState)
 	}
 	err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM dungeon_unlocks WHERE account_id=$1 AND activity_key=$2)`,
 		account, activity.Key).Scan(&unlocked)
@@ -176,7 +169,7 @@ func (s *Service) unlockDungeon(w http.ResponseWriter, r *http.Request, user ide
 			return postgres.ErrInvalid
 		}
 		_, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
-			if err := lockFormationUser(ctx, tx, user); err != nil {
+			if err := formations.LockSessionTx(ctx, tx, user); err != nil {
 				return struct{}{}, err
 			}
 			return struct{}{}, run(tx)

@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/objectives"
 )
 
 func validGuardSpawnFilter(layout *exploration.Layout, sources []string) bool {
@@ -87,7 +88,7 @@ func (s *Service) recordDefeatProgress(ctx context.Context, tx *sql.Tx, rewards 
 		if len(defeat.Contributors) == 0 {
 			continue
 		}
-		if err := s.objectives.record(ctx, tx, objectiveEvent{Kind: objectiveGuardDefeat, Map: rewards.MapKey, Source: defeat.Spawn,
+		if err := s.objectives.RecordTx(ctx, tx, objectives.Event{Kind: objectives.GuardDefeat, Map: rewards.MapKey, Source: defeat.Spawn,
 			Key: rewards.DefeatKey(defeat.Guard), At: rewards.OccurredAt, Characters: defeat.Contributors}); err != nil {
 			return err
 		}

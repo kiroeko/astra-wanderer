@@ -1,7 +1,6 @@
-package game
+package profile
 
 import (
-	"context"
 	"database/sql"
 	"net/http"
 	"slices"
@@ -16,31 +15,37 @@ import (
 
 const playerProfilePermission = "accounts.profile.write"
 
-func (s *Service) RegisterProfileOperators(register httpapi.Operator) {
+type operatorProfile struct {
+	db    *sql.DB
+	rules Rules
+}
+
+func RegisterOperators(register httpapi.Operator, db *sql.DB, rules Rules) {
+	s := operatorProfile{db: db, rules: rules}
 	const path = "/v1/admin/accounts/{account}/player-profile"
 	register("PUT "+path+"/signature-reset", playerProfilePermission, s.resetPlayerSignature)
 	register("PUT "+path+"/cosmetics/{kind}/{item}", playerProfilePermission, s.grantPlayerCosmetic)
 }
 
-func (s *Service) resetPlayerSignature(w http.ResponseWriter, r *http.Request, actor identity.Identity) error {
+func (s operatorProfile) resetPlayerSignature(w http.ResponseWriter, r *http.Request, actor identity.Identity) error {
 	return s.modifyPlayerProfile(w, r, actor, "reset_player_signature", nil, func(tx *sql.Tx, account string) error {
 		_, err := tx.ExecContext(r.Context(), "UPDATE player_profiles SET signature='' WHERE account_id=$1", account)
 		return err
 	})
 }
 
-func (s *Service) grantPlayerCosmetic(w http.ResponseWriter, r *http.Request, actor identity.Identity) error {
+func (s operatorProfile) grantPlayerCosmetic(w http.ResponseWriter, r *http.Request, actor identity.Identity) error {
 	kind, item := r.PathValue("kind"), r.PathValue("item")
 	input := struct {
 		Kind string `json:"kind"`
 		Item string `json:"item"`
 	}{kind, item}
 	return s.modifyPlayerProfile(w, r, actor, "grant_player_cosmetic", input, func(tx *sql.Tx, account string) error {
-		return s.profiles.grant(r.Context(), tx, account, kind, item)
+		return s.rules.UnlockTx(r.Context(), tx, account, kind, item)
 	})
 }
 
-func (s *Service) modifyPlayerProfile(w http.ResponseWriter, r *http.Request, actor identity.Identity, action string, change any,
+func (s operatorProfile) modifyPlayerProfile(w http.ResponseWriter, r *http.Request, actor identity.Identity, action string, change any,
 	apply func(*sql.Tx, string) error) error {
 	account := r.PathValue("account")
 	if !keys.Valid(account, 64) || account == actor.ID {
@@ -69,22 +74,16 @@ func (s *Service) modifyPlayerProfile(w http.ResponseWriter, r *http.Request, ac
 		if err := identity.LockAccessSession(ctx, tx, actor, hash); err != nil {
 			return err
 		}
-		_, err := readPlayerCard(ctx, tx, account)
+		_, err := ReadCard(ctx, tx, account)
 		return err
 	}
-	receipt, err := staff.RecordChangeWithFingerprint(ctx, s.Store.DB(), actor, playerProfilePermission,
+	receipt, err := staff.RecordChangeWithFingerprint(ctx, s.db, actor, playerProfilePermission,
 		r.Header.Get("Idempotency-Key"), action, account, input.Reason, change, nil, nil,
-		func(tx *sql.Tx) (PlayerProfileCard, error) {
+		func(tx *sql.Tx) (Card, error) {
 			if err := apply(tx, account); err != nil {
-				return PlayerProfileCard{}, err
+				return Card{}, err
 			}
-			return readPlayerCard(ctx, tx, account)
+			return ReadCard(ctx, tx, account)
 		}, guard)
 	return httpjson.OK(w, receipt, err)
-}
-
-// Profile configuration is part of the game catalog. Moderators can only
-// grant cosmetics registered in that catalog.
-func (s *Service) UnlockProfileCosmeticTx(ctx context.Context, tx *sql.Tx, account, kind, item string) error {
-	return s.profiles.grant(ctx, tx, account, kind, item)
 }

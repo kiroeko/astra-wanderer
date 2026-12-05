@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -24,7 +25,7 @@ type QuestReward struct {
 func (r QuestReward) valid() bool {
 	return (len(r.Items) != 0 || len(r.Currencies) != 0 || r.CharacterTemplate != "") &&
 		(r.CharacterTemplate == "" || keys.Valid(r.CharacterTemplate, 64)) &&
-		(len(r.Items) == 0 || validRewardItems(r.Items)) &&
+		(len(r.Items) == 0 || backpack.ValidRewardItems(r.Items)) &&
 		(len(r.Currencies) == 0 || assets.ValidBundle(r.Currencies, assets.ItemStack{}))
 }
 

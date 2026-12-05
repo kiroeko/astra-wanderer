@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
@@ -58,7 +59,7 @@ func (s *Service) PrepareDungeonWorldDeparture(ctx context.Context, room directo
 			return postgres.ErrConflict
 		}
 		seat, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (admission.WorldSeat, error) {
-			if err := lockFormationUser(ctx, tx, caller); err != nil {
+			if err := formations.LockSessionTx(ctx, tx, caller); err != nil {
 				return admission.WorldSeat{}, err
 			}
 			if err := s.checkDungeonMember(ctx, tx, activity, caller.ID, time.Now()); err != nil {
@@ -116,7 +117,7 @@ func (s *Service) resumeAfterDungeon(ctx context.Context, user identity.Identity
 		return PlayerSave{}, errDungeonReturnPending
 	}
 	return postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (PlayerSave, error) {
-		if err := lockFormationUser(ctx, tx, user); err != nil {
+		if err := formations.LockSessionTx(ctx, tx, user); err != nil {
 			return PlayerSave{}, err
 		}
 		current, err := readPlayerSave(ctx, tx, user.ID)

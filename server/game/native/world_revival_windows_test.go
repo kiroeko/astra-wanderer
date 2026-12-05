@@ -19,6 +19,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
@@ -112,7 +113,7 @@ func TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps(t *testing.T) {
 	var visitorWorld struct{ Grant admission.Grant }
 	request(http.MethodPost, "/v1/player-save/continue", visitor.AccessToken, "", struct{}{}, &visitorWorld, http.StatusOK)
 	originalLink, originalConn, originalWelcome := joinCampaignFixture(t, ctx, client, visitorWorld.Grant, nil)
-	var teams []game.Formation
+	var teams []formations.Preset
 	request(http.MethodGet, "/v1/player-save/formations", visitor.AccessToken, "", nil, &teams, http.StatusOK)
 	request(http.MethodPut, "/v1/rooms/"+visitorWorld.Grant.Room.ID+"/formation", visitor.AccessToken, "",
 		map[string]any{"character_id": visitorSave.ProtagonistID, "formation_id": teams[0].ID,

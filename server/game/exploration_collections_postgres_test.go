@@ -12,6 +12,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/objectives"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -176,11 +177,15 @@ func TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration(t *testing.T) {
 	if replay := claimOK(firstWorld, winner.character, mint, 1, false); !reflect.DeepEqual(replay, minted) {
 		t.Fatalf("gathering retry changed the original award: %+v", replay)
 	}
-	chestStatistic := ObjectiveDefinition{Kind: objectiveAchievement, Event: objectiveChest, Target: 5}
+	goals, err := (PlayerStart{}).WithObjectives([]objectives.Definition{{Key: "chests", Name: "Chests", Kind: objectives.Achievement,
+		Event: objectives.Chest, Target: 5, Reward: []assets.ItemStack{{Key: "token", Quantity: 1}}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, character := range []backend.Character{owner, visitor} {
-		facts, err := service.readObjectiveFacts(ctx, store.DB(), character.AccountID, objectiveCatalog{chestStatistic})
-		if err != nil || facts.count(chestStatistic) != 1 {
-			t.Fatalf("only the fresh chest should count toward chest achievements: %d (%v)", facts.count(chestStatistic), err)
+		views, err := goals.objectives.Views(ctx, store.DB(), character.AccountID, true, service.readObjectiveState)
+		if err != nil || len(views) != 1 || views[0].Count != 1 {
+			t.Fatalf("only the fresh chest should count toward chest achievements: %+v (%v)", views, err)
 		}
 	}
 	if _, err := claim(firstWorld, owner, mint, 2, true); !errors.Is(err, errCollectionUnavailable) {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/objectives"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -486,7 +487,7 @@ func (s *Service) advanceQuest(ctx context.Context, tx *sql.Tx, writer assets.Wr
 		if err != nil {
 			return questCursor{}, err
 		}
-		if err := s.objectives.record(ctx, tx, objectiveEvent{Kind: objectiveQuest, Map: member.Mode, Source: quest.Key,
+		if err := s.objectives.RecordTx(ctx, tx, objectives.Event{Kind: objectives.QuestCompleted, Map: member.Mode, Source: quest.Key,
 			Key: quest.Key, At: time.Now().UTC(), Account: account}); err != nil {
 			return questCursor{}, err
 		}

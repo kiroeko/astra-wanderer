@@ -21,6 +21,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -376,13 +377,13 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var empty game.Formation
+	var empty formations.Preset
 	call("/v1/player-save/formations", a.AccessToken, map[string]any{"name": "Empty", "character_ids": []string{}}, &empty, http.StatusOK)
 	call("/v1/player-save/formations", a.AccessToken, map[string]any{"name": "Duplicate", "character_ids": []string{aSave.ProtagonistID, aSave.ProtagonistID}}, nil, http.StatusBadRequest)
 	call("/v1/player-save/formations", a.AccessToken, map[string]any{"name": "Borrowed", "character_ids": []string{bSave.ProtagonistID}}, nil, http.StatusConflict)
-	var selected game.Formation
+	var selected formations.Preset
 	call("/v1/player-save/formations", a.AccessToken, map[string]any{"name": "Explorers", "character_ids": []string{aSave.ProtagonistID, otherCharacter.ID}}, &selected, http.StatusOK)
-	var presets []game.Formation
+	var presets []formations.Preset
 	call("/v1/player-save/formations", a.AccessToken, nil, &presets, http.StatusOK)
 	if len(presets) != 3 || !presets[0].Active || len(presets[0].Characters) != 1 ||
 		presets[1].ID != empty.ID || len(presets[1].Characters) != 0 || presets[2].ID != selected.ID {

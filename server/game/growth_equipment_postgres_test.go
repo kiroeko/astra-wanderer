@@ -11,6 +11,8 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/formations"
+	"github.com/kiroeko/astra-wanderer/server/game/profile"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -114,23 +116,23 @@ func TestPostgresCharacterEquipmentIsSharedByFormations(t *testing.T) {
 		t.Fatalf("crafting did not equip the character: %+v", crafted)
 	}
 	instance := crafted.Equipment[0].InstanceID
-	fieldTeam, err := readFormation(ctx, store.DB(), owner.AccountID, "")
+	fieldTeam, err := formations.Read(ctx, store.DB(), owner.AccountID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	restTeam, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (Formation, error) {
-		if err := lockFormationSave(ctx, tx, owner.AccountID); err != nil {
-			return Formation{}, err
+	restTeam, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (formations.Preset, error) {
+		if err := formations.LockSaveTx(ctx, tx, owner.AccountID); err != nil {
+			return formations.Preset{}, err
 		}
-		return writeFormation(ctx, tx, owner.AccountID, Formation{Name: "Rest team", Characters: []string{owner.ID}})
+		return formations.SaveTx(ctx, tx, owner.AccountID, formations.Preset{Name: "Rest team", Characters: []string{owner.ID}})
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	selectTeam := func(formation Formation) {
+	selectTeam := func(formation formations.Preset) {
 		t.Helper()
 		if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
-			if err := lockFormationSave(ctx, tx, owner.AccountID); err != nil {
+			if err := formations.LockSaveTx(ctx, tx, owner.AccountID); err != nil {
 				return struct{}{}, err
 			}
 			return struct{}{}, s.selectCampaignFormation(ctx, tx, owner.AccountID, formation, save)
@@ -161,9 +163,8 @@ func TestPostgresCharacterEquipmentIsSharedByFormations(t *testing.T) {
 	}
 	finishFixtureTutorial(t, store, owner.AccountID)
 	dungeon := Activity{Key: "forest-trial", ActivityRule: ActivityRule{Dungeon: &DungeonRule{}}}
-	_, err = postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
-		return struct{}{}, writeShowcase(ctx, tx, owner.AccountID, []string{owner.ID})
-	})
+	showcase := []string{owner.ID}
+	_, err = s.profiles.Update(ctx, store.DB(), fixtureGameSession(t, store, owner.AccountID).Identity, profile.Edit{Showcase: &showcase})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +191,7 @@ func TestPostgresCharacterEquipmentIsSharedByFormations(t *testing.T) {
 	selectTeam(restTeam)
 	assertAdmission(owner, 16)
 	assertDungeonDamage(16)
-	public, err := s.showcasedCharacter(ctx, owner.AccountID, owner.ID)
+	public, err := profile.ReadShowcaseCharacter(ctx, store.DB(), owner.AccountID, owner.ID, s.describeShowcasedCharacter)
 	if err != nil || public.Stats.AttackDamage != 16 || len(public.Equipment) != 1 || public.Equipment[0].InstanceID != instance {
 		t.Fatalf("showcase did not use the character's actual equipment: %+v (%v)", public, err)
 	}
@@ -224,8 +225,8 @@ func TestPostgresCharacterEquipmentIsSharedByFormations(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertAdmission(imported.Profile, 16)
-	importedCard, err := readPlayerCard(ctx, store.DB(), importAccount.ID)
-	if err != nil || len(importedCard.Showcase) != showcaseSize || importedCard.Showcase[0] != imported.ID {
+	importedCard, err := profile.ReadCard(ctx, store.DB(), importAccount.ID)
+	if err != nil || len(importedCard.Showcase) != profile.ShowcaseSize || importedCard.Showcase[0] != imported.ID {
 		t.Fatalf("archive did not remap the showcase character: %+v (%v)", importedCard, err)
 	}
 	importedGrowth, err := s.characterGrowth(ctx, importAccount.ID, imported.ID)

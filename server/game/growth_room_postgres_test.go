@@ -8,6 +8,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -17,7 +18,7 @@ func TestPostgresCharacterGrowthReplaysCommittedRoomProjection(t *testing.T) {
 	store := testStore(t)
 	s, owner, save := progressionFixture(t, store)
 	ctx := t.Context()
-	formation, err := readFormation(ctx, store.DB(), owner.AccountID, "")
+	formation, err := formations.Read(ctx, store.DB(), owner.AccountID, "")
 	if err != nil {
 		t.Fatal(err)
 	}

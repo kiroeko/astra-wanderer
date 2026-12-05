@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -117,7 +118,7 @@ func (s *Service) enterActivity(w http.ResponseWriter, r *http.Request, user ide
 		var prepared json.RawMessage
 		if activity.Dungeon != nil {
 			prepared, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (json.RawMessage, error) {
-				if err := lockFormationUser(ctx, tx, user); err != nil {
+				if err := formations.LockSessionTx(ctx, tx, user); err != nil {
 					return nil, err
 				}
 				return s.captureDungeonFormation(ctx, tx, activity, user.ID, input.Lineup)

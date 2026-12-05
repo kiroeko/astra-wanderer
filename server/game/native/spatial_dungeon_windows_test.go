@@ -18,6 +18,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/objectives"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
@@ -116,7 +117,7 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 			"worlds": map[string]game.WorldPolicy{
 				sourceLayout.Key: {Lifetime: game.WorldPermanent}, dialogueMap.Key: {Lifetime: game.WorldTemporary, RecordChanges: true},
 			},
-			"objectives": []game.ObjectiveDefinition{
+			"objectives": []objectives.Definition{
 				{Key: "warden-guard", Name: "Bridge warden", Kind: "achievement", Event: "guard_defeat",
 					Map: trial.Key, Source: "bridge-warden", Target: 1, Reward: []assets.ItemStack{{Key: "warden-achievement", Quantity: 1}}},
 				{Key: "warden-clear", Name: "Bridge trial", Kind: "achievement", Event: "dungeon_clear",
@@ -285,7 +286,7 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 		if views := readAchievements(owner); views["warden-guard"] != "in_progress" || views["warden-clear"] != "claimable" {
 			t.Fatalf("guard contribution and living clear roster should have different eligibility: %+v", views)
 		}
-		var medal game.AchievementClaimReceipt
+		var medal objectives.ClaimReceipt
 		fixture.call(t, http.MethodPost, achievements+"/warden-guard/claim", guest.session.AccessToken, nil, &medal, http.StatusOK)
 		if medal.Key != "warden-guard" || !slices.Equal(medal.Reward, []assets.ItemStack{{Key: "warden-achievement", Quantity: 1}}) ||
 			readAchievements(guest)["warden-guard"] != "claimed" {

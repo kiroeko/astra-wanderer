@@ -11,6 +11,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/objectives"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
@@ -283,7 +284,7 @@ func (s *Service) applyPlayerExperience(ctx context.Context, tx *sql.Tx, account
 			return nil, err
 		}
 	}
-	return credits, s.objectives.recordState(ctx, tx, account, objectivePlayerLevel, level)
+	return credits, s.objectives.RecordStateTx(ctx, tx, account, objectives.PlayerLevel, level)
 }
 
 func (s *Service) putWorldLevel(w http.ResponseWriter, r *http.Request, user identity.Identity) error {

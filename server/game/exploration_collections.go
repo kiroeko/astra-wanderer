@@ -14,6 +14,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/objectives"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -322,14 +323,14 @@ func (s *Service) claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootL
 	if err != nil {
 		return CollectionReceipt{}, err
 	}
-	event := objectiveEvent{Kind: objectiveCollection, Map: place.mapKey, Source: node.Key,
+	event := objectives.Event{Kind: objectives.Collection, Map: place.mapKey, Source: node.Key,
 		Key: receipt.ID, At: claimedAt.UTC(), Account: profile.AccountID}
-	if err := s.objectives.record(ctx, tx, event); err != nil {
+	if err := s.objectives.RecordTx(ctx, tx, event); err != nil {
 		return CollectionReceipt{}, err
 	}
 	if node.Kind == exploration.CollectionChest {
-		event.Kind = objectiveChest
-		if err := s.objectives.record(ctx, tx, event); err != nil {
+		event.Kind = objectives.Chest
+		if err := s.objectives.RecordTx(ctx, tx, event); err != nil {
 			return CollectionReceipt{}, err
 		}
 	}

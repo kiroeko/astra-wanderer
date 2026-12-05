@@ -11,6 +11,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/profile"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
@@ -91,8 +92,8 @@ func TestPostgresCharacterAffinityUsesKillRosterAndSurvivesArchive(t *testing.T)
 		t.Fatalf("quest remained locked after the affinity milestone: %v", err)
 	}
 	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
-		unlocked, err := readProfileUnlocks(ctx, tx, owner.AccountID)
-		if err == nil && !slices.Contains(unlocked["title"], "companion") {
+		presentation, err := profile.ExportTx(ctx, tx, owner.AccountID)
+		if err == nil && !slices.Contains(presentation.Unlocked["title"], "companion") {
 			t.Fatal("affinity cosmetic was not unlocked")
 		}
 		return struct{}{}, err

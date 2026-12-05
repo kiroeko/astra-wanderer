@@ -8,6 +8,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/objectives"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
@@ -102,7 +103,7 @@ func (s *Service) applyQuestDungeonOutcome(ctx context.Context, tx *sql.Tx, save
 			return false, err
 		}
 	} else {
-		if err := s.objectives.record(ctx, tx, objectiveEvent{Kind: objectiveDungeonClear, Map: member.Mode,
+		if err := s.objectives.RecordTx(ctx, tx, objectives.Event{Kind: objectives.DungeonCleared, Map: member.Mode,
 			Key: event.DefeatKey(0), At: event.OccurredAt, Account: owner}); err != nil {
 			return false, err
 		}

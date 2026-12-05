@@ -11,6 +11,9 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/formations"
+	"github.com/kiroeko/astra-wanderer/server/game/objectives"
+	"github.com/kiroeko/astra-wanderer/server/game/profile"
 	"github.com/kiroeko/astra-wanderer/server/game/shop"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/game/stamina"
@@ -63,10 +66,10 @@ type PlayerStart struct {
 	mode            string
 	position        worlds.PersonalPosition
 	quests          questCatalog
-	objectives      objectiveCatalog
+	objectives      objectives.Catalog
 	progression     PlayerProgressRules
 	stamina         stamina.Rules
-	profiles        ProfileRules
+	profiles        profile.Rules
 	initialAffinity []AffinityUnlock
 	inventory       assets.InventoryRules
 	shop            shop.Catalog
@@ -79,10 +82,10 @@ type PlayerStartDefinition struct {
 	World         string                  `json:"world"`
 	Position      worlds.PersonalPosition `json:"position"`
 	Quests        []QuestDefinition       `json:"quests"`
-	Objectives    []ObjectiveDefinition   `json:"objectives,omitempty"`
+	Objectives    []objectives.Definition `json:"objectives,omitempty"`
 	Progression   PlayerProgressRules     `json:"player_progression"`
 	Stamina       stamina.Rules           `json:"stamina"`
-	Profiles      ProfileRules            `json:"profiles"`
+	Profiles      profile.Rules           `json:"profiles"`
 	Inventory     assets.InventoryRules   `json:"inventory"`
 	Shop          []shop.Offer            `json:"shop,omitempty"`
 	WorldPolicies map[string]WorldPolicy  `json:"world_policies"`
@@ -90,8 +93,8 @@ type PlayerStartDefinition struct {
 
 func (start PlayerStart) Definition() PlayerStartDefinition {
 	return PlayerStartDefinition{Template: start.template.Key, World: start.mode, Position: start.position,
-		Quests: cloneQuests(start.quests), Objectives: cloneObjectives(start.objectives), Progression: start.progression.clone(),
-		Stamina: start.stamina.Clone(), Profiles: start.profiles.clone(), Inventory: start.inventoryRules(),
+		Quests: cloneQuests(start.quests), Objectives: start.objectives.Definitions(), Progression: start.progression.clone(),
+		Stamina: start.stamina.Clone(), Profiles: start.profiles.Clone(), Inventory: start.inventoryRules(),
 		Shop: start.shop.Definitions(), WorldPolicies: maps.Clone(start.worldPolicies)}
 }
 
@@ -106,7 +109,7 @@ func NewPlayerStart(templates TemplateCatalog, templateKey string, layout explor
 	}
 	start := PlayerStart{template: spec.public(), mode: layout.Key,
 		position: spawn, quests: defaultQuests(layout, spatial.Point(spawn)),
-		stamina: stamina.DefaultRules(), profiles: defaultProfileRules()}
+		stamina: stamina.DefaultRules(), profiles: profile.DefaultRules()}
 	return start.WithProgression(nil)
 }
 
@@ -132,19 +135,19 @@ func (start PlayerStart) Initialize(ctx context.Context, tx *sql.Tx, account ide
 	if err := start.stamina.InitializeTx(ctx, tx, account.ID); err != nil {
 		return characters.Profile{}, err
 	}
-	if err := start.profiles.initialize(ctx, tx, account.ID); err != nil {
+	if err := start.profiles.InitializeTx(ctx, tx, account.ID); err != nil {
 		return characters.Profile{}, err
 	}
 	if err := grantAffinityCosmetics(ctx, tx, start.profiles, account.ID, start.initialAffinity, 1); err != nil {
 		return characters.Profile{}, err
 	}
-	if err := start.objectives.recordState(ctx, tx, account.ID, objectivePlayerLevel, 1); err != nil {
+	if err := start.objectives.RecordStateTx(ctx, tx, account.ID, objectives.PlayerLevel, 1); err != nil {
 		return characters.Profile{}, err
 	}
-	if err := start.objectives.recordState(ctx, tx, account.ID, objectiveOwnedCharacters, 1); err != nil {
+	if err := start.objectives.RecordStateTx(ctx, tx, account.ID, objectives.OwnedCharacters, 1); err != nil {
 		return characters.Profile{}, err
 	}
-	if _, err := writeFormation(ctx, tx, account.ID, Formation{Name: "编队 1", Characters: []string{character.ID}, Active: true}); err != nil {
+	if _, err := formations.SaveTx(ctx, tx, account.ID, formations.Preset{Name: "编队 1", Characters: []string{character.ID}, Active: true}); err != nil {
 		return characters.Profile{}, err
 	}
 	for _, quest := range start.quests {

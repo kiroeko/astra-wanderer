@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kiroeko/astra-wanderer/server/game/profile"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -41,7 +42,7 @@ func TestPostgresPublicPlayerProfileAndRenamePolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.registerProfiles(api)
+	profile.RegisterRoutes(api.Protect, store.DB(), s.profiles, s.describeShowcasedCharacter)
 	s.RegisterProfileOperators(api.ProtectOperator)
 	request := func(method, path, token, key, payload string, status int) []byte {
 		t.Helper()
@@ -58,7 +59,7 @@ func TestPostgresPublicPlayerProfileAndRenamePolicy(t *testing.T) {
 	}
 	const mine = "/v1/player-save/profile"
 	public := "/v1/player-profiles/" + owner.AccountID
-	var initialized playerProfileView
+	var initialized profile.View
 	if err := json.Unmarshal(request(http.MethodGet, mine, me.AccessToken, "", "", 200), &initialized); err != nil ||
 		initialized.Avatar != "default-avatar" || initialized.Background != "default-background" ||
 		len(initialized.Showcase) != 9 || len(initialized.Unlocked["avatar"]) != 1 {
@@ -78,7 +79,7 @@ func TestPostgresPublicPlayerProfileAndRenamePolicy(t *testing.T) {
 	request(http.MethodPatch, mine, me.AccessToken, "", data, 200)
 	request(http.MethodPatch, mine, me.AccessToken, "", `{"birthday":{"month":3,"day":1}}`, 409)
 	visible := request(http.MethodGet, public, guest.AccessToken, "", "", 200)
-	var card PlayerProfileCard
+	var card profile.Card
 	if err := json.Unmarshal(visible, &card); err != nil || len(card.Showcase) != 9 || card.Showcase[8] != owner.ID ||
 		card.Birthday == nil || card.Birthday.Day != 29 || card.Frame != "trial-frame" {
 		t.Fatalf("unexpected public card: %s (%v)", visible, err)

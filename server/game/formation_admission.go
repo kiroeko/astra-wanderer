@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
@@ -14,7 +15,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
-func (s *Service) formationAdmission(ctx context.Context, db worldStateReader, account string, selected Formation, active string) (combat.FormationAdmission, error) {
+func (s *Service) formationAdmission(ctx context.Context, db worldStateReader, account string, selected formations.Preset, active string) (combat.FormationAdmission, error) {
 	formation := combat.FormationAdmission{ID: selected.ID, Active: active, Members: make([]combat.FormationMember, 0, len(selected.Characters))}
 	for _, id := range selected.Characters {
 		member, err := s.ownedFormationProfile(ctx, db, account, id)
@@ -118,7 +119,7 @@ func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.
 		}
 		return s.prepareDungeonFormation(ctx, tx, activity, anchor.AccountID, profile, prepared)
 	}
-	selected, err := readFormation(ctx, tx, anchor.AccountID, "")
+	selected, err := formations.Read(ctx, tx, anchor.AccountID, "")
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +146,7 @@ func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.
 	if err != nil {
 		return nil, err
 	}
-	formation.Revision, err = readFormationRevision(ctx, tx, anchor.AccountID)
+	formation.Revision, err = formations.Revision(ctx, tx, anchor.AccountID)
 	if err != nil {
 		return nil, err
 	}

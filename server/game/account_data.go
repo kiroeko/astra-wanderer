@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
+	"github.com/kiroeko/astra-wanderer/server/game/formations"
+	"github.com/kiroeko/astra-wanderer/server/game/objectives"
+	"github.com/kiroeko/astra-wanderer/server/game/profile"
 	"github.com/kiroeko/astra-wanderer/server/game/stamina"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -28,16 +31,16 @@ type accountGameExport struct {
 
 type accountPlayerSaveExport struct {
 	PlayerSave
-	Profile            accountPlayerProfile   `json:"profile"`
+	Profile            profile.Snapshot       `json:"profile"`
 	OverflowExperience int64                  `json:"overflow_experience,omitempty"`
 	Stamina            stamina.Snapshot       `json:"stamina"`
 	Worlds             []accountWorldExport   `json:"worlds"`
 	Quests             []questCursor          `json:"quests"`
-	Objectives         []objectiveTally       `json:"objectives,omitempty"`
-	Statistics         []playerStatistic      `json:"statistics,omitempty"`
+	Objectives         []objectives.Tally     `json:"objectives,omitempty"`
+	Statistics         []objectives.Statistic `json:"statistics,omitempty"`
 	Vitals             map[string]int32       `json:"vitals"`
 	AffinityExperience map[string]int64       `json:"affinity_experience,omitempty"`
-	Formations         []Formation            `json:"formations"`
+	Formations         []formations.Preset    `json:"formations"`
 	Backpack           assets.BackpackArchive `json:"backpack"`
 }
 
@@ -86,7 +89,7 @@ func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.Ra
 			Scan(&archive.PlayerSave.OverflowExperience); err != nil {
 			return nil, fmt.Errorf("export overflow experience: %w", err)
 		}
-		archive.PlayerSave.Formations, err = readFormations(ctx, tx, account)
+		archive.PlayerSave.Formations, err = formations.List(ctx, tx, account)
 		if err != nil {
 			return nil, fmt.Errorf("export formations: %w", err)
 		}
@@ -102,7 +105,8 @@ func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.Ra
 		if err := json.Unmarshal(statistics, &archive.PlayerSave.Statistics); err != nil {
 			return nil, err
 		}
-		if err := exportPlayerPresentation(ctx, tx, account, archive.PlayerSave); err != nil {
+		archive.PlayerSave.Profile, err = profile.ExportTx(ctx, tx, account)
+		if err != nil {
 			return nil, fmt.Errorf("export profile and dungeon lineups: %w", err)
 		}
 	case !postgres.IsMissing(err):
@@ -169,7 +173,7 @@ func readAccountContinuity(ctx context.Context, tx *sql.Tx, account string, arch
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	archive.Objectives, err = readObjectiveTallies(ctx, tx, account)
+	archive.Objectives, err = objectives.ReadTallies(ctx, tx, account)
 	return err
 }
 

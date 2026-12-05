@@ -12,6 +12,8 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/objectives"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -47,13 +49,13 @@ func TestPostgresStableDefeatAndPassiveObjectives(t *testing.T) {
 	}
 	past := time.Now().Add(-time.Hour)
 	reward := []assets.ItemStack{{Key: "objective-token", Quantity: 1}}
-	start, err = start.WithObjectives([]ObjectiveDefinition{
-		{Key: "season-patrol", Name: "Season patrol", Kind: "battle_pass", Event: objectiveGuardDefeat, Map: layout.Key, Source: spawn, Target: 2},
-		{Key: "first-defeat", Name: "First defeat", Kind: "achievement", Event: objectiveGuardDefeat, Map: layout.Key, Source: spawn, Target: 1, Reward: reward},
-		{Key: "old-pass", Name: "Previous pass", Kind: "battle_pass", Event: objectiveGuardDefeat, Map: layout.Key, Source: otherSpawn, Target: 1, EndsAt: &past},
-		{Key: "first-mint", Name: "First mint", Kind: "achievement", Event: objectiveCollection, Map: layout.Key, Source: "camp-mint", Target: 2, Reward: reward},
-		{Key: "first-story", Name: "First story", Kind: "achievement", Event: objectiveQuest, Map: layout.Key, Source: "npc-test", Target: 1, Reward: reward},
-		{Key: "opening-ruins", Name: "Opening the ruins", Kind: "achievement", Event: objectiveWorldObject, Map: layout.Key,
+	start, err = start.WithObjectives([]objectives.Definition{
+		{Key: "season-patrol", Name: "Season patrol", Kind: "battle_pass", Event: objectives.GuardDefeat, Map: layout.Key, Source: spawn, Target: 2},
+		{Key: "first-defeat", Name: "First defeat", Kind: "achievement", Event: objectives.GuardDefeat, Map: layout.Key, Source: spawn, Target: 1, Reward: reward},
+		{Key: "old-pass", Name: "Previous pass", Kind: "battle_pass", Event: objectives.GuardDefeat, Map: layout.Key, Source: otherSpawn, Target: 1, EndsAt: &past},
+		{Key: "first-mint", Name: "First mint", Kind: "achievement", Event: objectives.Collection, Map: layout.Key, Source: "camp-mint", Target: 2, Reward: reward},
+		{Key: "first-story", Name: "First story", Kind: "achievement", Event: objectives.QuestCompleted, Map: layout.Key, Source: "npc-test", Target: 1, Reward: reward},
+		{Key: "opening-ruins", Name: "Opening the ruins", Kind: "achievement", Event: objectives.WorldObject, Map: layout.Key,
 			Source: "ruins-gate-switch", Target: 2, Reward: reward},
 	}, s.layouts)
 	if err != nil {
@@ -175,15 +177,19 @@ func TestPostgresStableDefeatAndPassiveObjectives(t *testing.T) {
 			t.Fatalf("incorrect target, entry, replay or pause credit: %v instead of %d (%v)", cursors[side.Key], sample.count, err)
 		}
 	}
-	response := httptest.NewRecorder()
-	if err := s.listPlayerObjectives(response, httptest.NewRequest(http.MethodGet, "/v1/player-save/objectives", nil),
-		identity.Identity{Account: identity.Account{ID: owner.AccountID}}); err != nil {
+	api, err := backend.NewAPI(store, &backend.Rooms{}, backend.APIOptions{Templates: s.templates.Public()})
+	if err != nil {
 		t.Fatal(err)
 	}
+	s.objectives.RegisterRoutes(api.Protect, store.DB(), s.readObjectiveState)
+	request := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/player-save/objectives", nil)
+	request.Header.Set("Authorization", "Bearer "+fixtureGameSession(t, store, owner.AccountID).AccessToken)
+	response := httptest.NewRecorder()
+	api.ServeHTTP(response, request)
 	want := map[string]int{"first-defeat": 1, "first-mint": 1, "first-story": 1, "old-pass": 1, "opening-ruins": 1, "season-patrol": 2}
-	var views []objectiveView
-	if err := json.Unmarshal(response.Body.Bytes(), &views); err != nil || len(views) != len(want) {
-		t.Fatalf("incomplete passive progress: %+v (%v)", views, err)
+	var views []objectives.View
+	if err := json.Unmarshal(response.Body.Bytes(), &views); response.Code != http.StatusOK || err != nil || len(views) != len(want) {
+		t.Fatalf("incomplete passive progress: HTTP %d %s (%v)", response.Code, response.Body, err)
 	}
 	for _, view := range views {
 		unfinished := view.Key == "first-mint" || view.Key == "opening-ruins"

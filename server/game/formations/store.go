@@ -1,4 +1,4 @@
-package game
+package formations
 
 import (
 	"context"
@@ -15,12 +15,12 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 )
 
-const maxSavedFormations = 8
+const Limit = 8
 
-var errFormationLimit = &httpapi.HTTPError{Status: http.StatusConflict, Code: "formation_limit",
+var ErrLimit = &httpapi.HTTPError{Status: http.StatusConflict, Code: "formation_limit",
 	Message: "the player already has the maximum number of saved formations"}
 
-type Formation struct {
+type Preset struct {
 	ID         string   `json:"id"`
 	Name       string   `json:"name"`
 	Characters []string `json:"character_ids"`
@@ -30,11 +30,11 @@ type Formation struct {
 const formationRows = `SELECT id,name,first_character_id,second_character_id,third_character_id,active
 	FROM player_formations WHERE account_id=$1`
 
-func scanFormation(row interface{ Scan(...any) error }) (Formation, error) {
-	var formation Formation
+func scanFormation(row interface{ Scan(...any) error }) (Preset, error) {
+	var formation Preset
 	var slots [combat.FormationSize]sql.NullString
 	if err := row.Scan(&formation.ID, &formation.Name, &slots[0], &slots[1], &slots[2], &formation.Active); err != nil {
-		return Formation{}, err
+		return Preset{}, err
 	}
 	formation.Characters = make([]string, 0, len(slots))
 	for _, slot := range slots {
@@ -45,15 +45,15 @@ func scanFormation(row interface{ Scan(...any) error }) (Formation, error) {
 	return formation, nil
 }
 
-func readFormations(ctx context.Context, db interface {
+func List(ctx context.Context, db interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, account string) ([]Formation, error) {
+}, account string) ([]Preset, error) {
 	rows, err := db.QueryContext(ctx, formationRows+` ORDER BY active DESC,name,id`, account)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	formations := make([]Formation, 0)
+	formations := make([]Preset, 0)
 	for rows.Next() {
 		formation, err := scanFormation(rows)
 		if err != nil {
@@ -64,16 +64,16 @@ func readFormations(ctx context.Context, db interface {
 	return formations, rows.Err()
 }
 
-func readFormation(ctx context.Context, db interface {
+func Read(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, account, formation string) (Formation, error) {
+}, account, formation string) (Preset, error) {
 	if formation == "" {
 		return scanFormation(db.QueryRowContext(ctx, formationRows+` AND active`, account))
 	}
 	return scanFormation(db.QueryRowContext(ctx, formationRows+` AND id=$2`, account, formation))
 }
 
-func validateFormation(f Formation) error {
+func Validate(f Preset) error {
 	if f.Name == "" || f.Name != strings.TrimSpace(f.Name) || utf8.RuneCountInString(f.Name) > 64 ||
 		!utf8.ValidString(f.Name) || len(f.Characters) > combat.FormationSize || f.Active && len(f.Characters) == 0 {
 		return postgres.ErrInvalid
@@ -86,21 +86,21 @@ func validateFormation(f Formation) error {
 	return nil
 }
 
-// writeFormation checks character ownership in the write. The caller locks
+// SaveTx checks character ownership in the write. The caller locks
 // the save to serialize changes to the active formation and its members.
-func writeFormation(ctx context.Context, tx *sql.Tx, account string, f Formation) (Formation, error) {
-	if err := validateFormation(f); err != nil {
-		return Formation{}, err
+func SaveTx(ctx context.Context, tx *sql.Tx, account string, f Preset) (Preset, error) {
+	if err := Validate(f); err != nil {
+		return Preset{}, err
 	}
 	var slots [combat.FormationSize]string
 	copy(slots[:], f.Characters)
 	if f.ID == "" {
 		var count int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM player_formations WHERE account_id=$1`, account).Scan(&count); err != nil {
-			return Formation{}, err
+			return Preset{}, err
 		}
-		if count >= maxSavedFormations {
-			return Formation{}, errFormationLimit
+		if count >= Limit {
+			return Preset{}, ErrLimit
 		}
 		f.ID = rand.Text()
 		result, err := tx.ExecContext(ctx, `INSERT INTO player_formations
@@ -109,21 +109,21 @@ func writeFormation(ctx context.Context, tx *sql.Tx, account string, f Formation
 			WHERE (SELECT count(*) FROM characters WHERE account_id=$1 AND id IN ($4,$5,$6))=$8::bigint`,
 			account, f.ID, f.Name, slots[0], slots[1], slots[2], f.Active, len(f.Characters))
 		if err := postgres.ChangedRevision(result, err); err != nil {
-			return Formation{}, err
+			return Preset{}, err
 		}
-		return readFormation(ctx, tx, account, f.ID)
+		return Read(ctx, tx, account, f.ID)
 	}
 	updated, err := tx.ExecContext(ctx, `UPDATE player_formations SET name=$3,first_character_id=NULLIF($4::varchar,''),
 		second_character_id=NULLIF($5::varchar,''),third_character_id=NULLIF($6::varchar,'') WHERE account_id=$1 AND id=$2
 		AND (SELECT count(*) FROM characters WHERE account_id=$1 AND id IN ($4,$5,$6))=$7::bigint`,
 		account, f.ID, f.Name, slots[0], slots[1], slots[2], len(f.Characters))
 	if err := postgres.ChangedRevision(updated, err); err != nil {
-		return Formation{}, err
+		return Preset{}, err
 	}
-	return readFormation(ctx, tx, account, f.ID)
+	return Read(ctx, tx, account, f.ID)
 }
 
-func lockFormationSave(ctx context.Context, tx *sql.Tx, account string) error {
+func LockSaveTx(ctx context.Context, tx *sql.Tx, account string) error {
 	var id string
 	if err := tx.QueryRowContext(ctx, `SELECT account_id FROM player_saves WHERE account_id=$1 FOR UPDATE`, account).Scan(&id); postgres.IsMissing(err) {
 		return postgres.ErrNotFound
@@ -132,13 +132,15 @@ func lockFormationSave(ctx context.Context, tx *sql.Tx, account string) error {
 	}
 }
 
-func readFormationRevision(ctx context.Context, db worldStateReader, account string) (uint64, error) {
+func Revision(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, account string) (uint64, error) {
 	var revision uint64
 	err := db.QueryRowContext(ctx, `SELECT formation_revision FROM player_saves WHERE account_id=$1`, account).Scan(&revision)
 	return revision, err
 }
 
-func nextFormationRevision(ctx context.Context, tx *sql.Tx) (uint64, error) {
+func ReserveRevisionTx(ctx context.Context, tx *sql.Tx) (uint64, error) {
 	var revision uint64
 	err := tx.QueryRowContext(ctx, `SELECT nextval('player_formation_revision')`).Scan(&revision)
 	return revision, err
@@ -146,12 +148,12 @@ func nextFormationRevision(ctx context.Context, tx *sql.Tx) (uint64, error) {
 
 // The room publishes its confirmed lineup with a save revision. An older
 // checkpoint cannot select a formation or overwrite the new lineup's vitals.
-func saveRoomFormation(ctx context.Context, tx *sql.Tx, account string, progress combat.FormationProgress) (bool, error) {
-	revision, err := readFormationRevision(ctx, tx, account)
+func ApplyRoomTx(ctx context.Context, tx *sql.Tx, account string, progress combat.FormationProgress) (bool, error) {
+	revision, err := Revision(ctx, tx, account)
 	if err != nil || progress.Revision < revision {
 		return false, err
 	}
-	formation, err := readFormation(ctx, tx, account, progress.ID)
+	formation, err := Read(ctx, tx, account, progress.ID)
 	if err != nil {
 		return false, err
 	}
@@ -161,20 +163,20 @@ func saveRoomFormation(ctx context.Context, tx *sql.Tx, account string, progress
 	if progress.Revision > revision {
 		if !slices.Equal(formation.Characters, progress.Slots) {
 			formation.Characters = progress.Slots
-			if _, err := writeFormation(ctx, tx, account, formation); err != nil {
+			if _, err := SaveTx(ctx, tx, account, formation); err != nil {
 				return false, err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET formation_revision=$2 WHERE account_id=$1`, account, progress.Revision); err != nil {
+		if err := StoreRevisionTx(ctx, tx, account, progress.Revision); err != nil {
 			return false, err
 		}
 	} else if !formation.Active || !slices.Equal(formation.Characters, progress.Slots) {
 		return false, postgres.ErrConflict
 	}
-	return true, selectFormation(ctx, tx, account, progress.ID, progress.Active)
+	return true, selectTx(ctx, tx, account, progress.ID, progress.Active)
 }
 
-func selectFormation(ctx context.Context, tx *sql.Tx, account, id, character string) error {
+func selectTx(ctx context.Context, tx *sql.Tx, account, id, character string) error {
 	var current bool
 	if err := tx.QueryRowContext(ctx, `SELECT active FROM player_formations WHERE account_id=$1 AND id=$2`, account, id).Scan(&current); err != nil {
 		return err
@@ -189,4 +191,39 @@ func selectFormation(ctx context.Context, tx *sql.Tx, account, id, character str
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE player_saves SET resume_character_id=$2 WHERE account_id=$1 AND resume_character_id IS DISTINCT FROM $2`, account, character)
 	return err
+}
+
+// StoreRevisionTx advances the saved lineup fence in the same transaction as a room projection.
+// The caller holds the account's save lock.
+func StoreRevisionTx(ctx context.Context, tx *sql.Tx, account string, revision uint64) error {
+	_, err := tx.ExecContext(ctx, `UPDATE player_saves SET formation_revision=$2 WHERE account_id=$1`, account, revision)
+	return err
+}
+
+// ActivateTx updates the saved selection and resume character under the existing save lock.
+func ActivateTx(ctx context.Context, tx *sql.Tx, account, id, character string) error {
+	revision, err := ReserveRevisionTx(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if err := StoreRevisionTx(ctx, tx, account, revision); err != nil {
+		return err
+	}
+	return selectTx(ctx, tx, account, id, character)
+}
+
+func ImportTx(ctx context.Context, tx *sql.Tx, account string, roster []Preset, mapping map[string]string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM player_formations WHERE account_id=$1`, account); err != nil {
+		return err
+	}
+	for _, saved := range roster {
+		preset := Preset{Name: saved.Name, Active: saved.Active, Characters: make([]string, len(saved.Characters))}
+		for i, character := range saved.Characters {
+			preset.Characters[i] = mapping[character]
+		}
+		if _, err := SaveTx(ctx, tx, account, preset); err != nil {
+			return err
+		}
+	}
+	return nil
 }

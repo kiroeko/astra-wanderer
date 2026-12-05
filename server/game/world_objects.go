@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/objectives"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -107,7 +108,7 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller i
 		if err := s.awardPlayerExperience(ctx, tx, rewardAccount, "object/"+receipt.ID, object.PlayerXP); err != nil {
 			return nil, err
 		}
-		return world.Data, s.objectives.record(ctx, tx, objectiveEvent{Kind: objectiveWorldObject, Map: layout.Key, Source: object.Key,
+		return world.Data, s.objectives.RecordTx(ctx, tx, objectives.Event{Kind: objectives.WorldObject, Map: layout.Key, Source: object.Key,
 			Key: receipt.ID, At: time.Now().UTC(), Account: caller.ID})
 	})
 	if err != nil {

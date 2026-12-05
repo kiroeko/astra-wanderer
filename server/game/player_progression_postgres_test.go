@@ -12,6 +12,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -275,14 +276,14 @@ func TestPostgresPlayerSafeReturnPersistsDefeatedFormation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	original, err := readFormation(ctx, store.DB(), profile.AccountID, "")
+	original, err := formations.Read(ctx, store.DB(), profile.AccountID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	finishFixtureTutorial(t, store, profile.AccountID)
 	bookmark := read()
 	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
-		formation, err := writeFormation(ctx, tx, profile.AccountID, Formation{Name: "Other pilot", Characters: []string{second.ID}})
+		formation, err := formations.SaveTx(ctx, tx, profile.AccountID, formations.Preset{Name: "Other pilot", Characters: []string{second.ID}})
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -349,7 +350,7 @@ func TestPostgresWorldSafetyFollowsEachVisitorAndBossExit(t *testing.T) {
 		t.Helper()
 		state := combat.FormationProgress{ID: "formation", Active: profile.ID, Slots: []string{profile.ID},
 			Health: map[string]int32{profile.ID: 80}, Threatened: threatened, BossEncounter: boss}
-		actual, err := readFormation(ctx, store.DB(), profile.AccountID, "")
+		actual, err := formations.Read(ctx, store.DB(), profile.AccountID, "")
 		if err != nil {
 			t.Fatal(err)
 		}

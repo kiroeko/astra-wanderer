@@ -14,6 +14,9 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
+	"github.com/kiroeko/astra-wanderer/server/game/formations"
+	"github.com/kiroeko/astra-wanderer/server/game/objectives"
+	"github.com/kiroeko/astra-wanderer/server/game/profile"
 	"github.com/kiroeko/astra-wanderer/server/game/stamina"
 	"github.com/kiroeko/astra-wanderer/server/platform/application/accountrestore"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
@@ -60,7 +63,7 @@ func prepareAccountImportData(raw json.RawMessage, sourceCharacters []string, st
 			!validArchivedPlayerRank(player.WorldProgress) || !player.Stamina.Valid() || !player.Backpack.Valid() || player.Health != nil ||
 			player.OverflowExperience < 0 || player.OverflowExperience >= maxPlayerExperience ||
 			player.OverflowExperience > 0 && player.UnlockedWorldLevel != maxWorldLevel ||
-			!player.Profile.valid(sourceCharacters) ||
+			!player.Profile.Valid(sourceCharacters) ||
 			player.RequiredQuest != nil || player.MainQuest != nil || len(player.ActiveQuests) != 0 || player.Dialogue != nil ||
 			!validImportedQuests(start.quests, player.Quests) ||
 			!validImportedContinuity(*player, sourceCharacters) || !validImportedWorlds(start, *player, sourceCharacters) {
@@ -166,17 +169,8 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM player_formations WHERE account_id=$1`, account); err != nil {
+	if err := formations.ImportTx(ctx, tx, account, archive.Formations, mapping); err != nil {
 		return err
-	}
-	for _, saved := range archive.Formations {
-		formation := Formation{Name: saved.Name, Active: saved.Active, Characters: make([]string, len(saved.Characters))}
-		for i, character := range saved.Characters {
-			formation.Characters[i] = mapping[character]
-		}
-		if _, err := writeFormation(ctx, tx, account, formation); err != nil {
-			return err
-		}
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM player_quests WHERE account_id=$1`, account); err != nil {
 		return err
@@ -219,7 +213,7 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 			}
 		}
 	}
-	if err := restorePlayerPresentation(ctx, tx, account, archive, mapping); err != nil {
+	if err := profile.ImportTx(ctx, tx, account, archive.Profile, mapping); err != nil {
 		return err
 	}
 	return restoreAccountContinuity(ctx, tx, account, archive, mapping)
@@ -251,7 +245,7 @@ func validateRestoredEquipment(ctx context.Context, tx *sql.Tx, account string, 
 }
 
 func validImportedContinuity(archive accountPlayerSaveExport, sourceCharacters []string) bool {
-	if len(archive.Formations) > maxSavedFormations || len(archive.Vitals) > len(sourceCharacters) || len(archive.AffinityExperience) > len(sourceCharacters) ||
+	if len(archive.Formations) > formations.Limit || len(archive.Vitals) > len(sourceCharacters) || len(archive.AffinityExperience) > len(sourceCharacters) ||
 		len(archive.Objectives)+len(archive.Statistics) > 100_000 {
 		return false
 	}
@@ -265,29 +259,13 @@ func validImportedContinuity(archive accountPlayerSaveExport, sourceCharacters [
 			return false
 		}
 	}
-	objectives := make(map[string]bool, len(archive.Objectives))
-	for _, tally := range archive.Objectives {
-		if !keys.Valid(tally.Key, 64) || objectives[tally.Key] || tally.Count < 1 || tally.Count > maxObjectiveTarget ||
-			tally.CompletedAt != nil && tally.CompletedAt.IsZero() {
-			return false
-		}
-		if claim := tally.Claim; claim != nil && (claim.Key != tally.Key || claim.ClaimedAt.IsZero() ||
-			tally.CompletedAt == nil || claim.ClaimedAt.Before(*tally.CompletedAt) || !claim.validDelivery()) {
-			return false
-		}
-		objectives[tally.Key] = true
-	}
-	statistics := make(map[statisticScope]bool, len(archive.Statistics))
-	for _, stat := range archive.Statistics {
-		if stat.Total < 1 || !stat.statisticScope.valid() || statistics[stat.statisticScope] {
-			return false
-		}
-		statistics[stat.statisticScope] = true
+	if !objectives.ValidArchive(archive.Objectives, archive.Statistics) {
+		return false
 	}
 	active := false
 	ids := make(map[string]bool, len(archive.Formations))
 	for _, formation := range archive.Formations {
-		if !keys.Valid(formation.ID, 64) || ids[formation.ID] || validateFormation(formation) != nil {
+		if !keys.Valid(formation.ID, 64) || ids[formation.ID] || formations.Validate(formation) != nil {
 			return false
 		}
 		ids[formation.ID] = true
@@ -310,8 +288,6 @@ func restoreAccountContinuity(ctx context.Context, tx *sql.Tx, account string, a
 	for _, query := range []string{
 		`DELETE FROM player_character_vitals v USING characters c WHERE v.character_id=c.id AND c.account_id=$1`,
 		`DELETE FROM player_character_affinity b USING characters c WHERE b.character_id=c.id AND c.account_id=$1`,
-		`DELETE FROM player_objective_progress WHERE account_id=$1`,
-		`DELETE FROM player_stat_counts WHERE account_id=$1`,
 	} {
 		if _, err := tx.ExecContext(ctx, query, account); err != nil {
 			return err
@@ -328,27 +304,7 @@ func restoreAccountContinuity(ctx context.Context, tx *sql.Tx, account string, a
 			return err
 		}
 	}
-	for _, tally := range archive.Objectives {
-		var claim []byte
-		if tally.Claim != nil {
-			var err error
-			claim, err = json.Marshal(tally.Claim)
-			if err != nil {
-				return err
-			}
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO player_objective_progress (account_id,objective_key,progress,completed_at,claim_receipt)
-			VALUES ($1,$2,$3,$4,$5::jsonb)`, account, tally.Key, tally.Count, tally.CompletedAt, claim); err != nil {
-			return err
-		}
-	}
-	for _, stat := range archive.Statistics {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO player_stat_counts (account_id,event_kind,map_key,source_key,total)
-			VALUES ($1,$2,$3,$4,$5)`, account, stat.Event, stat.Map, stat.Source, stat.Total); err != nil {
-			return err
-		}
-	}
-	return nil
+	return objectives.ImportTx(ctx, tx, account, archive.Objectives, archive.Statistics)
 }
 
 func validImportedQuests(catalog questCatalog, cursors []questCursor) bool {

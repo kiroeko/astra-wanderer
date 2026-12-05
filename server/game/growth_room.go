@@ -13,6 +13,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/platform/application/jobs"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -121,7 +122,7 @@ func (s *Service) beginGrowthHold(ctx context.Context, tx *sql.Tx, observation R
 	if !observation.HasActor || observation.Actor.ControlledBy == 0 || layout == nil || layout.Dungeon != nil {
 		return growthRoomHold{}, errGrowthCombat
 	}
-	if err := lockFormationSave(ctx, tx, account); err != nil {
+	if err := formations.LockSaveTx(ctx, tx, account); err != nil {
 		return growthRoomHold{}, err
 	}
 	hold := growthRoomHold{room: observation.ID, token: growthReceipt(account+"/"+key, 0), seat: observation.Actor.ControlledBy}
@@ -169,11 +170,11 @@ type growthProjection struct {
 }
 
 func (s *Service) stageGrowthProjection(ctx context.Context, tx *sql.Tx, account string, hold growthRoomHold, request growthRequest) (growthProjection, error) {
-	formation, err := s.formationAdmission(ctx, tx, account, Formation{ID: hold.snapshot.ID, Characters: hold.snapshot.Slots}, hold.snapshot.Active)
+	formation, err := s.formationAdmission(ctx, tx, account, formations.Preset{ID: hold.snapshot.ID, Characters: hold.snapshot.Slots}, hold.snapshot.Active)
 	if err != nil {
 		return growthProjection{}, err
 	}
-	formation.Revision, err = nextFormationRevision(ctx, tx)
+	formation.Revision, err = formations.ReserveRevisionTx(ctx, tx)
 	if err != nil {
 		return growthProjection{}, err
 	}
@@ -202,7 +203,7 @@ func (s *Service) stageGrowthProjection(ctx context.Context, tx *sql.Tx, account
 	if err != nil || len(payload) > netcode.MaxRoomSignalBytes {
 		return growthProjection{}, errors.Join(postgres.ErrInvalid, err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET formation_revision=$2 WHERE account_id=$1`, account, formation.Revision); err != nil {
+	if err := formations.StoreRevisionTx(ctx, tx, account, formation.Revision); err != nil {
 		return growthProjection{}, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO player_growth_room_projections (room_id,account_id,revision,payload)

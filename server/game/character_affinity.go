@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/profile"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 )
@@ -81,7 +82,7 @@ func affinityCosmetic(kind string) bool {
 }
 
 func (start PlayerStart) WithAffinityUnlocks(templates TemplateCatalog) (PlayerStart, error) {
-	start.profiles = start.profiles.clone()
+	start.profiles = start.profiles.Clone()
 	questOwners := make(map[string]string)
 	for _, template := range templates.entries {
 		if template.Key == start.template.Key {
@@ -137,10 +138,10 @@ func (s *Service) affinityView(ctx context.Context, db questRowReader, template 
 	return result, nil
 }
 
-func grantAffinityCosmetics(ctx context.Context, tx *sql.Tx, profiles ProfileRules, account string, unlocks []AffinityUnlock, level int) error {
+func grantAffinityCosmetics(ctx context.Context, tx *sql.Tx, profiles profile.Rules, account string, unlocks []AffinityUnlock, level int) error {
 	for _, unlock := range unlocks {
 		if unlock.Level <= level && affinityCosmetic(unlock.Kind) {
-			if err := profiles.grant(ctx, tx, account, unlock.Kind, unlock.Key); err != nil {
+			if err := profiles.UnlockTx(ctx, tx, account, unlock.Kind, unlock.Key); err != nil {
 				return err
 			}
 		}

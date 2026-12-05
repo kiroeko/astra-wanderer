@@ -130,3 +130,17 @@ func destroyStock(w http.ResponseWriter, r *http.Request, user identity.Identity
 	})
 	return httpjson.OK(w, result, HTTPError(err))
 }
+
+func ValidRewardItems(reward []assets.ItemStack) bool {
+	if len(reward) == 0 || len(reward) > 16 {
+		return false
+	}
+	seen := make(map[string]bool, len(reward))
+	for _, item := range reward {
+		if seen[item.Key] || !assets.ValidBundle(nil, item) {
+			return false
+		}
+		seen[item.Key] = true
+	}
+	return true
+}

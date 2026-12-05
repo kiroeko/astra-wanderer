@@ -1,4 +1,4 @@
-package game
+package objectives
 
 import (
 	"context"
@@ -9,33 +9,43 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 )
 
-type statisticScope struct {
+type Scope struct {
 	Event  string `json:"event"`
 	Map    string `json:"map"`
 	Source string `json:"source"`
 }
 
-func (scope statisticScope) valid() bool {
+func (scope Scope) valid() bool {
 	switch scope.Event {
-	case objectiveGuardDefeat, objectiveCollection, objectiveChest, objectiveWorldObject, objectiveQuest, objectiveDungeonClear:
+	case GuardDefeat, Collection, Chest, WorldObject, QuestCompleted, DungeonCleared:
 		return (scope.Map == "" || keys.Valid(scope.Map, 64)) && (scope.Source == "" || keys.Valid(scope.Source, 64))
 	}
 	return false
 }
 
-type playerStatistic struct {
-	statisticScope
+type Statistic struct {
+	Scope
 	Total int64 `json:"total"`
 }
 
-type objectiveReader interface {
-	questReader
-	worldStateReader
+type RowReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
+
+type queryReader interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+type objectiveReader interface {
+	RowReader
+	queryReader
+}
+
+type ReadState func(ctx context.Context, db RowReader, account, stat string) (int, error)
 
 // Count each authority event once per account. A global count and the
 // applicable map/source counts can serve multiple independently authored goals.
-func recordPlayerStatistic(ctx context.Context, tx *sql.Tx, event objectiveEvent) ([]string, error) {
+func recordPlayerStatistic(ctx context.Context, tx *sql.Tx, event Event) ([]string, error) {
 	if event.Account == "" && len(event.Characters) == 0 {
 		return nil, nil
 	}
@@ -77,12 +87,12 @@ func recordPlayerStatistic(ctx context.Context, tx *sql.Tx, event objectiveEvent
 }
 
 type objectiveFacts struct {
-	counters        map[statisticScope]int64
+	counters        map[Scope]int64
 	playerLevel     int
 	ownedCharacters int
 }
 
-func (s *Service) readObjectiveFacts(ctx context.Context, db objectiveReader, account string, rules objectiveCatalog) (objectiveFacts, error) {
+func readObjectiveFacts(ctx context.Context, db objectiveReader, account string, rules []Definition, state ReadState) (objectiveFacts, error) {
 	var facts objectiveFacts
 	var events, maps, sources []string
 	for _, rule := range rules {
@@ -98,45 +108,46 @@ func (s *Service) readObjectiveFacts(ctx context.Context, db objectiveReader, ac
 			return facts, err
 		}
 		defer rows.Close()
-		facts.counters = make(map[statisticScope]int64, len(events))
+		facts.counters = make(map[Scope]int64, len(events))
 		for rows.Next() {
-			var stat playerStatistic
+			var stat Statistic
 			if err := rows.Scan(&stat.Event, &stat.Map, &stat.Source, &stat.Total); err != nil {
 				return facts, err
 			}
-			facts.counters[stat.statisticScope] = stat.Total
+			facts.counters[stat.Scope] = stat.Total
 		}
 		if err := rows.Err(); err != nil {
 			return facts, err
 		}
 	}
-	if rules.tracksState(objectivePlayerLevel) {
-		var experience int64
-		var unlocked int
-		if err := db.QueryRowContext(ctx, `SELECT player_experience,unlocked_world_level FROM player_saves WHERE account_id=$1`, account).
-			Scan(&experience, &unlocked); err != nil {
+	catalog := Catalog{definitions: rules}
+	if catalog.TracksState(PlayerLevel) {
+		value, err := state(ctx, db, account, PlayerLevel)
+		if err != nil {
 			return facts, err
 		}
-		facts.playerLevel = s.progression.playerLevel(experience, unlocked)
+		facts.playerLevel = value
 	}
-	if rules.tracksState(objectiveOwnedCharacters) {
-		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM characters WHERE account_id=$1`, account).Scan(&facts.ownedCharacters); err != nil {
+	if catalog.TracksState(OwnedCharacters) {
+		value, err := state(ctx, db, account, OwnedCharacters)
+		if err != nil {
 			return facts, err
 		}
+		facts.ownedCharacters = value
 	}
 	return facts, nil
 }
 
-func (catalog objectiveCatalog) tracksState(stat string) bool {
-	return slices.ContainsFunc(catalog, func(rule ObjectiveDefinition) bool { return rule.Stat == stat })
+func (catalog Catalog) TracksState(stat string) bool {
+	return slices.ContainsFunc(catalog.definitions, func(rule Definition) bool { return rule.Stat == stat })
 }
 
-func (facts objectiveFacts) count(rule ObjectiveDefinition) int {
+func (facts objectiveFacts) count(rule Definition) int {
 	switch rule.Stat {
-	case objectivePlayerLevel:
+	case PlayerLevel:
 		return min(rule.Target, facts.playerLevel)
-	case objectiveOwnedCharacters:
+	case OwnedCharacters:
 		return min(rule.Target, facts.ownedCharacters)
 	}
-	return int(min(int64(rule.Target), facts.counters[statisticScope{rule.Event, rule.Map, rule.Source}]))
+	return int(min(int64(rule.Target), facts.counters[Scope{rule.Event, rule.Map, rule.Source}]))
 }

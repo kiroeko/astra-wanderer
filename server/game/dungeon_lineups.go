@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -70,7 +71,7 @@ func dungeonSlots(ctx context.Context, db worldStateReader, rule *DungeonLineup,
 	}
 	picks := selection.Slots
 	if picks == nil && editable > 0 {
-		formation, err := readFormation(ctx, db, account, selection.FormationID)
+		formation, err := formations.Read(ctx, db, account, selection.FormationID)
 		if err != nil {
 			if postgres.IsMissing(err) {
 				return nil, postgres.ErrNotFound
@@ -117,7 +118,7 @@ func (s *Service) CaptureDungeonMatchLineupTx(ctx context.Context, tx *sql.Tx, m
 		}
 		return nil, err
 	}
-	if err := lockFormationSave(ctx, tx, account); err != nil {
+	if err := formations.LockSaveTx(ctx, tx, account); err != nil {
 		return nil, err
 	}
 	if !activity.Dungeon.Schedule.Allows(time.Now()) {

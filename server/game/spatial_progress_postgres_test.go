@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -79,21 +80,21 @@ func TestPostgresFormationCheckpointFencesAnOlderLineup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := readFormation(ctx, store.DB(), player.AccountID, "")
+	first, err := formations.Read(ctx, store.DB(), player.AccountID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var revision uint64
-	target, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (Formation, error) {
-		if err := lockFormationSave(ctx, tx, player.AccountID); err != nil {
-			return Formation{}, err
+	target, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (formations.Preset, error) {
+		if err := formations.LockSaveTx(ctx, tx, player.AccountID); err != nil {
+			return formations.Preset{}, err
 		}
 		var err error
-		revision, err = nextFormationRevision(ctx, tx)
+		revision, err = formations.ReserveRevisionTx(ctx, tx)
 		if err != nil {
-			return Formation{}, err
+			return formations.Preset{}, err
 		}
-		return writeFormation(ctx, tx, player.AccountID, Formation{Name: "Second", Characters: []string{alt.ID}})
+		return formations.SaveTx(ctx, tx, player.AccountID, formations.Preset{Name: "Second", Characters: []string{alt.ID}})
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -119,7 +120,7 @@ func TestPostgresFormationCheckpointFencesAnOlderLineup(t *testing.T) {
 		Health: map[string]int32{alt.ID: 130, player.ID: 47}}, 130)
 	checkpoint(combat.FormationProgress{ID: first.ID, Active: player.ID, Slots: first.Characters,
 		Health: map[string]int32{player.ID: 200}}, 200)
-	formation, err := readFormation(ctx, store.DB(), player.AccountID, "")
+	formation, err := formations.Read(ctx, store.DB(), player.AccountID, "")
 	if err != nil || formation.ID != target.ID || !slices.Equal(formation.Characters, []string{alt.ID, player.ID}) {
 		t.Fatalf("an older checkpoint overwrote the accepted lineup: %+v (%v)", formation, err)
 	}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/objectives"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
@@ -103,7 +104,7 @@ func (s *Service) PersistDungeonClear(ctx context.Context, message outbox.Messag
 		if err := stageDungeonClear(ctx, tx, clear, digest[:]); err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, s.objectives.record(ctx, tx, objectiveEvent{Kind: objectiveDungeonClear, Map: clear.Mode,
+		return struct{}{}, s.objectives.RecordTx(ctx, tx, objectives.Event{Kind: objectives.DungeonCleared, Map: clear.Mode,
 			Key: clear.key(), At: clear.At, Characters: clear.Recipients})
 	})
 	return err

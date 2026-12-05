@@ -14,6 +14,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/sessions"
@@ -143,7 +144,7 @@ func TestPostgresDungeonSoloUsesSelectedFormationAcrossHosts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var saved game.Formation
+	var saved formations.Preset
 	fixture.call(t, http.MethodPost, "/v1/player-save/formations", pilot.session.AccessToken,
 		map[string]any{"name": "Support", "character_ids": []string{partner.ID}}, &saved, http.StatusOK)
 	var opened struct{ Grant admission.Grant }
@@ -154,7 +155,7 @@ func TestPostgresDungeonSoloUsesSelectedFormationAcrossHosts(t *testing.T) {
 	if opened.Grant.Room.Node.API == fixture.origin || view.GetCharacterId() != partner.ID || view.GetAttackDamage() != 77 {
 		t.Fatalf("the room host lost the selected solo formation: %v", view)
 	}
-	var teams []game.Formation
+	var teams []formations.Preset
 	fixture.call(t, http.MethodGet, "/v1/player-save/formations", pilot.session.AccessToken, nil, &teams, http.StatusOK)
 	if len(teams) != 2 || !teams[0].Active || teams[0].Characters[0] != pilot.character || teams[1].ID != saved.ID {
 		t.Fatalf("selecting a dungeon team changed the world formation: %+v", teams)

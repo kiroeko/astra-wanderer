@@ -2,15 +2,13 @@ package game
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/objectives"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
@@ -18,20 +16,20 @@ import (
 
 func TestAchievementCatalogRequiresOneConditionAndReward(t *testing.T) {
 	reward := []assets.ItemStack{{Key: "token", Quantity: 1}}
-	valid := ObjectiveDefinition{Key: "rank", Name: "Rank", Kind: objectiveAchievement, Stat: objectivePlayerLevel, Target: 5, Reward: reward}
-	if _, err := (PlayerStart{}).WithObjectives([]ObjectiveDefinition{valid}, nil); err != nil {
+	valid := objectives.Definition{Key: "rank", Name: "Rank", Kind: objectives.Achievement, Stat: objectives.PlayerLevel, Target: 5, Reward: reward}
+	if _, err := (PlayerStart{}).WithObjectives([]objectives.Definition{valid}, nil); err != nil {
 		t.Fatal(err)
 	}
-	for _, change := range []func(*ObjectiveDefinition){
-		func(rule *ObjectiveDefinition) { rule.Event = objectiveGuardDefeat },
-		func(rule *ObjectiveDefinition) { rule.Stat = "" },
-		func(rule *ObjectiveDefinition) { rule.Reward = nil },
-		func(rule *ObjectiveDefinition) { rule.Reward = append(slices.Clone(reward), reward[0]) },
-		func(rule *ObjectiveDefinition) { rule.Target = maxPlayerLevel + 1 },
+	for _, change := range []func(*objectives.Definition){
+		func(rule *objectives.Definition) { rule.Event = objectives.GuardDefeat },
+		func(rule *objectives.Definition) { rule.Stat = "" },
+		func(rule *objectives.Definition) { rule.Reward = nil },
+		func(rule *objectives.Definition) { rule.Reward = append(slices.Clone(reward), reward[0]) },
+		func(rule *objectives.Definition) { rule.Target = maxPlayerLevel + 1 },
 	} {
 		rule := valid
 		change(&rule)
-		if _, err := (PlayerStart{}).WithObjectives([]ObjectiveDefinition{rule}, nil); err == nil {
+		if _, err := (PlayerStart{}).WithObjectives([]objectives.Definition{rule}, nil); err == nil {
 			t.Fatalf("invalid achievement rule was accepted: %+v", rule)
 		}
 	}
@@ -49,12 +47,12 @@ func TestPostgresAchievementClaimsAreAtomicAndReplayable(t *testing.T) {
 		t.Fatal(err)
 	}
 	spawns := s.layouts[save.WorldMode].GuardSpawnKeys
-	defeat := objectiveEvent{Kind: objectiveGuardDefeat, Map: save.WorldMode, Source: spawns[0], Key: "first",
+	defeat := objectives.Event{Kind: objectives.GuardDefeat, Map: save.WorldMode, Source: spawns[0], Key: "first",
 		At: time.Now(), Account: player.AccountID, Characters: []string{player.ID, alt.ID}}
-	record := func(event objectiveEvent) {
+	record := func(event objectives.Event) {
 		t.Helper()
 		if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
-			return struct{}{}, s.objectives.record(ctx, tx, event)
+			return struct{}{}, s.objectives.RecordTx(ctx, tx, event)
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -67,14 +65,14 @@ func TestPostgresAchievementClaimsAreAtomicAndReplayable(t *testing.T) {
 
 	reward := []assets.ItemStack{{Key: "achievement-token", Quantity: 2}, {Key: "achievement-crystal", Quantity: 1}}
 	start := PlayerStart{mode: save.WorldMode, quests: s.quests}
-	start, err = start.WithObjectives([]ObjectiveDefinition{
-		{Key: "patrol", Name: "Patrol", Kind: objectiveAchievement, Event: objectiveGuardDefeat,
+	start, err = start.WithObjectives([]objectives.Definition{
+		{Key: "patrol", Name: "Patrol", Kind: objectives.Achievement, Event: objectives.GuardDefeat,
 			Map: save.WorldMode, Source: spawns[0], Target: 1, Reward: reward},
-		{Key: "patrol-repeat", Name: "Second patrol", Kind: objectiveAchievement, Event: objectiveGuardDefeat,
+		{Key: "patrol-repeat", Name: "Second patrol", Kind: objectives.Achievement, Event: objectives.GuardDefeat,
 			Map: save.WorldMode, Source: spawns[0], Target: 2, Reward: reward},
-		{Key: "party", Name: "A growing party", Kind: objectiveAchievement, Stat: objectiveOwnedCharacters, Target: 2, Reward: reward},
-		{Key: "rank-two", Name: "Rank two", Kind: objectiveAchievement, Stat: objectivePlayerLevel, Target: 2, Reward: reward},
-		{Key: "pass", Name: "Pass progress", Kind: objectiveBattlePass, Event: objectiveGuardDefeat, Target: 1},
+		{Key: "party", Name: "A growing party", Kind: objectives.Achievement, Stat: objectives.OwnedCharacters, Target: 2, Reward: reward},
+		{Key: "rank-two", Name: "Rank two", Kind: objectives.Achievement, Stat: objectives.PlayerLevel, Target: 2, Reward: reward},
+		{Key: "pass", Name: "Pass progress", Kind: objectives.BattlePass, Event: objectives.GuardDefeat, Target: 1},
 	}, s.layouts)
 	if err != nil {
 		t.Fatal(err)
@@ -82,37 +80,29 @@ func TestPostgresAchievementClaimsAreAtomicAndReplayable(t *testing.T) {
 	s.objectives = start.objectives
 	assertProgress := func(account, key, status string, count int) {
 		t.Helper()
-		views, err := s.playerObjectiveViews(ctx, account, true)
+		views, err := s.objectives.Views(ctx, store.DB(), account, true, s.readObjectiveState)
 		if err != nil || len(views) != 4 {
 			t.Fatalf("wrong achievement list: %+v (%v)", views, err)
 		}
-		index := slices.IndexFunc(views, func(view objectiveView) bool { return view.Key == key })
+		index := slices.IndexFunc(views, func(view objectives.View) bool { return view.Key == key })
 		if index < 0 || views[index].Status != status || views[index].Count != count {
 			t.Fatalf("%s expected %s at %d: %+v", key, status, count, views)
 		}
 	}
-	assertProgress(user.ID, "patrol", achievementClaimable, 1)
-	assertProgress(user.ID, "patrol-repeat", achievementInProgress, 1)
-	assertProgress(user.ID, "party", achievementClaimable, 2)
-	assertProgress(user.ID, "rank-two", achievementInProgress, 1)
-	assertProgress(other.ID, "patrol", achievementInProgress, 0)
+	assertProgress(user.ID, "patrol", objectives.Claimable, 1)
+	assertProgress(user.ID, "patrol-repeat", objectives.InProgress, 1)
+	assertProgress(user.ID, "party", objectives.Claimable, 2)
+	assertProgress(user.ID, "rank-two", objectives.InProgress, 1)
+	assertProgress(other.ID, "patrol", objectives.InProgress, 0)
 	activity := Activity{ActivityRule: ActivityRule{Dungeon: &DungeonRule{Unlock: &DungeonUnlock{Objective: "patrol"}}}}
 	if allowed, err := s.dungeonUnlocked(ctx, store.DB(), activity, user.ID); err != nil || !allowed {
 		t.Fatalf("a retrospective achievement did not unlock its dungeon: %t (%v)", allowed, err)
 	}
 
-	claim := func(user identity.Identity, key string) (AchievementClaimReceipt, error) {
-		req := httptest.NewRequest(http.MethodPost, "/v1/player-save/achievements/"+key+"/claim", nil).WithContext(ctx)
-		req.SetPathValue("achievement", key)
-		out := httptest.NewRecorder()
-		var receipt AchievementClaimReceipt
-		if err := s.claimAchievement(out, req, user); err != nil {
-			return receipt, err
-		}
-		err := json.Unmarshal(out.Body.Bytes(), &receipt)
-		return receipt, err
+	claim := func(user identity.Identity, key string) (objectives.ClaimReceipt, error) {
+		return s.objectives.Claim(ctx, store.DB(), user, key, s.readObjectiveState)
 	}
-	if _, err := claim(other, "patrol"); !errors.Is(err, errAchievementLocked) {
+	if _, err := claim(other, "patrol"); !errors.Is(err, objectives.ErrLocked) {
 		t.Fatalf("another account could claim this progress: %v", err)
 	}
 	if _, err := claim(user, "pass"); !errors.Is(err, postgres.ErrNotFound) {
@@ -141,10 +131,10 @@ func TestPostgresAchievementClaimsAreAtomicAndReplayable(t *testing.T) {
 		}
 	}
 	assertInventory(0, 0)
-	assertProgress(user.ID, "patrol", achievementClaimable, 1)
+	assertProgress(user.ID, "patrol", objectives.Claimable, 1)
 	startClaims := make(chan struct{})
 	var group sync.WaitGroup
-	var receipts [6]AchievementClaimReceipt
+	var receipts [6]objectives.ClaimReceipt
 	var failures [6]error
 	for i := range receipts {
 		group.Go(func() {
@@ -154,7 +144,7 @@ func TestPostgresAchievementClaimsAreAtomicAndReplayable(t *testing.T) {
 	}
 	close(startClaims)
 	group.Wait()
-	checkReceipt := func(got AchievementClaimReceipt, err error) {
+	checkReceipt := func(got objectives.ClaimReceipt, err error) {
 		t.Helper()
 		if err != nil || got.Key != "patrol" || len(got.Reward) != 0 ||
 			len(got.Mail) != 1 || len(receipts[0].Mail) != 1 || got.Mail[0].ID != receipts[0].Mail[0].ID ||
@@ -167,11 +157,15 @@ func TestPostgresAchievementClaimsAreAtomicAndReplayable(t *testing.T) {
 		checkReceipt(got, failures[i])
 	}
 	assertInventory(0, 0)
-	assertProgress(user.ID, "patrol", achievementClaimed, 1)
-	changed := cloneObjectives(s.objectives)
-	index := slices.IndexFunc(changed, func(rule ObjectiveDefinition) bool { return rule.Key == "patrol" })
+	assertProgress(user.ID, "patrol", objectives.Claimed, 1)
+	changed := s.objectives.Definitions()
+	index := slices.IndexFunc(changed, func(rule objectives.Definition) bool { return rule.Key == "patrol" })
 	changed[index].Reward[0].Quantity = 10
-	s.objectives = changed
+	updated, err := start.WithObjectives(changed, s.layouts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.objectives = updated.objectives
 	checkReceipt(claim(user, "patrol"))
 
 	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
@@ -179,9 +173,10 @@ func TestPostgresAchievementClaimsAreAtomicAndReplayable(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	assertProgress(user.ID, "rank-two", achievementClaimable, 2)
-	if tally, err := readObjectiveTally(ctx, store.DB(), user.ID, "rank-two"); err != nil || tally.CompletedAt == nil {
-		t.Fatalf("level unlock failed to persist with XP: %+v (%v)", tally, err)
+	assertProgress(user.ID, "rank-two", objectives.Claimable, 2)
+	if tallies, err := objectives.ReadTallies(ctx, store.DB(), user.ID); err != nil ||
+		!slices.ContainsFunc(tallies, func(tally objectives.Tally) bool { return tally.Key == "rank-two" && tally.CompletedAt != nil }) {
+		t.Fatalf("level unlock failed to persist with XP: %+v (%v)", tallies, err)
 	}
 	archive, err := store.ExportAccount(ctx, user.ID, ExportAccountData)
 	if err != nil {
@@ -197,7 +192,7 @@ func TestPostgresAchievementClaimsAreAtomicAndReplayable(t *testing.T) {
 		t.Fatal(err)
 	}
 	record(defeat)
-	assertProgress(user.ID, "patrol-repeat", achievementInProgress, 1)
+	assertProgress(user.ID, "patrol-repeat", objectives.InProgress, 1)
 	checkReceipt(claim(user, "patrol"))
 	assertInventory(0, 0)
 }

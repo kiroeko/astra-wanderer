@@ -17,6 +17,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
@@ -87,7 +88,7 @@ func TestPostgresSpatialCampaignTravelFormationAndBeacon(t *testing.T) {
 	owner, guest := fixture.createPilot(t), fixture.createPilot(t)
 	token := owner.session.AccessToken
 	ownerInput := map[string]string{"character_id": owner.character}
-	var team game.Formation
+	var team formations.Preset
 	alt, err := store.CreateCharacter(ctx, owner.session.ID, "Bridge partner", "vanguard", json.RawMessage(`{"level":1}`))
 	if err != nil {
 		t.Fatal(err)
@@ -107,9 +108,9 @@ func TestPostgresSpatialCampaignTravelFormationAndBeacon(t *testing.T) {
 	fixture.call(t, http.MethodPut, base+"/formation", token, map[string]any{
 		"character_id": owner.character, "formation_id": team.ID, "character_ids": []string{owner.character, alt.ID},
 	}, &team, http.StatusOK)
-	var saves []game.Formation
+	var saves []formations.Preset
 	fixture.call(t, http.MethodGet, "/v1/player-save/formations", token, nil, &saves, http.StatusOK)
-	if !slices.ContainsFunc(saves, func(f game.Formation) bool {
+	if !slices.ContainsFunc(saves, func(f formations.Preset) bool {
 		return f.Active && f.ID == team.ID && slices.Equal(f.Characters, []string{owner.character, alt.ID})
 	}) {
 		t.Fatalf("room roster edit was not persisted: %+v", saves)

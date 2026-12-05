@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -209,7 +210,7 @@ func (s *Service) readyDungeonParty(w http.ResponseWriter, r *http.Request, user
 				updated = current
 				return nil
 			}
-			if err := lockFormationSave(ctx, tx, user.ID); err != nil {
+			if err := formations.LockSaveTx(ctx, tx, user.ID); err != nil {
 				return err
 			}
 			formation, err = s.captureDungeonFormation(ctx, tx, activity, user.ID, input.Lineup)

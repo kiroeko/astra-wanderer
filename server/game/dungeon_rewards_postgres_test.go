@@ -11,6 +11,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/objectives"
 	"github.com/kiroeko/astra-wanderer/server/game/stamina"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -59,14 +60,19 @@ func TestPostgresDungeonClaimsAreAtomicAndIdempotent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rules := objectiveCatalog{{Kind: objectiveAchievement, Event: objectiveDungeonClear, Map: activity.Key, Target: 1000}}
+	goals, err := objectives.Resolve([]objectives.Definition{{Key: "clear", Name: "Clear", Kind: objectives.Achievement,
+		Event: objectives.DungeonCleared, Map: activity.Key, Target: 1000, Reward: []assets.ItemStack{{Key: "token", Quantity: 1}}}},
+		assets.DefaultInventoryRules(), maxPlayerLevel, func(objectives.Definition) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, member := range []struct {
 		account string
 		count   int
 	}{{player.AccountID, 1}, {ghost.AccountID, 0}, {returning.AccountID, 1}} {
-		facts, err := service.readObjectiveFacts(ctx, store.DB(), member.account, rules)
-		if err != nil || facts.count(rules[0]) != member.count {
-			t.Fatalf("unexpected clear count for %s: %d (%v)", member.account, facts.count(rules[0]), err)
+		views, err := goals.Views(ctx, store.DB(), member.account, true, service.readObjectiveState)
+		if err != nil || len(views) != 1 || views[0].Count != member.count {
+			t.Fatalf("unexpected clear count for %s: %+v (%v)", member.account, views, err)
 		}
 	}
 	if view, err := readDungeonCompletion(ctx, store.DB(), batch.Room, activity.Key, batch.Epoch, returning.ID); err != nil ||
