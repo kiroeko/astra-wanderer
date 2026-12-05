@@ -23,7 +23,7 @@ type EquipmentSpec struct {
 	Name          string               `json:"name"`
 	Slot          string               `json:"slot"`
 	Rarity        int                  `json:"rarity,omitempty"`
-	Element       string               `json:"element,omitempty"`
+	Path          string               `json:"path,omitempty"`
 	Cost          assets.ItemStack     `json:"craft_cost,omitzero"`
 	Bonus         GrowthBonus          `json:"bonus,omitzero"`
 	PerLevel      GrowthBonus          `json:"per_level,omitzero"`
@@ -87,6 +87,10 @@ func (item EquipmentSpec) category() assets.Category {
 	return assets.Relic
 }
 
+func (item EquipmentSpec) fits(template TemplateSpec) bool {
+	return item.Slot != lightConeSlot || item.Path == template.Path
+}
+
 func (item EquipmentSpec) assetDefinition() assets.ItemDefinition {
 	result := assets.ItemDefinition{Category: item.category(), Rarity: item.Rarity}
 	if item.Relic != nil {
@@ -102,10 +106,10 @@ func (item EquipmentSpec) valid() bool {
 		return false
 	}
 	if item.category() == assets.Relic {
-		return item.Relic != nil && item.Rarity >= 0 && item.Rarity <= 5 && item.Element == "" &&
+		return item.Relic != nil && item.Rarity >= 0 && item.Rarity <= 5 && item.Path == "" &&
 			len(item.Breakthroughs) == 0 && len(item.Refinement) == 0 && item.Relic.valid()
 	}
-	if item.Relic != nil || !validGrowthElement(item.Element) || !validGrowthRarity(item.Rarity) ||
+	if item.Relic != nil || !keys.Valid(item.Path, 64) || !validGrowthRarity(item.Rarity) ||
 		!validBreakthroughCosts(item.Breakthroughs) || len(item.Refinement) != maxRefinement {
 		return false
 	}
@@ -115,15 +119,6 @@ func (item EquipmentSpec) valid() bool {
 		}
 	}
 	return true
-}
-
-func validGrowthElement(element string) bool {
-	switch element {
-	case "ice", "fire", "wind", "lightning":
-		return true
-	default:
-		return false
-	}
 }
 
 func validGrowthRarity(rarity int) bool { return rarity == 4 || rarity == 5 }

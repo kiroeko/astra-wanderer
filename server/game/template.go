@@ -18,6 +18,7 @@ type TemplateSpec struct {
 	Initial               json.RawMessage            `json:"initial"`
 	Rarity                int                        `json:"rarity"`
 	Element               string                     `json:"element"`
+	Path                  string                     `json:"path"`
 	WeaponAppearance      string                     `json:"weapon_appearance"`
 	LevelAttributes       []combat.FighterAttributes `json:"level_attributes,omitempty"`
 	LevelGrowth           GrowthBonus                `json:"level_growth,omitzero"`
@@ -69,6 +70,9 @@ func NewTemplateCatalog(specs []TemplateSpec) (TemplateCatalog, error) {
 		if spec.Element == "" {
 			spec.Element = "ice"
 		}
+		if spec.Path == "" {
+			spec.Path = "vanguard"
+		}
 		if spec.WeaponAppearance == "" {
 			spec.WeaponAppearance = spec.Key
 		}
@@ -78,10 +82,10 @@ func NewTemplateCatalog(specs []TemplateSpec) (TemplateCatalog, error) {
 		if spec.LevelAttributes == nil && spec.LevelGrowth == (GrowthBonus{}) {
 			spec.LevelGrowth = GrowthBonus{Health: 5, Damage: 1}
 		}
-		if !validGrowthRarity(spec.Rarity) || !validGrowthElement(spec.Element) || !keys.Valid(spec.WeaponAppearance, 64) ||
+		if !validGrowthRarity(spec.Rarity) || combat.ElementFromName(spec.Element) == 0 || !keys.Valid(spec.Path, 64) || !keys.Valid(spec.WeaponAppearance, 64) ||
 			!spec.LevelGrowth.valid() || !validBreakthroughCosts(spec.Breakthroughs) ||
 			spec.LevelAttributes != nil && len(spec.LevelAttributes) != maxGrowthLevel {
-			return TemplateCatalog{}, fmt.Errorf("[%d]: invalid rarity, element, weapon appearance or level tables", i)
+			return TemplateCatalog{}, fmt.Errorf("[%d]: invalid rarity, element, path, weapon appearance or level tables", i)
 		}
 		for _, attributes := range spec.LevelAttributes {
 			if err := (combat.PlayerProfile{Attributes: attributes}).Validate(); err != nil {

@@ -162,7 +162,7 @@ func equipmentDetails(item assets.Equipment, spec EquipmentSpec) (growthGear, er
 func describeEquipment(item assets.Equipment, spec EquipmentSpec, progress equipmentGrowth) growthGear {
 	result := growthGear{Slot: spec.Slot, Item: spec.Key, Name: spec.Name, InstanceID: item.ID, Level: item.Level,
 		LevelLimit: progress.limit(item.Category), Experience: progress.Experience, Refinement: progress.Refinement,
-		Rarity: spec.Rarity, Element: spec.Element, Locked: item.Locked}
+		Rarity: spec.Rarity, Path: spec.Path, Locked: item.Locked}
 	if progress.Relic != nil {
 		result.Set = progress.Relic.Set
 		result.Main, result.Sub = relicAffixes(*progress.Relic, item.ID, item.Level)
@@ -203,7 +203,7 @@ func (g GrowthRules) projectEquipmentOptions(view *growthView, growth characterG
 			return err
 		}
 		view.Options = append(view.Options, growthGearOption{Slot: spec.Slot, Item: spec.Key, Name: spec.Name, Owned: true,
-			Available: spec.Element == "" || spec.Element == template.Element, InstanceID: item.ID, Level: item.Level, Equipment: &row})
+			Available: spec.fits(template), InstanceID: item.ID, Level: item.Level, Equipment: &row})
 	}
 	for _, spec := range g.Equipment {
 		if spec.Cost.Quantity > 0 {
@@ -235,7 +235,7 @@ func (s *Service) equipGrowth(ctx context.Context, tx *sql.Tx, character charact
 		}
 		spec, found := s.growth.equipment(item.Item)
 		template, _ := s.templates.lookup(character.Template)
-		if !found || spec.Slot != request.Slot || spec.Element != "" && spec.Element != template.Element {
+		if !found || spec.Slot != request.Slot || !spec.fits(template) {
 			return growthView{}, postgres.ErrInvalid
 		}
 		if _, err := gearProgress(item, spec); err != nil {

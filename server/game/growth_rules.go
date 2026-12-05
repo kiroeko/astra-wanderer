@@ -65,7 +65,7 @@ func defaultBreakthroughCosts(key string) [][]assets.ItemStack {
 }
 
 func DefaultGrowthRules() GrowthRules {
-	cone := EquipmentSpec{Key: "trail-emblem", Name: "巡林徽章", Slot: lightConeSlot, Element: "ice", Rarity: 4, MaterialXP: 25,
+	cone := EquipmentSpec{Key: "trail-emblem", Name: "巡林徽章", Slot: lightConeSlot, Path: "vanguard", Rarity: 4, MaterialXP: 25,
 		Cost: assets.ItemStack{Key: "forest-supply", Quantity: 1}, Bonus: GrowthBonus{Damage: 5}, PerLevel: GrowthBonus{Damage: 1},
 		Breakthroughs: defaultBreakthroughCosts("cone-promotion"), Refinement: make([]RefinementPrice, maxRefinement)}
 	for i := range cone.Refinement {
@@ -259,7 +259,7 @@ func (g GrowthRules) profile(saved growthSave, template TemplateSpec) (combat.Pl
 	} else {
 		bonus = GrowthBonus{}.plus(template.LevelGrowth, saved.level()-1)
 	}
-	var profile combat.PlayerProfile
+	profile := combat.PlayerProfile{Element: combat.ElementFromName(template.Element)}
 	addEffect := func(effect GrowthEffect) {
 		bonus = bonus.plus(effect.Attributes, 1)
 		for action, damage := range effect.ActionDamage {
@@ -282,7 +282,7 @@ func (g GrowthRules) profile(saved growthSave, template TemplateSpec) (combat.Pl
 			return combat.PlayerProfile{}, fmt.Errorf("missing equipped item %q", id)
 		}
 		spec, found := g.equipment(owned.Item)
-		if !found || spec.Slot != slot || spec.Element != "" && spec.Element != template.Element {
+		if !found || spec.Slot != slot || !spec.fits(template) {
 			return combat.PlayerProfile{}, fmt.Errorf("invalid equipped item %q", id)
 		}
 		state, err := gearProgress(owned, spec)

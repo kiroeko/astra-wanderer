@@ -91,8 +91,8 @@ func (g Settings) templates() (game.TemplateCatalog, game.GrowthRules, error) {
 			return game.TemplateCatalog{}, game.GrowthRules{}, err
 		}
 		input = []CharacterTemplate{
-			{Key: "vanguard", Name: "海军先锋", Rarity: 4, Element: "ice", Initial: initial},
-			{Key: "farshot", Name: "远射手", Rarity: 5, Element: "wind", ProjectileActions: []uint32{exploration.ChargedArrowAction},
+			{Key: "vanguard", Name: "海军先锋", Rarity: 4, Element: "ice", Path: "vanguard", Initial: initial},
+			{Key: "farshot", Name: "远射手", Rarity: 5, Element: "wind", Path: "ranger", ProjectileActions: []uint32{exploration.ChargedArrowAction},
 				UnlockCost: &backend.ItemStack{Key: "forest-mark", Quantity: 2}, Initial: initial},
 		}
 	}

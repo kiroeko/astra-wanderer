@@ -35,10 +35,8 @@ func (w *spatialExpedition) editSpatialFormation(payload []byte) netcode.RoomSig
 		form.Revision = next.Revision
 		return netcode.RoomSignalResult{Payload: []byte(form.Bodies[form.Active].ID)}
 	}
-	if seat.fighter().Health == 0 || seat.LastCombat != 0 && w.state.Tick-seat.LastCombat <= 5*netcode.Tick(w.config.TicksPerSecond) ||
-		slices.ContainsFunc(form.Bodies, func(body spatialFormationBody) bool { return body.WithdrawUntil != 0 }) ||
-		slices.ContainsFunc(w.state.Charges, func(charge spatialCharge) bool { return charge.Owner == edit.Seat }) ||
-		slices.ContainsFunc(w.state.Flights, func(flight spatialFlight) bool { return flight.Owner == edit.Seat }) {
+	if seat.fighter().Health == 0 || seat.Revival.Accident != "" || w.guardThreatens(edit.Seat) ||
+		slices.ContainsFunc(form.Bodies, func(body spatialFormationBody) bool { return body.WithdrawUntil != 0 }) {
 		return rejected
 	}
 

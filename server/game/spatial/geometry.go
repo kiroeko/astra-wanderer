@@ -22,6 +22,18 @@ func (p Point) Near(q Point, radius int32) bool {
 	return uint64(dx*dx)+uint64(dy*dy)+uint64(dz*dz) <= uint64(limit*limit)
 }
 
+func SphereTouchesSegment(center Point, radius int32, from, to Point) bool {
+	if from == to {
+		return center.Near(from, radius)
+	}
+	line, offset := to.Sub(from), center.Sub(from)
+	dx, dy, dz := float64(line.X), float64(line.Y), float64(line.Z)
+	cx, cy, cz := float64(offset.X), float64(offset.Y), float64(offset.Z)
+	fraction := max(0, min(1, (dx*cx+dy*cy+dz*cz)/(dx*dx+dy*dy+dz*dz)))
+	x, y, z := cx-fraction*dx, cy-fraction*dy, cz-fraction*dz
+	return x*x+y*y+z*z <= float64(radius)*float64(radius)
+}
+
 type Box struct {
 	Min Point `json:"min"`
 	Max Point `json:"max"`
@@ -119,6 +131,13 @@ func Between(a, b Point) Box {
 
 func (b Box) Union(other Box) Box {
 	return Box{Min: Between(b.Min, other.Min).Min, Max: Between(b.Max, other.Max).Max}
+}
+
+func (b Box) Intersection(other Box) Box {
+	return Box{
+		Min: Point{max(b.Min.X, other.Min.X), max(b.Min.Y, other.Min.Y), max(b.Min.Z, other.Min.Z)},
+		Max: Point{min(b.Max.X, other.Max.X), min(b.Max.Y, other.Max.Y), min(b.Max.Z, other.Max.Z)},
+	}
 }
 
 func (b Box) Expand(x, y, z int32) Box {

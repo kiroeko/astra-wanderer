@@ -134,10 +134,19 @@ func TestPostgresSpatialCampaignTravelFormationAndBeacon(t *testing.T) {
 	moveDungeonSpatial(t, ctx, link, conn, welcome, 3, mechanism)
 
 	world := "/v1/personal-worlds/" + worldID
+	giveFixtureVisitAccess(t, ctx, store, game.DefaultPlayerProgressRules().ExperienceThresholds[4], owner.session.ID, guest.session.ID)
+	var guestEntry gameEntry
+	fixture.call(t, http.MethodPost, "/v1/player-save/continue", guest.session.AccessToken, struct{}{}, &guestEntry, http.StatusOK)
+	joinCampaignFixture(t, ctx, client, guestEntry.Grant, nil)
+	waitForEnteredVisitSeat(t, ctx, store.DB(), guest.character, guestEntry.Grant.Room.ID)
+	fixture.call(t, http.MethodPut, world+"/visit-policy", token, map[string]string{"policy": "anyone_request"}, nil, http.StatusOK)
 	fixture.call(t, http.MethodPost, "/v1/player-save/world-visits/"+owner.session.ID, guest.session.AccessToken, struct{}{}, nil, http.StatusNoContent)
 	fixture.call(t, http.MethodPut, world+"/visit-requests/"+guest.session.ID, token, map[string]bool{"allow": true}, nil, http.StatusNoContent)
 	var visit admission.Grant
-	fixture.call(t, http.MethodPost, world+"/visit", guest.session.AccessToken, map[string]string{"character_id": guest.character}, &visit, http.StatusOK)
+	awaitRecovery(t, ctx, func() bool {
+		status, err := fixture.request(http.MethodGet, "/v1/player-save/world-visits/current", guest.session.AccessToken, nil, &visit)
+		return err == nil && status == http.StatusOK
+	})
 	guestLink, guestConn, guestWelcome := joinCampaignFixture(t, ctx, client, visit, nil)
 	moveDungeonSpatial(t, ctx, guestLink, guestConn, guestWelcome, 1, mechanism)
 	sendUDP(t, guestLink, guestConn, &wire.Packet{Body: &wire.Packet_Move{Move: &wire.Move{
@@ -169,7 +178,7 @@ func TestPostgresSpatialCampaignTravelFormationAndBeacon(t *testing.T) {
 	awaitRecovery(t, ctx, func() bool {
 		var save game.PlayerSave
 		fixture.call(t, http.MethodGet, "/v1/player-save", token, nil, &save, http.StatusOK)
-		return save.RevivalPoint == "sky-beacon" && save.RevivalMap == side.Key && spatial.Point(save.SafePosition) == portal
+		return save.RevivalPoint == "sky-beacon" && save.RevivalMap == side.Key && save.SafeMap == side.Key && spatial.Point(save.SafePosition) == beacon
 	})
 	var returned admission.Grant
 	fixture.call(t, http.MethodPost, "/v1/rooms/"+entered.Room.ID+"/portals/back", token, ownerInput, &returned, http.StatusOK, "return-main-map")
@@ -196,6 +205,7 @@ func TestPostgresSpatialCampaignTravelFormationAndBeacon(t *testing.T) {
 			return actor.Id == uint32(spatialGuardBase+1) && guard.MaxHealth == 59 && guard.Health == guard.MaxHealth-25
 		})
 	})
+	moveDungeonSpatial(t, ctx, link, conn, welcome, 2, spatial.Point{X: 800, Y: 4000})
 	var growthFailure struct{ Code string }
 	status, err := fixture.request(http.MethodPost, base+"/character-growth", token, growth, nil, "in-combat")
 	if status != http.StatusConflict || err == nil || json.Unmarshal([]byte(err.Error()), &growthFailure) != nil ||
@@ -205,7 +215,6 @@ func TestPostgresSpatialCampaignTravelFormationAndBeacon(t *testing.T) {
 	fixture.call(t, http.MethodPut, base+"/formation", token, map[string]any{
 		"character_id": owner.character, "formation_id": team.ID, "character_ids": []string{owner.character},
 	}, nil, http.StatusConflict)
-	moveDungeonSpatial(t, ctx, link, conn, welcome, 2, spatial.Point{X: 800, Y: 4000})
 	waitForUDP(t, ctx, link, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(packet *wire.Packet) bool {
 		actor := controlledFixtureActor(packet.GetSnapshot())
 		return actor != nil && combat.ReadView(netcode.ActorState{Data: actor.Data}).Health == 0 &&

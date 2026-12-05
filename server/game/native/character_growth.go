@@ -19,10 +19,8 @@ func (w *spatialExpedition) updateSpatialGrowth(raw []byte) netcode.RoomSignalRe
 	form := seat.Formation
 	switch command.Phase {
 	case "prepare":
-		if form.Growth.Held(w.state.Tick) || seat.LastCombat != 0 && w.state.Tick-seat.LastCombat <= 5*netcode.Tick(w.config.TicksPerSecond) ||
-			slices.ContainsFunc(form.Bodies, func(body spatialFormationBody) bool { return body.WithdrawUntil != 0 }) ||
-			slices.ContainsFunc(w.state.Charges, func(charge spatialCharge) bool { return charge.Owner == command.Seat }) ||
-			slices.ContainsFunc(w.state.Flights, func(flight spatialFlight) bool { return flight.Owner == command.Seat }) {
+		if form.Growth.Held(w.state.Tick) || seat.Revival.Accident != "" || w.guardThreatens(command.Seat) ||
+			slices.ContainsFunc(form.Bodies, func(body spatialFormationBody) bool { return body.WithdrawUntil != 0 }) {
 			return rejected
 		}
 		snapshot := combat.GrowthSnapshot{ID: form.ID, Active: form.Bodies[form.Active].ID, Health: make(map[string]int32)}

@@ -47,7 +47,9 @@ func SpatialExpeditionBodies(seats int, layout *exploration.Layout) int {
 
 func SpatialExpeditionEventBudget(seats, actors int, layout *exploration.Layout) int {
 	fighters := SpatialExpeditionBodies(seats, layout)
-	events := fighters*len(layout.Spatial.Attacks) + min(actors-fighters, layout.Spatial.Simulation.GuardCount()) +
+	guards := max(0, min(actors-fighters, layout.Spatial.Simulation.GuardCount()))
+	groups := max(1, (guards+spatialHitsPerNotice-1)/spatialHitsPerNotice)
+	events := fighters*len(layout.Spatial.Attacks)*groups + guards +
 		layout.RangedSkills.ProjectileCapacity(fighters)
 	for _, skill := range layout.RangedSkills {
 		if skill.ChargeMS != 0 {
@@ -233,7 +235,7 @@ func (w *spatialExpedition) fighterView(body *spatialFighter, profile combat.Pla
 	return &combat.View{Health: body.Health, MaxHealth: body.MaxHealth,
 		AttackReadyTick:   uint64(body.Ready[w.mapDef.Attacks[0].Kind]),
 		RangedDamageBonus: profile.RangedDamageBonus, ProjectileSkills: w.spatialSkillViews(body, profile),
-		HitRadius: uint32(w.mapDef.Body.Radius)}
+		HitRadius: uint32(w.mapDef.Body.Radius), Element: profile.Element}
 }
 
 func (w *spatialExpedition) CaptureSeatTransfer(id netcode.ActorID) ([]byte, error) {

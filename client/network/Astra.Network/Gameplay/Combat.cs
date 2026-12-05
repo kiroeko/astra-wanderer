@@ -24,33 +24,555 @@ namespace Astra.Network.Gameplay {
     static CombatReflection() {
       byte[] descriptorData = global::System.Convert.FromBase64String(
           string.Concat(
-            "Chphc3RyYS9nYW1lL3YxL2NvbWJhdC5wcm90bxINYXN0cmEuZ2FtZS52MSLV",
-            "AwoEVmlldxIOCgZoZWFsdGgYASABKBESEgoKbWF4X2hlYWx0aBgCIAEoERIS",
-            "CgpoaXRfcmFkaXVzGAMgASgNEhoKEmF0dGFja19pbXBhY3RfdGljaxgEIAEo",
-            "BBIZChFhdHRhY2tfcmVhZHlfdGljaxgFIAEoBBIVCg1hdHRhY2tfZGFtYWdl",
-            "GAYgASgREhQKDGF0dGFja19yYW5nZRgHIAEoDRIbChNhdHRhY2tfd2luZHVw",
-            "X3RpY2tzGAggASgNEj0KEXByb2plY3RpbGVfc2tpbGxzGAkgAygLMiIuYXN0",
-            "cmEuZ2FtZS52MS5Qcm9qZWN0aWxlU2tpbGxWaWV3EhsKE3JhbmdlZF9kYW1h",
-            "Z2VfYm9udXMYDCABKBESFAoMY2hhcmFjdGVyX2lkGA0gASgJEhoKEmNoYXJh",
-            "Y3Rlcl90ZW1wbGF0ZRgOIAEoCRITCgt3aXRoZHJhd2luZxgPIAEoCBIhChlh",
-            "d2FpdGluZ19mb3JtYXRpb25fc3dpdGNoGBAgASgIEhsKE2d1YXJkX2Ryb3Bf",
-            "cXVhbnRpdHkYESABKA0SFgoOcmV2aXZlX2F0X3RpY2sYEiABKAQSGQoRcmVj",
-            "b3ZlcnlfYWNjaWRlbnQYEyABKAkiXwoTUHJvamVjdGlsZVNraWxsVmlldxIO",
-            "CgZhY3Rpb24YASABKA0SEgoKcmVhZHlfdGljaxgCIAEoBBIUCgxyZWxlYXNl",
-            "X3RpY2sYAyABKAQSDgoGZGFtYWdlGAQgASgRQlZaO2dpdGh1Yi5jb20va2ly",
-            "b2Vrby9hc3RyYS13YW5kZXJlci9zZXJ2ZXIvZ2FtZS9jb21iYXQ7Y29tYmF0",
-            "qgIWQXN0cmEuTmV0d29yay5HYW1lcGxheWIGcHJvdG8z"));
+            "Chphc3RyYS9nYW1lL3YxL2NvbWJhdC5wcm90bxINYXN0cmEuZ2FtZS52MSKB",
+            "AQoKSGl0RGV0YWlscxItCgdlbGVtZW50GAEgASgOMhwuYXN0cmEuZ2FtZS52",
+            "MS5BdHRhY2tFbGVtZW50Eg4KBmFjdGlvbhgCIAEoDRI0ChJhZGRpdGlvbmFs",
+            "X3RhcmdldHMYAyADKAsyGC5hc3RyYS5nYW1lLnYxLkhpdFRhcmdldCIqCglI",
+            "aXRUYXJnZXQSDQoFYWN0b3IYASABKA0SDgoGZGFtYWdlGAIgASgRIoQECgRW",
+            "aWV3Eg4KBmhlYWx0aBgBIAEoERISCgptYXhfaGVhbHRoGAIgASgREhIKCmhp",
+            "dF9yYWRpdXMYAyABKA0SGgoSYXR0YWNrX2ltcGFjdF90aWNrGAQgASgEEhkK",
+            "EWF0dGFja19yZWFkeV90aWNrGAUgASgEEhUKDWF0dGFja19kYW1hZ2UYBiAB",
+            "KBESFAoMYXR0YWNrX3JhbmdlGAcgASgNEhsKE2F0dGFja193aW5kdXBfdGlj",
+            "a3MYCCABKA0SPQoRcHJvamVjdGlsZV9za2lsbHMYCSADKAsyIi5hc3RyYS5n",
+            "YW1lLnYxLlByb2plY3RpbGVTa2lsbFZpZXcSGwoTcmFuZ2VkX2RhbWFnZV9i",
+            "b251cxgMIAEoERIUCgxjaGFyYWN0ZXJfaWQYDSABKAkSGgoSY2hhcmFjdGVy",
+            "X3RlbXBsYXRlGA4gASgJEhMKC3dpdGhkcmF3aW5nGA8gASgIEiEKGWF3YWl0",
+            "aW5nX2Zvcm1hdGlvbl9zd2l0Y2gYECABKAgSGwoTZ3VhcmRfZHJvcF9xdWFu",
+            "dGl0eRgRIAEoDRIWCg5yZXZpdmVfYXRfdGljaxgSIAEoBBIZChFyZWNvdmVy",
+            "eV9hY2NpZGVudBgTIAEoCRItCgdlbGVtZW50GBQgASgOMhwuYXN0cmEuZ2Ft",
+            "ZS52MS5BdHRhY2tFbGVtZW50Il8KE1Byb2plY3RpbGVTa2lsbFZpZXcSDgoG",
+            "YWN0aW9uGAEgASgNEhIKCnJlYWR5X3RpY2sYAiABKAQSFAoMcmVsZWFzZV90",
+            "aWNrGAMgASgEEg4KBmRhbWFnZRgEIAEoESqXAQoNQXR0YWNrRWxlbWVudBIe",
+            "ChpBVFRBQ0tfRUxFTUVOVF9VTlNQRUNJRklFRBAAEhYKEkFUVEFDS19FTEVN",
+            "RU5UX0lDRRABEhcKE0FUVEFDS19FTEVNRU5UX0ZJUkUQAhIcChhBVFRBQ0tf",
+            "RUxFTUVOVF9MSUdIVE5JTkcQAxIXChNBVFRBQ0tfRUxFTUVOVF9XSU5EEARC",
+            "Vlo7Z2l0aHViLmNvbS9raXJvZWtvL2FzdHJhLXdhbmRlcmVyL3NlcnZlci9n",
+            "YW1lL2NvbWJhdDtjb21iYXSqAhZBc3RyYS5OZXR3b3JrLkdhbWVwbGF5YgZw",
+            "cm90bzM="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { },
-          new pbr::GeneratedClrTypeInfo(null, null, new pbr::GeneratedClrTypeInfo[] {
-            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.View), global::Astra.Network.Gameplay.View.Parser, new[]{ "Health", "MaxHealth", "HitRadius", "AttackImpactTick", "AttackReadyTick", "AttackDamage", "AttackRange", "AttackWindupTicks", "ProjectileSkills", "RangedDamageBonus", "CharacterId", "CharacterTemplate", "Withdrawing", "AwaitingFormationSwitch", "GuardDropQuantity", "ReviveAtTick", "RecoveryAccident" }, null, null, null, null),
+          new pbr::GeneratedClrTypeInfo(new[] {typeof(global::Astra.Network.Gameplay.AttackElement), }, null, new pbr::GeneratedClrTypeInfo[] {
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.HitDetails), global::Astra.Network.Gameplay.HitDetails.Parser, new[]{ "Element", "Action", "AdditionalTargets" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.HitTarget), global::Astra.Network.Gameplay.HitTarget.Parser, new[]{ "Actor", "Damage" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.View), global::Astra.Network.Gameplay.View.Parser, new[]{ "Health", "MaxHealth", "HitRadius", "AttackImpactTick", "AttackReadyTick", "AttackDamage", "AttackRange", "AttackWindupTicks", "ProjectileSkills", "RangedDamageBonus", "CharacterId", "CharacterTemplate", "Withdrawing", "AwaitingFormationSwitch", "GuardDropQuantity", "ReviveAtTick", "RecoveryAccident", "Element" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.ProjectileSkillView), global::Astra.Network.Gameplay.ProjectileSkillView.Parser, new[]{ "Action", "ReadyTick", "ReleaseTick", "Damage" }, null, null, null, null)
           }));
     }
     #endregion
 
   }
+  #region Enums
+  public enum AttackElement {
+    [pbr::OriginalName("ATTACK_ELEMENT_UNSPECIFIED")] Unspecified = 0,
+    [pbr::OriginalName("ATTACK_ELEMENT_ICE")] Ice = 1,
+    [pbr::OriginalName("ATTACK_ELEMENT_FIRE")] Fire = 2,
+    [pbr::OriginalName("ATTACK_ELEMENT_LIGHTNING")] Lightning = 3,
+    [pbr::OriginalName("ATTACK_ELEMENT_WIND")] Wind = 4,
+  }
+
+  #endregion
+
   #region Messages
+  /// <summary>
+  /// The event's source, target and value report the first impact. Further
+  /// targets of the same action carry their own confirmed damage.
+  /// </summary>
+  [global::System.Diagnostics.DebuggerDisplayAttribute("{ToString(),nq}")]
+  public sealed partial class HitDetails : pb::IMessage<HitDetails>
+  #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+      , pb::IBufferMessage
+  #endif
+  {
+    private static readonly pb::MessageParser<HitDetails> _parser = new pb::MessageParser<HitDetails>(() => new HitDetails());
+    private pb::UnknownFieldSet _unknownFields;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public static pb::MessageParser<HitDetails> Parser { get { return _parser; } }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public static pbr::MessageDescriptor Descriptor {
+      get { return global::Astra.Network.Gameplay.CombatReflection.Descriptor.MessageTypes[0]; }
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    pbr::MessageDescriptor pb::IMessage.Descriptor {
+      get { return Descriptor; }
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public HitDetails() {
+      OnConstruction();
+    }
+
+    partial void OnConstruction();
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public HitDetails(HitDetails other) : this() {
+      element_ = other.element_;
+      action_ = other.action_;
+      additionalTargets_ = other.additionalTargets_.Clone();
+      _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public HitDetails Clone() {
+      return new HitDetails(this);
+    }
+
+    /// <summary>Field number for the "element" field.</summary>
+    public const int ElementFieldNumber = 1;
+    private global::Astra.Network.Gameplay.AttackElement element_ = global::Astra.Network.Gameplay.AttackElement.Unspecified;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public global::Astra.Network.Gameplay.AttackElement Element {
+      get { return element_; }
+      set {
+        element_ = value;
+      }
+    }
+
+    /// <summary>Field number for the "action" field.</summary>
+    public const int ActionFieldNumber = 2;
+    private uint action_;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public uint Action {
+      get { return action_; }
+      set {
+        action_ = value;
+      }
+    }
+
+    /// <summary>Field number for the "additional_targets" field.</summary>
+    public const int AdditionalTargetsFieldNumber = 3;
+    private static readonly pb::FieldCodec<global::Astra.Network.Gameplay.HitTarget> _repeated_additionalTargets_codec
+        = pb::FieldCodec.ForMessage(26, global::Astra.Network.Gameplay.HitTarget.Parser);
+    private readonly pbc::RepeatedField<global::Astra.Network.Gameplay.HitTarget> additionalTargets_ = new pbc::RepeatedField<global::Astra.Network.Gameplay.HitTarget>();
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public pbc::RepeatedField<global::Astra.Network.Gameplay.HitTarget> AdditionalTargets {
+      get { return additionalTargets_; }
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public override bool Equals(object other) {
+      return Equals(other as HitDetails);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public bool Equals(HitDetails other) {
+      if (ReferenceEquals(other, null)) {
+        return false;
+      }
+      if (ReferenceEquals(other, this)) {
+        return true;
+      }
+      if (Element != other.Element) return false;
+      if (Action != other.Action) return false;
+      if(!additionalTargets_.Equals(other.additionalTargets_)) return false;
+      return Equals(_unknownFields, other._unknownFields);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public override int GetHashCode() {
+      int hash = 1;
+      if (Element != global::Astra.Network.Gameplay.AttackElement.Unspecified) hash ^= Element.GetHashCode();
+      if (Action != 0) hash ^= Action.GetHashCode();
+      hash ^= additionalTargets_.GetHashCode();
+      if (_unknownFields != null) {
+        hash ^= _unknownFields.GetHashCode();
+      }
+      return hash;
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public override string ToString() {
+      return pb::JsonFormatter.ToDiagnosticString(this);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void WriteTo(pb::CodedOutputStream output) {
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+      output.WriteRawMessage(this);
+    #else
+      if (Element != global::Astra.Network.Gameplay.AttackElement.Unspecified) {
+        output.WriteRawTag(8);
+        output.WriteEnum((int) Element);
+      }
+      if (Action != 0) {
+        output.WriteRawTag(16);
+        output.WriteUInt32(Action);
+      }
+      additionalTargets_.WriteTo(output, _repeated_additionalTargets_codec);
+      if (_unknownFields != null) {
+        _unknownFields.WriteTo(output);
+      }
+    #endif
+    }
+
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    void pb::IBufferMessage.InternalWriteTo(ref pb::WriteContext output) {
+      if (Element != global::Astra.Network.Gameplay.AttackElement.Unspecified) {
+        output.WriteRawTag(8);
+        output.WriteEnum((int) Element);
+      }
+      if (Action != 0) {
+        output.WriteRawTag(16);
+        output.WriteUInt32(Action);
+      }
+      additionalTargets_.WriteTo(ref output, _repeated_additionalTargets_codec);
+      if (_unknownFields != null) {
+        _unknownFields.WriteTo(ref output);
+      }
+    }
+    #endif
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public int CalculateSize() {
+      int size = 0;
+      if (Element != global::Astra.Network.Gameplay.AttackElement.Unspecified) {
+        size += 1 + pb::CodedOutputStream.ComputeEnumSize((int) Element);
+      }
+      if (Action != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeUInt32Size(Action);
+      }
+      size += additionalTargets_.CalculateSize(_repeated_additionalTargets_codec);
+      if (_unknownFields != null) {
+        size += _unknownFields.CalculateSize();
+      }
+      return size;
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void MergeFrom(HitDetails other) {
+      if (other == null) {
+        return;
+      }
+      if (other.Element != global::Astra.Network.Gameplay.AttackElement.Unspecified) {
+        Element = other.Element;
+      }
+      if (other.Action != 0) {
+        Action = other.Action;
+      }
+      additionalTargets_.Add(other.additionalTargets_);
+      _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void MergeFrom(pb::CodedInputStream input) {
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+      input.ReadRawMessage(this);
+    #else
+      uint tag;
+      while ((tag = input.ReadTag()) != 0) {
+      if ((tag & 7) == 4) {
+        // Abort on any end group tag.
+        return;
+      }
+      switch(tag) {
+          default:
+            _unknownFields = pb::UnknownFieldSet.MergeFieldFrom(_unknownFields, input);
+            break;
+          case 8: {
+            Element = (global::Astra.Network.Gameplay.AttackElement) input.ReadEnum();
+            break;
+          }
+          case 16: {
+            Action = input.ReadUInt32();
+            break;
+          }
+          case 26: {
+            additionalTargets_.AddEntriesFrom(input, _repeated_additionalTargets_codec);
+            break;
+          }
+        }
+      }
+    #endif
+    }
+
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    void pb::IBufferMessage.InternalMergeFrom(ref pb::ParseContext input) {
+      uint tag;
+      while ((tag = input.ReadTag()) != 0) {
+      if ((tag & 7) == 4) {
+        // Abort on any end group tag.
+        return;
+      }
+      switch(tag) {
+          default:
+            _unknownFields = pb::UnknownFieldSet.MergeFieldFrom(_unknownFields, ref input);
+            break;
+          case 8: {
+            Element = (global::Astra.Network.Gameplay.AttackElement) input.ReadEnum();
+            break;
+          }
+          case 16: {
+            Action = input.ReadUInt32();
+            break;
+          }
+          case 26: {
+            additionalTargets_.AddEntriesFrom(ref input, _repeated_additionalTargets_codec);
+            break;
+          }
+        }
+      }
+    }
+    #endif
+
+  }
+
+  [global::System.Diagnostics.DebuggerDisplayAttribute("{ToString(),nq}")]
+  public sealed partial class HitTarget : pb::IMessage<HitTarget>
+  #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+      , pb::IBufferMessage
+  #endif
+  {
+    private static readonly pb::MessageParser<HitTarget> _parser = new pb::MessageParser<HitTarget>(() => new HitTarget());
+    private pb::UnknownFieldSet _unknownFields;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public static pb::MessageParser<HitTarget> Parser { get { return _parser; } }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public static pbr::MessageDescriptor Descriptor {
+      get { return global::Astra.Network.Gameplay.CombatReflection.Descriptor.MessageTypes[1]; }
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    pbr::MessageDescriptor pb::IMessage.Descriptor {
+      get { return Descriptor; }
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public HitTarget() {
+      OnConstruction();
+    }
+
+    partial void OnConstruction();
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public HitTarget(HitTarget other) : this() {
+      actor_ = other.actor_;
+      damage_ = other.damage_;
+      _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public HitTarget Clone() {
+      return new HitTarget(this);
+    }
+
+    /// <summary>Field number for the "actor" field.</summary>
+    public const int ActorFieldNumber = 1;
+    private uint actor_;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public uint Actor {
+      get { return actor_; }
+      set {
+        actor_ = value;
+      }
+    }
+
+    /// <summary>Field number for the "damage" field.</summary>
+    public const int DamageFieldNumber = 2;
+    private int damage_;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public int Damage {
+      get { return damage_; }
+      set {
+        damage_ = value;
+      }
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public override bool Equals(object other) {
+      return Equals(other as HitTarget);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public bool Equals(HitTarget other) {
+      if (ReferenceEquals(other, null)) {
+        return false;
+      }
+      if (ReferenceEquals(other, this)) {
+        return true;
+      }
+      if (Actor != other.Actor) return false;
+      if (Damage != other.Damage) return false;
+      return Equals(_unknownFields, other._unknownFields);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public override int GetHashCode() {
+      int hash = 1;
+      if (Actor != 0) hash ^= Actor.GetHashCode();
+      if (Damage != 0) hash ^= Damage.GetHashCode();
+      if (_unknownFields != null) {
+        hash ^= _unknownFields.GetHashCode();
+      }
+      return hash;
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public override string ToString() {
+      return pb::JsonFormatter.ToDiagnosticString(this);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void WriteTo(pb::CodedOutputStream output) {
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+      output.WriteRawMessage(this);
+    #else
+      if (Actor != 0) {
+        output.WriteRawTag(8);
+        output.WriteUInt32(Actor);
+      }
+      if (Damage != 0) {
+        output.WriteRawTag(16);
+        output.WriteSInt32(Damage);
+      }
+      if (_unknownFields != null) {
+        _unknownFields.WriteTo(output);
+      }
+    #endif
+    }
+
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    void pb::IBufferMessage.InternalWriteTo(ref pb::WriteContext output) {
+      if (Actor != 0) {
+        output.WriteRawTag(8);
+        output.WriteUInt32(Actor);
+      }
+      if (Damage != 0) {
+        output.WriteRawTag(16);
+        output.WriteSInt32(Damage);
+      }
+      if (_unknownFields != null) {
+        _unknownFields.WriteTo(ref output);
+      }
+    }
+    #endif
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public int CalculateSize() {
+      int size = 0;
+      if (Actor != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeUInt32Size(Actor);
+      }
+      if (Damage != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeSInt32Size(Damage);
+      }
+      if (_unknownFields != null) {
+        size += _unknownFields.CalculateSize();
+      }
+      return size;
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void MergeFrom(HitTarget other) {
+      if (other == null) {
+        return;
+      }
+      if (other.Actor != 0) {
+        Actor = other.Actor;
+      }
+      if (other.Damage != 0) {
+        Damage = other.Damage;
+      }
+      _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void MergeFrom(pb::CodedInputStream input) {
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+      input.ReadRawMessage(this);
+    #else
+      uint tag;
+      while ((tag = input.ReadTag()) != 0) {
+      if ((tag & 7) == 4) {
+        // Abort on any end group tag.
+        return;
+      }
+      switch(tag) {
+          default:
+            _unknownFields = pb::UnknownFieldSet.MergeFieldFrom(_unknownFields, input);
+            break;
+          case 8: {
+            Actor = input.ReadUInt32();
+            break;
+          }
+          case 16: {
+            Damage = input.ReadSInt32();
+            break;
+          }
+        }
+      }
+    #endif
+    }
+
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    void pb::IBufferMessage.InternalMergeFrom(ref pb::ParseContext input) {
+      uint tag;
+      while ((tag = input.ReadTag()) != 0) {
+      if ((tag & 7) == 4) {
+        // Abort on any end group tag.
+        return;
+      }
+      switch(tag) {
+          default:
+            _unknownFields = pb::UnknownFieldSet.MergeFieldFrom(_unknownFields, ref input);
+            break;
+          case 8: {
+            Actor = input.ReadUInt32();
+            break;
+          }
+          case 16: {
+            Damage = input.ReadSInt32();
+            break;
+          }
+        }
+      }
+    }
+    #endif
+
+  }
+
   [global::System.Diagnostics.DebuggerDisplayAttribute("{ToString(),nq}")]
   public sealed partial class View : pb::IMessage<View>
   #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
@@ -66,7 +588,7 @@ namespace Astra.Network.Gameplay {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Astra.Network.Gameplay.CombatReflection.Descriptor.MessageTypes[0]; }
+      get { return global::Astra.Network.Gameplay.CombatReflection.Descriptor.MessageTypes[2]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -103,6 +625,7 @@ namespace Astra.Network.Gameplay {
       guardDropQuantity_ = other.guardDropQuantity_;
       reviveAtTick_ = other.reviveAtTick_;
       recoveryAccident_ = other.recoveryAccident_;
+      element_ = other.element_;
       _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
     }
 
@@ -327,6 +850,18 @@ namespace Astra.Network.Gameplay {
       }
     }
 
+    /// <summary>Field number for the "element" field.</summary>
+    public const int ElementFieldNumber = 20;
+    private global::Astra.Network.Gameplay.AttackElement element_ = global::Astra.Network.Gameplay.AttackElement.Unspecified;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public global::Astra.Network.Gameplay.AttackElement Element {
+      get { return element_; }
+      set {
+        element_ = value;
+      }
+    }
+
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public override bool Equals(object other) {
@@ -359,6 +894,7 @@ namespace Astra.Network.Gameplay {
       if (GuardDropQuantity != other.GuardDropQuantity) return false;
       if (ReviveAtTick != other.ReviveAtTick) return false;
       if (RecoveryAccident != other.RecoveryAccident) return false;
+      if (Element != other.Element) return false;
       return Equals(_unknownFields, other._unknownFields);
     }
 
@@ -383,6 +919,7 @@ namespace Astra.Network.Gameplay {
       if (GuardDropQuantity != 0) hash ^= GuardDropQuantity.GetHashCode();
       if (ReviveAtTick != 0UL) hash ^= ReviveAtTick.GetHashCode();
       if (RecoveryAccident.Length != 0) hash ^= RecoveryAccident.GetHashCode();
+      if (Element != global::Astra.Network.Gameplay.AttackElement.Unspecified) hash ^= Element.GetHashCode();
       if (_unknownFields != null) {
         hash ^= _unknownFields.GetHashCode();
       }
@@ -466,6 +1003,10 @@ namespace Astra.Network.Gameplay {
         output.WriteRawTag(154, 1);
         output.WriteString(RecoveryAccident);
       }
+      if (Element != global::Astra.Network.Gameplay.AttackElement.Unspecified) {
+        output.WriteRawTag(160, 1);
+        output.WriteEnum((int) Element);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(output);
       }
@@ -541,6 +1082,10 @@ namespace Astra.Network.Gameplay {
         output.WriteRawTag(154, 1);
         output.WriteString(RecoveryAccident);
       }
+      if (Element != global::Astra.Network.Gameplay.AttackElement.Unspecified) {
+        output.WriteRawTag(160, 1);
+        output.WriteEnum((int) Element);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(ref output);
       }
@@ -599,6 +1144,9 @@ namespace Astra.Network.Gameplay {
       }
       if (RecoveryAccident.Length != 0) {
         size += 2 + pb::CodedOutputStream.ComputeStringSize(RecoveryAccident);
+      }
+      if (Element != global::Astra.Network.Gameplay.AttackElement.Unspecified) {
+        size += 2 + pb::CodedOutputStream.ComputeEnumSize((int) Element);
       }
       if (_unknownFields != null) {
         size += _unknownFields.CalculateSize();
@@ -660,6 +1208,9 @@ namespace Astra.Network.Gameplay {
       }
       if (other.RecoveryAccident.Length != 0) {
         RecoveryAccident = other.RecoveryAccident;
+      }
+      if (other.Element != global::Astra.Network.Gameplay.AttackElement.Unspecified) {
+        Element = other.Element;
       }
       _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
     }
@@ -746,6 +1297,10 @@ namespace Astra.Network.Gameplay {
           }
           case 154: {
             RecoveryAccident = input.ReadString();
+            break;
+          }
+          case 160: {
+            Element = (global::Astra.Network.Gameplay.AttackElement) input.ReadEnum();
             break;
           }
         }
@@ -835,6 +1390,10 @@ namespace Astra.Network.Gameplay {
             RecoveryAccident = input.ReadString();
             break;
           }
+          case 160: {
+            Element = (global::Astra.Network.Gameplay.AttackElement) input.ReadEnum();
+            break;
+          }
         }
       }
     }
@@ -857,7 +1416,7 @@ namespace Astra.Network.Gameplay {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Astra.Network.Gameplay.CombatReflection.Descriptor.MessageTypes[1]; }
+      get { return global::Astra.Network.Gameplay.CombatReflection.Descriptor.MessageTypes[3]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]

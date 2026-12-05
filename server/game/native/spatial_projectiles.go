@@ -22,6 +22,7 @@ type spatialShot struct {
 	Sequence      uint64
 	Velocity      spatial.Point
 	Damage        int32
+	Element       combat.AttackElement
 }
 
 type spatialCharge struct {
@@ -79,11 +80,10 @@ func (w *spatialExpedition) castSpatialProjectile(command netcode.Command, seat 
 	}
 	body := seat.fighter()
 	shot := spatialShot{Owner: command.Actor, Source: body.Actor, Action: command.Kind, Sequence: command.Sequence,
-		Velocity: velocity, Damage: w.spatialProjectileDamage(command.Kind, profile)}
+		Velocity: velocity, Damage: w.spatialProjectileDamage(command.Kind, profile), Element: profile.Element}
 	rate := w.config.TicksPerSecond
 	release := w.state.Tick + skill.ChargeTicks(rate)
 	body.setReady(command.Kind, release+skill.CooldownTicks(rate))
-	seat.LastCombat = w.state.Tick
 	charge := spatialCharge{spatialShot: shot, Release: release, Origin: seat.Position, Space: seat.Space}
 	if seat.Formation != nil {
 		charge.Member = seat.Formation.Bodies[seat.Formation.Active].ID
@@ -258,7 +258,7 @@ func (w *spatialExpedition) sweepSpatialFlight(flight spatialFlight) (spatial.Po
 			w.health(id) == 0 {
 			continue
 		}
-		entry, hit := w.mapDef.Body.SegmentEntry(w.guards[id].Position, from, to)
+		entry, hit := w.mapDef.Body.SegmentEntry(w.guardPosition(id), from, to)
 		actor := spatialGuardBase + netcode.ActorID(id)
 		if hit && (entry < at || entry == at && stop != projectile.Blocked && (target == 0 || actor < target)) {
 			at, stop, target = entry, projectile.Hit, actor
@@ -286,7 +286,6 @@ func (w *spatialExpedition) spatialProjectileImpact(flight spatialFlight, to spa
 	value := int32(0)
 	if stop == projectile.Hit {
 		id := uint32(target - spatialGuardBase)
-		w.state.Seats[flight.Owner].LastCombat = w.state.Tick
 		value = w.hitSpatialGuard(id, flight.Owner, flight.Source, flight.Damage, &frame.Events)
 	}
 	recipients := make([]netcode.ActorID, 0, len(w.state.Seats))
@@ -304,7 +303,7 @@ func (w *spatialExpedition) spatialProjectileImpact(flight spatialFlight, to spa
 	payload = binary.LittleEndian.AppendUint32(payload, uint32(flight.Source))
 	payload = binary.LittleEndian.AppendUint32(payload, uint32(target))
 	event := netcode.WorldEvent{Kind: spatial.ProjectileImpactEvent, Value: value,
-		Payload: append(payload, byte(stop)), AfterRecords: true, Recipients: &netcode.EventRecipients{Only: recipients}}
+		Payload: append(payload, byte(stop), byte(flight.Element)), AfterRecords: true, Recipients: &netcode.EventRecipients{Only: recipients}}
 	if flight.Sequence != 0 && w.state.Seats[flight.Owner] != nil {
 		event.Origin = (netcode.Command{Actor: flight.Owner, Sequence: flight.Sequence}).PredictionOrigin(0)
 	}
@@ -319,7 +318,7 @@ func (w *spatialExpedition) validateSpatialProjectiles(state spatialState) error
 	}
 	valid := func(shot spatialShot) bool {
 		skill, exists := w.layout.RangedSkills[shot.Action]
-		return exists && state.Seats[shot.Owner] != nil && shot.Source != 0 && shot.Source < spatialGuardBase &&
+		return exists && state.Seats[shot.Owner] != nil && shot.Source != 0 && shot.Source < spatialGuardBase && shot.Element.Valid() &&
 			shot.Damage >= skill.Damage && shot.Damage <= 1_000_000 &&
 			shot.Velocity != (spatial.Point{}) && shot.Velocity.Near(spatial.Point{}, skill.Speed/int32(w.config.TicksPerSecond)+2)
 	}

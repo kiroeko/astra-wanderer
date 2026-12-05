@@ -46,7 +46,7 @@
 | 子单元 | 验收状态与证据 |
 | --- | --- |
 | [突破与手动调档的来访前提](../requirements/REVIEW.md#突破与手动调档的来访前提) | 手动调档原已符合，已修正突破入场。真实房间内有访客时拒绝入场，离席后完成任务即应用新档位。手动调档沿用相同的占用判定。[世界等级回归](../../server/game/player_world_level_postgres_test.go) · [正式世界联测](../../server/game/native/world_combat_windows_test.go) |
-| [三维探索的定档时机](../requirements/REVIEW.md#三维探索的定档时机) | 待核对。 |
+| [三维探索的定档时机](../requirements/REVIEW.md#三维探索的定档时机) | 已修正。原生 `TestSpatialGuardRanksOnEffectiveHitAndResetsAfterLosingFocus` 核对锁定目标时尚未定档，怪物首次命中按当时两席和世界档位锁定。重置后的首次玩家命中重新定档，远射测试覆盖仇恨范围外。 |
 
 ### 角色成长
 
@@ -58,7 +58,7 @@
 
 | 子单元 | 验收状态与证据 |
 | --- | --- |
-| [角色的攻击附加属性与光锥的命途关联](../requirements/REVIEW.md#角色的攻击附加属性与光锥的命途关联) | 待核对。 |
+| [角色的攻击附加属性与光锥的命途关联](../requirements/REVIEW.md#角色的攻击附加属性与光锥的命途关联) | 已修正。`TestPostgresLightConeUsesPathAndIgnoresAttackElement` 验证同元素异命途拒绝、异元素同命途可穿戴。原生近战与投射物回复携带权威施放角色的攻击属性。 |
 | [秘境的换装和装备养成限制](../requirements/REVIEW.md#秘境的换装和装备养成限制) | 已修正。双宿主 `TestPostgresDungeonPartyAdmissionAndReturn` 验证取消准备后可移除原配装并再次准备，入场看到新属性；`TestPostgresDungeonMatchCanWithdrawReady` 验证公开匹配全员准备前锁定配装，按确认时的装备及入场时的血量进入。 |
 
 ### 常用配队与出战
@@ -71,10 +71,10 @@
 
 | 子单元 | 验收状态与证据 |
 | --- | --- |
-| [攻击者本机的受击反馈和伤害数字](../requirements/REVIEW.md#攻击者本机的受击反馈和伤害数字) | 待核对。 |
-| [仇恨锁定与玩家战斗状态](../requirements/REVIEW.md#仇恨锁定与玩家战斗状态) | 待核对。 |
-| [怪物脱战后的恢复与重新定档](../requirements/REVIEW.md#怪物脱战后的恢复与重新定档) | 待核对。 |
-| [近战静态攻击体积的遮挡判定](../requirements/REVIEW.md#近战静态攻击体积的遮挡判定) | 待核对。 |
+| [攻击者本机的受击反馈和伤害数字](../requirements/REVIEW.md#攻击者本机的受击反馈和伤害数字) | 服务端已修正。`TestSpatialMeleeSamplesOnlyOverlappingUnobstructedTargets` 核对一次攻击保留输入序号并返回每个实际中招目标的扣血量。SDK 读取真实命中，反馈预测和显示归客户端。 |
+| [仇恨锁定与玩家战斗状态](../requirements/REVIEW.md#仇恨锁定与玩家战斗状态) | 已修正。原生 `TestSpatialOutsideAggroHitKeepsGrowthAvailableAndGrantsNoAffinity` 核对仇恨范围外击杀仍记击杀、无好感、能发起养成。真实 GNS `TestPostgresSpatialCampaignTravelFormationAndBeacon` 核对进入守卫范围后养成和调整队伍被拒。 |
+| [怪物脱战后的恢复与重新定档](../requirements/REVIEW.md#怪物脱战后的恢复与重新定档) | 已修正。`TestSpatialGuardRanksOnEffectiveHitAndResetsAfterLosingFocus` 验证最后目标离开后立即恢复初始生命，世界调档只影响下一次有效命中创建的遭遇。 |
+| [近战静态攻击体积的遮挡判定](../requirements/REVIEW.md#近战静态攻击体积的遮挡判定) | 已修正。原生 `TestSpatialMeleeSamplesOnlyOverlappingUnobstructedTargets` 覆盖整墙遮挡、不经遮挡的交叠边缘，以及同一次出招对两个命中目标分别结算。 |
 | [跨地图传送时保留已射出的箭](../requirements/REVIEW.md#跨地图传送时保留已射出的箭) | 待核对。 |
 | [蓄力普攻和蓄力技能](../requirements/REVIEW.md#蓄力普攻和蓄力技能) | 待核对。 |
 
@@ -87,7 +87,7 @@
 | [主世界整队复活后的血量](../requirements/REVIEW.md#主世界整队复活后的血量) | 已修正。真实 GNS 的 `TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps` 验证跨图确认满血并重取同一张票，`TestPostgresSpatialAccidentAndTimedRevival` 验证同图到期和原席重连满血。 |
 | [重生信标内的即时回血](../requirements/REVIEW.md#重生信标内的即时回血) | 已修正。`TestPostgresBeaconRecoversWholeFormation` 核对进范围后满血、切出复活的后台角色和血量落库。原生 `TestSpatialBeaconsRespectHeightAndWithdrawingBody` 核对错层隔离、退场体自身位置和回后台后的回血。 |
 | [重生信标的解锁与生效](../requirements/REVIEW.md#重生信标的解锁与生效) | 已修正。双宿主 GNS 的 `TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps` 验证走进锁定点不会解锁、房主交互发布已解锁、访客可使用但无权解锁。原生 `TestExpeditionBeaconRestoresOnlyOccupyingFormation` 核对解锁前没有治疗及检查点恢复。 |
-| [地图怪物禁区](../requirements/REVIEW.md#地图怪物禁区) | 待核对。 |
+| [地图怪物禁区](../requirements/REVIEW.md#地图怪物禁区) | 已修正。`TestSpatialGuardCannotPursueAcrossSeparateMonsterExclusionZone` 验证移动中的三维守卫停在独立禁区外，玩家进入禁区后怪物解除目标并无法命中。`TestExpeditionRevivalPointProtectsAgainstGuards` 覆盖平面禁区。 |
 | [主世界的起始重生信标](../requirements/REVIEW.md#主世界的起始重生信标) | 已修正。`TestPostgresSpatialAccidentAndTimedRevival` 验证没有后续信标时回到三维起点，`TestPostgresTutorialReentryRevivesAtHiddenStart` 验证起始信标未加入公开地图。 |
 | [玩家在来访世界的信标和安全点记录](../requirements/REVIEW.md#玩家在来访世界的信标和安全点记录) | 已修正。PostgreSQL `TestPostgresWorldBeaconsUseAuthoritativeVisitOrder` 验证访客本人信标比房主解锁优先、缺记录用房主最后解锁，旧事件不会覆盖新的到访。双宿主跨图复活验证访客记录独立于自己的世界。 |
 | [任务场景的重生信标](../requirements/REVIEW.md#任务场景的重生信标) | 已修正。`TestMainQuestDungeonCannotContainAnimatedDialogue` 核对缺少系统信标时拒绝任务配置。`TestPostgresTutorialReentryRevivesAtHiddenStart` 用真实登录和 GNS 核对教程从阵亡存档到教程信标，而不是本世界普通营地。 |

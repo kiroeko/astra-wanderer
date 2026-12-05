@@ -108,6 +108,7 @@
         "name": "海军先锋",
         "rarity": 4,
         "element": "ice",
+        "path": "vanguard",
         "initial": {
           "level": 1,
           "attributes": { "max_health": 200, "move_units_per_tick": 80, "attack_damage": 10, "attack_range": 1000 }
@@ -118,6 +119,7 @@
         "name": "远射手",
         "rarity": 5,
         "element": "wind",
+        "path": "ranger",
         "projectile_actions": [9],
         "unlock_cost": { "key": "forest-mark", "quantity": 2 },
         "initial": {

@@ -3,7 +3,7 @@ namespace Astra.Network;
 public sealed record BackendGrowthStats(int MaxHealth, int AttackDamage, int AttackRange, int MoveUnitsPerTick,
     int RangedDamageBonus);
 
-public sealed record BackendEquippedItem(string Slot, string Item, string Name, string InstanceId, int Level);
+public sealed record BackendEquippedItem(string Slot, string Item, string Name, string InstanceId, int Level, string? Path = null);
 public sealed record BackendEquipmentUpgrade(string Material, long Quantity, bool Available);
 public sealed record BackendEquipmentOption(string Slot, string Item, string Name, string Material, long Quantity, bool Owned,
     bool Available, string? InstanceId, int Level, BackendEquipmentUpgrade? Upgrade);
@@ -16,7 +16,8 @@ public sealed record BackendConstellation(string Material, long Quantity, bool A
 public sealed record BackendGrowth(string CharacterId, int Level, long Experience, int Refinement, long CopiesReceived,
     long Favor, long ControlledSeconds, BackendConstellation? Constellation,
     BackendEquippedItem[] Equipment, BackendEquipmentOption[] Options, BackendGrowthStats Stats, bool ChargedBow,
-    BackendCharacterAcquisition[] Acquisitions, BackendExperienceMaterial[] ExperienceMaterials, BackendGrowthSkill[] Skills);
+    BackendCharacterAcquisition[] Acquisitions, BackendExperienceMaterial[] ExperienceMaterials, BackendGrowthSkill[] Skills,
+    string Element, string Path);
 public sealed record BackendAcquiredCharacter(string CharacterId, string Template, long CopiesReceived, bool Created,
     BackendItem? Item, string? Currency, long Points);
 

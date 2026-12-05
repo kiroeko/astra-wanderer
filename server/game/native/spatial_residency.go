@@ -85,7 +85,7 @@ func (w *spatialExpedition) focus(position, previous spatial.Point, space uint32
 	w.scratch = w.targets.query(active, w.scratch)
 	for _, id := range w.scratch {
 		region := w.guardRegion[id]
-		if w.allowsSpatialGuard(id) && w.regionSpaces[region] == space && policy.Active.Touches(position, w.mapDef.Body.Bounds(w.guards[id].Position)) {
+		if w.allowsSpatialGuard(id) && w.regionSpaces[region] == space && policy.Active.Touches(position, w.mapDef.Body.Bounds(w.guardPosition(id))) {
 			w.wantedGuards[id] = struct{}{}
 			w.wanted[region] = true
 		}

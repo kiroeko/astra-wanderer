@@ -140,8 +140,12 @@ func (m *Layout) RevivalAtSpatial(position spatial.Point, space uint32, opened m
 }
 
 func (m *Layout) MonsterExcluded(position spatial.Point, space uint32, unlocks map[string]time.Time) bool {
+	return m.MonsterExclusionTouches(position, position, space, unlocks)
+}
+
+func (m *Layout) MonsterExclusionTouches(from, to spatial.Point, space uint32, unlocks map[string]time.Time) bool {
 	inZone := func(center spatial.Point, radius int32) bool {
-		return m.Spatial.Simulation.SpaceAt(center) == space && center.Near(position, radius)
+		return m.Spatial.Simulation.SpaceAt(center) == space && spatial.SphereTouchesSegment(center, radius, from, to)
 	}
 	return slices.ContainsFunc(m.MonsterExclusionZones, func(zone MonsterExclusionZone) bool {
 		return inZone(zone.SpatialPoint(), zone.Radius)

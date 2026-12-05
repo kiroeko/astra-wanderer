@@ -198,7 +198,7 @@ func TestSpatialProjectileSweepsHeightBlockerAndKeepsOriginalCaster(t *testing.T
 					if event.Kind != spatial.ProjectileImpactEvent {
 						continue
 					}
-					stop := projectile.StopReason(event.Payload[len(event.Payload)-1])
+					stop := projectile.StopReason(event.Payload[len(event.Payload)-2])
 					if blocked && (stop != projectile.Blocked || world.health(1) != 45) ||
 						!blocked && (stop != projectile.Hit || world.health(1) != 0 || event.Origin.Sequence != 1) ||
 						world.health(0) != 45 {

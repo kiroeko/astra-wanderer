@@ -18,6 +18,52 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
+func TestPostgresLightConeUsesPathAndIgnoresAttackElement(t *testing.T) {
+	store := testStore(t)
+	s, owner, _ := progressionFixture(t, store)
+	ctx := t.Context()
+	initial := json.RawMessage(`{"level":1}`)
+	templates, err := NewTemplateCatalog(append(s.templates.Definitions(),
+		TemplateSpec{Key: "fire-vanguard", Name: "Fire vanguard", Initial: initial, Element: "fire", Path: "vanguard"},
+		TemplateSpec{Key: "ice-ranger", Name: "Ice ranger", Initial: initial, Element: "ice", Path: "ranger"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.templates = templates
+	gearOwner, err := assets.NewRepository(store.DB(), assets.GoldCurrency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gearOwner.CreditReward(ctx, owner.ID, "test", "light-cone-path", nil,
+		assets.ItemStack{Key: "forest-supply", Quantity: 1}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := s.mutateGrowth(ctx, owner.AccountID, "path-craft", growthRequest{Character: owner.ID, Operation: "equipment-craft", Item: "trail-emblem"})
+	var lightCone growthGear
+	if err != nil || json.Unmarshal(data, &lightCone) != nil || lightCone.Path != "vanguard" || lightCone.InstanceID == "" {
+		t.Fatalf("craft light cone: %s (%v)", data, err)
+	}
+	for _, template := range []string{"ice-ranger", "fire-vanguard"} {
+		character, err := store.CreateCharacter(ctx, owner.AccountID, template, template, initial)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := s.mutateGrowth(ctx, owner.AccountID, template, growthRequest{Character: character.ID, Operation: "equipment",
+			Slot: lightConeSlot, Item: lightCone.InstanceID})
+		if template == "ice-ranger" {
+			if !errors.Is(err, postgres.ErrInvalid) {
+				t.Fatalf("same element but different path should be rejected: %v", err)
+			}
+			continue
+		}
+		var view growthView
+		if err != nil || json.Unmarshal(data, &view) != nil || view.Path != "vanguard" || view.Element != "fire" ||
+			len(view.Equipment) != 1 || view.Equipment[0].InstanceID != lightCone.InstanceID {
+			t.Fatalf("same path with different element did not fit: %s (%v)", data, err)
+		}
+	}
+}
+
 func TestPostgresCharacterEquipmentIsSharedByFormations(t *testing.T) {
 	store := testStore(t)
 	s, owner, save := progressionFixture(t, store)

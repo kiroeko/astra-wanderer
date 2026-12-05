@@ -23,6 +23,7 @@ type Definition struct {
 	Simulation         SimulationDefinition `json:"simulation"`
 	Vaults             []Vault              `json:"vaults,omitempty"`
 	ProjectileBlockers []Box                `json:"projectile_blockers,omitempty"`
+	MeleeBlockers      []Box                `json:"melee_blockers,omitempty"`
 	Attacks            []Attack             `json:"attacks"`
 }
 
@@ -31,6 +32,19 @@ type Guard struct {
 	Position Point        `json:"position"`
 	Health   int32        `json:"health"`
 	Strike   *GuardStrike `json:"strike,omitempty"`
+	Aggro    *GuardAggro  `json:"aggro,omitempty"`
+}
+
+const (
+	AggroProximity = "proximity"
+	AggroRetaliate = "retaliate"
+)
+
+type GuardAggro struct {
+	Mode        string `json:"mode"`
+	Radius      int32  `json:"radius"`
+	LeashRadius int32  `json:"leash_radius"`
+	MoveSpeed   int32  `json:"move_speed,omitempty"` // Simulation units per second.
 }
 
 type GuardStrike struct {
@@ -52,6 +66,7 @@ type Attack struct {
 	Damage     int32  `json:"damage"`
 	CooldownMS uint32 `json:"cooldown_ms"`
 	Boxes      []Box  `json:"boxes"` // Local axes, positive Z is forward.
+	Origin     *Point `json:"origin,omitempty"`
 }
 
 const InspectVaultAction uint32 = 2
@@ -97,12 +112,14 @@ func (d Definition) Validate() error {
 			return fmt.Errorf("invalid protected volume, key or chest for vault %d", i)
 		}
 	}
-	if len(d.ProjectileBlockers) > 32_768 {
-		return fmt.Errorf("too many spatial projectile blockers")
-	}
-	for _, box := range d.ProjectileBlockers {
-		if !box.Valid() || !d.Bounds.ContainsBox(box) {
-			return fmt.Errorf("invalid spatial projectile blocker")
+	for _, blockers := range [][]Box{d.ProjectileBlockers, d.MeleeBlockers} {
+		if len(blockers) > 32_768 {
+			return fmt.Errorf("too many spatial attack blockers")
+		}
+		for _, box := range blockers {
+			if !box.Valid() || !d.Bounds.ContainsBox(box) {
+				return fmt.Errorf("invalid spatial attack blocker")
+			}
 		}
 	}
 	attacks := map[uint32]bool{InspectVaultAction: true, combat.SwitchFighterAction: true}
@@ -113,6 +130,10 @@ func (d Definition) Validate() error {
 			return fmt.Errorf("invalid spatial attack %q", attack.Name)
 		}
 		attacks[attack.Kind] = true
+		if p := attack.Origin; p != nil && (p.X < -d.Body.Radius || p.X > d.Body.Radius || p.Y < 0 || p.Y > d.Body.Height ||
+			p.Z < -d.Body.Radius || p.Z > d.Body.Radius) {
+			return fmt.Errorf("invalid strike origin for spatial attack %q", attack.Name)
+		}
 		for _, box := range attack.Boxes {
 			if !box.Valid() || box.Min.X < -32_000 || box.Min.Y < -32_000 || box.Min.Z < -32_000 ||
 				box.Max.X > 32_000 || box.Max.Y > 32_000 || box.Max.Z > 32_000 {
@@ -146,17 +167,26 @@ func (d Definition) CanInteract(from, to Point, space uint32, radius int32) bool
 }
 
 func (a Attack) WorldBox(box Box, feet Point, direction byte) Box {
-	rotate := func(p Point) Point {
-		switch direction {
-		case 1:
-			return Point{p.Z, p.Y, -p.X}
-		case 2:
-			return Point{-p.X, p.Y, -p.Z}
-		case 3:
-			return Point{-p.Z, p.Y, p.X}
-		default:
-			return p
-		}
+	return Between(feet.Add(rotate(box.Min, direction)), feet.Add(rotate(box.Max, direction)))
+}
+
+func (a Attack) WorldOrigin(feet Point, direction byte, body Cylinder) Point {
+	origin := Point{Y: body.Height / 2}
+	if a.Origin != nil {
+		origin = *a.Origin
 	}
-	return Between(feet.Add(rotate(box.Min)), feet.Add(rotate(box.Max)))
+	return feet.Add(rotate(origin, direction))
+}
+
+func rotate(p Point, direction byte) Point {
+	switch direction {
+	case 1:
+		return Point{p.Z, p.Y, -p.X}
+	case 2:
+		return Point{-p.X, p.Y, -p.Z}
+	case 3:
+		return Point{-p.Z, p.Y, p.X}
+	default:
+		return p
+	}
 }

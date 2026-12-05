@@ -4,6 +4,27 @@ package astra.game.v1;
 option go_package = "github.com/kiroeko/astra-wanderer/server/game/combat;combat";
 option csharp_namespace = "Astra.Network.Gameplay";
 
+enum AttackElement {
+  ATTACK_ELEMENT_UNSPECIFIED = 0;
+  ATTACK_ELEMENT_ICE = 1;
+  ATTACK_ELEMENT_FIRE = 2;
+  ATTACK_ELEMENT_LIGHTNING = 3;
+  ATTACK_ELEMENT_WIND = 4;
+}
+
+// The event's source, target and value report the first impact. Further
+// targets of the same action carry their own confirmed damage.
+message HitDetails {
+  AttackElement element = 1;
+  uint32 action = 2;
+  repeated HitTarget additional_targets = 3;
+}
+
+message HitTarget {
+  uint32 actor = 1;
+  sint32 damage = 2;
+}
+
 message View {
   sint32 health = 1;
   sint32 max_health = 2;
@@ -26,6 +47,7 @@ message View {
   uint64 revive_at_tick = 18;
   // Authored fall or drowning volume awaiting the authority's safe return.
   string recovery_accident = 19;
+  AttackElement element = 20;
 }
 
 message ProjectileSkillView {

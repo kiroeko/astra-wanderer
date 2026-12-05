@@ -21,6 +21,175 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type AttackElement int32
+
+const (
+	AttackElement_ATTACK_ELEMENT_UNSPECIFIED AttackElement = 0
+	AttackElement_ATTACK_ELEMENT_ICE         AttackElement = 1
+	AttackElement_ATTACK_ELEMENT_FIRE        AttackElement = 2
+	AttackElement_ATTACK_ELEMENT_LIGHTNING   AttackElement = 3
+	AttackElement_ATTACK_ELEMENT_WIND        AttackElement = 4
+)
+
+// Enum value maps for AttackElement.
+var (
+	AttackElement_name = map[int32]string{
+		0: "ATTACK_ELEMENT_UNSPECIFIED",
+		1: "ATTACK_ELEMENT_ICE",
+		2: "ATTACK_ELEMENT_FIRE",
+		3: "ATTACK_ELEMENT_LIGHTNING",
+		4: "ATTACK_ELEMENT_WIND",
+	}
+	AttackElement_value = map[string]int32{
+		"ATTACK_ELEMENT_UNSPECIFIED": 0,
+		"ATTACK_ELEMENT_ICE":         1,
+		"ATTACK_ELEMENT_FIRE":        2,
+		"ATTACK_ELEMENT_LIGHTNING":   3,
+		"ATTACK_ELEMENT_WIND":        4,
+	}
+)
+
+func (x AttackElement) Enum() *AttackElement {
+	p := new(AttackElement)
+	*p = x
+	return p
+}
+
+func (x AttackElement) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AttackElement) Descriptor() protoreflect.EnumDescriptor {
+	return file_astra_game_v1_combat_proto_enumTypes[0].Descriptor()
+}
+
+func (AttackElement) Type() protoreflect.EnumType {
+	return &file_astra_game_v1_combat_proto_enumTypes[0]
+}
+
+func (x AttackElement) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AttackElement.Descriptor instead.
+func (AttackElement) EnumDescriptor() ([]byte, []int) {
+	return file_astra_game_v1_combat_proto_rawDescGZIP(), []int{0}
+}
+
+// The event's source, target and value report the first impact. Further
+// targets of the same action carry their own confirmed damage.
+type HitDetails struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Element           AttackElement          `protobuf:"varint,1,opt,name=element,proto3,enum=astra.game.v1.AttackElement" json:"element,omitempty"`
+	Action            uint32                 `protobuf:"varint,2,opt,name=action,proto3" json:"action,omitempty"`
+	AdditionalTargets []*HitTarget           `protobuf:"bytes,3,rep,name=additional_targets,json=additionalTargets,proto3" json:"additional_targets,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *HitDetails) Reset() {
+	*x = HitDetails{}
+	mi := &file_astra_game_v1_combat_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HitDetails) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HitDetails) ProtoMessage() {}
+
+func (x *HitDetails) ProtoReflect() protoreflect.Message {
+	mi := &file_astra_game_v1_combat_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HitDetails.ProtoReflect.Descriptor instead.
+func (*HitDetails) Descriptor() ([]byte, []int) {
+	return file_astra_game_v1_combat_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *HitDetails) GetElement() AttackElement {
+	if x != nil {
+		return x.Element
+	}
+	return AttackElement_ATTACK_ELEMENT_UNSPECIFIED
+}
+
+func (x *HitDetails) GetAction() uint32 {
+	if x != nil {
+		return x.Action
+	}
+	return 0
+}
+
+func (x *HitDetails) GetAdditionalTargets() []*HitTarget {
+	if x != nil {
+		return x.AdditionalTargets
+	}
+	return nil
+}
+
+type HitTarget struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Actor         uint32                 `protobuf:"varint,1,opt,name=actor,proto3" json:"actor,omitempty"`
+	Damage        int32                  `protobuf:"zigzag32,2,opt,name=damage,proto3" json:"damage,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HitTarget) Reset() {
+	*x = HitTarget{}
+	mi := &file_astra_game_v1_combat_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HitTarget) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HitTarget) ProtoMessage() {}
+
+func (x *HitTarget) ProtoReflect() protoreflect.Message {
+	mi := &file_astra_game_v1_combat_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HitTarget.ProtoReflect.Descriptor instead.
+func (*HitTarget) Descriptor() ([]byte, []int) {
+	return file_astra_game_v1_combat_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *HitTarget) GetActor() uint32 {
+	if x != nil {
+		return x.Actor
+	}
+	return 0
+}
+
+func (x *HitTarget) GetDamage() int32 {
+	if x != nil {
+		return x.Damage
+	}
+	return 0
+}
+
 type View struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	Health            int32                  `protobuf:"zigzag32,1,opt,name=health,proto3" json:"health,omitempty"`
@@ -43,14 +212,15 @@ type View struct {
 	// Server tick at which a defeated expedition formation automatically revives.
 	ReviveAtTick uint64 `protobuf:"varint,18,opt,name=revive_at_tick,json=reviveAtTick,proto3" json:"revive_at_tick,omitempty"`
 	// Authored fall or drowning volume awaiting the authority's safe return.
-	RecoveryAccident string `protobuf:"bytes,19,opt,name=recovery_accident,json=recoveryAccident,proto3" json:"recovery_accident,omitempty"`
+	RecoveryAccident string        `protobuf:"bytes,19,opt,name=recovery_accident,json=recoveryAccident,proto3" json:"recovery_accident,omitempty"`
+	Element          AttackElement `protobuf:"varint,20,opt,name=element,proto3,enum=astra.game.v1.AttackElement" json:"element,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
 
 func (x *View) Reset() {
 	*x = View{}
-	mi := &file_astra_game_v1_combat_proto_msgTypes[0]
+	mi := &file_astra_game_v1_combat_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -62,7 +232,7 @@ func (x *View) String() string {
 func (*View) ProtoMessage() {}
 
 func (x *View) ProtoReflect() protoreflect.Message {
-	mi := &file_astra_game_v1_combat_proto_msgTypes[0]
+	mi := &file_astra_game_v1_combat_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -75,7 +245,7 @@ func (x *View) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use View.ProtoReflect.Descriptor instead.
 func (*View) Descriptor() ([]byte, []int) {
-	return file_astra_game_v1_combat_proto_rawDescGZIP(), []int{0}
+	return file_astra_game_v1_combat_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *View) GetHealth() int32 {
@@ -197,6 +367,13 @@ func (x *View) GetRecoveryAccident() string {
 	return ""
 }
 
+func (x *View) GetElement() AttackElement {
+	if x != nil {
+		return x.Element
+	}
+	return AttackElement_ATTACK_ELEMENT_UNSPECIFIED
+}
+
 type ProjectileSkillView struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Action    uint32                 `protobuf:"varint,1,opt,name=action,proto3" json:"action,omitempty"`
@@ -211,7 +388,7 @@ type ProjectileSkillView struct {
 
 func (x *ProjectileSkillView) Reset() {
 	*x = ProjectileSkillView{}
-	mi := &file_astra_game_v1_combat_proto_msgTypes[1]
+	mi := &file_astra_game_v1_combat_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -223,7 +400,7 @@ func (x *ProjectileSkillView) String() string {
 func (*ProjectileSkillView) ProtoMessage() {}
 
 func (x *ProjectileSkillView) ProtoReflect() protoreflect.Message {
-	mi := &file_astra_game_v1_combat_proto_msgTypes[1]
+	mi := &file_astra_game_v1_combat_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -236,7 +413,7 @@ func (x *ProjectileSkillView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectileSkillView.ProtoReflect.Descriptor instead.
 func (*ProjectileSkillView) Descriptor() ([]byte, []int) {
-	return file_astra_game_v1_combat_proto_rawDescGZIP(), []int{1}
+	return file_astra_game_v1_combat_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *ProjectileSkillView) GetAction() uint32 {
@@ -271,7 +448,15 @@ var File_astra_game_v1_combat_proto protoreflect.FileDescriptor
 
 const file_astra_game_v1_combat_proto_rawDesc = "" +
 	"\n" +
-	"\x1aastra/game/v1/combat.proto\x12\rastra.game.v1\"\xe2\x05\n" +
+	"\x1aastra/game/v1/combat.proto\x12\rastra.game.v1\"\xa5\x01\n" +
+	"\n" +
+	"HitDetails\x126\n" +
+	"\aelement\x18\x01 \x01(\x0e2\x1c.astra.game.v1.AttackElementR\aelement\x12\x16\n" +
+	"\x06action\x18\x02 \x01(\rR\x06action\x12G\n" +
+	"\x12additional_targets\x18\x03 \x03(\v2\x18.astra.game.v1.HitTargetR\x11additionalTargets\"9\n" +
+	"\tHitTarget\x12\x14\n" +
+	"\x05actor\x18\x01 \x01(\rR\x05actor\x12\x16\n" +
+	"\x06damage\x18\x02 \x01(\x11R\x06damage\"\x9a\x06\n" +
 	"\x04View\x12\x16\n" +
 	"\x06health\x18\x01 \x01(\x11R\x06health\x12\x1d\n" +
 	"\n" +
@@ -291,13 +476,20 @@ const file_astra_game_v1_combat_proto_rawDesc = "" +
 	"\x19awaiting_formation_switch\x18\x10 \x01(\bR\x17awaitingFormationSwitch\x12.\n" +
 	"\x13guard_drop_quantity\x18\x11 \x01(\rR\x11guardDropQuantity\x12$\n" +
 	"\x0erevive_at_tick\x18\x12 \x01(\x04R\freviveAtTick\x12+\n" +
-	"\x11recovery_accident\x18\x13 \x01(\tR\x10recoveryAccident\"\x87\x01\n" +
+	"\x11recovery_accident\x18\x13 \x01(\tR\x10recoveryAccident\x126\n" +
+	"\aelement\x18\x14 \x01(\x0e2\x1c.astra.game.v1.AttackElementR\aelement\"\x87\x01\n" +
 	"\x13ProjectileSkillView\x12\x16\n" +
 	"\x06action\x18\x01 \x01(\rR\x06action\x12\x1d\n" +
 	"\n" +
 	"ready_tick\x18\x02 \x01(\x04R\treadyTick\x12!\n" +
 	"\frelease_tick\x18\x03 \x01(\x04R\vreleaseTick\x12\x16\n" +
-	"\x06damage\x18\x04 \x01(\x11R\x06damageBVZ;github.com/kiroeko/astra-wanderer/server/game/combat;combat\xaa\x02\x16Astra.Network.Gameplayb\x06proto3"
+	"\x06damage\x18\x04 \x01(\x11R\x06damage*\x97\x01\n" +
+	"\rAttackElement\x12\x1e\n" +
+	"\x1aATTACK_ELEMENT_UNSPECIFIED\x10\x00\x12\x16\n" +
+	"\x12ATTACK_ELEMENT_ICE\x10\x01\x12\x17\n" +
+	"\x13ATTACK_ELEMENT_FIRE\x10\x02\x12\x1c\n" +
+	"\x18ATTACK_ELEMENT_LIGHTNING\x10\x03\x12\x17\n" +
+	"\x13ATTACK_ELEMENT_WIND\x10\x04BVZ;github.com/kiroeko/astra-wanderer/server/game/combat;combat\xaa\x02\x16Astra.Network.Gameplayb\x06proto3"
 
 var (
 	file_astra_game_v1_combat_proto_rawDescOnce sync.Once
@@ -311,18 +503,25 @@ func file_astra_game_v1_combat_proto_rawDescGZIP() []byte {
 	return file_astra_game_v1_combat_proto_rawDescData
 }
 
-var file_astra_game_v1_combat_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_astra_game_v1_combat_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_astra_game_v1_combat_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_astra_game_v1_combat_proto_goTypes = []any{
-	(*View)(nil),                // 0: astra.game.v1.View
-	(*ProjectileSkillView)(nil), // 1: astra.game.v1.ProjectileSkillView
+	(AttackElement)(0),          // 0: astra.game.v1.AttackElement
+	(*HitDetails)(nil),          // 1: astra.game.v1.HitDetails
+	(*HitTarget)(nil),           // 2: astra.game.v1.HitTarget
+	(*View)(nil),                // 3: astra.game.v1.View
+	(*ProjectileSkillView)(nil), // 4: astra.game.v1.ProjectileSkillView
 }
 var file_astra_game_v1_combat_proto_depIdxs = []int32{
-	1, // 0: astra.game.v1.View.projectile_skills:type_name -> astra.game.v1.ProjectileSkillView
-	1, // [1:1] is the sub-list for method output_type
-	1, // [1:1] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	0, // 0: astra.game.v1.HitDetails.element:type_name -> astra.game.v1.AttackElement
+	2, // 1: astra.game.v1.HitDetails.additional_targets:type_name -> astra.game.v1.HitTarget
+	4, // 2: astra.game.v1.View.projectile_skills:type_name -> astra.game.v1.ProjectileSkillView
+	0, // 3: astra.game.v1.View.element:type_name -> astra.game.v1.AttackElement
+	4, // [4:4] is the sub-list for method output_type
+	4, // [4:4] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_astra_game_v1_combat_proto_init() }
@@ -335,13 +534,14 @@ func file_astra_game_v1_combat_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_astra_game_v1_combat_proto_rawDesc), len(file_astra_game_v1_combat_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   2,
+			NumEnums:      1,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
 		GoTypes:           file_astra_game_v1_combat_proto_goTypes,
 		DependencyIndexes: file_astra_game_v1_combat_proto_depIdxs,
+		EnumInfos:         file_astra_game_v1_combat_proto_enumTypes,
 		MessageInfos:      file_astra_game_v1_combat_proto_msgTypes,
 	}.Build()
 	File_astra_game_v1_combat_proto = out.File

@@ -46,7 +46,7 @@ type growthGear struct {
 	Refinement int             `json:"refinement"`
 	Locked     bool            `json:"locked"`
 	Rarity     int             `json:"rarity,omitempty"`
-	Element    string          `json:"element,omitempty"`
+	Path       string          `json:"path,omitempty"`
 	Set        string          `json:"set,omitempty"`
 	Main       []equippedAffix `json:"main_affixes,omitempty"`
 	Sub        []equippedAffix `json:"sub_affixes,omitempty"`
@@ -91,6 +91,7 @@ type characterDetails struct {
 	Refinement       int                  `json:"constellation_rank"`
 	Rarity           int                  `json:"rarity"`
 	Element          string               `json:"element"`
+	Path             string               `json:"path"`
 	WeaponAppearance string               `json:"weapon_appearance"`
 	ExplorationSkill ExplorationSkillSpec `json:"exploration_skill"`
 	Affinity         affinityView         `json:"affinity"`
@@ -314,7 +315,7 @@ func (s *Service) describeCharacter(ctx context.Context, db worldStateReader, ch
 	}
 	detail := characterDetails{CharacterID: character.ID, Name: character.Name, Template: character.Template,
 		Level: saved.level(), Experience: saved.Experience, Refinement: saved.Growth.Refinement, CopiesReceived: saved.Growth.copiesReceived(),
-		Breakthrough: saved.Breakthrough, LevelLimit: saved.progress().limit(), Rarity: template.Rarity, Element: template.Element,
+		Breakthrough: saved.Breakthrough, LevelLimit: saved.progress().limit(), Rarity: template.Rarity, Element: template.Element, Path: template.Path,
 		WeaponAppearance: template.WeaponAppearance, ExplorationSkill: template.ExplorationSkill, Affinity: affinity,
 		Skills: template.skillGrowthView(saved, nil, 0), Equipment: equipment,
 		ChargedBow: slices.Contains(template.ProjectileActions, exploration.ChargedArrowAction),

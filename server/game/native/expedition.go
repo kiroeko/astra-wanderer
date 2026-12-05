@@ -53,6 +53,7 @@ type expedition struct {
 	projectileGrants          [][]uint32
 	rangedDamageBonus         []int32
 	projectileDamageBonuses   []map[uint32]int32
+	elements                  []combat.AttackElement
 	revisions                 []uint32
 	fighters                  []fighterView
 	applied                   []uint32
@@ -177,6 +178,7 @@ func (e *expedition) configureRuntime(seats, npcCapacity, eventCapacity int, rat
 	e.projectileGrants = make([][]uint32, seats)
 	e.rangedDamageBonus = make([]int32, seats)
 	e.projectileDamageBonuses = make([]map[uint32]int32, seats)
+	e.elements = make([]combat.AttackElement, seats)
 	e.revisions = make([]uint32, seats)
 	e.fighters = make([]fighterView, seats)
 	e.applied = make([]uint32, seats)
@@ -261,6 +263,7 @@ func (e *expedition) changeSeat(change netcode.SeatChange) error {
 		e.projectileGrants[seat] = nil
 		e.rangedDamageBonus[seat] = 0
 		e.projectileDamageBonuses[seat] = nil
+		e.elements[seat] = 0
 		e.projectiles.clearSeat(seat)
 		for _, hits := range e.hits {
 			delete(hits, change.Actor)
@@ -292,6 +295,7 @@ func (e *expedition) changeSeat(change netcode.SeatChange) error {
 	}
 	e.rangedDamageBonus[seat] = admission.RangedDamageBonus
 	e.projectileDamageBonuses[seat] = admission.ProjectileDamageBonus
+	e.elements[seat] = admission.Element
 	e.fighters[seat] = fighterView{}
 	return nil
 }
@@ -503,6 +507,11 @@ func (e *expedition) frame(applied []bool) netcode.Frame {
 		world := netcode.WorldEvent{
 			Kind: event.kind, Source: e.actorID(event.source), Target: e.actorID(event.target), Value: event.value,
 		}
+		if world.Kind == ArenaHitEvent && world.Source != 0 && world.Source < ArenaNPC {
+			if seat := slices.Index(e.players, world.Source); seat >= 0 {
+				world.Payload = combat.EncodeHit(e.elements[seat], 0)
+			}
+		}
 		if world.Kind == ArenaDefeatedEvent && world.Target >= ArenaNPC {
 			e.markGuardDefeat(world.Target)
 		}
@@ -518,7 +527,7 @@ func (e *expedition) frameActors() []netcode.ActorState {
 	actors := make([]netcode.ActorState, 0, len(e.players)+int(e.last.npcCount))
 	for seat, id := range e.players {
 		if id != 0 {
-			view := &combat.View{RangedDamageBonus: e.rangedDamageBonus[seat]}
+			view := &combat.View{RangedDamageBonus: e.rangedDamageBonus[seat], Element: e.elements[seat]}
 			for _, action := range e.projectiles.actions {
 				if e.projectiles.canUse(action, e.projectileGrants[seat]) {
 					state := e.projectiles.states[action][seat]

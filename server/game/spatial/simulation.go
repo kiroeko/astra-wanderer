@@ -62,6 +62,11 @@ func (s SimulationDefinition) validate(world Box, body Cylinder) error {
 				attack.Range < 1 || attack.Range > 32_000 || attack.CooldownMS < 50 || attack.CooldownMS > 60_000) {
 				return fmt.Errorf("invalid guard attack in simulation region %q", region.ID)
 			}
+			if aggro := guard.Aggro; aggro != nil && ((aggro.Mode != AggroProximity && aggro.Mode != AggroRetaliate) ||
+				aggro.Radius < 1 || aggro.LeashRadius < aggro.Radius || aggro.LeashRadius > 64_000 ||
+				aggro.MoveSpeed < 0 || aggro.MoveSpeed > 24_000) {
+				return fmt.Errorf("invalid guard aggression in simulation region %q", region.ID)
+			}
 		}
 	}
 	return validateLinks(s.PrewarmLinks, areas, regions)

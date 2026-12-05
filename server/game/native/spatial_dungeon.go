@@ -130,67 +130,52 @@ func (w *spatialExpedition) stopSpatialDungeonGuards() {
 	clear(w.state.Resident)
 	clear(w.state.GuardUntil)
 	clear(w.state.GuardReady)
+	clear(w.state.GuardFocus)
+	clear(w.state.GuardEngaged)
 	clear(w.warmActors)
 	clear(w.active)
 }
 
 type spatialGuardTarget struct {
-	body     *spatialFighter
-	seat     *spatialSeat
-	position spatial.Point
-	space    uint32
+	body        *spatialFighter
+	position    spatial.Point
+	space       uint32
+	accountSeat netcode.ActorID
+	withdrawing bool
 }
 
 func (w *spatialExpedition) spatialExplorationThreat(id netcode.ActorID, seat *spatialSeat) (threatened, boss bool) {
 	if w.state.Dungeon != nil || w.layout.Home {
 		return false, false
 	}
-	targets := []spatialGuardTarget{{body: seat.fighter(), seat: seat, position: seat.Position, space: seat.Space}}
+	threatened = w.guardThreatens(id)
 	for guard := range w.active {
-		tuning := w.guardCombat[guard]
-		if w.health(guard) <= 0 {
-			continue
-		}
-		point := w.guards[guard].Position
-		volume := spatial.Between(point, point.Add(spatial.Point{Y: w.mapDef.Body.Height})).Expand(tuning.Range, 0, tuning.Range)
-		near := tuning.Damage != 0 && tuning.Range != 0 && closestSpatialGuardTarget(w, targets, point, volume, w.regionSpaces[w.guardRegion[guard]]) != nil
-		threatened = threatened || near
-		if w.layout.IsWorldBoss(spatialGuardBase + netcode.ActorID(guard)) {
-			boss = boss || near || slices.Contains(w.state.GuardContributors[guard], id)
+		if w.health(guard) > 0 && w.layout.IsWorldBoss(spatialGuardBase+netcode.ActorID(guard)) {
+			target := spatialGuardTarget{body: seat.fighter(), position: seat.Position, space: seat.Space, accountSeat: id}
+			boss = boss || w.state.GuardFocus[guard].Seat == id || w.guardCanFocus(guard, target, w.guardAggro[guard].Radius, false)
 		}
 	}
-	return threatened || boss, boss
+	return threatened, boss
 }
 
 func (w *spatialExpedition) strikeSpatialGuards(frame *netcode.Frame) {
-	if len(w.active) == 0 {
+	if len(w.state.GuardFocus) == 0 {
 		return
 	}
-	var targets []spatialGuardTarget
-	for _, seat := range w.state.Seats {
-		if active := seat.fighter(); active.Health > 0 {
-			targets = append(targets, spatialGuardTarget{active, seat, seat.Position, seat.Space})
-		}
-		if seat.Formation != nil {
-			for i := range seat.Formation.Bodies {
-				body := &seat.Formation.Bodies[i]
-				if body.WithdrawUntil != 0 && body.Health > 0 {
-					targets = append(targets, spatialGuardTarget{&body.spatialFighter, seat, body.LastPosition, body.LastSpace})
-				}
-			}
-		}
+	targets := make(map[netcode.ActorID]spatialGuardTarget)
+	for _, target := range w.spatialGuardTargets() {
+		targets[target.body.Actor] = target
 	}
-	for _, id := range slices.Sorted(maps.Keys(w.active)) {
+	for _, id := range slices.Sorted(maps.Keys(w.state.GuardFocus)) {
 		tuning := w.guardCombat[id]
-		if tuning.Damage == 0 || tuning.Range == 0 || w.health(id) == 0 || w.state.GuardReady[id] > w.state.Tick {
+		if w.health(id) == 0 || w.state.GuardReady[id] > w.state.Tick {
 			continue
 		}
-		guard := w.guards[id]
-		space := w.regionSpaces[w.guardRegion[id]]
-		hitbox := spatial.Between(guard.Position, guard.Position.Add(spatial.Point{Y: w.mapDef.Body.Height})).
-			Expand(tuning.Range, 0, tuning.Range)
-		closest := closestSpatialGuardTarget(w, targets, guard.Position, hitbox, space)
-		if closest == nil {
+		target, found := targets[w.state.GuardFocus[id].Body]
+		point := w.guardPosition(id)
+		hitbox := spatial.Between(point, point.Add(spatial.Point{Y: w.mapDef.Body.Height})).Expand(tuning.Range, 0, tuning.Range)
+		if !found || target.body.Health <= 0 || !w.lib.cylinderOverlaps(target.position, w.mapDef.Body, hitbox) ||
+			!w.guardLineClear(point, target.position) {
 			continue
 		}
 		w.lockSpatialGuardEncounter(id)
@@ -198,36 +183,10 @@ func (w *spatialExpedition) strikeSpatialGuards(frame *netcode.Frame) {
 		if encounter, locked := w.state.GuardEncounters[id]; locked {
 			power = encounter.Damage
 		}
-		damage := min(closest.body.Health, power)
-		closest.body.Health -= damage
-		closest.seat.LastCombat = w.state.Tick
+		damage := min(target.body.Health, power)
+		target.body.Health -= damage
 		w.state.GuardReady[id] = w.state.Tick + w.residencyTicks(tuning.CooldownMS)
 		frame.Events = append(frame.Events, netcode.WorldEvent{Kind: ArenaHitEvent, Source: spatialGuardBase + netcode.ActorID(id),
-			Target: closest.body.Actor, Value: damage})
+			Target: target.body.Actor, Value: damage})
 	}
-}
-
-func closestSpatialGuardTarget(w *spatialExpedition, targets []spatialGuardTarget, point spatial.Point, hitbox spatial.Box,
-	space uint32) *spatialGuardTarget {
-	var closest *spatialGuardTarget
-	var distance int64
-	for i := range targets {
-		target := &targets[i]
-		if target.body.Health == 0 || target.space != space || !w.lib.cylinderOverlaps(target.position, w.mapDef.Body, hitbox) ||
-			w.crossesSpatialDoor(point, target.position, spatial.Cylinder{Radius: 1, Height: 1}, w.worldObjects.active) ||
-			slices.ContainsFunc(w.mapDef.Vaults, func(vault spatial.Vault) bool {
-				return !(vault.Volume.Contains(point) && vault.Volume.Contains(target.position)) && vault.Volume.Crosses(point, target.position)
-			}) {
-			continue
-		}
-		if w.layout.MonsterExcluded(target.position, space, w.state.BeaconUnlocks) {
-			continue
-		}
-		delta := target.position.Sub(point)
-		squared := int64(delta.X)*int64(delta.X) + int64(delta.Y)*int64(delta.Y) + int64(delta.Z)*int64(delta.Z)
-		if closest == nil || squared < distance || squared == distance && target.body.Actor < closest.body.Actor {
-			closest, distance = target, squared
-		}
-	}
-	return closest
 }
