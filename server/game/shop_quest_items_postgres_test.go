@@ -2,6 +2,7 @@ package game
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -218,11 +220,31 @@ func TestPostgresQuestUniqueDeliverySurvivesMainRestart(t *testing.T) {
 	service, player, save := progressionFixture(t, store)
 	ctx := t.Context()
 	finishFixtureTutorial(t, store, player.AccountID)
-	const key = "one-off-bridge-key"
-	service.inventory.Items[key] = assets.ItemDefinition{Category: assets.Important}
-	if err := assets.ConfigureInventory(ctx, store.DB(), service.inventory); err != nil {
+	key := "bridge-key-" + strings.ToLower(rand.Text())
+	definition := assets.ItemDefinition{Category: assets.Important}
+	service.inventory.Items[key] = definition
+	limits, err := json.Marshal(service.inventory.Limits)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := store.DB().ExecContext(ctx, `INSERT INTO asset_inventory_settings (limits,items)
+		VALUES ($1::jsonb,jsonb_build_object($2::text,jsonb_build_object('category',$3::text)))
+		ON CONFLICT (singleton) DO UPDATE SET items=asset_inventory_settings.items || EXCLUDED.items`, limits, key, definition.Category); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := postgres.InTx(cleanup, store.DB(), func(tx *sql.Tx) (struct{}, error) {
+			if err := assets.PurgeCharactersTx(cleanup, tx, []string{player.ID}); err != nil {
+				return struct{}{}, err
+			}
+			_, err := tx.ExecContext(cleanup, `UPDATE asset_inventory_settings SET items=items-$1::text WHERE singleton`, key)
+			return struct{}{}, err
+		}); err != nil {
+			t.Error(err)
+		}
+	})
 	quest, _ := service.quests.Find("npc-test")
 	quest.Key = "restore-bridge"
 	quest.Steps = []quests.Step{

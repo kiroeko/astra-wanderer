@@ -445,7 +445,7 @@ func (s *Service) changeRoomQuestTx(ctx context.Context, tx *sql.Tx, account, st
 			}
 		}
 	}
-	updated, err := s.advanceQuest(ctx, tx, writer, account, step, action, member, quest, cursor, interaction)
+	updated, err := s.advanceQuest(ctx, tx, writer, account, step, action, member, quest, cursor, interaction, time.Time{})
 	if err != nil {
 		return quests.View{}, policy, err
 	}
@@ -475,7 +475,7 @@ func (s *Service) changeRoomQuestTx(ctx context.Context, tx *sql.Tx, account, st
 }
 
 func (s *Service) advanceQuest(ctx context.Context, tx *sql.Tx, writer assets.Writer, account, step string, action questAction,
-	member RoomObservation, quest quests.Definition, cursor quests.Cursor, interaction string) (quests.Cursor, error) {
+	member RoomObservation, quest quests.Definition, cursor quests.Cursor, interaction string, occurredAt time.Time) (quests.Cursor, error) {
 	updated, err := s.applyQuestAction(ctx, tx, writer, account, step, action, member, quest, cursor, interaction)
 	if err != nil {
 		return quests.Cursor{}, err
@@ -491,6 +491,9 @@ func (s *Service) advanceQuest(ctx context.Context, tx *sql.Tx, writer assets.Wr
 		}
 	}
 	if !cursor.Completed && updated.Completed {
+		if occurredAt.IsZero() {
+			occurredAt = time.Now().UTC()
+		}
 		if err := s.finishQuestWorldUnlocks(ctx, tx, account, quest); err != nil {
 			return quests.Cursor{}, err
 		}
@@ -499,7 +502,7 @@ func (s *Service) advanceQuest(ctx context.Context, tx *sql.Tx, writer assets.Wr
 			return quests.Cursor{}, err
 		}
 		if err := s.objectives.RecordTx(ctx, tx, objectives.Event{Kind: objectives.QuestCompleted, Map: member.Mode, Source: quest.Key,
-			Key: quest.Key, At: time.Now().UTC(), Account: account}); err != nil {
+			Key: quest.Key, At: occurredAt, Account: account}); err != nil {
 			return quests.Cursor{}, err
 		}
 		updated.RewardReceipt, err = s.grantQuestReward(ctx, tx, writer, account, quest, cursor.Attempt, experience)

@@ -77,6 +77,7 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller i
 		if err != nil {
 			return nil, err
 		}
+		occurredAt := time.Now().UTC()
 		if object.PlayerXP > 0 {
 			rewardAccount = caller.ID
 			if object.RewardTo == exploration.ObjectRewardOwner {
@@ -87,7 +88,7 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller i
 			return nil, err
 		}
 		return world.Data, s.objectives.RecordTx(ctx, tx, objectives.Event{Kind: objectives.WorldObject, Map: layout.Key, Source: object.Key,
-			Key: receipt.ID, At: time.Now().UTC(), Account: caller.ID})
+			Key: receipt.ID, At: occurredAt, Account: caller.ID})
 	})
 	if err != nil {
 		return exploration.MechanismReceipt{}, err

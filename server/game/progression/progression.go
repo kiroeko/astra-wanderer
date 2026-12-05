@@ -199,11 +199,17 @@ func ReadOverflow(ctx context.Context, db rowReader, account string) (int64, err
 	return remainder, err
 }
 
-func ImportTx(ctx context.Context, tx *sql.Tx, account string, saved WorldProgress, remainder int64) error {
+func (rules Rules) ImportTx(ctx context.Context, tx *sql.Tx, account string, saved WorldProgress, remainder int64, milestones []LevelMilestone) error {
+	if !rules.ValidLevelMilestones(saved, milestones) {
+		return postgres.ErrInvalid
+	}
 	_, err := tx.ExecContext(ctx, `UPDATE player_saves SET player_experience=$2,world_level=$3,unlocked_world_level=$4,
 		world_change_after=$5,overflow_experience=$6,world_level_revision=world_level_revision+1 WHERE account_id=$1`,
 		account, saved.PlayerExperience, saved.WorldLevel, saved.UnlockedWorldLevel, saved.WorldChangeAfter, remainder)
-	return err
+	if err != nil {
+		return err
+	}
+	return restoreLevelMilestones(ctx, tx, account, milestones)
 }
 
 type Advance struct {
@@ -253,6 +259,12 @@ func (rules Rules) ApplyExperienceTx(ctx context.Context, tx *sql.Tx, account st
 		return Advance{}, err
 	}
 	level := rules.PlayerLevel(experience, latest)
+	if level > previousLevel {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO player_level_milestones (account_id,level,reached_at)
+			VALUES ($1,$2,clock_timestamp()) ON CONFLICT DO NOTHING`, account, level); err != nil {
+			return Advance{}, err
+		}
+	}
 	return Advance{PriorLevel: previousLevel, Level: level, Credits: credits}, nil
 }
 

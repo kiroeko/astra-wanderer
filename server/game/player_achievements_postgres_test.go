@@ -28,12 +28,86 @@ func TestAchievementCatalogRequiresOneConditionAndReward(t *testing.T) {
 		func(rule *objectives.Definition) { rule.Reward = nil },
 		func(rule *objectives.Definition) { rule.Reward = append(slices.Clone(reward), reward[0]) },
 		func(rule *objectives.Definition) { rule.Target = progression.MaxPlayerLevel + 1 },
+		func(rule *objectives.Definition) { rule.MinPlayerLevel = 2 },
 	} {
 		rule := valid
 		change(&rule)
 		if _, err := (PlayerStart{}).WithObjectives([]objectives.Definition{rule}, nil); err == nil {
 			t.Fatalf("invalid achievement rule was accepted: %+v", rule)
 		}
+	}
+}
+
+func TestPostgresAchievementLevelGateUsesEventOccurrence(t *testing.T) {
+	store := testStore(t)
+	s, player, save := progressionFixture(t, store)
+	ctx := t.Context()
+	user := fixtureGameSession(t, store, player.AccountID).Identity
+	start := time.Now().Add(-time.Minute)
+	end := time.Now().Add(time.Second)
+	const key = "level-gated-patrol"
+	definition := objectives.Definition{Key: key, Name: "Level-gated patrol", Kind: objectives.Achievement, Event: objectives.GuardDefeat,
+		Map: save.WorldMode, Target: 2, MinPlayerLevel: 3, StartsAt: &start, EndsAt: &end,
+		Reward: []assets.ItemStack{{Key: "patrol-token", Quantity: 1}}}
+	configured, err := (PlayerStart{mode: save.WorldMode, quests: s.quests}).WithObjectives([]objectives.Definition{definition}, s.layouts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.objectives = configured.objectives
+	view := func() objectives.View {
+		t.Helper()
+		views, err := s.objectives.Views(ctx, store.DB(), player.AccountID, true, s.readObjectiveState)
+		if err != nil || len(views) != 1 {
+			t.Fatalf("expected the timed achievement, got %+v (%v)", views, err)
+		}
+		return views[0]
+	}
+	if before := view(); before.Active || before.Count != 0 {
+		t.Fatalf("achievement opened below its level requirement: %+v", before)
+	}
+	milestone, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (progression.LevelMilestone, error) {
+		if _, err := s.applyPlayerExperience(ctx, tx, player.AccountID, s.progression.ExperienceThresholds[2], 0); err != nil {
+			return progression.LevelMilestone{}, err
+		}
+		levels, err := progression.ReadLevelMilestones(ctx, tx, player.AccountID)
+		if err != nil {
+			return progression.LevelMilestone{}, err
+		}
+		if len(levels) != 1 || levels[0].Level != 3 {
+			return progression.LevelMilestone{}, errors.New("level-up did not record its milestone")
+		}
+		return levels[0], nil
+	})
+	if err != nil || !milestone.ReachedAt.Before(end) {
+		t.Fatalf("invalid qualification time: %+v (%v)", milestone, err)
+	}
+	record := func(id string, at time.Time) {
+		t.Helper()
+		if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
+			return struct{}{}, s.objectives.RecordTx(ctx, tx, objectives.Event{Kind: objectives.GuardDefeat, Map: save.WorldMode,
+				Key: id, At: at, Account: player.AccountID})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record("delayed-before-level-up", milestone.ReachedAt.Add(-time.Millisecond))
+	record("on-qualification", milestone.ReachedAt)
+	record("on-qualification", milestone.ReachedAt)
+	record("at-close", end)
+	if current := view(); current.Count != 1 || current.Status != objectives.InProgress {
+		t.Fatalf("gated event count includes ineligible or duplicate events: %+v", current)
+	}
+	if _, err := s.objectives.Claim(ctx, store.DB(), user, key, s.readObjectiveState); !errors.Is(err, objectives.ErrLocked) {
+		t.Fatalf("claim before two qualifying events: %v", err)
+	}
+	// Let the activity close before delivering the last eligible event.
+	time.Sleep(time.Until(end) + time.Millisecond)
+	record("delayed-after-close", milestone.ReachedAt.Add(time.Microsecond))
+	if closed := view(); closed.Active || closed.Count != 2 || closed.Status != objectives.Claimable {
+		t.Fatalf("closed activity lost a valid occurrence or its claim: %+v", closed)
+	}
+	if receipt, err := s.objectives.Claim(ctx, store.DB(), user, key, s.readObjectiveState); err != nil || receipt.Key != key {
+		t.Fatalf("claim after the activity closed: %+v (%v)", receipt, err)
 	}
 }
 
@@ -66,7 +140,7 @@ func TestPostgresAchievementClaimsAreAtomicAndReplayable(t *testing.T) {
 	record(unrelated)
 
 	reward := []assets.ItemStack{{Key: "achievement-token", Quantity: 2}, {Key: "achievement-crystal", Quantity: 1}}
-	start := PlayerStart{mode: save.WorldMode, quests: s.quests}
+	start := PlayerStart{mode: save.WorldMode, quests: s.quests, progression: s.progression}
 	start, err = start.WithObjectives([]objectives.Definition{
 		{Key: "patrol", Name: "Patrol", Kind: objectives.Achievement, Event: objectives.GuardDefeat,
 			Map: save.WorldMode, Source: spawns[0], Target: 1, Reward: reward},

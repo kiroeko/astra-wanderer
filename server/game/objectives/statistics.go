@@ -121,7 +121,7 @@ func readObjectiveFacts(ctx context.Context, db objectiveReader, account string,
 		}
 	}
 	catalog := Catalog{definitions: rules}
-	if catalog.TracksState(PlayerLevel) {
+	if catalog.TracksState(PlayerLevel) || slices.ContainsFunc(rules, func(rule Definition) bool { return rule.MinPlayerLevel > 1 }) {
 		value, err := state(ctx, db, account, PlayerLevel)
 		if err != nil {
 			return facts, err

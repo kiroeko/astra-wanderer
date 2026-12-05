@@ -9,7 +9,7 @@
 - **任务节点扣除道具与推进同一事务。** 主动重开后继续认可已交付的唯一道具。PostgreSQL 回归覆盖中途交付回滚、原节点重试、从头重走时既有进度检查及可重复材料的再次扣减。[任务道具规则](QUESTS.md#任务与参与) · [道具回归](../../server/game/shop_quest_items_postgres_test.go)
 - **本世界秘境邀请按接收者互斥，答复期 20 秒。** 接受、拒绝或到期释放待答状态。PostgreSQL 回归覆盖并发邀请、同键重试、拒绝与到期后再邀、过期请求拒绝。三维 GNS 用例覆盖本世界组队、原席重连和回程。[组队规则](DUNGEONS.md#组队准备与开场) · [邀请回归](../../server/game/dungeon_invite_postgres_test.go) · [三维联测](../../server/game/native/spatial_dungeon_windows_test.go)
 - **可能卡住的谜题可复位。** 复位恢复可解状态，保留已经提交的永久解锁和领取结果。现有开启和投影逻辑待补复位操作。[谜题与复位](WORLDS.md#谜题与复位)
-- **活动成就可以设开放门槛。** 玩家同时符合门槛和开放时段时才计入活动行为。已达成者沿用活动结束后仍可领奖的规则。现有事件时段统计待接玩家门槛。[成就](OBJECTIVES.md#成就)
+- **活动成就可以设开放门槛。** 玩家同时符合门槛和开放时段时才计入活动行为。已达成者沿用活动结束后仍可领奖的规则。[成就](OBJECTIVES.md#成就) · [等级门槛验收](../../server/game/player_achievements_postgres_test.go)
 - **邮件有标题、正文和物品附件。** 运营补偿带说明，自动溢出按来源使用模板，附件沿用整封领取。[游戏内邮件](MAIL.md) · [发放及归档](../server/INVENTORY.md#发放与恢复)
 - **首发食物使用共用 Buff 系统。** 食物可以提供一次性或限时效果。太阳煎蛋在大世界允许战斗中复活队伍成员，并给目标角色施加三分钟的食物复活限制。食物使用与效果接入待实现。[食物与 Buff](FOOD.md)
 
@@ -43,7 +43,7 @@
 | 世界、地图与探索 | 已验证 Boss 遭遇与领奖 · 待谜题复位 | 地图和机关持久化、采集竞争、宝箱、地面拾取、Boss 的参战保留和领奖有回归。实际地图和跨区块热点待验收。[地图机关回归](../../server/game/world_object_store_postgres_test.go) · [Boss 联测](../../server/game/native/world_boss_windows_test.go) · [Boss 兑换](../../server/game/world_boss_rewards_postgres_test.go) |
 | 任务 | 已验证主链路与活动互斥 | 接取与参与、主线续播、任务秘境、并发战果、进度补投和奖励有回归。主线、限制型支线和秘境落实先进入者优先。主动重开后的唯一道具交付有真实回归，首条正式剧情随内容验收。[活动名额回归](../../server/game/activity_admission_postgres_test.go) · [任务场景 GNS](../../server/game/native/spatial_dungeon_windows_test.go) |
 | 秘境 | 已验证邀请、活动互斥和三维双人回程 | 20 秒邀请与准备分别计时。现有单人、多人、公开匹配、晚入场和原席续接联测通过。正式地图、跨额度周期的组合场景随内容验收。[邀请回归](../../server/game/dungeon_invite_postgres_test.go) · [三维双人](../../server/game/native/spatial_dungeon_windows_test.go) · [公开匹配和回程](../../server/game/native/dungeon_lifecycle_windows_test.go) |
-| 成就与通行证目标 | 成就主链路通过 · 待开放门槛 | 授权事件去重、永久目标、三种达成状态、领取和回滚有回归。活动成就按时段和开放门槛统计待接，通行证赛季和奖励继续设计。[被动统计](../../server/game/player_objectives_postgres_test.go) · [成就领取](../../server/game/player_achievements_postgres_test.go) |
+| 成就与通行证目标 | 已验证成就与活动门槛 | 授权事件去重、永久目标、时段、事件发生时的等级门槛、三个状态、领取和归档有回归。通行证赛季和奖励继续设计。[被动统计](../../server/game/player_objectives_postgres_test.go) · [成就验收](../../server/game/player_achievements_postgres_test.go) |
 | 背包 | 已验证库存和发放 · 待食物消费结算 | 账号共享、分类和容量、唯一物品、货币、整份入包及溢出交付回滚已验证。食物消费需和效果一同提交。[背包与邮件回归](../../server/game/inventory_postgres_test.go) · [食物](FOOD.md) |
 | 游戏内邮件 | 已验证文案及附件 | 来源模板、运营寄送、标题与正文、分封、归档恢复、整封领取、空间不足、并发与删除均有回归。[背包与邮件回归](../../server/game/inventory_postgres_test.go) · [运营资产回归](../../server/platform/backend/economy_postgres_test.go) |
 | 领奖体力 | 可收口 | 时间补算、阶段变更、自然上限、道具重试及同 Boss/秘境奖励的扣费回滚已有回归。[恢复算法](../../server/game/stamina/stamina_test.go) · [道具接口](../../server/game/player_stamina_test.go) · [秘境领奖](../../server/game/dungeon_rewards_postgres_test.go) |

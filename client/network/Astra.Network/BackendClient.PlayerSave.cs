@@ -40,7 +40,7 @@ public sealed record BackendQuestArea(string Mode, BackendQuestAreaBounds Bounds
 public sealed record BackendQuestAreaBounds(BackendPlayerPosition Min, BackendPlayerPosition Max, int MinY, int MaxY);
 
 public sealed record BackendPlayerObjective(string Key, string Name, string Kind, string Event, string? Map, string? Source,
-    int Count, int Target, bool Active, DateTimeOffset? StartsAt, DateTimeOffset? EndsAt, DateTimeOffset? CompletedAt);
+    int Count, int Target, bool Active, DateTimeOffset? StartsAt, DateTimeOffset? EndsAt, DateTimeOffset? CompletedAt, int MinPlayerLevel = 0);
 
 public sealed record BackendQuestReach(BackendPlayerPosition Position, int Radius);
 

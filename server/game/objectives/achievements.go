@@ -89,7 +89,7 @@ func (catalog Catalog) Views(ctx context.Context, db objectiveReader, account st
 	for _, rule := range rules {
 		tally := progress[rule.Key]
 		view := View{Definition: rule, Count: rule.progress(tally, facts),
-			Active: rule.active(now), CompletedAt: tally.CompletedAt}
+			Active: rule.active(now) && (rule.MinPlayerLevel <= 1 || facts.playerLevel >= rule.MinPlayerLevel), CompletedAt: tally.CompletedAt}
 		if rule.Kind == Achievement {
 			switch {
 			case tally.Claim != nil:

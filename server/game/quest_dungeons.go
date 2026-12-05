@@ -92,7 +92,7 @@ func (s *Service) applyQuestDungeonOutcome(ctx context.Context, tx *sql.Tx, save
 	}
 	member := RoomObservation{ID: event.Room, Mode: event.MapKey, WorldID: saved.ID, Owner: owner, Personal: true}
 	if result.Character != "" {
-		_, err = s.advanceQuest(ctx, tx, writer, owner, cursor.Step, completeQuestDungeon, member, quest, cursor, "")
+		_, err = s.advanceQuest(ctx, tx, writer, owner, cursor.Step, completeQuestDungeon, member, quest, cursor, "", event.OccurredAt)
 		if err != nil && !errors.Is(err, quests.ErrItemsMissing) {
 			return false, err
 		}

@@ -29,17 +29,18 @@ const (
 )
 
 type Definition struct {
-	Key      string             `json:"key"`
-	Name     string             `json:"name"`
-	Kind     string             `json:"kind"`
-	Event    string             `json:"event"`
-	Stat     string             `json:"stat,omitempty"`
-	Map      string             `json:"map,omitempty"`
-	Source   string             `json:"source,omitempty"`
-	Target   int                `json:"target"`
-	StartsAt *time.Time         `json:"starts_at,omitempty"`
-	EndsAt   *time.Time         `json:"ends_at,omitempty"`
-	Reward   []assets.ItemStack `json:"reward,omitempty"`
+	Key            string             `json:"key"`
+	Name           string             `json:"name"`
+	Kind           string             `json:"kind"`
+	Event          string             `json:"event"`
+	Stat           string             `json:"stat,omitempty"`
+	Map            string             `json:"map,omitempty"`
+	Source         string             `json:"source,omitempty"`
+	Target         int                `json:"target"`
+	MinPlayerLevel int                `json:"min_player_level,omitempty"`
+	StartsAt       *time.Time         `json:"starts_at,omitempty"`
+	EndsAt         *time.Time         `json:"ends_at,omitempty"`
+	Reward         []assets.ItemStack `json:"reward,omitempty"`
 }
 
 type Catalog struct {
@@ -54,6 +55,7 @@ func Resolve(definitions []Definition, inventory assets.InventoryRules, maxLevel
 	for _, rule := range definitions {
 		if !keys.Valid(rule.Key, 64) || seen[rule.Key] || rule.Name == "" || len(rule.Name) > 192 ||
 			rule.Kind != BattlePass && rule.Kind != Achievement || rule.Target < 1 || rule.Target > maxObjectiveTarget ||
+			rule.MinPlayerLevel < 0 || rule.MinPlayerLevel > maxLevel ||
 			rule.StartsAt != nil && rule.StartsAt.IsZero() || rule.EndsAt != nil && rule.EndsAt.IsZero() ||
 			rule.StartsAt != nil && rule.EndsAt != nil && !rule.StartsAt.Before(*rule.EndsAt) {
 			return Catalog{}, fmt.Errorf("invalid objective %q", rule.Key)
@@ -88,7 +90,7 @@ func (catalog Catalog) Contains(key string) bool {
 func (rule Definition) validCondition(maxLevel int, sourceExists func(Definition) bool) bool {
 	if rule.Stat != "" {
 		return rule.Kind == Achievement && rule.Event == "" && rule.Map == "" && rule.Source == "" &&
-			rule.StartsAt == nil && rule.EndsAt == nil &&
+			rule.StartsAt == nil && rule.EndsAt == nil && rule.MinPlayerLevel == 0 &&
 			(rule.Stat == OwnedCharacters || rule.Stat == PlayerLevel && rule.Target <= maxLevel)
 	}
 	return (rule.Source == "" || keys.Valid(rule.Source, 64)) && sourceExists(rule)
@@ -132,7 +134,7 @@ func (rule Definition) active(at time.Time) bool {
 }
 
 func (rule Definition) usesLifetimeCount() bool {
-	return rule.Kind == Achievement && rule.Event != "" && rule.StartsAt == nil && rule.EndsAt == nil
+	return rule.Kind == Achievement && rule.Event != "" && rule.StartsAt == nil && rule.EndsAt == nil && rule.MinPlayerLevel <= 1
 }
 
 // Persist the lifetime count even when there is no configured objective.
@@ -158,10 +160,13 @@ func (catalog Catalog) RecordTx(ctx context.Context, tx *sql.Tx, event Event) er
 		} else {
 			_, err = tx.ExecContext(ctx, `INSERT INTO player_objective_progress AS p (account_id,objective_key,progress,completed_at)
 				SELECT account_id,$2,1,CASE WHEN $3=1 THEN statement_timestamp() END
-				FROM unnest($1::varchar[]) AS recipient(account_id) ORDER BY account_id
+				FROM unnest($1::varchar[]) AS recipient(account_id) WHERE $4::integer <= 1 OR EXISTS (
+					SELECT 1 FROM player_level_milestones m WHERE m.account_id=recipient.account_id
+					AND m.level >= $4 AND m.reached_at <= $5
+				) ORDER BY account_id
 				ON CONFLICT (account_id,objective_key) DO UPDATE SET progress=p.progress+1,
 				completed_at=CASE WHEN p.progress+1=$3 THEN statement_timestamp() END
-				WHERE p.completed_at IS NULL AND p.progress<$3`, credited, rule.Key, rule.Target)
+				WHERE p.completed_at IS NULL AND p.progress<$3`, credited, rule.Key, rule.Target, rule.MinPlayerLevel, event.At.UTC())
 		}
 		if err != nil {
 			return err

@@ -66,6 +66,7 @@ func prepareAccountImportData(raw json.RawMessage, sourceCharacters []string, st
 		if !keys.Valid(player.WorldID, 64) || !keys.Valid(player.WorldMode, 64) || !keys.Valid(player.ResumeMap, 64) ||
 			!slices.Contains(sourceCharacters, player.ProtagonistID) || !slices.Contains(sourceCharacters, player.ResumeCharacterID) ||
 			!player.WorldProgress.ValidArchive() || !player.Stamina.Valid() || !player.Backpack.Valid() || player.Health != nil ||
+			!start.progression.ValidLevelMilestones(player.WorldProgress, player.LevelMilestones) ||
 			player.OverflowExperience < 0 || player.OverflowExperience >= progression.MaxExperience ||
 			player.OverflowExperience > 0 && player.UnlockedWorldLevel != progression.MaxWorldLevel ||
 			!player.Profile.Valid(sourceCharacters) ||
@@ -154,7 +155,7 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 	if err := stamina.ImportSnapshotTx(ctx, tx, account, archive.Stamina); err != nil {
 		return err
 	}
-	if err := progression.ImportTx(ctx, tx, account, save.WorldProgress, archive.OverflowExperience); err != nil {
+	if err := start.progression.ImportTx(ctx, tx, account, save.WorldProgress, archive.OverflowExperience, archive.LevelMilestones); err != nil {
 		return err
 	}
 	if start.progression.PlayerLevel(save.PlayerExperience, save.UnlockedWorldLevel) >= multiplayerUnlockLevel {

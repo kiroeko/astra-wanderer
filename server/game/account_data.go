@@ -33,18 +33,19 @@ type accountGameExport struct {
 
 type accountPlayerSaveExport struct {
 	PlayerSave
-	Profile             profile.Snapshot       `json:"profile"`
-	OverflowExperience  int64                  `json:"overflow_experience,omitempty"`
-	Stamina             stamina.Snapshot       `json:"stamina"`
-	Worlds              []accountWorldExport   `json:"worlds"`
-	Quests              []quests.Cursor        `json:"quests"`
-	QuestItemDeliveries []quests.ItemDelivery  `json:"quest_item_deliveries,omitempty"`
-	Objectives          []objectives.Tally     `json:"objectives,omitempty"`
-	Statistics          []objectives.Statistic `json:"statistics,omitempty"`
-	Vitals              map[string]int32       `json:"vitals"`
-	AffinityExperience  map[string]int64       `json:"affinity_experience,omitempty"`
-	Formations          []formations.Preset    `json:"formations"`
-	Backpack            assets.BackpackArchive `json:"backpack"`
+	Profile             profile.Snapshot             `json:"profile"`
+	OverflowExperience  int64                        `json:"overflow_experience,omitempty"`
+	LevelMilestones     []progression.LevelMilestone `json:"level_milestones,omitempty"`
+	Stamina             stamina.Snapshot             `json:"stamina"`
+	Worlds              []accountWorldExport         `json:"worlds"`
+	Quests              []quests.Cursor              `json:"quests"`
+	QuestItemDeliveries []quests.ItemDelivery        `json:"quest_item_deliveries,omitempty"`
+	Objectives          []objectives.Tally           `json:"objectives,omitempty"`
+	Statistics          []objectives.Statistic       `json:"statistics,omitempty"`
+	Vitals              map[string]int32             `json:"vitals"`
+	AffinityExperience  map[string]int64             `json:"affinity_experience,omitempty"`
+	Formations          []formations.Preset          `json:"formations"`
+	Backpack            assets.BackpackArchive       `json:"backpack"`
 }
 
 type accountFarmExport struct {
@@ -95,6 +96,10 @@ func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.Ra
 		archive.PlayerSave.OverflowExperience, err = progression.ReadOverflow(ctx, tx, account)
 		if err != nil {
 			return nil, fmt.Errorf("export overflow experience: %w", err)
+		}
+		archive.PlayerSave.LevelMilestones, err = progression.ReadLevelMilestones(ctx, tx, account)
+		if err != nil {
+			return nil, fmt.Errorf("export level milestones: %w", err)
 		}
 		archive.PlayerSave.Formations, err = formations.List(ctx, tx, account)
 		if err != nil {

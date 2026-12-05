@@ -44,6 +44,13 @@ CREATE INDEX player_saves_protagonist_fk ON player_saves (protagonist_id);
 CREATE INDEX player_saves_world_fk ON player_saves (world_id);
 CREATE INDEX player_saves_resume_character_fk ON player_saves (resume_character_id);
 
+CREATE TABLE player_level_milestones (
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,
+    level INTEGER NOT NULL CHECK (level BETWEEN 2 AND 60),
+    reached_at TIMESTAMPTZ(6) NOT NULL,
+    PRIMARY KEY (account_id, level)
+);
+
 CREATE TABLE player_world_visit_moves (
     account_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES player_saves(account_id) ON DELETE CASCADE,
     id VARCHAR(64) COLLATE "C" NOT NULL UNIQUE,
