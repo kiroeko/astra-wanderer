@@ -16,7 +16,6 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/game/quests"
 	"github.com/kiroeko/astra-wanderer/server/game/scene"
-	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
@@ -506,25 +505,11 @@ func (s *Service) requireDungeonQuestProgress(ctx context.Context, db quests.Row
 }
 
 func (s *Service) dungeonEntranceReach(ctx context.Context, member RoomObservation, entrance dungeons.Entrance) (func(netcode.ActorState) bool, error) {
-	reach, err := s.dungeonPointReach(ctx, s.layouts[entrance.Map], member)
+	reach, err := pointReachability(ctx, s.Store.DB(), s.layouts[entrance.Map], member)
 	if err != nil {
 		return nil, err
 	}
 	return func(actor netcode.ActorState) bool { return reach(actor, entrance.Position, entrance.Radius) }, nil
-}
-
-func (s *Service) dungeonPointReach(ctx context.Context, layout *exploration.Layout, member RoomObservation) (
-	func(netcode.ActorState, spatial.Point, int32) bool, error) {
-	if layout == nil {
-		return nil, postgres.ErrNotFound
-	}
-	reachable, err := interactionReachability(ctx, s.Store.DB(), layout, member)
-	if err != nil {
-		return nil, err
-	}
-	return func(actor netcode.ActorState, point spatial.Point, radius int32) bool {
-		return layout.CanInteractAt(actor, point, radius) && reachable(actor, point)
-	}, nil
 }
 
 func epochKey(epoch uint64) string { return fmt.Sprintf("%016x", epoch) }

@@ -23,6 +23,9 @@ func (e *expedition) isCriticalGuard(guard netcode.ActorID) bool {
 }
 
 func (e *expedition) guardRespawnDuration(guard netcode.ActorID) netcode.Tick {
+	if e.layout.IsWorldBoss(guard) {
+		return ^netcode.Tick(0) // Wait for the reward settlement's release signal.
+	}
 	seconds, permanent := e.layout.GuardRespawn(uint32(guard-ArenaNPC) + 1)
 	if permanent {
 		return ^netcode.Tick(0)
@@ -91,6 +94,31 @@ func (e *expedition) applyGuardResets(input *netcode.TickInput) ([]netcode.RoomS
 	output := make([]netcode.RoomSignalResult, len(input.Signals))
 	changed := len(due) > 0
 	for index, signal := range input.Signals {
+		if signal.Name == exploration.BossRespawnSignal {
+			ordinal, defeat, valid := e.layout.DecodeBossRespawn(signal.Payload)
+			output[index].Rejected = !valid
+			if !valid {
+				continue
+			}
+			guard := ArenaNPC + netcode.ActorID(ordinal-1)
+			instance := e.guardInstances[guard]
+			if instance.RespawnAt == 0 || instance.Defeat != defeat {
+				continue
+			}
+			if scheduled := e.guardRespawns[instance.RespawnAt]; len(scheduled) != 0 {
+				scheduled = slices.DeleteFunc(scheduled, func(id netcode.ActorID) bool { return id == guard })
+				if len(scheduled) == 0 {
+					delete(e.guardRespawns, instance.RespawnAt)
+				} else {
+					e.guardRespawns[instance.RespawnAt] = scheduled
+				}
+			}
+			if err := e.resetDefeatedGuard(guard); err != nil {
+				return nil, err
+			}
+			changed = true
+			continue
+		}
 		if signal.Name == combat.RelocatePlayerSignal {
 			moved, err := e.relocatePlayer(signal.Payload, input.Players)
 			if err != nil {

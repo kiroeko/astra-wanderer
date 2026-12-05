@@ -459,7 +459,9 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 地图的 `world_loot` 可在地图范围内声明八档掉落表，档位键为 `"1"` 至 `"8"`。各档可以是空数组。配置 `world_loot` 时，地图默认奖励由它提供。`guard_loot` 各项用 `guard` 和 `ranks` 为指定守卫覆盖默认表。`guard` 从 1 开始，平面地图按 `guards` 顺序，3D 地图按模拟区域及其中守卫的顺序。每档物品键唯一，`probability` 取 0 至 10000，10000 必出。`min_quantity` 和 `max_quantity` 都包含在抽取范围中，取 1 至 10000。`direct: true` 的条目在战果入账时直接放进背包。
 
-地图的 `boss_rewards` 各项配置 `guard`、交互 `radius` 和奖励 `items`，每项奖励由 `item`、`quantity` 组成。交互半径取 1 至 5000 个地图单位。免费兑换省略全部费用。`stamina_cost`、`cost.item`、`cost.currencies` 可以组合，兑换事务按同一份配置扣费并发奖。Boss 默认在击败后保留结果，可为指定出生点配置 `guard_spawns.*.respawn_seconds`。领奖点首次开放后保留三分钟，兑换时核对同一逻辑空间及三维交互半径。[大世界 Boss 领奖资格](../requirements/EXPLORATION_REWARDS.md#大世界-boss-领奖)
+地图的 `boss_rewards` 各项配置 `guard`、交互 `radius` 和奖励 `items`，每项奖励由 `item`、`quantity` 组成。交互半径取 1 至 5000 个地图单位。免费兑换省略全部费用。`stamina_cost`、`cost.item`、`cost.currencies` 可以组合，兑换事务按同一份配置扣费并发奖。Boss 的刷新由奖励点决定，配置 Boss 的出生点时省略 `guard_spawns.*.respawn_seconds`。奖励点开放 60 秒，全员领完或到期后 10 秒刷新 Boss。[大世界 Boss 领奖资格](../requirements/EXPLORATION_REWARDS.md#大世界-boss-领奖)
+
+`gameplay.food.items` 绑定食物的 `item`、效果 `effect` 和是否可在战斗中使用的 `allow_in_combat`。`gameplay.food.revival_effects` 设置效果 `key`、复活后的 `health`，以及限制 Buff 的 `restriction.key` 和 `restriction.duration_seconds`。省略 `food` 时使用太阳煎蛋定义。已声明的食物在背包中使用 `food` 类别。[食物与战斗效果](GAMEPLAY_DESIGN.md#食物与战斗效果)
 
 `collection_nodes` 用 `kind: "chest"` 配置房主一次性宝箱，用 `kind: "gather"` 配置共享冷却的采集点。采集点填写 `respawn_seconds`，每次成功固定发放 `reward.item` 的 1 件。宝箱用 `reward.item` 和 `reward.quantity` 指定固定奖励。3D 节点用 `height` 提供高度，平面地图为零。
 

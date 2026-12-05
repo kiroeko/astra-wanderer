@@ -79,6 +79,7 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/game", "TestPostgresPublicPlayerProfileAndRenamePolicy"),
     (f"{SERVER_MODULE}/game", "TestPostgresStaminaRestorationOnlyConsumesOnce"),
     (f"{SERVER_MODULE}/game", "TestPostgresWorldBossLocksRosterAndRedeemsAtomically"),
+    (f"{SERVER_MODULE}/game", "TestPostgresFoodEffectCommitsAndRecoversAcrossMaps"),
     (f"{SERVER_MODULE}/game", "TestPostgresCharacterAffinityUsesKillRosterAndSurvivesArchive"),
     (f"{SERVER_MODULE}/game", "TestPostgresHomeAffinityDeviceUsesAuthoritativeRangeAndCooldown"),
     (f"{SERVER_MODULE}/game", "TestPostgresCharacterSkillsSpendConfirmedMaterialsAndAffectOnlyTheirAction"),
@@ -123,6 +124,7 @@ if os.name == "nt":
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresGameDeviceTakeoverSurvivesHostLoss"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresWorldCombatLocksRankAndPartyPerEncounter"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresWorldBossRetainsParticipantsAndDefeat"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresSpatialFoodRevivalSurvivesPassageAndLogin"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresDungeonPartyReadyFromIndependentHome"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestSpatialQuestGuardCreditsBothPlayersAcrossCheckpoint"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresBeaconRecoversWholeFormation"))

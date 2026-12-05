@@ -220,7 +220,15 @@ Godot 收到服务端发来的掉落后根据交互范围提供拾取操作。�
 
 `GET /v1/player-save/stamina` 返回按当前时间补算的体力余额、自然上限、每日恢复量及适用的下次恢复时间。新账号按当前阶段有初始满体力。`POST /v1/player-save/stamina/restore` 提交 `item` 及 `Idempotency-Key`，消耗一件已到账道具，保存恢复结果及回执。自然恢复、道具恢复和两类领奖共用账号余额。每次扣减在事务内先结算已过去的时间。[体力配置](CONFIGURATION.md#玩家资料卡与体力) · [阶段和恢复回归](../../server/game/player_stamina_test.go)
 
-配置了 Boss 奖励的守卫在倒下时按世界、地图和击杀编号保存兑换模板、位置、时间和该世界的账号名单。`GET /v1/rooms/{room}/exploration` 在 `boss_rewards` 返回当前视野和空间内可见的个人奖励点与截止时间。客户端在交互范围内调用 `PUT /v1/rooms/{room}/boss-rewards/{reward}` 并提交 `character_id`。房间确认当前席位、世界和地图，兑换事务核对账号资格、实际三维距离和奖励点开放后的三分钟期限。所需资源、奖励和成功回执一起提交。奖励到期后作废，当前有效席位重试已成功的请求可获取原回执。[Boss 资格、到期和回滚回归](../../server/game/world_boss_rewards_postgres_test.go)
+配置了 Boss 奖励的守卫在倒下时按世界、地图和击杀编号保存兑换模板、位置和该世界的账号名单。`GET /v1/rooms/{room}/exploration` 在 `boss_rewards` 返回当前视野和空间内可兑换的个人奖励点。每个奖励点开放 60 秒。客户端调用 `PUT /v1/rooms/{room}/boss-rewards/{reward}` 并提交 `character_id`。首次兑换检查有效席位、存活角色、同空间三维距离和地图交互可达性。资源扣减、奖励发放及回执一次提交，成功后默认直接入包。已兑换的请求从有效席位重试时返回原回执。[Boss 兑换回归](../../server/game/world_boss_rewards_postgres_test.go)
+
+Boss 在最后一人领完或奖励点过期后再等待 10 秒刷新。创建奖励点时一并保存出生点的刷新时刻，最后一次领取可在同一事务内提前这个时刻。房间收到对应击杀的刷新信号后从出生点恢复满血，旧信号无法刷新下一轮。关房期间仍按数据库时间推进，重开时恢复剩余时间。[Boss 联测](../../server/game/native/world_boss_windows_test.go)
+
+## 食物与战斗效果
+
+食物配置引用战斗效果。使用太阳煎蛋时，房间在 tick 上确认出战队伍、操控角色和目标生命状态，服务端在同一事务里保存道具消耗、生命值、限时 Buff 和请求回执。限时 Buff 以角色 ID 和绝对到期时间保存。后续使用食物和查询有效限制直接读取这个期限。[食物规则与接口](../requirements/FOOD.md)
+
+已提交的复活按配队修订补送给房间，旧状态无法覆盖新的生命值。场景交接在复制实时状态前应用待送达的效果。房间重开从已保存的生命值开始，同一个食物操作即使过图后重试也只能结算一次。运行中的房间只应用目标角色的生命变化，其他角色继续照常战斗。[事务回归](../../server/game/food_postgres_test.go) · [三维联测](../../server/game/native/food_windows_test.go)
 
 ## 秘境团灭与离场
 

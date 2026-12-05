@@ -40,6 +40,7 @@ func (s *Service) RegisterRoutes(routes GameplayRoutes) {
 	s.registerDungeonParties(routes)
 	s.registerDungeonRewards(routes)
 	s.registerBossRewards(routes)
+	s.registerFood(routes)
 	s.registerFormations(routes)
 	s.shop.RegisterRoutes(routes.Protect, s.Store.DB())
 	s.registerQuests(routes)

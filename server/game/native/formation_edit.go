@@ -15,6 +15,12 @@ func (w *formationExpedition) stageFormationSignals(input netcode.TickInput, tra
 	results := make([]netcode.RoomSignalResult, len(input.Signals))
 	for index, signal := range input.Signals {
 		switch signal.Name {
+		case combat.CharacterRevivalEffectSignal:
+			result, err := w.planarRevivalEffect(signal.Payload, input.Tick)
+			if err != nil {
+				return nil, nil, err
+			}
+			results[index] = result
 		case combat.GrowthSignal:
 			result, err := w.updatePlanarGrowth(signal.Payload, translated)
 			if err != nil {

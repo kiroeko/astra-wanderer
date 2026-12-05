@@ -395,7 +395,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	if err != nil {
 		return err
 	}
-	gameplayHost := gameplayRooms{rooms}
+	gameplayHost := gameplayRooms{Rooms: rooms, syncFormation: gameService.SyncFormationBeforePassage}
 	gameService.Exploration = gameplayHost
 	gameService.FarmWorld = rooms
 	gameService.EditableWorld = gameplayHost
@@ -469,7 +469,7 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 			gameService.RunWorldCombatProjection(runCtx, localRooms, logger)
 		})
 		workers.Go(func() { gameService.RunQuestRoomProjection(runCtx, localRooms, logger) })
-		workers.Go(func() { gameService.RunGrowthRoomProjection(runCtx, localRooms, logger) })
+		workers.Go(func() { gameService.RunFormationRoomProjection(runCtx, localRooms, logger) })
 		workers.Go(func() { gameService.RunDungeonLifecycle(runCtx, localRooms, logger) })
 		workers.Go(func() { gameService.RunDungeonReturns(runCtx, host.Node, logger) })
 		workers.Go(func() { gameService.RunRevival(runCtx, host.Node, localRooms, rooms.LocalActorSeats, logger) })

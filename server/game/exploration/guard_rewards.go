@@ -15,7 +15,8 @@ import (
 
 const (
 	LootLifetime       = 20 * time.Minute
-	BossRewardLifetime = 3 * time.Minute
+	BossRewardLifetime = time.Minute
+	BossRespawnDelay   = 10 * time.Second
 )
 
 const (
@@ -46,6 +47,7 @@ type PersonalDrop struct {
 
 type BossDefeat struct {
 	Guard      netcode.ActorID         `json:"guard_actor"`
+	Spawn      string                  `json:"spawn"`
 	Position   netcode.SpatialPosition `json:"position"`
 	Space      uint32                  `json:"space"`
 	Characters []string                `json:"characters"`
@@ -158,7 +160,7 @@ func (m Layout) resolveGuardRewards(batch netcode.RoomEvents, defeated uint32, w
 		}
 		result.Defeats = append(result.Defeats, resolved)
 		if rule, boss := m.bossReward(event.Target); boss {
-			fallen := BossDefeat{Guard: event.Target, Position: defeat.position, Space: defeat.Space, Reward: rule}
+			fallen := BossDefeat{Guard: event.Target, Spawn: m.GuardRefreshKey(uint32(rule.Guard)), Position: defeat.position, Space: defeat.Space, Reward: rule}
 			if worldParticipants != nil {
 				fallen.Characters = worldParticipants
 			} else {
@@ -170,9 +172,7 @@ func (m Layout) resolveGuardRewards(batch netcode.RoomEvents, defeated uint32, w
 				slices.Sort(fallen.Characters)
 				fallen.Characters = slices.Compact(fallen.Characters)
 			}
-			if len(fallen.Characters) > 0 {
-				result.Bosses = append(result.Bosses, fallen)
-			}
+			result.Bosses = append(result.Bosses, fallen)
 			continue
 		}
 		items := m.rollGuardLoot(event.Target, defeat.WorldLevel, result.DefeatKey(event.Target))

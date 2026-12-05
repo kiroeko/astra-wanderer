@@ -73,6 +73,7 @@ type spatialState struct {
 	GuardEngaged      map[uint32][]netcode.ActorID     `json:",omitempty"`
 	GuardContributors map[uint32][]netcode.ActorID     `json:",omitempty"`
 	GuardCooldowns    map[uint32]netcode.Tick          `json:",omitempty"`
+	BossDefeats       map[uint32]netcode.Tick          `json:",omitempty"`
 	GuardActivations  guardActivations                 `json:",omitzero"`
 	GuardUntil        map[uint32]netcode.Tick
 	GuardReady        map[uint32]netcode.Tick `json:",omitempty"`
@@ -665,6 +666,14 @@ func (w *spatialExpedition) recordSpatialGuardDefeat(id uint32, seat, fighter ne
 		event.Recipients = &netcode.EventRecipients{Only: []netcode.ActorID{}}
 	}
 	*events = append(*events, event)
+	if w.layout.IsBossSpawn(id + 1) {
+		if w.state.BossDefeats == nil {
+			w.state.BossDefeats = make(map[uint32]netcode.Tick)
+		}
+		w.state.BossDefeats[id] = w.state.Tick
+		w.startGuardCooldown(id, ^netcode.Tick(0))
+		return
+	}
 	if seconds, permanent := w.layout.GuardRespawn(id + 1); permanent {
 		w.startGuardCooldown(id, ^netcode.Tick(0))
 	} else if seconds != 0 {
@@ -690,6 +699,7 @@ func (w *spatialExpedition) refreshSpatialGuard(id uint32) bool {
 		return false
 	}
 	delete(w.state.GuardCooldowns, id)
+	delete(w.state.BossDefeats, id)
 	delete(w.state.GuardEncounters, id)
 	delete(w.state.GuardReady, id)
 	delete(w.state.GuardHealth, id)
@@ -865,8 +875,15 @@ func (w *spatialExpedition) RestoreReplayState(data []byte) error {
 	for id, due := range state.GuardCooldowns {
 		health, depleted := state.GuardHealth[id]
 		_, permanent := w.layout.GuardRespawn(id + 1)
-		if int(id) >= len(w.guards) || due == 0 || !depleted || health != 0 || (due == ^netcode.Tick(0)) != permanent {
+		waitingForRelease := state.BossDefeats[id] != 0
+		if int(id) >= len(w.guards) || due == 0 || !depleted || health != 0 || (due == ^netcode.Tick(0)) != (permanent || waitingForRelease) {
 			return fmt.Errorf("invalid spatial guard cooldown %d", id)
+		}
+	}
+	for id, defeat := range state.BossDefeats {
+		if int(id) >= len(w.guards) || !w.layout.IsBossSpawn(id+1) || defeat == 0 || defeat > state.Tick ||
+			state.GuardCooldowns[id] != ^netcode.Tick(0) {
+			return fmt.Errorf("invalid spatial Boss defeat %d", id)
 		}
 	}
 	for id, resident := range state.Resident {

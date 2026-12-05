@@ -241,6 +241,9 @@ func describeExpedition(c *Catalog, _ Settings, declaration modeDeclaration, con
 		checkpoint = nil
 	} else {
 		signals = append(signals, combat.GrowthSignal, combat.RelocatePlayerSignal)
+		if !layout.Home {
+			signals = append(signals, combat.CharacterRevivalEffectSignal)
+		}
 	}
 	return backend.Mode{Name: layout.Name, Parent: layout.Parent, PublicMap: public,
 		AdmissionData: admit, Checkpoint: checkpoint,
@@ -284,6 +287,9 @@ func bindWorldRewards(mode *backend.Mode, declaration modeDeclaration, effects *
 		options.SignalNames = append(slices.Clone(options.SignalNames), declaration.personalSignals...)
 		if layout.HasGuardActivations() {
 			options.SignalNames = append(options.SignalNames, exploration.GuardSpawnActivationSignal)
+		}
+		if len(layout.BossRewards) != 0 {
+			options.SignalNames = append(options.SignalNames, exploration.BossRespawnSignal)
 		}
 		if options.Recovery != nil {
 			options.Recovery.RetrySignals = len(options.SignalNames) != 0
@@ -333,7 +339,8 @@ func describeSpatialExpedition(c *Catalog, _ Settings, declaration modeDeclarati
 			signals = append(signals, combat.ReviveInPlaceSignal)
 		}
 	} else if layout.SpatialCampaign {
-		signals = append(signals, combat.ReviveInPlaceSignal, combat.EditFormationSignal, combat.GrowthSignal, combat.RelocatePlayerSignal)
+		signals = append(signals, combat.ReviveInPlaceSignal, combat.EditFormationSignal, combat.GrowthSignal,
+			combat.RelocatePlayerSignal, combat.CharacterRevivalEffectSignal)
 	}
 	return backend.Mode{Name: layout.Name, Parent: layout.Parent, PublicMap: public, AdmissionData: admit, Checkpoint: checkpoint,
 		PersonalWorld: layout.SpatialCampaign,

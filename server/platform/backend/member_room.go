@@ -147,6 +147,21 @@ func (r *Rooms) WithMember(room, account, character string, run func(MemberRoom)
 	return run(member)
 }
 
+// WithMemberTransition serializes a room action that persists and publishes
+// actor state with local seat moves and device handoff. The action still fences
+// the authenticated seat in its write transaction.
+func (r *Rooms) WithMemberTransition(ctx context.Context, room, account, character string, run func(MemberRoom) error) error {
+	release, err := r.lockCharacterTransitions(ctx, true, character)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if pending := r.placementOf(character).passage; pending != nil && !pending.committed {
+		return netcode.ErrRoomBusy
+	}
+	return r.WithMember(room, account, character, run)
+}
+
 func (m MemberRoom) checkSeat() error {
 	if m.seat.Principal != "" && !slices.Contains(m.room.Members(), m.seat) {
 		return ErrForbidden

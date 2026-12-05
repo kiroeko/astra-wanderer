@@ -46,6 +46,8 @@ func (w *spatialExpedition) applySpatialSignals(input netcode.TickInput) []netco
 		switch signal.Name {
 		case combat.GrowthSignal:
 			results[i] = w.updateSpatialGrowth(signal.Payload)
+		case combat.CharacterRevivalEffectSignal:
+			results[i] = w.spatialRevivalEffect(signal.Payload)
 		case combat.ChargeResistanceSignal:
 			results[i].Rejected = !w.updateChargeResistance(signal.Payload)
 		case combat.ActivitySignal:
@@ -62,6 +64,16 @@ func (w *spatialExpedition) applySpatialSignals(input netcode.TickInput) []netco
 			results[i].Rejected = !valid
 			if valid {
 				w.state.GuardActivations.schedule(gate, input.Tick, w.config.TicksPerSecond)
+			}
+		case exploration.BossRespawnSignal:
+			ordinal, defeat, valid := w.layout.DecodeBossRespawn(signal.Payload)
+			results[i].Rejected = !valid
+			if valid {
+				guard := ordinal - 1
+				if w.state.GuardCooldowns[guard] != 0 && w.state.BossDefeats[guard] == defeat {
+					w.state.GuardCooldowns[guard] = input.Tick
+					w.refreshSpatialGuard(guard)
+				}
 			}
 		case combat.DungeonInteractSignal:
 			results[i].Rejected = !w.spatialDungeonInteraction(signal.Payload, input.Players)

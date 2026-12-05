@@ -3,6 +3,7 @@ package exploration
 import (
 	"encoding/binary"
 	"fmt"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
@@ -89,6 +90,9 @@ func (m Layout) DecodeRoomStart(data []byte, rate uint32) (WorldRank, []GuardCoo
 			return WorldRank{}, nil, netcode.ErrInvalidWorldState
 		}
 		seconds, permanent := m.GuardRespawn(spawn)
+		if m.IsBossSpawn(spawn) {
+			seconds, permanent = uint32((BossRewardLifetime+BossRespawnDelay)/time.Second), false
+		}
 		if ticks == GuardPermanentlyDefeated && !permanent ||
 			ticks != GuardPermanentlyDefeated && (seconds == 0 || ticks > seconds*rate) {
 			return WorldRank{}, nil, netcode.ErrInvalidWorldState

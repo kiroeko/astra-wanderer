@@ -47,6 +47,9 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 		var beacons []combat.BeaconVisit
 		var dungeon *questDungeonOutcome
 		refreshFor := func(ordinal uint32) {
+			if layout.IsBossSpawn(ordinal) {
+				return // The reward station transaction determines the Boss release.
+			}
 			if spawn := layout.GuardRefreshKey(ordinal); spawn != "" {
 				when := batch.OccurredAt.UTC()
 				refresh := exploration.GuardRefresh{Map: layout.Key, Spawn: spawn, DefeatedAt: when}

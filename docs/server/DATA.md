@@ -108,7 +108,7 @@ PostgreSQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订�
 
 地图目录可配置数千个传送门，按门的交互键查找。每房间的序列化地图初值预算为 16 MiB。整张地图的常驻区域记录预算可以在 `record_grid` 中设置 `max_records`（条数）和 `max_bytes`（字节）。省略或设为零时默认 65,536 条和 32 MiB。扩大地图的常驻预算时，每个席位的可见记录与分包预算独立生效。实时订阅和 PostgreSQL 存档各自有独立生命周期。[区域同步协议](../network/PROTOCOL.md#开放世界的区域订阅)
 
-角色存档的 `experience` 保存到下一等级前的剩余经验，`breakthrough` 保存已完成的突破次数。`growth` 保存重复获得次数、命座、独立技能等级和装备槽引用。装备实例保存当前等级、锁定状态、实际吸收经验、突破与精炼。圣物实例还保存其获得时使用的词条配置。导入时检查同一实例只出现在一个角色的一个槽位。养成费用、属性、血量、资产流水和 `character_growth_actions` 回执同事务提交。房间内的养成同时更新阵容修订和 `player_growth_room_projections`。地图位置和其他角色字段由各自的写入入口维护。[房间养成](CHARACTER_GROWTH.md#房间权威与失败重试)
+角色存档的 `experience` 保存到下一等级前的剩余经验，`breakthrough` 保存已完成的突破次数。`growth` 保存重复获得次数、命座、独立技能等级和装备槽引用。装备实例保存当前等级、锁定状态、实际吸收经验、突破与精炼。圣物实例还保存其获得时使用的词条配置。导入时检查同一实例只出现在一个角色的一个槽位。养成费用、属性、血量、资产流水和 `character_growth_actions` 回执同事务提交。房间内的养成和食物效果都更新阵容修订及 `player_formation_room_projections`。食物扣减、生命值、`player_character_buffs` 的绝对到期时间与 `player_food_actions` 的回执在同一事务提交。地图位置和其他角色字段由各自的写入入口维护。[房间养成](CHARACTER_GROWTH.md#房间权威与失败重试)
 
 每件 `exploration_drops` 以来源房间、epoch、击倒 tick、目标、角色及物品键导出的编号作为收据。地面物体按世界、地图、个人归属和三维位置保存，查找与领取使用当前地图的权威席位。领取时物品、`loot` 资产流水和 `claimed_at` 同事务提交。重试同一已领取的掉落返回收据与当前的角色成长状态。
 

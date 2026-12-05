@@ -84,6 +84,10 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	if err != nil {
 		return nil, fmt.Errorf("gameplay.inventory: %w", err)
 	}
+	start, err = start.WithFood(settings.Food)
+	if err != nil {
+		return nil, fmt.Errorf("gameplay.food: %w", err)
+	}
 	start, err = start.WithQuests(settings.Quests, questLayouts)
 	if err != nil {
 		return nil, fmt.Errorf("gameplay.quests: %w", err)

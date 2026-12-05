@@ -57,6 +57,7 @@ type ExplorationSeat interface {
 
 type ExplorationAccess interface {
 	WithMember(room string, caller identity.Identity, character string, run func(ExplorationSeat) error) error
+	WithMemberTransition(ctx context.Context, room string, caller identity.Identity, character string, run func(ExplorationSeat) error) error
 }
 
 // FarmWorld calls the mutation with the character and saved world locked in
@@ -113,6 +114,7 @@ type Service struct {
 	templates          roles.TemplateCatalog
 	quests             quests.Catalog
 	inventory          assets.InventoryRules
+	food               FoodRules
 	objectives         objectives.Catalog
 	progression        progression.Rules
 	stamina            stamina.Rules
@@ -145,7 +147,7 @@ type Service struct {
 func NewService(store GameplayPersistence, configs GameplayConfigs, layouts map[string]*exploration.Layout,
 	growth GrowthRules, templates roles.TemplateCatalog, start PlayerStart) *Service {
 	return &Service{Store: store, Configs: configs, layouts: layouts, growth: growth, templates: templates,
-		quests: start.quests, inventory: start.inventoryRules(), objectives: start.objectives, progression: start.progression, stamina: start.stamina, profiles: start.profiles, shop: start.shop,
+		quests: start.quests, inventory: start.inventoryRules(), food: start.foodRules(), objectives: start.objectives, progression: start.progression, stamina: start.stamina, profiles: start.profiles, shop: start.shop,
 		worldPolicies: start.worldPolicies, startingWorld: start.mode, questHost: rand.Text()}
 }
 

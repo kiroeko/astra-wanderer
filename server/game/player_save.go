@@ -76,6 +76,7 @@ type PlayerStart struct {
 	profiles        profile.Rules
 	initialAffinity []roles.AffinityUnlock
 	inventory       assets.InventoryRules
+	food            *FoodRules
 	shop            shop.Catalog
 	worldPolicies   map[string]WorldPolicy
 	homes           map[string]bool
@@ -91,6 +92,7 @@ type PlayerStartDefinition struct {
 	Stamina       stamina.Rules           `json:"stamina"`
 	Profiles      profile.Rules           `json:"profiles"`
 	Inventory     assets.InventoryRules   `json:"inventory"`
+	Food          FoodRules               `json:"food"`
 	Shop          []shop.Offer            `json:"shop,omitempty"`
 	WorldPolicies map[string]WorldPolicy  `json:"world_policies"`
 }
@@ -98,7 +100,7 @@ type PlayerStartDefinition struct {
 func (start PlayerStart) Definition() PlayerStartDefinition {
 	return PlayerStartDefinition{Template: start.template.Key, World: start.mode, Position: start.position,
 		Quests: quests.Clone(start.quests), Objectives: start.objectives.Definitions(), Progression: start.progression.Clone(),
-		Stamina: start.stamina.Clone(), Profiles: start.profiles.Clone(), Inventory: start.inventoryRules(),
+		Stamina: start.stamina.Clone(), Profiles: start.profiles.Clone(), Inventory: start.inventoryRules(), Food: start.foodRules(),
 		Shop: start.shop.Definitions(), WorldPolicies: maps.Clone(start.worldPolicies)}
 }
 

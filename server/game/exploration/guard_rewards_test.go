@@ -84,3 +84,21 @@ func TestGuardDefeatSeparatesPublicPositionAndPrivateEligibility(t *testing.T) {
 		t.Fatal("public coordinates were accepted as sufficient evidence to grant rewards")
 	}
 }
+
+func TestWorldBossOffersExchangeAcrossMapsWithoutGroundLoot(t *testing.T) {
+	item := Drop{Item: "ore", Quantity: 1}
+	layout := Layout{Key: "forest", Drop: &item, BossRewards: []BossRewardRule{{Guard: 1, Radius: 800, Items: []Drop{item}}}}
+	batch := netcode.RoomEvents{Room: "forest-room", Epoch: 1, Tick: 5, OccurredAt: time.Unix(1, 0),
+		Members: []netcode.RoomMember{
+			{Actor: 1, Principal: "fighter", State: netcode.MemberConnected},
+			{Actor: 2, Principal: "visitor", State: netcode.MemberConnected},
+			{Actor: 3, Principal: "reserved", State: netcode.MemberReserved},
+		},
+		Events: []netcode.WorldEvent{GuardDefeatEvent(netcode.WorldEvent{Kind: 4, Target: combat.FirstGuardActor}, Point{}, 1, []netcode.ActorID{1}, 1)},
+	}
+	rewards, err := layout.ResolveWorldGuardRewards(batch, 4, []string{"other-map", "visitor"})
+	if err != nil || len(rewards.Drops) != 0 || len(rewards.Bosses) != 1 ||
+		!reflect.DeepEqual(rewards.Bosses[0].Characters, []string{"fighter", "other-map", "visitor"}) {
+		t.Fatalf("boss reward differed from the world roster or created loot: %+v (%v)", rewards, err)
+	}
+}

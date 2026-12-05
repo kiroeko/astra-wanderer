@@ -155,6 +155,22 @@ CREATE TABLE player_character_vitals (
     health INTEGER NOT NULL CHECK (health BETWEEN 0 AND 1000000)
 );
 
+CREATE TABLE player_character_buffs (
+    character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    buff_key VARCHAR(64) COLLATE "C" NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (character_id,buff_key)
+);
+
+CREATE TABLE player_food_actions (
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    request_id VARCHAR(96) COLLATE "C" NOT NULL,
+    item_key VARCHAR(64) COLLATE "C" NOT NULL,
+    character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    response JSONB NOT NULL CHECK (jsonb_typeof(response)='object'),
+    PRIMARY KEY (account_id,request_id)
+);
+
 CREATE TABLE player_character_affinity (
     character_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
     experience BIGINT NOT NULL CHECK (experience BETWEEN 0 AND 1000000000000)
@@ -166,10 +182,11 @@ CREATE TABLE player_affinity_grants (
     PRIMARY KEY (character_id,source)
 );
 
-CREATE TABLE player_growth_room_projections (
+CREATE TABLE player_formation_room_projections (
     room_id VARCHAR(64) COLLATE "C" NOT NULL,
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     revision BIGINT NOT NULL CHECK (revision > 0),
+    signal VARCHAR(64) COLLATE "C" NOT NULL CHECK (signal IN ('character-growth', 'character-revival-effect')),
     payload JSONB NOT NULL CHECK (jsonb_typeof(payload)='object'),
     applied_host VARCHAR(64) COLLATE "C",
     updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
@@ -526,6 +543,11 @@ CREATE TABLE exploration_guard_refreshes (
     spawn_key VARCHAR(64) COLLATE "C" NOT NULL,
     defeated_at TIMESTAMPTZ(6) NOT NULL,
     ready_at TIMESTAMPTZ(6) CHECK (ready_at > defeated_at),
+    boss_reward_id VARCHAR(64) COLLATE "C",
+    boss_defeat_room VARCHAR(64) COLLATE "C",
+    boss_defeat_tick BIGINT CHECK (boss_defeat_tick BETWEEN 1 AND 4503599627370495),
+    boss_ordinal INTEGER CHECK (boss_ordinal BETWEEN 1 AND 65535),
+    CHECK (num_nonnulls(boss_reward_id,boss_defeat_room,boss_defeat_tick,boss_ordinal) IN (0,4)),
     PRIMARY KEY (world_id,map_key,spawn_key)
 );
 

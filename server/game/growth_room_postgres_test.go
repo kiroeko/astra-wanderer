@@ -67,7 +67,7 @@ func TestPostgresCharacterGrowthReplaysCommittedRoomProjection(t *testing.T) {
 	if _, err := s.executeGrowth(ctx, owner.AccountID, "room-growth", request, growthAuthority{seat: seat}); !errors.Is(err, errGrowthPublication) {
 		t.Fatalf("committed growth returned an ambiguous failure: %v", err)
 	}
-	pending, err := s.pendingGrowthProjections(ctx, []string{seat.member.ID})
+	pending, err := s.pendingFormationProjections(ctx, []string{seat.member.ID})
 	if err != nil || len(pending) != 1 {
 		t.Fatalf("committed growth did not leave a recoverable projection: %+v (%v)", pending, err)
 	}
@@ -76,7 +76,7 @@ func TestPostgresCharacterGrowthReplaysCommittedRoomProjection(t *testing.T) {
 	if err != nil || json.Unmarshal(replay, &view) != nil || view.Level != 2 || prepares != 1 || applies != 2 {
 		t.Fatalf("retry repeated growth or failed to republish: %s (%v) prepares=%d applies=%d", replay, err, prepares, applies)
 	}
-	pending, err = s.pendingGrowthProjections(ctx, []string{seat.member.ID})
+	pending, err = s.pendingFormationProjections(ctx, []string{seat.member.ID})
 	if err != nil || len(pending) != 0 {
 		t.Fatalf("room acknowledgment did not settle the outbox: %+v (%v)", pending, err)
 	}

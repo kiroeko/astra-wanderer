@@ -11,7 +11,7 @@
 - **可能卡住的谜题可复位。** 复位恢复可解状态，保留已经提交的永久解锁和领取结果。现有开启和投影逻辑待补复位操作。[谜题与复位](WORLDS.md#谜题与复位)
 - **活动成就可以设开放门槛。** 玩家同时符合门槛和开放时段时才计入活动行为。已达成者沿用活动结束后仍可领奖的规则。[成就](OBJECTIVES.md#成就) · [等级门槛验收](../../server/game/player_achievements_postgres_test.go)
 - **邮件有标题、正文和物品附件。** 运营补偿带说明，自动溢出按来源使用模板，附件沿用整封领取。[游戏内邮件](MAIL.md) · [发放及归档](../server/INVENTORY.md#发放与恢复)
-- **首发食物使用共用 Buff 系统。** 食物可以提供一次性或限时效果。太阳煎蛋在大世界允许战斗中复活队伍成员，并给目标角色施加三分钟的食物复活限制。食物使用与效果接入待实现。[食物与 Buff](FOOD.md)
+- **首发食物使用共用 Buff 系统。** 食物可以提供一次性或限时效果。太阳煎蛋在大世界允许战斗中复活队伍成员，并给目标角色施加三分钟的食物复活限制。已提供食物使用和限时 Buff 查询接口。扣减、复活和限制共用事务，过图和重登沿用同一到期时间。[食物与 Buff](FOOD.md)
 
 ## 仍需确定的规则
 
@@ -41,12 +41,12 @@
 | 角色养成 | 已有回归 · 继续定义 | 等级与突破、重复获取、技能升级、好感的已定部分有证据，角色内容继续设计。[养成回归](../../server/game/growth_postgres_test.go) · [好感回归](../../server/game/character_affinity_postgres_test.go) |
 | 角色装备 | 已有回归 · 继续定义 | 基本穿戴、装备共享、销毁及属性结算已有回归，实际装备和效果表继续设计。[装备回归](../../server/game/growth_equipment_postgres_test.go) |
 | 常用配队 | 可收口 | 八套、启用、存活换人、同一角色装备共享、旧快照写入保护均有回归。秘境并行准备属于秘境准入。[配队回归](../../server/game/formation_lineups_postgres_test.go) · [实战和过图](../../server/game/native/spatial_campaign_windows_test.go) |
-| 实时战斗与角色生命 | 已验证两种近战命中 · 待食物效果接入 | 固定范围、武器扫掠、信标复活、换人后的出招归属和回放去重有回归。正式技能、手感及目标公网时延继续设计及联调。[战斗规则](COMBAT.md) · [扫掠验收](../../server/game/native/spatial_strike_test.go) · [食物与 Buff](FOOD.md) |
-| 世界、地图与探索 | 有明确缺口 · 谜题复位和领奖交互 | 机关持久化、采集竞争、宝箱、地面拾取、Boss 的参战保留、三维距离和发奖有回归。本轮用零血量的角色观测值在真实 PostgreSQL 复现 Boss 首次兑换成功。正式地图和跨区块热点待验收。[地图机关回归](../../server/game/world_object_store_postgres_test.go) · [Boss 联测](../../server/game/native/world_boss_windows_test.go) · [交互差异](../server/REQUIREMENTS_GAPS.md#规则确认后的实现差异) |
+| 实时战斗与角色生命 | 已验证近战命中与食物复活 | 固定范围、武器扫掠、信标复活、换人后的出招归属和回放去重有回归。食物复活已覆盖道具与状态回滚、过图及重登。正式技能、手感及目标公网时延继续设计及联调。[战斗规则](COMBAT.md) · [扫掠验收](../../server/game/native/spatial_strike_test.go) · [食物与 Buff](FOOD.md) |
+| 世界、地图与探索 | 已验证 Boss 领奖 · 待谜题复位 | 机关持久化、采集竞争、宝箱、地面拾取、Boss 的参战保留、三维距离和发奖有回归。Boss 首次兑换拒绝阵亡、隔层和隔墙，读取已提交回执沿用原结果。Boss 领奖点开放 60 秒，全员领完或到期后等待 10 秒刷新。正式地图和跨区块热点待验收。[地图机关回归](../../server/game/world_object_store_postgres_test.go) · [Boss 联测](../../server/game/native/world_boss_windows_test.go) · [交互差异](../server/REQUIREMENTS_GAPS.md#规则确认后的实现差异) |
 | 任务 | 已验证主链路与活动互斥 | 接取与参与、主线续播、任务秘境、并发战果、进度补投和奖励有回归。主线、限制型支线和秘境落实先进入者优先。主动重开后的唯一道具交付有真实回归，首条正式剧情随内容验收。[活动名额回归](../../server/game/activity_admission_postgres_test.go) · [任务场景 GNS](../../server/game/native/spatial_dungeon_windows_test.go) |
 | 秘境 | 已验证邀请、活动互斥和三维双人回程 | 20 秒邀请与准备分别计时。现有单人、多人、公开匹配、晚入场和原席续接联测通过。正式地图、跨额度周期的组合场景随内容验收。[邀请回归](../../server/game/dungeon_invite_postgres_test.go) · [三维双人](../../server/game/native/spatial_dungeon_windows_test.go) · [公开匹配和回程](../../server/game/native/dungeon_lifecycle_windows_test.go) |
 | 成就与通行证目标 | 成就可收口 · 通行证随活动 | 授权事件去重、永久目标、时段、事件发生时的等级门槛、三个状态、领取和归档有回归。通行证赛季和奖励继续设计。[被动统计](../../server/game/player_objectives_postgres_test.go) · [成就验收](../../server/game/player_achievements_postgres_test.go) |
-| 背包 | 库存和发放可收口 · 待食物消费结算 | 账号共享、分类和容量、唯一物品、货币、整份入包及溢出交付回滚已验证。食物消费需和角色效果一同提交。[背包与邮件回归](../../server/game/inventory_postgres_test.go) · [食物](FOOD.md) |
+| 背包 | 库存、发放和食物扣减有回归 | 账号共享、分类和容量、唯一物品、货币、整份入包及溢出交付回滚已验证。食物扣减与角色效果同事务提交。[背包与邮件回归](../../server/game/inventory_postgres_test.go) · [食物](FOOD.md) |
 | 游戏内邮件 | 可收口 | 来源模板、运营寄送、标题与正文、分封、归档恢复、整封领取、空间不足、并发与删除均有回归。[背包与邮件回归](../../server/game/inventory_postgres_test.go) · [运营资产回归](../../server/platform/backend/economy_postgres_test.go) |
 | 领奖体力 | 可收口 | 时间补算、阶段变更、自然上限、道具重试及同 Boss/秘境奖励的扣费回滚已有回归。[恢复算法](../../server/game/stamina/stamina_test.go) · [道具接口](../../server/game/player_stamina_test.go) · [秘境领奖](../../server/game/dungeon_rewards_postgres_test.go) |
 | 商城 | 已有回归 · 继续定义 | 余额、发奖、邮件及幂等的兑换机制有证据，选品、币种来源、价格和开放安排继续设计。[商城回归](../../server/game/shop_quest_items_postgres_test.go) |
@@ -55,15 +55,11 @@
 ## 已确认的规则合并
 
 1. **最先成功进入的玩法保留活动名额。** 主线、限制活动的任务和普通秘境共用这个规则。被另一项占用时，玩家可以按其玩法规则退出或放弃后再进入。任务要求的专属秘境沿用任务的名额。并发准入和三维双人续接已通过。[阶段与权限](COMMON_RULES.md#一次只参加一项限制活动的玩法) · [活动回归](../../server/game/activity_admission_postgres_test.go)
-2. **分别在关键事件和领奖点开放时确定资格与期限。** Boss 以击杀确定名单，秘境以通关确定名单。两者从奖励点首次开放起计三分钟，发放按对应的领取和兑换规则结算。[资格和结算](COMMON_RULES.md#领奖资格与结算) · [Boss 时钟](../../server/game/exploration/boss_store.go#L34) · [秘境时钟](../../server/game/dungeons/results.go#L132)
+2. **分别在关键事件和领奖点开放时确定资格与期限。** Boss 以击杀确定名单，秘境以通关确定名单。Boss 奖励点首次开放后最多保留 60 秒，普通秘境保留三分钟。两者按对应的条件领取和兑换。[资格和结算](COMMON_RULES.md#领奖资格与结算) · [Boss 时钟](../../server/game/exploration/boss_store.go#L34) · [秘境时钟](../../server/game/dungeons/results.go#L132)
 3. **用同一份回程和状态保留规则。** 先查原场能否续接，再决定目标世界和落点，最后应用已有的状态保留或复活规则。来访结束和秘境退场各自使用已保存的出发处或入场前安全点。服务端现有场景模块共用交接和回执。[回程与复活](COMMON_RULES.md#回程与复活) · [场景模块](../server/GAMEPLAY_MODULES.md#跨模块用例)
 4. **Boss 按实际参战者保留战斗。** 同一次遭遇仍有在线、存活玩家参战时保留血量和强度。房主和访客重进使用同一判定。已生成的个人奖励点各自保留资格和期限。双人三维联测覆盖原席断线续接、传送和最后一名参战者离场。[Boss 规则](EXPLORATION_REWARDS.md#大世界-boss-领奖) · [双人联测](../../server/game/native/world_boss_windows_test.go)
-5. **Boss 和秘境的领奖点共用三维交互范围规则。** 确认兑换时核对角色所在空间和当前位置。普通地面素材沿用现有交互和资格规则。回归覆盖离得太远、隔层、世界重开和同一资格的成功回执。[交互规则](COMMON_RULES.md#成功结算) · [Boss 兑换入口](../../server/game/world_boss_rewards.go#L31) · [秘境奖励入口](../../server/game/dungeon_rewards.go#L28)
+5. **分别判断领受资格和当前交互。** Boss 和秘境首次兑换共用存活、空间、范围和场景可达性规则。Boss 奖励确认后直发背包，只有主世界普通怪产生地面素材。领取成功后，当前有效席位可以重读回执。[交互规则](COMMON_RULES.md#成功结算) · [Boss 兑换回归](../../server/game/world_boss_rewards_postgres_test.go)
+6. **限时答复和入场准备分别管理。** 来访审批和本世界秘境邀请共用 20 秒答复窗，各自占用接收者的一条待答名额。接受、拒绝和到期释放名额。获准或接受以后再走各自的入场或准备阶段。[限时答复](COMMON_RULES.md#限时答复)
+7. **重开恢复可重试状态，已提交结果继续生效。** 主线已认可一次性道具交付，Boss 重开保留领取资格、期限、回执和下一次刷新时刻。已确认的谜题复位沿用同一规则，机关允许重新关闭时，交互和过门需要核对当前机关状态。[共用保留规则](COMMON_RULES.md#数据归属与保留) · [谜题复位](WORLDS.md#谜题与复位)
 
 待补的服务端实现和验收见[最新差异](../server/REQUIREMENTS_GAPS.md#规则确认后的实现差异)。
-
-## 可以继续合并的规则
-
-1. **把受领奖励和当下交互作为两次判定。** 击杀或通关固定受领资格。首次领取时再检查本场是否可操作、玩家是否有可操作角色、所在空间与可达范围。读取已提交的回执沿用该次结果。秘境奖励点已检查角色可操作性和可达性，Boss 领取结算只核对空间和距离。本次用零血量观测值走真实 PostgreSQL 结算，成功扣费并领取，验收还需覆盖联机中真实的整队阵亡。普通掉落的范围提示目前由客户端负责，服务端领取不检查距离。建议首发也由服务端核对拾取距离与同空间，再确认是否对各类地面拾取要求地图声明的交互遮挡。[秘境领奖](../../server/game/dungeon_rewards.go#L34) · [Boss 领取](../../server/game/exploration/boss_store.go#L124) · [掉落领取](../../server/game/exploration/loot_store.go#L229)
-2. **把限时待答复与获准后的阶段分开。** 来访审批和本世界秘境邀请都按 20 秒待答规则处理。来访占用房主的一条待审批名额，秘境占用受邀者的一条待答复名额。审批通过后仍需完成入场，接受秘境邀请后仍需完成准备。可共用待答、接受、拒绝和过期的表达。好友直入继续依照已有好友授权，秘境活动名额在实际加入准备或获准入场时占用。[来访审批](../../server/platform/services/rooms/admission/visit_requests.go#L62) · [秘境邀请](../../server/game/dungeons/parties.go#L194) · [活动名额](COMMON_RULES.md#一次只参加一项限制活动的玩法)
-3. **重开恢复当前流程，已提交的持久结果继续生效。** 主线重走已认可唯一道具交付，Boss 重开也已保留击败与兑换结果。谜题复位可沿用这个口径，只还原本谜题的可重试状态。支持门重新关闭后，相关交互和过门提交时要核对当前机关修订。现有交互路径会缓存一份只能打开的门状态，加入复位后也要对已关的门重新判定。[任务道具回归](../../server/game/shop_quest_items_postgres_test.go) · [谜题复位](WORLDS.md#谜题与复位) · [当前交互判定](../../server/game/exploration_interaction.go#L15)

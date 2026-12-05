@@ -32,7 +32,7 @@ func TestPostgresWorldBossRetainsParticipantsAndDefeat(t *testing.T) {
 	if dsn == "" || dll == "" {
 		t.Skip("requires PostgreSQL and production GNS")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 65*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 80*time.Second)
 	defer cancel()
 	store, work, executable, config := preparePersonalRecoveryHost(t, ctx, dsn, dll, 0, false)
 	root := spatialCampaignLayout(t)
@@ -42,6 +42,7 @@ func TestPostgresWorldBossRetainsParticipantsAndDefeat(t *testing.T) {
 	root.Spatial.Camp = camp
 	root.BossRewards = []exploration.BossRewardRule{{Guard: 2, Radius: 1200, Items: []exploration.Drop{{Item: "ore", Quantity: 1}}}}
 	boss := &root.Spatial.Simulation.Regions[1].Guards[0]
+	boss.Health = 60
 	boss.Aggro = &spatial.GuardAggro{Mode: spatial.AggroProximity, Radius: 1000, LeashRadius: 4500}
 	side := root
 	side.Key, side.Name, side.Parent = "boss-side", "Boss Side", root.Key
@@ -211,15 +212,18 @@ func TestPostgresWorldBossRetainsParticipantsAndDefeat(t *testing.T) {
 	if !present || view.GetHealth() == 0 || view.GetHealth() != view.GetMaxHealth() {
 		t.Fatalf("the owner returned to a wounded Boss after the last participant left: %v", view)
 	}
+	fixture.call(t, http.MethodPost, visits+"/current/return", guest.session.AccessToken, nil, &returned, http.StatusOK)
+	joinCampaignFixture(t, ctx, client, returned, nil)
+	waitForEnteredVisitSeat(t, ctx, store.DB(), guest.character, returned.Room.ID)
 	shot(1)
 	waitBoss(link, woundedBoss)
 	shot(2)
 	shot(3)
 	awaitRecovery(t, ctx, func() bool {
 		var defeated bool
-		err := store.DB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM exploration_guard_refreshes
-			WHERE world_id=$1 AND map_key=$2 AND spawn_key='boss-ordinal.2' AND ready_at IS NULL) AND
-			EXISTS(SELECT 1 FROM world_boss_rewards WHERE world_id=$1)`, save.WorldID, root.Key).Scan(&defeated)
+		err := store.DB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM exploration_guard_refreshes g JOIN world_boss_rewards b
+			ON b.id=g.boss_reward_id WHERE g.world_id=$1 AND g.map_key=$2 AND g.spawn_key='boss-ordinal.2'
+			AND g.ready_at=b.expires_at+interval '10 seconds')`, save.WorldID, root.Key).Scan(&defeated)
 		return err == nil && defeated
 	})
 	reopen := func(mode string) {
@@ -245,7 +249,7 @@ func TestPostgresWorldBossRetainsParticipantsAndDefeat(t *testing.T) {
 	awaitRecovery(t, ctx, func() bool {
 		var defeated bool
 		err := store.DB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM exploration_guard_refreshes
-			WHERE world_id=$1 AND map_key=$2 AND spawn_key='boss-ordinal.2' AND ready_at IS NULL) AND
+			WHERE world_id=$1 AND map_key=$2 AND spawn_key='boss-ordinal.2' AND ready_at>clock_timestamp()) AND
 			(SELECT count(*)=1 FROM world_boss_rewards WHERE world_id=$1)`, save.WorldID, root.Key).Scan(&defeated)
 		return err == nil && defeated
 	})
@@ -255,4 +259,52 @@ func TestPostgresWorldBossRetainsParticipantsAndDefeat(t *testing.T) {
 	waitBoss(link, woundedBoss)
 	reopen(side.Key)
 	check(opened, boss.Health)
+	var previous exploration.BossRewardStation
+	if err := store.DB().QueryRowContext(ctx, `SELECT id,expires_at,x,y,z FROM world_boss_rewards WHERE world_id=$1 AND map_key=$2`,
+		save.WorldID, root.Key).Scan(&previous.ID, &previous.ExpiresAt, &previous.Position.X, &previous.Position.Y, &previous.Position.Z); err != nil {
+		t.Fatal(err)
+	}
+	handoff("back")
+	point := spatial.Point(previous.Position)
+	moveDungeonSpatial(t, ctx, link, connection, opened, 1, point)
+	claim := func(pilot backend.Session, character string) exploration.BossRewardStation {
+		t.Helper()
+		var receipt exploration.BossRewardStation
+		fixture.call(t, http.MethodPut, "/v1/rooms/"+current.Room.ID+"/boss-rewards/"+previous.ID, pilot.AccessToken,
+			map[string]string{"character_id": character}, &receipt, http.StatusOK)
+		return receipt
+	}
+	var readyAt time.Time
+	readReady := func() time.Time {
+		t.Helper()
+		if err := store.DB().QueryRowContext(ctx, `SELECT ready_at FROM exploration_guard_refreshes WHERE world_id=$1 AND map_key=$2
+			AND boss_reward_id=$3`, save.WorldID, root.Key, previous.ID).Scan(&readyAt); err != nil {
+			t.Fatal(err)
+		}
+		return readyAt
+	}
+	last := claim(owner, save.ProtagonistID)
+	if last.ClaimedAt == nil || !readReady().Equal(last.ClaimedAt.Add(10*time.Second)) {
+		t.Fatalf("the last claim did not start a ten-second break: %+v, %v", last, readyAt)
+	}
+	var sawDefeated bool
+	waitForUDP(t, ctx, link, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message }, func(packet *wire.Packet) bool {
+		snapshot := packet.GetSnapshot()
+		if snapshot.GetLastMoveSequence() < 1 {
+			return false
+		}
+		view, present := bossView(snapshot)
+		if !present || view.GetHealth() == 0 {
+			sawDefeated = true
+		}
+		return present && fullBoss(view) && view.GetHealth() > 0
+	})
+	if !sawDefeated || time.Now().Before(readyAt) {
+		t.Fatalf("the Boss skipped its post-claim break ending at %v", readyAt)
+	}
+	claimed := claim(owner, save.ProtagonistID)
+	if !claimed.ExpiresAt.Equal(previous.ExpiresAt) || claimed.Delivery == nil || len(claimed.Delivery.Items) != 1 ||
+		claimed.Delivery.Items[0].Key != "ore" || claimed.Delivery.Items[0].Quantity != 1 {
+		t.Fatalf("respawning the Boss changed the old reward entitlement: %+v", claimed)
+	}
 }

@@ -37,7 +37,7 @@ func (s *Service) claimDungeonReward(ctx context.Context, room string, user iden
 			return postgres.ErrNotFound
 		}
 		layout := s.layouts[member.Mode]
-		reachable, err := s.dungeonPointReach(ctx, layout, member)
+		reachable, err := pointReachability(ctx, s.Store.DB(), layout, member)
 		if err != nil {
 			return err
 		}

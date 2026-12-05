@@ -372,7 +372,7 @@ func (s *Service) executeGrowth(ctx context.Context, account, key string, reques
 		ctx = work
 	}
 	var hold growthRoomHold
-	var projection growthProjection
+	var projection formationProjection
 	response, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (json.RawMessage, error) {
 		if err := identity.LockAccounts(ctx, tx, account); err != nil {
 			if postgres.IsMissing(err) {
@@ -394,7 +394,7 @@ func (s *Service) executeGrowth(ctx context.Context, account, key string, reques
 				return nil, postgres.ErrConflict
 			}
 			if err == nil && authority.seat != nil && request.affectsCombat() {
-				projection, err = readGrowthProjection(ctx, tx, authority.seat.Observation().ID, account)
+				projection, err = s.readPendingFormationProjection(ctx, tx, authority.seat.Observation().ID, account)
 			}
 			return replay, err
 		}
@@ -488,7 +488,7 @@ func (s *Service) executeGrowth(ctx context.Context, account, key string, reques
 	if projection.revision != 0 {
 		apply, cancel := context.WithTimeout(context.WithoutCancel(ctx), 1500*time.Millisecond)
 		defer cancel()
-		if err := s.applyGrowthProjection(apply, projection); err != nil {
+		if err := s.applyFormationProjection(apply, s.Store.DB(), projection); err != nil {
 			return nil, errGrowthPublication
 		}
 	}

@@ -191,7 +191,7 @@
 
 首批已完成玩家活动准入、20 秒秘境邀请及唯一任务道具交付保留。真实 PostgreSQL 覆盖并发获准、过期入场失效、同键重试和主动重开。本机三维双人 GNS 验收覆盖准备或掉线时拒绝进入另一场、原席续上、通关领取和返回原图。返回后的玩家可以开始下一场。正式内容、客户端包和公网环境继续按发行验收验证。[并发活动](../../server/game/activity_admission_postgres_test.go) · [邀请](../../server/game/dungeon_invite_postgres_test.go) · [道具交付](../../server/game/shop_quest_items_postgres_test.go) · [三维双人](../../server/game/native/spatial_dungeon_windows_test.go)
 
-世界 Boss 的遭遇保留和奖励点范围已完成。PostgreSQL 与双人 GNS 覆盖未参战访客留在附近、队友继续参战时房主掉线或切图、最后一人移离后重置、击败后重开仍保留结果。兑换通过延迟交付、同图远离、隔层、异空间和重复请求回归。[Boss 联测](../../server/game/native/world_boss_windows_test.go) · [兑换回归](../../server/game/world_boss_rewards_postgres_test.go)
+世界 Boss 的遭遇保留和奖励点范围已完成。PostgreSQL 与双人 GNS 覆盖未参战访客留在附近、队友继续参战时房主掉线或切图、最后一人移离后重置、击败后重开仍保留结果。兑换核对三维距离、地图可达性和角色是否存活，并保留原成功回执。奖励点开放 60 秒，全员领完或到期后留出 10 秒再刷新 Boss。[Boss 联测](../../server/game/native/world_boss_windows_test.go) · [兑换回归](../../server/game/world_boss_rewards_postgres_test.go)
 
 三维招式支持固定范围和武器碰撞箱扫掠。房间回归覆盖相邻采样之间命中、墙体和高度、切换角色、跨步去重及从检查点恢复。[近战配置](../network/SPATIAL_WORLD.md#近战命中) · [攻击回归](../../server/game/native/spatial_strike_test.go)
 
@@ -201,11 +201,11 @@
 
 活动成就支持玩家等级门槛。PostgreSQL 回归覆盖升到门槛前的迟到事件、达标后事件、重复统计、活动结束时的边界与结束后的领取。[成就回归](../../server/game/player_achievements_postgres_test.go) · [配置](CONFIGURATION.md#成就与通行证)
 
+太阳煎蛋在永久主世界内允许战斗中使用。服务器一次提交物品、生命值、三分钟限制和回执。PostgreSQL 用例覆盖提交失败、回执重投、过图前补送和旧检查点写入。正式 GNS 用例用战斗打倒队友，确认复活及过图后的血量，再核对重登后的原期限。[食物事务](../../server/game/food_postgres_test.go) · [食物联测](../../server/game/native/food_windows_test.go)
+
 | 模块 | 当前差异 | 应验证的场景 |
 | --- | --- | --- |
-| 大世界 Boss 领奖交互 | 新的兑换核对账号资格、期限、空间、距离和费用，缺少角色可操作性判定。临时回归将同空间且在交互范围内的权威观测值设为零血量，真实 PostgreSQL 扣费和发奖成功。复现范围是结算事务。[Boss 领取](../../server/game/exploration/boss_store.go#L124) · [秘境交互判定](../../server/game/dungeon_parties.go#L516) · [阵亡规则](../requirements/REVIVAL.md) | 联机中让已取得资格的玩家整队阵亡，再请求首次兑换。应保留资源与原资格，复活后在时限内仍可兑现。已提交的同次领取仍返回原回执。 |
 | 谜题复位 | 现有主世界机关提供激活、保存和房间投影。可能卡死的谜题需要恢复到可解状态的复位操作。[谜题与复位](../requirements/WORLDS.md#谜题与复位) · [机关写入](../../server/game/exploration/mechanism_store.go#L34) | 从不可继续的机关布置复位后可以解开。共享场景中的玩家看到同一次变化。复位、重复提交或重进后，已交付道具和已领取的奖励均保留原结果。 |
-| 食物与 Buff | 背包有食物类别，现有 Buff 计算支持属性修改及期限。需接上使用入口、一次性生命效果、权威房间的限时状态，以及角色跨场景保留的限制期限。[食物与 Buff](../requirements/FOOD.md) · [现有 Buff 定义](../../simulation/include/astra/sim/buffs.hpp#L31) | 在大世界战斗中用煎蛋给目标复活，生命上限低于或高于 100 时取正确值。在秘境使用、选存活角色或在限制期内复活同一角色时，保留物品和角色状态。验证倒下、切人、重登与过图后的原期限。扣减、复活与限制一起提交或回滚，重试只扣一次。 |
 
 ## 待确认的规则
 

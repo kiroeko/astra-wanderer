@@ -75,6 +75,7 @@ func (s *Service) publishWorldCombatRank(ctx context.Context, owner string) {
 func (s *Service) RunWorldCombatProjection(ctx context.Context, localRooms func() []directory.RoomView, logger *slog.Logger) {
 	applied := make(map[string]uint64)
 	activations := make(map[string]map[uint32]bool)
+	bossRespawns := make(map[exploration.ReadyBossRespawn]bool)
 	jobs.Periodic(ctx, time.Second, 750*time.Millisecond, nil, func(work context.Context) {
 		var rooms []directory.RoomView
 		var owners []string
@@ -105,6 +106,7 @@ func (s *Service) RunWorldCombatProjection(ctx context.Context, localRooms func(
 		}
 		applied = retained
 		activations = s.projectGuardActivations(work, local, activations, logger)
+		bossRespawns = s.projectBossRespawns(work, local, bossRespawns, logger)
 	})
 }
 

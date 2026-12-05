@@ -10,6 +10,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/game/stamina"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -32,9 +33,8 @@ type BossRewardStation struct {
 }
 
 func RecordBossRewardsTx(ctx context.Context, tx *sql.Tx, rewards GuardRewards) error {
-	var opened []string
 	for _, boss := range rewards.Bosses {
-		if boss.Guard == 0 || !boss.Reward.Valid() || len(boss.Characters) == 0 {
+		if boss.Guard == 0 || !boss.Reward.Valid() || !keys.Valid(boss.Spawn, 64) {
 			return postgres.ErrInvalid
 		}
 		rule, err := json.Marshal(boss.Reward)
@@ -53,21 +53,37 @@ func RecordBossRewardsTx(ctx context.Context, tx *sql.Tx, rewards GuardRewards) 
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO world_boss_reward_claims (reward_id,account_id)
+		roster, err := tx.ExecContext(ctx, `INSERT INTO world_boss_reward_claims (reward_id,account_id)
 			SELECT DISTINCT $1,s.account_id FROM characters c JOIN player_saves s ON s.account_id=c.account_id
-			JOIN accounts a ON a.id=s.account_id WHERE c.id=ANY($2::varchar[]) AND a.deletion_requested_at IS NULL`, station, boss.Characters); err != nil {
+			JOIN accounts a ON a.id=s.account_id WHERE c.id=ANY($2::varchar[]) AND a.deletion_requested_at IS NULL`, station, boss.Characters)
+		if err != nil {
 			return err
 		}
-		opened = append(opened, station)
+		eligible, err := roster.RowsAffected()
+		if err != nil {
+			return err
+		}
+		// Anchor the window to opening the station, including delayed delivery.
+		// An empty roster closes at once and still gets the post-fight delay.
+		var closesAt time.Time
+		if err := tx.QueryRowContext(ctx, `UPDATE world_boss_rewards SET expires_at=clock_timestamp()+$2::integer*INTERVAL '1 second'
+			WHERE id=$1 RETURNING expires_at`, station, int(BossRewardLifetime/time.Second)).Scan(&closesAt); err != nil {
+			return err
+		}
+		if eligible == 0 {
+			closesAt = closesAt.Add(-BossRewardLifetime)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO exploration_guard_refreshes AS spawn
+			(world_id,map_key,spawn_key,defeated_at,ready_at,boss_reward_id,boss_defeat_room,boss_defeat_tick,boss_ordinal)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (world_id,map_key,spawn_key) DO UPDATE SET
+			defeated_at=EXCLUDED.defeated_at,ready_at=EXCLUDED.ready_at,boss_reward_id=EXCLUDED.boss_reward_id,
+			boss_defeat_room=EXCLUDED.boss_defeat_room,boss_defeat_tick=EXCLUDED.boss_defeat_tick,boss_ordinal=EXCLUDED.boss_ordinal
+			WHERE spawn.defeated_at < EXCLUDED.defeated_at`, rewards.WorldID, rewards.MapKey, boss.Spawn,
+			rewards.OccurredAt, closesAt.Add(BossRespawnDelay), id, rewards.Room, rewards.Tick, boss.Reward.Guard); err != nil {
+			return err
+		}
 	}
-	if len(opened) == 0 {
-		return nil
-	}
-	// Publish the deadline with the finished roster. A duplicate outcome keeps
-	// its original deadline, while a delayed outcome gets its full claim window.
-	_, err := tx.ExecContext(ctx, `UPDATE world_boss_rewards SET expires_at=clock_timestamp()+$2::integer*INTERVAL '1 second'
-		WHERE id=ANY($1::varchar[])`, opened, int(BossRewardLifetime/time.Second))
-	return err
+	return nil
 }
 
 func scanBossStation(scanner interface{ Scan(...any) error }) (BossRewardStation, error) {
@@ -98,7 +114,7 @@ const bossStationQuery = `SELECT b.id,b.x,b.y,b.z,b.space_id,b.expires_at,b.rewa
 
 func VisibleBossRewards(ctx context.Context, db lootReader, scope LootScope, layout *Layout, account string, actor netcode.ActorState, grid netcode.RecordGrid) ([]BossRewardStation, error) {
 	minX, minZ, maxX, maxZ := grid.ViewBounds(actor)
-	rows, err := db.QueryContext(ctx, bossStationQuery+` AND b.space_id=$4 AND b.expires_at>clock_timestamp()
+	rows, err := db.QueryContext(ctx, bossStationQuery+` AND b.space_id=$4 AND b.expires_at>clock_timestamp() AND c.claimed_at IS NULL
 		AND b.x BETWEEN $5 AND $6 AND b.z BETWEEN $7 AND $8 ORDER BY b.expires_at,b.id`,
 		scope.World, scope.Map, account, actor.Space, minX, maxX, minZ, maxZ)
 	if err != nil {
@@ -121,11 +137,10 @@ func VisibleBossRewards(ctx context.Context, db lootReader, scope LootScope, lay
 }
 
 func ClaimBossRewardTx(ctx context.Context, tx *sql.Tx, writer assets.Writer, scope LootScope, staminaRules stamina.Rules,
-	account, id string, actor netcode.ActorState) (BossRewardStation, error) {
-	// Hold the parent before the claim so pruning cannot remove a receipt
-	// that commits concurrently with expiry.
+	account, id string, actor netcode.ActorState, checkInteraction func(BossRewardStation) error) (BossRewardStation, error) {
+	// Serialize a station's claims so exactly one claimant can close it early.
 	var locked string
-	err := tx.QueryRowContext(ctx, "SELECT id FROM world_boss_rewards WHERE id=$1 AND world_id=$2 AND map_key=$3 FOR SHARE",
+	err := tx.QueryRowContext(ctx, "SELECT id FROM world_boss_rewards WHERE id=$1 AND world_id=$2 AND map_key=$3 FOR UPDATE",
 		id, scope.World, scope.Map).Scan(&locked)
 	if postgres.IsMissing(err) {
 		return BossRewardStation{}, postgres.ErrNotFound
@@ -150,6 +165,9 @@ func ClaimBossRewardTx(ctx context.Context, tx *sql.Tx, writer assets.Writer, sc
 	}
 	if actor.Space != station.Space || !spatial.Point(station.Position).Near(spatial.Point{X: actor.X, Y: actor.Y, Z: actor.Z}, station.Reward.Radius) {
 		return BossRewardStation{}, ErrInteractionOutOfRange
+	}
+	if err := checkInteraction(station); err != nil {
+		return BossRewardStation{}, err
 	}
 	if err := staminaRules.SpendTx(ctx, tx, account, station.Reward.StaminaCost); err != nil {
 		return BossRewardStation{}, err
@@ -178,6 +196,13 @@ func ClaimBossRewardTx(ctx context.Context, tx *sql.Tx, writer assets.Writer, sc
 	}
 	err = tx.QueryRowContext(ctx, `UPDATE world_boss_reward_claims SET claimed_at=clock_timestamp(),delivery=$3::jsonb
 		WHERE reward_id=$1 AND account_id=$2 RETURNING claimed_at`, id, account, raw).Scan(&station.ClaimedAt)
+	if err != nil {
+		return BossRewardStation{}, err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE exploration_guard_refreshes SET ready_at=LEAST(ready_at,$4)
+		WHERE world_id=$1 AND map_key=$2 AND boss_reward_id=$3
+		AND NOT EXISTS (SELECT 1 FROM world_boss_reward_claims WHERE reward_id=$3 AND claimed_at IS NULL)`,
+		scope.World, scope.Map, id, station.ClaimedAt.Add(BossRespawnDelay))
 	return station, err
 }
 

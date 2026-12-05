@@ -65,6 +65,9 @@ func (s *Service) applyRoomFormation(w http.ResponseWriter, r *http.Request, use
 			if err := formations.LockSaveTx(ctx, tx, user.ID); err != nil {
 				return formations.Preset{}, err
 			}
+			if err := s.syncFormationProjection(ctx, tx, member.ID, user.ID); err != nil {
+				return formations.Preset{}, err
+			}
 			selected, err := formations.Read(ctx, tx, user.ID, input.Formation)
 			if err != nil {
 				return formations.Preset{}, err

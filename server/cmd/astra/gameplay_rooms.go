@@ -15,7 +15,10 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
-type gameplayRooms struct{ *backend.Rooms }
+type gameplayRooms struct {
+	*backend.Rooms
+	syncFormation func(context.Context, string, string) error
+}
 
 func observeMember(member backend.MemberRoom) game.RoomObservation {
 	return game.RoomObservation{
@@ -52,6 +55,12 @@ func (r gameplayRooms) WithMember(room string, caller identity.Identity, charact
 	})
 }
 
+func (r gameplayRooms) WithMemberTransition(ctx context.Context, room string, caller identity.Identity, character string, run func(game.ExplorationSeat) error) error {
+	return r.Rooms.WithMemberTransition(ctx, room, caller.ID, character, func(member backend.MemberRoom) error {
+		return run(gameplaySeat{MemberRoom: member, rooms: r.Rooms, caller: caller, character: character})
+	})
+}
+
 func (r gameplayRooms) UpdateEditableMemberWorld(ctx context.Context, room string, caller identity.Identity, character string,
 	mutate func(*sql.Tx, worlds.Snapshot, game.RoomObservation) (json.RawMessage, error)) error {
 	return r.Rooms.UpdateEditableMemberWorld(ctx, room, caller, character,
@@ -71,11 +80,20 @@ func (r gameplayRooms) UpdatePersonalMemberWorld(ctx context.Context, room strin
 func (r gameplayRooms) TransferLinkedActivity(ctx context.Context, from, to string, caller identity.Identity,
 	character, key, request string, plan func(game.RoomObservation) (admission.LinkedTransfer, error)) (admission.Grant, error) {
 	return r.Rooms.TransferLinkedActivity(ctx, from, to, caller, character, key, request,
-		func(member backend.MemberRoom) (admission.LinkedTransfer, error) { return plan(observeMember(member)) })
+		r.planTransfer(ctx, caller.ID, plan))
 }
 
 func (r gameplayRooms) Transfer(ctx context.Context, from string, caller identity.Identity, character, key, request string,
 	plan func(game.RoomObservation) (admission.LinkedTransfer, error)) (admission.Grant, error) {
 	return r.Rooms.Transfer(ctx, from, caller, character, key, request,
-		func(member backend.MemberRoom) (admission.LinkedTransfer, error) { return plan(observeMember(member)) })
+		r.planTransfer(ctx, caller.ID, plan))
+}
+
+func (r gameplayRooms) planTransfer(ctx context.Context, account string, plan func(game.RoomObservation) (admission.LinkedTransfer, error)) func(backend.MemberRoom) (admission.LinkedTransfer, error) {
+	return func(member backend.MemberRoom) (admission.LinkedTransfer, error) {
+		if err := r.syncFormation(ctx, member.Room.ID, account); err != nil {
+			return admission.LinkedTransfer{}, err
+		}
+		return plan(observeMember(member))
+	}
 }

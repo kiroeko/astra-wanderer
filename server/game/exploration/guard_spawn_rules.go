@@ -11,7 +11,7 @@ import (
 )
 
 // GuardSpawnRule applies to one named guard. A zero explicit respawn time
-// makes its defeat permanent. Omission uses the map's ordinary respawn rule.
+// makes its defeat permanent. Omission uses the default for that guard kind.
 type GuardSpawnRule struct {
 	RespawnSeconds      *uint32 `json:"respawn_seconds,omitempty"`
 	InitialDelaySeconds uint32  `json:"initial_delay_seconds,omitempty"`
@@ -36,16 +36,17 @@ func (m Layout) GuardSpawnRule(ordinal uint32) GuardSpawnRule {
 
 func (m Layout) GuardRespawn(ordinal uint32) (seconds uint32, permanent bool) {
 	actor := combat.FirstGuardActor + netcode.ActorID(ordinal-1)
-	if m.isCriticalGuard(actor) {
+	if m.isCriticalGuard(actor) || m.IsWorldBoss(actor) {
 		return 0, false
 	}
 	if rule := m.GuardSpawnRule(ordinal); rule.RespawnSeconds != nil {
 		return *rule.RespawnSeconds, *rule.RespawnSeconds == 0
 	}
-	if m.IsWorldBoss(actor) {
-		return 0, true
-	}
 	return m.OrdinaryGuardRespawnSeconds, false
+}
+
+func (m Layout) IsBossSpawn(ordinal uint32) bool {
+	return ordinal != 0 && m.IsWorldBoss(combat.FirstGuardActor+netcode.ActorID(ordinal-1))
 }
 
 const automaticBossSpawnPrefix = "boss-ordinal."
@@ -54,7 +55,7 @@ func (m Layout) GuardRefreshKey(ordinal uint32) string {
 	if key := m.GuardSpawnKey(ordinal); key != "" {
 		return key
 	}
-	if ordinal != 0 && m.IsWorldBoss(combat.FirstGuardActor+netcode.ActorID(ordinal-1)) {
+	if m.IsBossSpawn(ordinal) {
 		return automaticBossSpawnPrefix + strconv.FormatUint(uint64(ordinal), 10)
 	}
 	return ""
@@ -113,6 +114,9 @@ func (m Layout) validateGuardSpawnRules() error {
 	for ordinal := 1; ordinal <= m.DungeonGuardCount(); ordinal++ {
 		if strings.HasPrefix(m.GuardSpawnKey(uint32(ordinal)), automaticBossSpawnPrefix) {
 			return fmt.Errorf("guard spawn prefix %q is reserved for unnamed Boss records", automaticBossSpawnPrefix)
+		}
+		if m.IsBossSpawn(uint32(ordinal)) && m.GuardSpawnRule(uint32(ordinal)).RespawnSeconds != nil {
+			return fmt.Errorf("boss %d in %q uses the reward station's respawn rule", ordinal, m.Key)
 		}
 	}
 	return nil

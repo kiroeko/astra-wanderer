@@ -7,6 +7,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -55,5 +56,15 @@ func (s *Service) claimBossReward(ctx context.Context, room string, caller ident
 }
 
 func (s *Service) claimBossRewardTx(ctx context.Context, tx *sql.Tx, writer assets.Writer, place lootLocation, account, id string) (exploration.BossRewardStation, error) {
-	return exploration.ClaimBossRewardTx(ctx, tx, writer, place.dropScope(), s.stamina, account, id, place.member.Actor)
+	return exploration.ClaimBossRewardTx(ctx, tx, writer, place.dropScope(), s.stamina, account, id, place.member.Actor,
+		func(station exploration.BossRewardStation) error {
+			reachable, err := pointReachability(ctx, tx, s.layouts[place.mapKey], place.member)
+			if err != nil {
+				return err
+			}
+			if !reachable(place.member.Actor, spatial.Point(station.Position), station.Reward.Radius) {
+				return exploration.ErrInteractionOutOfRange
+			}
+			return nil
+		})
 }

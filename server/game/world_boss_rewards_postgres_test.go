@@ -2,6 +2,7 @@ package game
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
@@ -23,7 +24,8 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 	_, late, _ := progressionFixture(t, store)
 	ctx := t.Context()
 	place := lootLocation{room: "boss-room-" + owner.ID, mapKey: save.WorldMode, worldID: save.WorldID, epoch: 42,
-		member: RoomObservation{Actor: netcode.ActorState{X: 5, Y: 123, Z: 10, Space: 2}}}
+		member: RoomObservation{Mode: save.WorldMode, WorldID: save.WorldID, Personal: true,
+			Actor: combat.WithView(netcode.ActorState{X: 5, Z: 10}, &combat.View{Health: 100, MaxHealth: 100})}}
 	rules := exploration.Layout{Key: place.mapKey, BossRewards: []exploration.BossRewardRule{{
 		Guard: 1, Radius: 1000, StaminaCost: 40,
 		Cost: &exploration.BossRewardCost{Item: assets.ItemStack{Key: "boss-token", Quantity: 1},
@@ -38,7 +40,7 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 			{Actor: 3, Principal: late.ID, State: netcode.MemberReserved},
 		},
 		Events: []netcode.WorldEvent{exploration.GuardDefeatAt(netcode.WorldEvent{Kind: 4, Target: combat.FirstGuardActor},
-			netcode.SpatialPosition{X: 5, Y: 123, Z: 10}, 2, 1, []netcode.ActorID{1}, 1)}}
+			netcode.SpatialPosition{X: 5, Z: 10}, 0, 1, []netcode.ActorID{1}, 1)}}
 	rewards, err := rules.ResolveGuardRewards(batch, 4)
 	if err != nil || len(rewards.Bosses) != 1 || len(rewards.Drops) != 0 {
 		t.Fatalf("boss did not create a station outcome: %+v (%v)", rewards, err)
@@ -69,8 +71,20 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 	if err := store.DB().QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&afterOpening); err != nil {
 		t.Fatal(err)
 	}
-	if deadline.Before(beforeOpening.Add(3*time.Minute)) || deadline.After(afterOpening.Add(3*time.Minute)) {
+	if deadline.Before(beforeOpening.Add(time.Minute)) || deadline.After(afterOpening.Add(time.Minute)) {
 		t.Fatalf("delayed settlement did not open a full reward window: %v", deadline)
+	}
+	readyAt := func() time.Time {
+		t.Helper()
+		var ready time.Time
+		if err := store.DB().QueryRowContext(ctx, `SELECT ready_at FROM exploration_guard_refreshes WHERE world_id=$1
+			AND map_key=$2 AND boss_reward_id=$3`, place.worldID, place.mapKey, id).Scan(&ready); err != nil {
+			t.Fatal(err)
+		}
+		return ready
+	}
+	if expected := deadline.Add(exploration.BossRespawnDelay); !readyAt().Equal(expected) {
+		t.Fatalf("the opening did not reserve a break until %v", expected)
 	}
 	claim := func(where lootLocation, account string) (exploration.BossRewardStation, error) {
 		return postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (exploration.BossRewardStation, error) {
@@ -118,6 +132,29 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 	if _, err := claim(wrongSpace, owner.AccountID); !errors.Is(err, exploration.ErrInteractionOutOfRange) {
 		t.Fatalf("claim crossed spaces: %v", err)
 	}
+	defeated := place
+	defeated.member.Actor = combat.WithView(place.member.Actor, &combat.View{Health: 0, MaxHealth: 100})
+	if _, err := claim(defeated, owner.AccountID); !errors.Is(err, exploration.ErrInteractionOutOfRange) {
+		t.Fatalf("a defeated claimant could use the reward point: %v", err)
+	}
+	originalLayout := s.layouts[place.mapKey]
+	data, err := json.Marshal(originalLayout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var blockedLayout exploration.Layout
+	if err := json.Unmarshal(data, &blockedLayout); err != nil {
+		t.Fatal(err)
+	}
+	blockedLayout.Blockers = append(blockedLayout.Blockers, exploration.Rect{
+		Min: exploration.Point{X: 50, Z: 5}, Max: exploration.Point{X: 60, Z: 15}})
+	s.layouts[place.mapKey] = &blockedLayout
+	blocked := place
+	blocked.member.Actor.X = 100
+	if _, err := claim(blocked, owner.AccountID); !errors.Is(err, exploration.ErrInteractionOutOfRange) {
+		t.Fatalf("a claimant used the reward point through a wall: %v", err)
+	}
+	s.layouts[place.mapKey] = originalLayout
 	if _, err := claim(place, owner.AccountID); !errors.Is(err, exploration.ErrBossRewardCost) {
 		t.Fatalf("claim ignored the configured item and currency cost: %v", err)
 	}
@@ -139,9 +176,9 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 		}
 	}
 	first, err := claim(reopened, owner.AccountID)
-	second, retry := claim(far, owner.AccountID)
+	second, retry := claim(defeated, owner.AccountID)
 	if err != nil || retry != nil || first.ClaimedAt == nil || second.ClaimedAt == nil || !first.ClaimedAt.Equal(*second.ClaimedAt) ||
-		!first.ExpiresAt.Equal(deadline) || first.Position.Y != 123 || first.Space != 2 ||
+		!first.ExpiresAt.Equal(deadline) || first.Position != (netcode.SpatialPosition{X: 5, Z: 10}) || first.Space != 0 ||
 		first.Delivery == nil || second.Delivery == nil ||
 		!reflect.DeepEqual(first.Delivery, second.Delivery) || len(first.Delivery.Mail) != 1 ||
 		len(first.Delivery.Items) != 0 || len(first.Delivery.Mail[0].Attachments) != 2 ||
@@ -157,13 +194,25 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 	if quantity, err := assets.ReadItemQuantity(ctx, store.DB(), owner.ID, "boss-token"); err != nil || quantity != 0 {
 		t.Fatalf("claim left the exchange token uncharged: %d (%v)", quantity, err)
 	}
-	if _, err := claim(place, visitor.AccountID); err != nil {
+	if !readyAt().Equal(deadline.Add(exploration.BossRespawnDelay)) {
+		t.Fatal("the first claim shortened another player's claim window")
+	}
+	last, err := claim(place, visitor.AccountID)
+	if err != nil {
 		t.Fatalf("present non-contributor was excluded: %v", err)
+	}
+	if last.ClaimedAt == nil || !readyAt().Equal(last.ClaimedAt.Add(exploration.BossRespawnDelay)) {
+		t.Fatalf("the final claim did not start the break: %+v", last)
+	}
+	mounts := []exploration.BossRespawnMount{{Room: reopened.room, World: place.worldID, Map: place.mapKey}}
+	if ready, err := exploration.ReadyBossRespawns(ctx, store.DB(), mounts); err != nil || len(ready) != 0 {
+		t.Fatalf("respawned immediately after the final reward: %+v (%v)", ready, err)
 	}
 	// Use a different defeat with the same room and roster to exercise
 	// expiry while retaining the success receipts for the original defeat.
 	claimedID := id
 	rewards.Tick++
+	rewards.OccurredAt = rewards.OccurredAt.Add(time.Second)
 	id = rewards.DefeatKey(combat.FirstGuardActor)
 	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
 		return struct{}{}, exploration.RecordBossRewardsTx(ctx, tx, rewards)
@@ -182,6 +231,14 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 	}
 	if _, err := claim(place, visitor.AccountID); !errors.Is(err, postgres.ErrNotFound) {
 		t.Fatalf("expired unclaimed station remained after maintenance: %v", err)
+	}
+	if _, err := store.DB().ExecContext(ctx, `UPDATE exploration_guard_refreshes SET ready_at=clock_timestamp()-interval '1 second'
+		WHERE world_id=$1 AND boss_reward_id=$2`, place.worldID, id); err != nil {
+		t.Fatal(err)
+	}
+	ready, err := exploration.ReadyBossRespawns(ctx, store.DB(), mounts)
+	if err != nil || len(ready) != 1 || ready[0].Defeat != rewards.Tick || ready[0].DefeatRoom != place.room {
+		t.Fatalf("pruning the expired reward lost or misidentified its spawn release: %+v (%v)", ready, err)
 	}
 	id = claimedID
 	if replay, err := claim(place, owner.AccountID); err != nil || replay.ClaimedAt == nil || !replay.ClaimedAt.Equal(*first.ClaimedAt) {
