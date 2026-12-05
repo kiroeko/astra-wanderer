@@ -214,7 +214,7 @@ Godot 收到服务端发来的掉落后根据交互范围提供拾取操作。�
 
 `GET /v1/player-save/stamina` 返回按当前时间补算的体力余额、自然上限、每日恢复量及适用的下次恢复时间。新账号按当前阶段有初始满体力。`POST /v1/player-save/stamina/restore` 提交 `item` 及 `Idempotency-Key`，消耗一件已到账道具，保存恢复结果及回执。自然恢复、道具恢复和两类领奖共用账号余额。每次扣减在事务内先结算已过去的时间。[体力配置](CONFIGURATION.md#玩家资料卡与体力) · [阶段和恢复回归](../../server/game/player_stamina_test.go)
 
-配置了 Boss 奖励的守卫在倒下时按世界、地图和击杀编号保存兑换模板、位置、时间和该世界的账号名单。`GET /v1/rooms/{room}/exploration` 在 `boss_rewards` 返回当前视野和空间内可见的个人奖励点与截止时间。客户端在交互范围内调用 `PUT /v1/rooms/{room}/boss-rewards/{reward}` 并提交 `character_id`。房间确认当前席位、世界和地图，奖励事务核对账号资格和击杀后三分钟期限。扣体力、各项奖励和成功回执一起提交。未领过的奖励到期后作废，当前有效席位重试已成功请求可获取原回执。 [Boss 资格、到期和回滚回归](../../server/game/world_boss_rewards_postgres_test.go)
+配置了 Boss 奖励的守卫在倒下时按世界、地图和击杀编号保存兑换模板、位置、时间和该世界的账号名单。`GET /v1/rooms/{room}/exploration` 在 `boss_rewards` 返回当前视野和空间内可见的个人奖励点与截止时间。客户端在交互范围内调用 `PUT /v1/rooms/{room}/boss-rewards/{reward}` 并提交 `character_id`。房间确认当前席位、世界和地图，现有奖励事务核对账号资格和击杀后三分钟期限。扣体力、各项奖励和成功回执一起提交。未领过的奖励到期后作废，当前有效席位重试已成功请求可获取原回执。最新需求的开放计时及范围核对已列入实现差异。[Boss 资格、到期和回滚回归](../../server/game/world_boss_rewards_postgres_test.go) · [待调整的实现](REQUIREMENTS_GAPS.md#规则确认后的实现差异)
 
 ## 秘境团灭与离场
 

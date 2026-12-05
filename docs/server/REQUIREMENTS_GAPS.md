@@ -47,7 +47,7 @@
 | [任务](../requirements/QUESTS.md)、[秘境](../requirements/DUNGEONS.md)、[成就与通行证目标](../requirements/OBJECTIVES.md) | 限制区、主线重开和支线对话续接、任务投影补投、活动截止时有效票、单人和组队、取消准备、通关资格、试用角色、回程及领奖额度。成就和计数器覆盖来源、重复投递及领取回滚。 | `TestPostgresQuestMainExplicitRestart`、`TestPostgresQuestRoomProjectionRecoversAfterInterruptedDelivery`、`TestPostgresSpatialDungeonEntryAndClear`、`TestPostgresDungeonPartyAdmissionAndReturn`、`TestPostgresDungeonStoryUnlockTrialAndQuota`、`TestPostgresDungeonRewardsUseCompletionRoster`、`TestPostgresAchievementClaimsAreAtomicAndReplayable`、`TestPostgresStableDefeatAndPassiveObjectives` |
 | [背包](../requirements/INVENTORY.md)、[邮件](../requirements/MAIL.md)、[体力](../requirements/STAMINA.md)、[商城](../requirements/SHOP.md) | 背包容量和唯一物品、整封领取和期限分封、无法领取的附件校验、体力按时间恢复与消费幂等、商城扣款和发奖同进退。 | `TestPostgresSharedBackpackAndMail`、`TestStaminaRegenerationUsesElapsedTimeAndPhaseBoundaries`、`TestPostgresStaminaRestorationOnlyConsumesOnce`、`TestPostgresShopUsesExactBalanceAndAtomicReceipt` |
 
-另构建当前托管网络测试程序，尝试三项旧联测。跨区追击的启动夹具写了当前配置读取器拒绝的 `null`，在临时夹具中省略空字段后又触发 19 的每角色远程动作上限。八人接管和双人共享机关夹具都在房主实际进场前申请来访，触发 `world_visits_closed`。三项均未执行到玩法断言。家园的可选 Godot 子用例未运行。现有三项产品决定仍见[待确认的规则](#待确认的规则)。[追击夹具](../../server/game/native/expedition_seam_windows_test.go#L121) · [八人联测程序](../../client/network/Astra.Network.Tests/PersonalWorldRecoveryChecks.cs#L35) · [双人机关联测程序](../../client/network/Astra.Network.Tests/PersonalPuzzleChecks.cs#L25)
+另构建当前托管网络测试程序，尝试三项旧联测。跨区追击的启动夹具写了当前配置读取器拒绝的 `null`，在临时夹具中省略空字段后又触发 19 的每角色远程动作上限。八人接管和双人共享机关夹具都在房主实际进场前申请来访，触发 `world_visits_closed`。三项均未执行到玩法断言。家园的可选 Godot 子用例未运行。[追击夹具](../../server/game/native/expedition_seam_windows_test.go#L121) · [八人联测程序](../../client/network/Astra.Network.Tests/PersonalWorldRecoveryChecks.cs#L35) · [双人机关联测程序](../../client/network/Astra.Network.Tests/PersonalPuzzleChecks.cs#L25) · [待确认的规则](#待确认的规则)
 
 ## 第二轮修复与验收
 
@@ -185,14 +185,25 @@
 
 正式内容及公网拓扑沿用发行验收。代入真实首发地图、活动、成长和掉落表，运行八人同世界、目标公网及跨节点恢复并对账。[首版发行验收](FIRST_RELEASE.md#发行验收)
 
+## 规则确认后的实现差异
+
+下列差异来自基线验收后的规则确认。共用交接和地面掉落的拾取单位沿用现有实现，已确认的任务节点扣减与推进复跑 PostgreSQL 通过。[本轮规则和证据](../requirements/RULES_AUDIT.md#本轮已确认的规则) · [规则合并](../requirements/RULES_AUDIT.md#已确认的规则合并)
+
+| 模块 | 当前差异 | 应验证的场景 |
+| --- | --- | --- |
+| 账号 | 无可用邮箱的试玩玩家需要有权限的运营手动重置。目前人工重置码限运营账户。[账号需求](../requirements/ACCOUNTS.md) · [资格检查](../../server/platform/services/identity/operator_password.go#L136) | 普通试玩玩家换新密码后仍进入同一存档。无权操作被拒，重置前的密码和会话失效。 |
+| 秘境邀请 | 需要一名被邀请者同时只有一条有效待答邀请。目前按秘境准备队伍记录邀请，缺少按接收者的待答互斥。[组队需求](../requirements/DUNGEONS.md#组队准备与开场) · [邀请创建](../../server/game/dungeons/parties.go#L164) | 并发邀请只能成功一条。拒绝或到期后可以再邀，旧邀请过期后不能接受。 |
+| 任务与秘境准入 | 任务入口有自己的活动优先规则，秘境有各自的准备和入场校验。需要按玩家共用一份活动名额。[共用名额](../requirements/COMMON_RULES.md#一次只参加一项限制活动的玩法) · [任务入口](../../server/game/quest_http.go#L374) · [秘境准入](../../server/game/dungeon_access.go#L25) | 主线、限制型支线、秘境分别先进入，再尝试其他两种；先进入者保持参与。验证并发进入、断线续接、退出后释放，以及任务自己的专属秘境可正常入场。 |
+| 世界 Boss 遭遇 | 当前根据房主重进、传送返回和访客重进采取不同处理。新规则按同场仍有在线、存活的参战者决定保留遭遇。[Boss 规则](../requirements/EXPLORATION_REWARDS.md#大世界-boss-领奖) · [现有联测](../../server/game/native/world_boss_windows_test.go) | 房主掉线重登时，持续参战的队友看到相同血量和强度。最后一名参战者离开后重置未结束的战斗，既有奖励点继续使用原资格和期限。 |
+| 世界 Boss 奖励 | 目前从击杀时开始计时，兑换校验资格但不验三维距离。应同普通秘境从奖励点首次开放起计三分钟，并在兑换时检查范围。[共用领奖规则](../requirements/COMMON_RULES.md#领奖资格与结算) · [记录期限](../../server/game/exploration/boss_store.go#L44) · [兑换入口](../../server/game/world_boss_rewards.go#L31) | 延迟开放奖励点后仍有三分钟；地图重开保留原截止。远处和上下层范围外请求均被拒绝，靠近后可消费并领取，重复提交使用原回执。 |
+
 ## 待确认的规则
 
 重构后的首发规则和验收状态另见 [首发玩法规则与验收复核](../requirements/RULES_AUDIT.md)。以下保留本轮审查时记录的待确认项。
 
 | 场景 | 当前行为与需要确定的边界 |
 | --- | --- |
-| 一次击杀掉多种素材时，背包容量判断的单位 | 需求同时说每名玩家获得同一份随机清单，及装不下整份时留在原地。实现把清单按物品拆成各有 ID 的地面掉落，拾取按单个掉落入包。需要明确「整份」究竟是本次击杀的个人素材清单，还是单个地面掉落。可用两种素材仅其中一种有空间的案例做回归。 [掉落规则](../requirements/EXPLORATION_REWARDS.md#怪物掉落) · [地面掉落生成](../../server/game/exploration/guard_rewards.go#L181) · [拾取事务](../../server/game/exploration_loot.go#L277) |
-| 限时成就是否可用玩家等级或角色拥有数作为条件 | 需求列出等级例子和按发生时间统计的限时成就。目录当前只允许常驻成就使用等级和角色拥有数，带期限的条件只接受事件。若要开放某段时间内首次达到等级或角色数，需要定义在活动前已达到的玩家如何计入。 [成就条件](../requirements/OBJECTIVES.md#成就) · [条件校验](../../server/game/player_objectives.go#L85) |
+| 限时成就是否可用玩家等级或角色拥有数作为条件 | 需求列出等级例子和按发生时间统计的限时成就。目录当前只允许常驻成就使用等级和角色拥有数，带期限的条件只接受事件。活动等级门槛和首次达标是两种条件，首发取舍见[规则复核](../requirements/RULES_AUDIT.md#仍需确定的规则)。[成就条件](../requirements/OBJECTIVES.md#成就) · [条件校验](../../server/game/objectives/catalog.go#L88) |
 | 后续开放家园后，房主从家园退出再登入时的第一站 | 已用 PostgreSQL 和 GNS 核对。家园移动后退出，重新登入点「开始游戏」取得主世界的票，随后明确进入家园才恢复上次保存的家园坐标。需在家园开放前明确是直接续进家园，还是先进入主地图、再恢复家园落点。家园访问、存储与回程仍按其各自规则验收。 [世界与地图](../requirements/WORLDS.md#持久与临时世界) · [家园规则](../requirements/HOME.md) · [家园落点](../../server/game/home_world.go) · [开始游戏](../../server/game/player_save.go) |
 
 ## 核对范围与回归证据
