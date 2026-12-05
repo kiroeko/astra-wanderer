@@ -158,14 +158,14 @@ func (s *Service) releaseGrowthHold(ctx context.Context, hold growthRoomHold) {
 	_, _ = s.SignalRoom(work, hold.room, combat.GrowthSignal, payload)
 }
 
-func (s *Service) stageGrowthProjection(ctx context.Context, tx *sql.Tx, account string, hold growthRoomHold, request growthRequest) (formationProjection, error) {
+func (s *Service) stageGrowthProjection(ctx context.Context, tx *sql.Tx, account string, hold growthRoomHold, request growthRequest) (formations.RoomProjection, error) {
 	formation, err := s.formationAdmission(ctx, tx, account, formations.Preset{ID: hold.snapshot.ID, Characters: hold.snapshot.Slots}, hold.snapshot.Active)
 	if err != nil {
-		return formationProjection{}, err
+		return formations.RoomProjection{}, err
 	}
 	formation.Revision, err = formations.ReserveRevisionTx(ctx, tx)
 	if err != nil {
-		return formationProjection{}, err
+		return formations.RoomProjection{}, err
 	}
 	command := combat.GrowthCommand{Phase: "apply", Seat: hold.seat, Token: hold.token, Formation: formation}
 	if request.Operation == "experience" {
@@ -177,12 +177,12 @@ func (s *Service) stageGrowthProjection(ctx context.Context, tx *sql.Tx, account
 		}
 		health, err := combat.ReadHealth(ctx, tx, account, id)
 		if err != nil {
-			return formationProjection{}, err
+			return formations.RoomProjection{}, err
 		}
 		if health != nil && *health != hold.snapshot.Health[id] {
 			member, err := s.ownedFormationProfile(ctx, tx, account, id)
 			if err != nil {
-				return formationProjection{}, err
+				return formations.RoomProjection{}, err
 			}
 			member.Profile.Health = health
 			command.Benched = append(command.Benched, member)

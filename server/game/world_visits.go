@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/scene"
 
@@ -15,6 +16,8 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
+
+const gameplayReplyWindow = 20 * time.Second
 
 func (s *Service) registerWorldVisits(routes PlayerRoutes) {
 	const base = "/v1/player-save/world-visits"
@@ -48,7 +51,7 @@ func (s *Service) requestPlayerWorld(w http.ResponseWriter, r *http.Request, use
 			}
 		}
 		if mapKey == "" {
-			return struct{}{}, admission.RequestTimedVisitTx(ctx, tx, world, user.ID, user.SessionID)
+			return struct{}{}, admission.RequestTimedVisitTx(ctx, tx, world, user.ID, user.SessionID, gameplayReplyWindow)
 		}
 		return struct{}{}, admission.RequestVisitTx(ctx, tx, world, user.ID, mapKey)
 	})

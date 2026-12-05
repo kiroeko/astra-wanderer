@@ -37,7 +37,7 @@ type spatialFormation struct {
 	Active   int
 	Bodies   []spatialFormationBody
 	Benched  map[string]spatialFormationBody `json:",omitempty"`
-	Growth   *combat.GrowthLease             `json:",omitempty"`
+	Hold     *combat.FormationHold           `json:",omitempty"`
 }
 
 func SpatialExpeditionBodies(seats int, layout *exploration.Layout) int {
@@ -159,23 +159,19 @@ func (w *spatialExpedition) advanceFormation(seat *spatialSeat) {
 		}
 	}
 	if seat.Revival.Accident == "" && !w.state.Dungeon.frozen() && f.Bodies[f.Active].Health == 0 {
-		for offset := 1; offset < len(f.Bodies); offset++ {
-			if w.switchFighter(seat, (f.Active+offset)%len(f.Bodies)) {
-				break
-			}
+		next := combat.NextLivingSlot(f.Active, len(f.Bodies), func(slot int) bool { return w.availableSpatialBody(f, slot) })
+		if next >= 0 {
+			w.switchFighter(seat, next)
 		}
 	}
 }
 
 func (w *spatialExpedition) switchFighter(seat *spatialSeat, next int) bool {
 	f := seat.Formation
-	if f == nil || next < 0 || next >= len(f.Bodies) || next == f.Active || f.Bodies[next].Health == 0 {
+	if f == nil || next < 0 || next >= len(f.Bodies) || next == f.Active || !w.availableSpatialBody(f, next) {
 		return false
 	}
 	old, arriving := &f.Bodies[f.Active], &f.Bodies[next]
-	if arriving.Actor == 0 && w.state.NextFighter >= spatialGuardBase {
-		return false
-	}
 	old.LastPosition, old.LastSpace = seat.Position, seat.Space
 	old.WithdrawUntil = w.state.Tick + netcode.Tick((w.config.TicksPerSecond+1)/2)
 	if arriving.Actor == 0 {
@@ -185,6 +181,11 @@ func (w *spatialExpedition) switchFighter(seat *spatialSeat, next int) bool {
 	arriving.Motion++
 	f.Active = next
 	return true
+}
+
+func (w *spatialExpedition) availableSpatialBody(f *spatialFormation, slot int) bool {
+	body := &f.Bodies[slot]
+	return body.Health > 0 && (body.Actor != 0 || w.state.NextFighter < spatialGuardBase)
 }
 
 func (w *spatialExpedition) appendSeatActors(actors []netcode.ActorState, id netcode.ActorID, seat *spatialSeat) []netcode.ActorState {
@@ -260,7 +261,7 @@ func (w *spatialExpedition) CaptureSeatTransfer(id netcode.ActorID) ([]byte, err
 		return nil, netcode.ErrSignalRejected
 	}
 	f := seat.Formation
-	if f.Growth.Held(w.state.Tick) {
+	if f.Hold.Held(w.state.Tick) {
 		return nil, netcode.ErrRoomBusy
 	}
 	profile := combat.FormationAdmission{ID: f.ID, Revision: f.Revision, Active: f.Bodies[f.Active].ID,

@@ -36,17 +36,16 @@ func (s *Service) claimDungeonReward(ctx context.Context, room string, user iden
 		if !exists || activity.Dungeon == nil || !member.HasActor || member.Personal {
 			return postgres.ErrNotFound
 		}
-		layout := s.layouts[member.Mode]
-		reachable, err := pointReachability(ctx, s.Store.DB(), layout, member)
-		if err != nil {
-			return err
-		}
 		actor := member.Actor
-		receipt, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (dungeons.RewardReceipt, error) {
+		claimed, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (dungeons.RewardReceipt, error) {
 			if _, err := seat.LockCharacter(ctx, tx); err != nil {
 				return dungeons.RewardReceipt{}, err
 			}
 			writer, err := assets.LockCharacterTx(ctx, tx, character)
+			if err != nil {
+				return dungeons.RewardReceipt{}, err
+			}
+			reachable, err := pointReachability(ctx, tx, s.layouts[member.Mode], member)
 			if err != nil {
 				return dungeons.RewardReceipt{}, err
 			}
@@ -55,6 +54,7 @@ func (s *Service) claimDungeonReward(ctx context.Context, room string, user iden
 					return reachable(actor, point.Position, point.Radius)
 				})
 		})
+		receipt = claimed
 		return err
 	})
 	return receipt, err

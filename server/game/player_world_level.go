@@ -11,7 +11,6 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/objectives"
 	"github.com/kiroeko/astra-wanderer/server/game/progression"
 	"github.com/kiroeko/astra-wanderer/server/game/quests"
-	"github.com/kiroeko/astra-wanderer/server/game/scene"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -45,26 +44,16 @@ func (start PlayerStart) WithProgression(config *progression.Rules) (PlayerStart
 }
 
 func (s *Service) checkBreakthroughWorld(ctx context.Context, tx *sql.Tx, account string, member RoomObservation) error {
-	if !member.Personal || member.Owner != account || member.WorldID == "" {
-		return quests.ErrEntry
-	}
-	world, err := scene.ReadMainWorld(ctx, tx, account, member.WorldID)
-	if postgres.IsMissing(err) {
-		return quests.ErrEntry
-	}
+	world, err := s.ownedMainWorld(ctx, tx, account, member)
 	if err != nil {
 		return err
 	}
-	layout := s.layouts[member.Mode]
-	if member.Mode != world.Mode && (layout == nil || layout.Parent != world.Mode) {
-		return quests.ErrEntry
-	}
-	return s.requireWorldsWithoutGuests(ctx, tx, account, []string{world.ID})
+	return s.requireWorldsWithoutGuests(ctx, tx, account, []string{world.ID}, progression.ErrWorldLevelVisitors)
 }
 
-func (s *Service) requireWorldsWithoutGuests(ctx context.Context, tx *sql.Tx, owner string, worlds []string) error {
+func (s *Service) requireWorldsWithoutGuests(ctx context.Context, tx *sql.Tx, owner string, worlds []string, denied error) error {
 	if s.HasWorldGuests == nil {
-		return progression.ErrWorldLevelVisitors
+		return denied
 	}
 	for _, world := range worlds {
 		occupied, err := s.HasWorldGuests(ctx, tx, world, owner)
@@ -72,7 +61,7 @@ func (s *Service) requireWorldsWithoutGuests(ctx context.Context, tx *sql.Tx, ow
 			return err
 		}
 		if occupied {
-			return progression.ErrWorldLevelVisitors
+			return denied
 		}
 	}
 	return nil
@@ -136,5 +125,7 @@ func (s *Service) applyPlayerExperience(ctx context.Context, tx *sql.Tx, account
 }
 
 func (s *Service) changeWorldLevelTx(ctx context.Context, tx *sql.Tx, account string, desired int) (progression.WorldProgress, error) {
-	return s.progression.ChangeWorldLevelTx(ctx, tx, account, desired, s.requireWorldsWithoutGuests)
+	return s.progression.ChangeWorldLevelTx(ctx, tx, account, desired, func(ctx context.Context, tx *sql.Tx, owner string, worlds []string) error {
+		return s.requireWorldsWithoutGuests(ctx, tx, owner, worlds, progression.ErrWorldLevelVisitors)
+	})
 }

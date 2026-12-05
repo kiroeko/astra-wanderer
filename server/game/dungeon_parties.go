@@ -185,7 +185,7 @@ func (s *Service) inviteDungeonParty(w http.ResponseWriter, r *http.Request, use
 		}
 		created, err := dungeons.CreatePartyTx(ctx, tx, dungeons.Party{ID: rand.Text(), Owner: user.ID, World: position.WorldID,
 			SourceRoom: room, SourceMap: position.Mode, SourceEpoch: epochKey(seat.AuthorityEpoch()),
-			Activity: activity.Key, Entrance: entrance.Key, Members: members}, request, func() error {
+			Activity: activity.Key, Entrance: entrance.Key, Members: members}, request, gameplayReplyWindow, func() error {
 			if err := s.checkDungeonMember(ctx, tx, activity, user.ID, time.Now()); err != nil {
 				return err
 			}

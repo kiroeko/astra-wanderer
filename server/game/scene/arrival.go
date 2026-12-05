@@ -6,7 +6,7 @@ import (
 )
 
 // RebindContinuationsTx is called after the previous game session has been
-// fenced. Unfinished visits receive tickets for the new session.
+// fenced. Unfinished returns receive tickets for the new session.
 func RebindContinuationsTx(ctx context.Context, tx *sql.Tx, account, previous, next string) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE dungeon_entry_worlds SET session_id=$3
 		WHERE account_id=$1 AND session_id=$2`, account, previous, next); err != nil {
@@ -16,17 +16,24 @@ func RebindContinuationsTx(ctx context.Context, tx *sql.Tx, account, previous, n
 		WHERE account_id=$1 AND session_id=$2 AND completed_at IS NULL`, account, previous, next); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE player_world_visit_moves SET session_id=$3,grant_data=NULL,next_attempt=statement_timestamp()
-		WHERE account_id=$1 AND session_id=$2 AND NOT arrived AND expires_at>statement_timestamp()`,
-		account, previous, next)
+	if _, err := tx.ExecContext(ctx, `UPDATE player_world_visit_moves SET session_id=$3,grant_data=NULL,next_attempt=statement_timestamp()
+		WHERE account_id=$1 AND session_id=$2 AND NOT arrived AND expires_at>statement_timestamp()`, account, previous, next); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE player_revival_passages r SET session_id=$3::varchar,grant_data=NULL,
+		target_room=COALESCE(NULLIF(r.target_room,''),(SELECT p.target_room FROM room_passages p WHERE p.character_id=r.character_id
+			AND p.request_key=r.request_key AND p.session_id=$3::varchar AND p.committed_at IS NOT NULL),'')
+		WHERE r.account_id=$1 AND r.session_id=$2 AND r.expires_at>statement_timestamp()`, account, previous, next)
 	return err
 }
 
 // ConfirmCampaignArrivalTx runs with the authoritative arrival and the
 // campaign save update. An issued ticket alone cannot finish a transfer.
 func ConfirmCampaignArrivalTx(ctx context.Context, tx *sql.Tx, account, character, world, room string) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM player_revival_passages
-		WHERE character_id=$1 AND grant_data->'room'->>'id'=$2`, character, room); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM player_revival_passages r WHERE r.account_id=$3 AND r.character_id=$1
+		AND (r.target_room=$2 OR EXISTS (SELECT 1 FROM room_passages p WHERE p.character_id=r.character_id
+			AND p.request_key=r.request_key AND p.session_id=r.session_id AND p.committed_at IS NOT NULL AND p.target_room=$2))`,
+		character, room, account); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE dungeon_returns SET completed_at=statement_timestamp(),next_attempt=NULL

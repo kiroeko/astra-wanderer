@@ -667,14 +667,14 @@ func checkQuestPosition(member RoomObservation, quest quests.Definition, step qu
 
 func (s *Service) questInteractionAt(ctx context.Context, tx *sql.Tx, member RoomObservation, position spatial.Point, radius int32, reject error) error {
 	layout := s.layouts[member.Mode]
-	if layout == nil || !member.HasActor || !layout.CanInteractAt(member.Actor, position, radius) {
+	if layout == nil || !member.HasActor {
 		return reject
 	}
-	reachable, err := interactionReachability(ctx, tx, layout, member)
+	reachable, err := pointReachability(ctx, tx, layout, member)
 	if err != nil {
 		return err
 	}
-	if !reachable(member.Actor, position) {
+	if !reachable(member.Actor, position, radius) {
 		return reject
 	}
 	return nil

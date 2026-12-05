@@ -146,8 +146,7 @@ func ReserveRevisionTx(ctx context.Context, tx *sql.Tx) (uint64, error) {
 	return revision, err
 }
 
-// The room publishes its confirmed lineup with a save revision. An older
-// checkpoint cannot select a formation or overwrite the new lineup's vitals.
+// ApplyRoomTx saves control progress for a previously committed lineup.
 func ApplyRoomTx(ctx context.Context, tx *sql.Tx, account string, progress combat.FormationProgress) (bool, error) {
 	revision, err := Revision(ctx, tx, account)
 	if err != nil || progress.Revision < revision {
@@ -157,23 +156,29 @@ func ApplyRoomTx(ctx context.Context, tx *sql.Tx, account string, progress comba
 	if err != nil {
 		return false, err
 	}
-	if !slices.Contains(progress.Slots, progress.Active) {
-		return false, postgres.ErrConflict
-	}
-	if progress.Revision > revision {
-		if !slices.Equal(formation.Characters, progress.Slots) {
-			formation.Characters = progress.Slots
-			if _, err := SaveTx(ctx, tx, account, formation); err != nil {
-				return false, err
-			}
-		}
-		if err := StoreRevisionTx(ctx, tx, account, progress.Revision); err != nil {
-			return false, err
-		}
-	} else if !formation.Active || !slices.Equal(formation.Characters, progress.Slots) {
+	if progress.Revision != revision || !formation.Active || !slices.Equal(formation.Characters, progress.Slots) ||
+		!slices.Contains(progress.Slots, progress.Active) {
 		return false, postgres.ErrConflict
 	}
 	return true, selectTx(ctx, tx, account, progress.ID, progress.Active)
+}
+
+// CommitRoomEditTx records an accepted roster edit before it is published to the room.
+func CommitRoomEditTx(ctx context.Context, tx *sql.Tx, account string, preset Preset, active string, revision uint64) error {
+	current, err := Revision(ctx, tx, account)
+	if err != nil {
+		return err
+	}
+	if revision <= current || !slices.Contains(preset.Characters, active) {
+		return postgres.ErrConflict
+	}
+	if _, err := SaveTx(ctx, tx, account, preset); err != nil {
+		return err
+	}
+	if err := StoreRevisionTx(ctx, tx, account, revision); err != nil {
+		return err
+	}
+	return selectTx(ctx, tx, account, preset.ID, active)
 }
 
 func selectTx(ctx context.Context, tx *sql.Tx, account, id, character string) error {

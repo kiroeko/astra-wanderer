@@ -70,7 +70,7 @@ func (s *Service) useFood(ctx context.Context, room string, caller identity.Iden
 	defer cancel()
 	var response json.RawMessage
 	err := s.Exploration.WithMemberTransition(ctx, room, caller, input.Seat, func(seat ExplorationSeat) error {
-		var projection formationProjection
+		var projection formations.RoomProjection
 		result, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (json.RawMessage, error) {
 			if _, err := seat.LockCharacter(ctx, tx); err != nil {
 				return nil, err
@@ -87,7 +87,7 @@ func (s *Service) useFood(ctx context.Context, room string, caller identity.Iden
 					return nil, postgres.ErrConflict
 				}
 				if err == nil {
-					projection, err = s.readPendingFormationProjection(ctx, tx, room, caller.ID)
+					projection, err = formations.PendingProjection(ctx, tx, room, caller.ID, s.questHost)
 				}
 				return saved, err
 			}
@@ -118,65 +118,59 @@ func (s *Service) useFood(ctx context.Context, room string, caller identity.Iden
 	return response, err
 }
 
-func (s *Service) commitFoodEffect(ctx context.Context, tx *sql.Tx, member RoomObservation, account string, input foodRequest, key string) (foodReceipt, formationProjection, error) {
+func (s *Service) commitFoodEffect(ctx context.Context, tx *sql.Tx, member RoomObservation, account string, input foodRequest, key string) (foodReceipt, formations.RoomProjection, error) {
 	rule, effect, exists := s.food.lookup(input.Item)
 	if !exists {
-		return foodReceipt{}, formationProjection{}, postgres.ErrInvalid
+		return foodReceipt{}, formations.RoomProjection{}, postgres.ErrInvalid
 	}
-	layout := s.layouts[member.Mode]
-	if layout == nil || layout.Home || layout.Dungeon != nil || !member.Personal || member.WorldID == "" {
-		return foodReceipt{}, formationProjection{}, errFoodContext
-	}
-	root := layout.Key
-	if layout.Parent != "" {
-		root = layout.Parent
-	}
-	if s.worldPolicies[root].Lifetime != WorldPermanent || !member.HasActor || member.Actor.ControlledBy == 0 {
-		return foodReceipt{}, formationProjection{}, errFoodContext
+	root := s.landings().MainWorldRoot(member.Mode)
+	if root == "" || s.worldPolicies[root].Lifetime != WorldPermanent || !member.Personal || member.WorldID == "" ||
+		!member.HasActor || member.Actor.ControlledBy == 0 {
+		return foodReceipt{}, formations.RoomProjection{}, errFoodContext
 	}
 	if err := s.syncFormationProjection(ctx, tx, member.ID, account); err != nil {
-		return foodReceipt{}, formationProjection{}, err
+		return foodReceipt{}, formations.RoomProjection{}, err
 	}
 	command := combat.RevivalEffectCommand{Seat: member.Actor.ControlledBy, Character: input.Character, InCombat: rule.InCombat}
 	observed, err := json.Marshal(command)
 	if err != nil {
-		return foodReceipt{}, formationProjection{}, err
+		return foodReceipt{}, formations.RoomProjection{}, err
 	}
 	observed, err = s.SignalRoom(ctx, member.ID, combat.CharacterRevivalEffectSignal, observed)
 	if errors.Is(err, netcode.ErrSignalRejected) {
-		return foodReceipt{}, formationProjection{}, errFoodTarget
+		return foodReceipt{}, formations.RoomProjection{}, errFoodTarget
 	}
 	if err != nil {
-		return foodReceipt{}, formationProjection{}, err
+		return foodReceipt{}, formations.RoomProjection{}, err
 	}
 	var target combat.RevivalEffectTarget
 	if json.Unmarshal(observed, &target) != nil || !target.ValidFor(input.Character) {
-		return foodReceipt{}, formationProjection{}, errFoodTarget
+		return foodReceipt{}, formations.RoomProjection{}, errFoodTarget
 	}
 	current, err := formations.Revision(ctx, tx, account)
 	if err != nil {
-		return foodReceipt{}, formationProjection{}, err
+		return foodReceipt{}, formations.RoomProjection{}, err
 	}
 	if target.Revision != current {
-		return foodReceipt{}, formationProjection{}, postgres.ErrConflict
+		return foodReceipt{}, formations.RoomProjection{}, postgres.ErrConflict
 	}
 	if _, err := characters.ReadOwned(ctx, tx, account, input.Character); err != nil {
-		return foodReceipt{}, formationProjection{}, err
+		return foodReceipt{}, formations.RoomProjection{}, err
 	}
 	writer, err := backpack.LockTx(ctx, tx, account)
 	if err != nil {
-		return foodReceipt{}, formationProjection{}, err
+		return foodReceipt{}, formations.RoomProjection{}, err
 	}
 	spent, err := writer.Spend(ctx, assets.GoldCurrency, "food-use", key, nil, assets.ItemStack{Key: input.Item, Quantity: 1})
 	if err != nil {
-		return foodReceipt{}, formationProjection{}, err
+		return foodReceipt{}, formations.RoomProjection{}, err
 	}
 	if !spent {
-		return foodReceipt{}, formationProjection{}, errFoodMissing
+		return foodReceipt{}, formations.RoomProjection{}, errFoodMissing
 	}
 	buff, err := combat.ApplyTimedBuffTx(ctx, tx, input.Character, effect.Restriction)
 	if err != nil {
-		return foodReceipt{}, formationProjection{}, err
+		return foodReceipt{}, formations.RoomProjection{}, err
 	}
 	command.Health = min(effect.Health, target.MaxHealth)
 	command.Formation = target.ID
@@ -186,12 +180,12 @@ func (s *Service) commitFoodEffect(ctx context.Context, tx *sql.Tx, member RoomO
 			health = command.Health
 		}
 		if err := combat.WriteHealthTx(ctx, tx, account, character, health); err != nil {
-			return foodReceipt{}, formationProjection{}, err
+			return foodReceipt{}, formations.RoomProjection{}, err
 		}
 	}
 	command.Revision, err = formations.ReserveRevisionTx(ctx, tx)
 	if err != nil {
-		return foodReceipt{}, formationProjection{}, err
+		return foodReceipt{}, formations.RoomProjection{}, err
 	}
 	projection, err := storeFormationProjection(ctx, tx, member.ID, account, command.Revision, combat.CharacterRevivalEffectSignal, command)
 	return foodReceipt{Item: input.Item, Effect: effect.Key, Health: command.Health, Buff: buff}, projection, err

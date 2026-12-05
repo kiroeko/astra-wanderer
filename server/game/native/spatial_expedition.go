@@ -429,7 +429,7 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 		w.connectedPlayers++
 		previous := seat.Position
 		if player.Position != nil && player.ObservedSnapshot >= seat.LandingTick && seat.fighter().Health > 0 && seat.Revival.Accident == "" &&
-			(seat.Formation == nil || !seat.Formation.Growth.Held(input.Tick)) {
+			(seat.Formation == nil || !seat.Formation.Hold.Held(input.Tick)) {
 			point := spatial.Point{X: player.Position.X, Y: player.Position.Y, Z: player.Position.Z}
 			if point != previous && seat.allowsActivity(point) {
 				allowed, vault := w.positionVerdict(previous, point, seat, w.worldObjects.active)
@@ -466,7 +466,7 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 	for i, command := range input.Commands {
 		seat := w.state.Seats[command.Actor]
 		if seat == nil || seat.fighter().Health <= 0 || seat.Revival.Accident != "" || dungeon.frozen() ||
-			seat.Formation != nil && seat.Formation.Growth.Held(input.Tick) ||
+			seat.Formation != nil && seat.Formation.Hold.Held(input.Tick) ||
 			seat.Formation != nil && command.ControlledActor != seat.fighter().Actor {
 			continue
 		}

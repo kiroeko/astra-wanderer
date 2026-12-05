@@ -178,11 +178,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			}
 		}
 		if layout := declaration.layout; layout != nil && layout.Spatial != nil {
-			root := declaration.key
-			if layout.Parent != "" {
-				root = layout.Parent
-			}
-			policy, _ := start.WorldPolicy(root)
+			policy, _ := start.WorldPolicy(layout.RootMap())
 			compiled := *layout
 			compiled.SpatialCampaign = policy.UsesSavedWorld() || questMaps[layout.Key]
 			declaration.layout = &compiled
@@ -246,11 +242,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			continue
 		}
 		if layout := declaration.layout; layout != nil {
-			worldMode := declaration.key
-			if layout.Parent != "" {
-				worldMode = layout.Parent
-			}
-			policy, defined := start.WorldPolicy(worldMode)
+			policy, defined := start.WorldPolicy(layout.RootMap())
 			if layout.Home && (!defined || !policy.RecordChanges || policy.Lifetime != game.WorldPermanent) {
 				return nil, fmt.Errorf("home map %q requires a permanent saved world", layout.Key)
 			}

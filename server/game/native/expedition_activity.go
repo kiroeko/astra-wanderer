@@ -54,10 +54,11 @@ func (e *expedition) relocatePlayer(payload []byte, players []netcode.PlayerInpu
 	return true, nil
 }
 
-func (e *expedition) updateActivity(payload []byte, admissions *[]netcode.SeatChange) (bool, error) {
+func (e *expedition) updateActivity(payload []byte, admissions *[]netcode.SeatChange) (netcode.RoomSignalResult, error) {
+	rejected := netcode.RoomSignalResult{Rejected: true}
 	var update combat.ActivityUpdate
 	if err := json.Unmarshal(payload, &update); err != nil || update.Seat == 0 || !e.validActivity(update.Policy) {
-		return false, nil
+		return rejected, nil
 	}
 	seat := slices.Index(e.players, update.Seat)
 	if seat < 0 {
@@ -66,47 +67,47 @@ func (e *expedition) updateActivity(payload []byte, admissions *[]netcode.SeatCh
 	if update.Landing != nil && update.Policy.Revision > e.activities[seat].Revision {
 		point := combat.SpawnPosition{X: update.Landing.X, Z: update.Landing.Z}
 		if update.Landing.Y != 0 || !e.catalog.WalkableWithDoors(0, point, e.worldObjects.active) {
-			return false, nil
+			return rejected, nil
 		}
 		health := e.fighters[seat].health
 		if e.lib.setExpeditionPlayer(e.handle, seat, nil) != 0 {
-			return false, errors.New("cannot remove actor for task return")
+			return rejected, errors.New("cannot remove actor for task return")
 		}
 		profile := e.profiles[seat]
 		profile.fields |= nativeProfilePosition
 		profile.x, profile.z = point.X, point.Z
 		if err := e.spawn(seat, profile); err != nil {
-			return false, err
+			return rejected, err
 		}
 		if e.lib.restoreExpeditionPlayer(e.handle, seat, health, 0) != 0 {
-			return false, errors.New("cannot restore actor health for task return")
+			return rejected, errors.New("cannot restore actor health for task return")
 		}
 		e.fighters[seat].x, e.fighters[seat].z = point.X, point.Z
 	}
 	if update.Policy.Revision >= e.activities[seat].Revision {
 		if err := e.setGuardStage(update.Policy.GuardStage, update.Policy.Revision); err != nil {
-			return false, err
+			return rejected, err
 		}
 		e.activities[seat] = update.Policy
 	}
-	return true, nil
+	return netcode.RoomSignalResult{}, nil
 }
 
-func (e *expedition) updatePendingActivity(update combat.ActivityUpdate, admissions *[]netcode.SeatChange) (bool, error) {
+func (e *expedition) updatePendingActivity(update combat.ActivityUpdate, admissions *[]netcode.SeatChange) (netcode.RoomSignalResult, error) {
 	index := slices.IndexFunc(*admissions, func(change netcode.SeatChange) bool {
 		return change.Join && change.Actor == update.Seat
 	})
 	if index < 0 {
-		return false, nil
+		return combat.ProjectionSeatGone(), nil
 	}
 	var profile combat.PlayerProfile
 	if initial := (*admissions)[index].Initial; len(initial) != 0 {
 		if err := json.Unmarshal(initial, &profile); err != nil {
-			return false, err
+			return netcode.RoomSignalResult{}, err
 		}
 	}
 	if profile.Activity != nil && profile.Activity.Revision > update.Policy.Revision {
-		return true, nil
+		return netcode.RoomSignalResult{}, nil
 	}
 	profile.Activity = &update.Policy
 	if update.Landing != nil {
@@ -115,15 +116,15 @@ func (e *expedition) updatePendingActivity(update combat.ActivityUpdate, admissi
 	}
 	initial, err := json.Marshal(profile)
 	if err != nil {
-		return false, err
+		return netcode.RoomSignalResult{}, err
 	}
 	if err := e.setGuardStage(update.Policy.GuardStage, update.Policy.Revision); err != nil {
-		return false, err
+		return netcode.RoomSignalResult{}, err
 	}
 	// The signal and original admission are recorded separately for replay.
 	*admissions = slices.Clone(*admissions)
 	(*admissions)[index].Initial = initial
-	return true, nil
+	return netcode.RoomSignalResult{}, nil
 }
 
 func (e *expedition) reviveInPlace(payload []byte) (bool, error) {

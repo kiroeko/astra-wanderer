@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/relationships"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/accesschanges"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
@@ -54,14 +55,17 @@ func VisitRequests(ctx context.Context, db *sql.DB, account string) ([]VisitRequ
 }
 
 func RequestVisitTx(ctx context.Context, tx *sql.Tx, world, applicant, mapKey string) error {
-	return requestVisitTx(ctx, tx, world, applicant, mapKey, "", false)
+	return requestVisitTx(ctx, tx, world, applicant, mapKey, "", 0)
 }
 
-func RequestTimedVisitTx(ctx context.Context, tx *sql.Tx, world, applicant, session string) error {
-	return requestVisitTx(ctx, tx, world, applicant, "", session, true)
+func RequestTimedVisitTx(ctx context.Context, tx *sql.Tx, world, applicant, session string, replyWindow time.Duration) error {
+	if replyWindow.Microseconds() <= 0 {
+		return postgres.ErrInvalid
+	}
+	return requestVisitTx(ctx, tx, world, applicant, "", session, replyWindow.Microseconds())
 }
 
-func requestVisitTx(ctx context.Context, tx *sql.Tx, world, applicant, mapKey, session string, timed bool) error {
+func requestVisitTx(ctx context.Context, tx *sql.Tx, world, applicant, mapKey, session string, replyMicros int64) error {
 	var owner string
 	var open bool
 	var policy worlds.VisitPolicy
@@ -85,7 +89,7 @@ func requestVisitTx(ctx context.Context, tx *sql.Tx, world, applicant, mapKey, s
 	if policy == worlds.FriendsMayVisit {
 		return nil
 	}
-	if timed {
+	if replyMicros != 0 {
 		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('visit-approval/'||$1,0))`, owner); err != nil {
 			return err
 		}
@@ -104,13 +108,14 @@ func requestVisitTx(ctx context.Context, tx *sql.Tx, world, applicant, mapKey, s
 		}
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO personal_world_visit_requests(world_id,account_id,map_key,approval_deadline,applicant_session)
-		SELECT $1::varchar,$2::varchar,$3::varchar,CASE WHEN $4 THEN statement_timestamp()+interval '20 seconds' END,NULLIF($5,'')
+		SELECT $1::varchar,$2::varchar,$3::varchar,
+			CASE WHEN $4::bigint>0 THEN statement_timestamp()+$4::bigint*interval '1 microsecond' END,NULLIF($5,'')
 		WHERE ($3<>'' OR NOT EXISTS (
 			SELECT 1 FROM personal_world_visitors WHERE world_id=$1 AND account_id=$2))
 		ON CONFLICT (world_id,account_id,map_key) DO UPDATE SET requested_at=statement_timestamp(),
 			approval_deadline=EXCLUDED.approval_deadline,applicant_session=EXCLUDED.applicant_session,approved_until=NULL
 		WHERE personal_world_visit_requests.approved_until<=statement_timestamp() OR
-			personal_world_visit_requests.approved_until IS NULL AND personal_world_visit_requests.approval_deadline<=statement_timestamp()`, world, applicant, mapKey, timed, session)
+			personal_world_visit_requests.approved_until IS NULL AND personal_world_visit_requests.approval_deadline<=statement_timestamp()`, world, applicant, mapKey, replyMicros, session)
 	return err
 }
 

@@ -154,7 +154,7 @@ func (e *expedition) applyGuardResets(input *netcode.TickInput) ([]netcode.RoomS
 			if err != nil {
 				return nil, err
 			}
-			output[index].Rejected = !updated
+			output[index] = updated
 			continue
 		}
 		if signal.Name != exploration.EncounterResetSignal {
@@ -210,6 +210,7 @@ func (e *expedition) resetDefeatedGuard(guard netcode.ActorID) error {
 		rest.pendingGuards[home] |= e.guardKind(id)
 	}
 	delete(e.hits, guard)
+	delete(e.bossEngaged, guard)
 	e.guardInstances[guard] = guardInstance{Revision: instance.Revision + 1}
 	return nil
 }

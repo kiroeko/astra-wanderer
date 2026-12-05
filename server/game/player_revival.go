@@ -50,14 +50,14 @@ func (s *Service) revivalPoint(w http.ResponseWriter, r *http.Request, user iden
 			return nil, identity.ErrForbidden
 		}
 		point, found := layout.Revival(r.PathValue("point"))
-		if !found || point.Hidden || !layout.CanTouchBeacon(point, member.Actor) {
+		if !found || point.Hidden {
 			return nil, exploration.ErrInteractionOutOfRange
 		}
-		reachable, err := interactionReachability(ctx, tx, layout, member)
+		reachable, err := pointReachability(ctx, tx, layout, member)
 		if err != nil {
 			return nil, err
 		}
-		if !reachable(member.Actor, point.SpatialPoint()) {
+		if !reachable(member.Actor, point.SpatialPoint(), point.Radius) {
 			return nil, exploration.ErrInteractionOutOfRange
 		}
 		world, err := scene.ReadMainWorld(ctx, tx, user.ID, member.WorldID)

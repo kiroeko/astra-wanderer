@@ -239,10 +239,12 @@ func (s *Service) continuePlayer(w http.ResponseWriter, r *http.Request, user id
 	if err != nil {
 		return err
 	}
-	if grant, err := scene.ReadRevivalGrant(ctx, s.Store.DB(), user); err == nil {
+	if grant, err := s.readRevivalGrant(ctx, user); err == nil {
 		return httpjson.OK(w, struct {
 			Grant admission.Grant `json:"grant"`
 		}{Grant: grant}, nil)
+	} else if errors.Is(err, scene.ErrRevivalPending) {
+		return errRevivalPending
 	} else if !postgres.IsMissing(err) {
 		return err
 	}

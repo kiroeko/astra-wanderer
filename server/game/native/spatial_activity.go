@@ -49,19 +49,19 @@ func (w *spatialExpedition) validSpatialActivity(policy *combat.ActivityPolicy) 
 		policy.GuardStage.ValidFor(len(w.guards))
 }
 
-func (w *spatialExpedition) updateSpatialActivity(payload []byte) bool {
+func (w *spatialExpedition) updateSpatialActivity(payload []byte) netcode.RoomSignalResult {
 	var update combat.ActivityUpdate
-	if json.Unmarshal(payload, &update) != nil || !w.validSpatialActivity(&update.Policy) {
-		return false
+	if json.Unmarshal(payload, &update) != nil || update.Seat == 0 || !w.validSpatialActivity(&update.Policy) {
+		return netcode.RoomSignalResult{Rejected: true}
 	}
 	seat := w.state.Seats[update.Seat]
 	if seat == nil {
-		return false
+		return combat.ProjectionSeatGone()
 	}
 	if update.Landing != nil && (seat.Activity == nil || seat.Activity.Revision < update.Policy.Revision) {
 		point := spatial.Point(*update.Landing)
 		if !w.allowsPosition(point, point, seat) {
-			return false
+			return netcode.RoomSignalResult{Rejected: true}
 		}
 		seat.Position, seat.Space = point, w.spaceAt(point)
 		if form := seat.Formation; form != nil {
@@ -74,7 +74,7 @@ func (w *spatialExpedition) updateSpatialActivity(payload []byte) bool {
 		seat.Activity = &update.Policy
 		w.setSpatialGuardStage(update.Policy.GuardStage, update.Policy.Revision)
 	}
-	return true
+	return netcode.RoomSignalResult{}
 }
 
 func (w *spatialExpedition) allowsSpatialGuard(id uint32) bool {

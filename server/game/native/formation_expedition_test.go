@@ -102,8 +102,16 @@ func TestActivityRestrictionReachesFighterAdmittedInSameTick(t *testing.T) {
 	players := []netcode.PlayerInput{{Actor: seat, Observing: true, Move: netcode.Direction{X: 1}}}
 	replacement := single("bravo")
 	replacement.Revision = 1
+	edit := combat.FormationEdit{Phase: combat.FormationPrepare, Seat: seat, Token: "test-roster", Formation: replacement}
+	prepared := dungeonTick(t, w, netcode.TickInput{Signals: []netcode.RoomSignal{
+		{Name: combat.EditFormationSignal, Payload: encode(edit)},
+	}})
+	if prepared.SignalResults[0].Rejected || dungeonFighter(t, prepared, seat).ID != old.ID {
+		t.Fatal("preparing the roster edit must retain the active body")
+	}
+	edit.Phase = combat.FormationApply
 	changed := dungeonTick(t, w, netcode.TickInput{Players: players, Signals: []netcode.RoomSignal{
-		{Name: combat.EditFormationSignal, Payload: encode(combat.FormationEdit{Seat: seat, Formation: replacement})},
+		{Name: combat.EditFormationSignal, Payload: encode(edit)},
 		{Name: combat.ActivitySignal, Payload: encode(combat.ActivityUpdate{Seat: seat, Policy: policy})},
 	}})
 	newBody := dungeonFighter(t, changed, seat)

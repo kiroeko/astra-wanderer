@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kiroeko/astra-wanderer/server/game/backpack"
+	"github.com/kiroeko/astra-wanderer/server/game/schedule"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
@@ -57,8 +58,7 @@ func Resolve(offers []Offer, inventory assets.InventoryRules) (Catalog, error) {
 		if !keys.Valid(offer.Key, 64) || seen[offer.Key] || strings.TrimSpace(offer.Name) != offer.Name ||
 			!utf8.ValidString(offer.Name) || offer.Name == "" || utf8.RuneCountInString(offer.Name) > 64 ||
 			!assets.ValidCurrency(offer.Currency) || offer.Price == 0 ||
-			offer.StartsAt != nil && offer.StartsAt.IsZero() || offer.EndsAt != nil && offer.EndsAt.IsZero() ||
-			offer.StartsAt != nil && offer.EndsAt != nil && !offer.StartsAt.Before(*offer.EndsAt) {
+			!schedule.Valid(offer.StartsAt, offer.EndsAt) {
 			return Catalog{}, fmt.Errorf("invalid shop offer %q", offer.Key)
 		}
 		if err := inventory.ValidateReward(offer.Reward); err != nil {
@@ -96,7 +96,7 @@ func cloneOffers(offers []Offer) []Offer {
 }
 
 func (offer Offer) available(at time.Time) bool {
-	return (offer.StartsAt == nil || !at.Before(*offer.StartsAt)) && (offer.EndsAt == nil || at.Before(*offer.EndsAt))
+	return schedule.Contains(at, offer.StartsAt, offer.EndsAt)
 }
 
 func (catalog Catalog) RegisterRoutes(protect httpapi.Player, db *sql.DB) {

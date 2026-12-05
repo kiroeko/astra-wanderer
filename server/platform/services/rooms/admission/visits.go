@@ -11,6 +11,49 @@ import (
 
 type VisitDeparture struct{ Room, Character string }
 
+type PersonalSeatReservation struct {
+	World, Map, Token, PreviousRoom, OnlineOwner string
+	Room, Character, Session                     string
+	Authority                                    HostAuthority
+}
+
+// RecordPersonalReservationTx binds the authorized visit to its seat. Hold the
+// world across this check and the seat claim so a world rule can close guest
+// admission without racing a new reservation.
+func RecordPersonalReservationTx(ctx context.Context, tx *sql.Tx, p PersonalSeatReservation) error {
+	var world string
+	err := tx.QueryRowContext(ctx, `SELECT id FROM world_states WHERE id=$1 AND personal AND retired_at IS NULL FOR SHARE`, p.World).Scan(&world)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrForbidden
+	}
+	if err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE personal_world_memberships m SET
+		previous_room_id=CASE WHEN $5<>'' THEN $5 WHEN m.room_id<>$4 THEN '' ELSE m.previous_room_id END,
+		room_id=$4,host_id=$6,host_incarnation=$7,
+		recover_until=CASE WHEN $5<>'' THEN m.recover_until END,updated_at=statement_timestamp()
+		WHERE m.character_id=$1 AND m.world_id=$2 AND m.token=$3 AND m.session_id=$8
+		AND m.visit_map=$9 AND ($5='' OR m.room_id=$5 OR m.previous_room_id=$5)
+		AND EXISTS (SELECT 1 FROM authorized_personal_world_memberships v WHERE v.character_id=m.character_id)
+		AND ($10='' OR EXISTS (SELECT 1 FROM online_game_presence p WHERE p.account_id=$10 AND p.in_game))`,
+		p.Character, p.World, p.Token, p.Room, p.PreviousRoom, p.Authority.HostID, p.Authority.Incarnation,
+		p.Session, p.Map, p.OnlineOwner)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil || count == 1 {
+		return err
+	}
+	if p.OnlineOwner != "" {
+		if err := RequireOnlineOwner(ctx, tx, p.OnlineOwner); err != nil {
+			return err
+		}
+	}
+	return ErrForbidden
+}
+
 // MarkVisitEnteredTx distinguishes a mounted actor from an unused reservation.
 func MarkVisitEnteredTx(ctx context.Context, tx *sql.Tx, world, room, character, mode string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE personal_world_memberships SET entered_at=COALESCE(entered_at,statement_timestamp()),

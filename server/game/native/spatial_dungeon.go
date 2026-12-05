@@ -51,7 +51,7 @@ func (w *spatialExpedition) applySpatialSignals(input netcode.TickInput) []netco
 		case combat.ChargeResistanceSignal:
 			results[i].Rejected = !w.updateChargeResistance(signal.Payload)
 		case combat.ActivitySignal:
-			results[i].Rejected = !w.updateSpatialActivity(signal.Payload)
+			results[i] = w.updateSpatialActivity(signal.Payload)
 		case exploration.WorldRankSignal:
 			rank, valid := exploration.DecodeWorldRank(signal.Payload)
 			if !w.layout.UsesWorldRank() || !valid {

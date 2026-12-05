@@ -121,15 +121,15 @@ func (s *Service) traverse(ctx context.Context, from string, caller identity.Ide
 		if !layout.CanEnter(portal, member.Actor) {
 			return admission.LinkedTransfer{}, exploration.ErrInteractionOutOfRange
 		}
-		reachable, err := interactionReachability(ctx, s.Store.DB(), layout, member)
+		geometry, err := readPointInteraction(ctx, s.Store.DB(), layout, member, false)
 		if err != nil {
 			return admission.LinkedTransfer{}, err
 		}
-		if !reachable(member.Actor, portal.SpatialPoint()) {
+		if !geometry.pathClear(member.Actor, portal.SpatialPoint()) {
 			return admission.LinkedTransfer{}, exploration.ErrInteractionOutOfRange
 		}
 		return admission.LinkedTransfer{Mode: portal.Destination, PrepareAdmission: func(actor netcode.ActorState, transfer, data []byte) ([]byte, error) {
-			if !layout.CanEnter(portal, actor) || !reachable(actor, portal.SpatialPoint()) {
+			if !layout.CanEnter(portal, actor) || !geometry.pathClear(actor, portal.SpatialPoint()) {
 				return nil, exploration.ErrInteractionOutOfRange
 			}
 			var vitals combat.FormationPassage

@@ -66,11 +66,11 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller i
 		if !member.HasActor || !layout.CanActivate(object, member.Actor) {
 			return nil, exploration.ErrInteractionOutOfRange
 		}
-		reachable, err := interactionReachability(ctx, tx, layout, member)
+		geometry, err := readPointInteraction(ctx, tx, layout, member, false)
 		if err != nil {
 			return nil, err
 		}
-		if !reachable(member.Actor, object.SpatialPoint()) {
+		if !geometry.pathClear(member.Actor, object.SpatialPoint()) {
 			return nil, exploration.ErrInteractionOutOfRange
 		}
 		receipt, err = exploration.ActivateMechanismTx(ctx, tx, world, layout.Key, object.Key, character, request)

@@ -191,7 +191,10 @@ func EndPartiesForRoom(ctx context.Context, db *sql.DB, room string) error {
 	return err
 }
 
-func CreatePartyTx(ctx context.Context, tx *sql.Tx, p Party, request string, checkOwner func() error) (Party, error) {
+func CreatePartyTx(ctx context.Context, tx *sql.Tx, p Party, request string, replyWindow time.Duration, checkOwner func() error) (Party, error) {
+	if replyWindow.Microseconds() <= 0 {
+		return Party{}, postgres.ErrInvalid
+	}
 	accounts := make([]string, len(p.Members))
 	for i, member := range p.Members {
 		accounts[i] = member.Account
@@ -205,9 +208,10 @@ func CreatePartyTx(ctx context.Context, tx *sql.Tx, p Party, request string, che
 	}
 	var id string
 	err = tx.QueryRowContext(ctx, `INSERT INTO dungeon_parties
-		(id,owner_id,world_id,request_key,source_room,source_map,source_epoch,activity_key,entrance_key,requested_members)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb) ON CONFLICT(owner_id,request_key) DO NOTHING RETURNING id,invite_until`,
-		p.ID, p.Owner, p.World, request, p.SourceRoom, p.SourceMap, p.SourceEpoch, p.Activity, p.Entrance, roster).Scan(&id, &p.InviteUntil)
+		(id,owner_id,world_id,request_key,source_room,source_map,source_epoch,activity_key,entrance_key,requested_members,invite_until)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,statement_timestamp()+$11::bigint*interval '1 microsecond')
+		ON CONFLICT(owner_id,request_key) DO NOTHING RETURNING id,invite_until`, p.ID, p.Owner, p.World, request,
+		p.SourceRoom, p.SourceMap, p.SourceEpoch, p.Activity, p.Entrance, roster, replyWindow.Microseconds()).Scan(&id, &p.InviteUntil)
 	if postgres.IsMissing(err) {
 		existing, err := scanDungeonParty(tx.QueryRowContext(ctx, `SELECT `+dungeonPartyDetails+` FROM dungeon_parties p
 			WHERE p.owner_id=$1 AND p.request_key=$2`, p.Owner, request))

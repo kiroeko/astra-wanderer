@@ -44,19 +44,11 @@ func (w *formationExpedition) stageFormationSignals(input netcode.TickInput, tra
 				return nil, nil, err
 			}
 		case combat.EditFormationSignal:
-			var edit combat.FormationEdit
-			if err := json.Unmarshal(signal.Payload, &edit); err != nil || edit.Formation.Validate() != nil || w.dungeon != nil {
-				results[index].Rejected = true
-				continue
-			}
-			changed, err := w.editFormation(translated, edit)
+			result, err := w.editFormation(translated, signal.Payload)
 			if err != nil {
 				return nil, nil, err
 			}
-			results[index].Rejected = !changed
-			if changed {
-				results[index].Payload = []byte(w.forms[edit.Seat].Active)
-			}
+			results[index] = result
 		case combat.ReviveInPlaceSignal:
 			if w.dungeon != nil {
 				results[index].Rejected = true
@@ -164,69 +156,109 @@ func (w *formationExpedition) formationRevival(form *formationSeat, revive comba
 	return true, also
 }
 
-func (w *formationExpedition) editFormation(input *netcode.TickInput, edit combat.FormationEdit) (bool, error) {
-	form := w.forms[edit.Seat]
-	if form == nil || form.Growth.Held(input.Tick) || edit.Formation.Revision <= form.Revision || w.layout.ForbidCharacterSwitch ||
-		form.Activity != nil && form.Activity.LockCharacterSwitch {
-		return false, nil
+func (w *formationExpedition) editFormation(input *netcode.TickInput, raw []byte) (netcode.RoomSignalResult, error) {
+	rejected := netcode.RoomSignalResult{Rejected: true}
+	edit, valid := combat.DecodeFormationEdit(raw)
+	if !valid {
+		return rejected, nil
 	}
-	newSlots := make([]string, 0, len(edit.Formation.Members))
-	for _, member := range edit.Formation.Members {
+	form := w.forms[edit.Seat]
+	if form == nil {
+		return combat.ProjectionSeatGone(), nil
+	}
+	next := edit.Formation
+	if edit.Phase == combat.FormationRelease || edit.Phase == combat.FormationApply && next.Revision <= form.Revision {
+		if form.Hold.Matches(edit.Token) {
+			form.Hold = nil
+		}
+		return netcode.RoomSignalResult{}, nil
+	}
+	if w.dungeon != nil {
+		return netcode.RoomSignalResult{Rejected: true, Payload: []byte("invalid_formation")}, nil
+	}
+	newSlots := make([]string, 0, len(next.Members))
+	for _, member := range next.Members {
 		newSlots = append(newSlots, member.ID)
 	}
-	if form.ID == edit.Formation.ID && slices.Equal(form.Slots, newSlots) {
-		form.Revision = edit.Formation.Revision
-		return true, nil
+	same := form.ID == next.ID && slices.Equal(form.Slots, newSlots)
+	if edit.Phase == combat.FormationPrepare {
+		if next.Revision <= form.Revision || form.Hold.Held(input.Tick) || w.layout.ForbidCharacterSwitch ||
+			form.Activity != nil && form.Activity.LockCharacterSwitch {
+			return rejected, nil
+		}
+		active := form.Active
+		if !same {
+			index := slices.Index(w.players, form.Fighters[active].Actor)
+			if index < 0 || w.fighters[index].health <= 0 || w.formationWithdrawing(form) ||
+				!form.Hold.Allows(input.Tick, form.Revival.Accident != "", w.formationInCombat(form, input.Tick), false) {
+				return rejected, nil
+			}
+			active = next.PreferredLivingMember(active, func(member combat.FormationMember) bool {
+				if body := form.Fighters[member.ID]; body != nil {
+					if body.Actor != 0 {
+						index := slices.Index(w.players, body.Actor)
+						return index >= 0 && w.fighters[index].health > 0
+					}
+					return body.Alive()
+				}
+				return member.Alive()
+			})
+			if active == "" || active != form.Active && w.next >= ArenaNPC {
+				return rejected, nil
+			}
+		}
+		form.Hold = combat.HoldFormation(edit.Token, input.Tick, w.rate)
+		return netcode.RoomSignalResult{Payload: []byte(active)}, nil
 	}
-	if form.LastCombat != 0 && input.Tick-form.LastCombat <= netcode.Tick(w.rate)*5 {
-		return false, nil
+	busy := netcode.RoomSignalResult{Rejected: true, Payload: []byte(combat.ProjectionBusy)}
+	if form.Hold.Held(input.Tick) && !form.Hold.Matches(edit.Token) {
+		return busy, nil
 	}
+	if !same || form.Active != next.Active {
+		if next.Active != form.Active && (w.formationWithdrawing(form) || w.next >= ArenaNPC) {
+			return busy, nil
+		}
+		current := form.Fighters[form.Active]
+		index := slices.Index(w.players, current.Actor)
+		if index < 0 {
+			return busy, nil
+		}
+		for _, member := range next.Members {
+			body := form.Fighters[member.ID]
+			if body == nil {
+				form.Fighters[member.ID] = &formationFighter{FormationMember: member}
+			} else if !slices.Contains(form.Slots, member.ID) && body.Actor == 0 {
+				member.Profile.Health, member.Profile.Passage = body.Profile.Health, body.Profile.Passage
+				body.FormationMember = member
+			}
+		}
+		if next.Active != form.Active {
+			spawn := &combat.SpawnPosition{X: w.fighters[index].x, Z: w.fighters[index].z}
+			w.cancelPlanarCharges(index, true, &w.canceledCharges)
+			if err := w.parkBody(input, current); err != nil {
+				return rejected, err
+			}
+			if err := w.joinBody(input, form.Fighters[next.Active], spawn, form.Activity); err != nil {
+				return rejected, err
+			}
+		}
+	}
+	form.ID, form.Revision, form.Active, form.Slots = next.ID, next.Revision, next.Active, newSlots
+	if form.Hold.Matches(edit.Token) {
+		form.Hold = nil
+	}
+	return netcode.RoomSignalResult{Payload: []byte(form.Active)}, nil
+}
+
+func (w *formationExpedition) formationWithdrawing(form *formationSeat) bool {
 	for _, body := range form.Fighters {
 		if body.Actor != 0 && (body.ExitAfter != 0 || w.hasPendingEffects(body.Actor)) {
-			return false, nil
+			return true
 		}
 	}
-	current := form.Fighters[form.Active]
-	if index := slices.Index(w.players, current.Actor); index < 0 || w.fighters[index].health <= 0 {
-		return false, nil
-	}
-	var introduced []string
-	for _, member := range edit.Formation.Members {
-		if form.Fighters[member.ID] == nil {
-			form.Fighters[member.ID] = &formationFighter{FormationMember: member}
-			introduced = append(introduced, member.ID)
-		} else if body := form.Fighters[member.ID]; !slices.Contains(form.Slots, member.ID) && body.Actor == 0 {
-			member.Profile.Passage = body.Profile.Passage
-			body.FormationMember = member
-		}
-	}
-	oldSlots := form.Slots
-	form.Slots = newSlots
-	if !slices.Contains(newSlots, form.Active) {
-		var changed bool
-		for _, id := range newSlots {
-			var err error
-			changed, err = w.switchBody(input, form, id)
-			if err != nil {
-				return false, err
-			}
-			if changed {
-				break
-			}
-		}
-		if !changed {
-			form.Slots = oldSlots
-			for _, id := range introduced {
-				delete(form.Fighters, id)
-			}
-			return false, nil
-		}
-		// Leaving the lineup happens only after combat and withdrawal end.
-		// Free the removed body before the new lineup starts switching.
-		if err := w.parkBody(input, current); err != nil {
-			return false, err
-		}
-	}
-	form.ID, form.Revision = edit.Formation.ID, edit.Formation.Revision
-	return true, nil
+	return false
+}
+
+func (w *formationExpedition) formationInCombat(form *formationSeat, tick netcode.Tick) bool {
+	return form.LastCombat != 0 && tick-form.LastCombat <= 5*netcode.Tick(w.rate)
 }

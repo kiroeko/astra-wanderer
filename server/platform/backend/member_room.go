@@ -271,7 +271,17 @@ func (r *Rooms) transfer(ctx context.Context, from, to string, caller Identity, 
 	defer release()
 	placed := r.placementOf(character)
 	if placed.account == caller.ID && !admission.AllowsSession(placed.access.Session, caller.SessionID) {
-		return admission.Grant{}, ErrForbidden
+		changed, err := r.applyDeviceReplacement(ctx, character, placed)
+		if err != nil {
+			return admission.Grant{}, err
+		}
+		if !changed {
+			return admission.Grant{}, ErrForbidden
+		}
+		placed = r.placementOf(character)
+		if placed.access.Session != caller.SessionID {
+			return admission.Grant{}, ErrForbidden
+		}
 	}
 	if placed.account == caller.ID && placed.passage != nil {
 		past := placed.passage
@@ -569,7 +579,9 @@ func (r *Rooms) finishPassage(ctx context.Context, character string, passage *pa
 			passage.intent.SourceCheckpointTick = nextSeatCheckpointTick(placed.room)
 		}
 		placed.room = passage.target
-		placed.access.Session = passage.intent.Session
+		if !passage.intent.DeviceRebound {
+			placed.access.Session = passage.intent.Session
+		}
 		placed.progress = passage.progress
 		if passage.intent.LinkedActivity {
 			placed.visitSuspended = !passage.grant.Room.Personal

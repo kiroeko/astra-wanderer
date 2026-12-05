@@ -136,6 +136,14 @@ type GuardDropPreview struct {
 
 // InterestGrid is the live exploration catalog's shared policy for network
 // actors, regional state and personal loot.
+// RootMap is the authored map that owns the world shared by its attachments.
+func (m Layout) RootMap() string {
+	if m.Parent != "" {
+		return m.Parent
+	}
+	return m.Key
+}
+
 func (m Layout) InterestGrid() netcode.RecordGrid {
 	grid := netcode.RecordGrid{CellSize: 8000, Radius: 1, IdleGraceTicks: 60}
 	if m.RecordGrid != nil {
@@ -214,13 +222,8 @@ func (m Layout) Portal(key string) (Portal, bool) {
 
 // CanEnter applies the expedition's life, visibility and distance rules.
 func (m Layout) CanEnter(portal Portal, actor netcode.ActorState) bool {
-	if m.Spatial != nil {
-		at := spatial.Point{X: actor.X, Y: actor.Y, Z: actor.Z}
-		return combat.ReadView(actor).GetHealth() > 0 && m.Spatial.CanInteract(at, portal.SpatialPoint(), actor.Space, portal.Radius)
-	}
-	return combat.ReadView(actor).GetHealth() > 0 && m.RecordGrid != nil &&
-		m.RecordGrid.InView(actor, 0, portal.Position.X, portal.Position.Z) &&
-		WithinRadius(portal.Position, actor, portal.Radius)
+	return combat.ReadView(actor).GetHealth() > 0 && m.withinInteractionRange(actor, portal.SpatialPoint(), portal.Radius) &&
+		(m.Spatial != nil || m.RecordGrid != nil && m.RecordGrid.InView(actor, 0, portal.Position.X, portal.Position.Z))
 }
 
 // ActorCanInteract applies the map's availability rule to an admitted actor.
@@ -229,9 +232,10 @@ func (m Layout) ActorCanInteract(actor netcode.ActorState) bool {
 }
 
 func (m Layout) CanInteractAt(actor netcode.ActorState, point spatial.Point, radius int32) bool {
-	if !m.ActorCanInteract(actor) {
-		return false
-	}
+	return m.ActorCanInteract(actor) && m.withinInteractionRange(actor, point, radius)
+}
+
+func (m Layout) withinInteractionRange(actor netcode.ActorState, point spatial.Point, radius int32) bool {
 	if m.Spatial != nil {
 		return m.Spatial.CanInteract(spatial.Point{X: actor.X, Y: actor.Y, Z: actor.Z}, point, actor.Space, radius)
 	}

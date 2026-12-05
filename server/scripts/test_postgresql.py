@@ -53,6 +53,10 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/game", "TestPostgresOrdinaryGuardRefreshCommitsWithDrops"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestEntryUsesCommittedRoomPosition"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestMainExplicitRestart"),
+    (f"{SERVER_MODULE}/game", "TestPostgresMainQuestSerializesWithGuestSeatOnLinkedMap/main_quest"),
+    (f"{SERVER_MODULE}/game", "TestPostgresMainQuestSerializesWithGuestSeatOnLinkedMap/guest_reservation"),
+    (f"{SERVER_MODULE}/game", "TestPostgresWorldVisitUnlockAndApprovalWindow"),
+    (f"{SERVER_MODULE}/game", "TestPostgresReleasedVisitReturnsHomeWhenTargetCloses"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestRequirementsAndDirectReward"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestItemChecksConsumptionAndRetry"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestUniqueDeliverySurvivesMainRestart"),
@@ -71,6 +75,7 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/game", "TestPostgresSharedBackpackAndMail"),
     (f"{SERVER_MODULE}/game", "TestPostgresWorldLevelUnlockAndAdjustment"),
     (f"{SERVER_MODULE}/game", "TestPostgresExperienceMaterialUsesCampaignBackpack"),
+    (f"{SERVER_MODULE}/game", "TestPostgresGrowthChangeFailureRollsBackUpgrade"),
     (f"{SERVER_MODULE}/game", "TestPostgresCharacterCopiesGrantMaterialsThenOverflow"),
     (f"{SERVER_MODULE}/game", "TestPostgresCharacterReachesEightyThroughSevenBreakthroughs"),
     (f"{SERVER_MODULE}/game", "TestPostgresCharacterEquipmentIsSharedByFormations"),
@@ -84,6 +89,8 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/game", "TestPostgresHomeAffinityDeviceUsesAuthoritativeRangeAndCooldown"),
     (f"{SERVER_MODULE}/game", "TestPostgresCharacterSkillsSpendConfirmedMaterialsAndAffectOnlyTheirAction"),
     (f"{SERVER_MODULE}/game", "TestPostgresCriticalEncounterCompletionAndDirectRewards"),
+    (f"{SERVER_MODULE}/game/leveling", "TestPlanUpgradeSettlesLevelsGoldAndChangeTogether"),
+    (f"{SERVER_MODULE}/game/schedule", "TestWindowIncludesOpeningAndExcludesClosing"),
     (f"{SERVER_MODULE}/game/native", "TestBackendHTTPAndManagedUDP"),
     (f"{SERVER_MODULE}/game/native", "TestExpeditionFormationHandsOffControlWithoutHandingOffCombat/switch_allowed"),
     (f"{SERVER_MODULE}/game/native", "TestExpeditionFormationHandsOffControlWithoutHandingOffCombat/dungeon_locks_switch"),
@@ -106,6 +113,7 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresChatLiveRoomUsesCurrentTransportLink"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresSchemaComponentDependencies"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresWorldVisitApprovalIsConsumedByOneAdmission"),
+    (f"{SERVER_MODULE}/platform/backend", "TestPostgresPersonalPassageMovesRecoveryRecordWithSeat"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresDirectVisitExpiresAndRevokesWithFriendship"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresAdministratorOpensPlayableUsernameAccount"),
     (f"{SERVER_MODULE}/platform/backend", "TestPostgresPasswordRecoveryConsumesCodeAndRevokesSessions"),
@@ -129,6 +137,8 @@ if os.name == "nt":
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestSpatialQuestGuardCreditsBothPlayersAcrossCheckpoint"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresBeaconRecoversWholeFormation"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps/AutomaticRevivalSurvivesDeviceTakeover"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresWorldVisitApprovalMovesAcrossHostsAndPreservesOrigin"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresTutorialReentryRevivesAtHiddenStart"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresSpatialAccidentAndTimedRevival"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresDungeonPartyAdmissionAndReturn"))
@@ -140,6 +150,8 @@ if os.name == "nt":
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresSpatialDungeonEntryAndClear/mechanism_state"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresSpatialDungeonEntryAndClear/quest_clear_reward"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresSpatialCampaignTravelFormationAndBeacon"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresSpatialCampaignTravelFormationAndBeacon/RejectedFormationCommitKeepsLiveRoster"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPlanarBossTargetingKeepsEncounterWithoutAwardingKillCredit"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestExpeditionDetachedArrowHitsAfterRestoreAndSeatReuse"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestSpatialCampaignUsesFighterStatsAndIndependentActionCooldowns"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestSpatialWeaponSweepUsesTimedContactAndSurvivesReplay"))

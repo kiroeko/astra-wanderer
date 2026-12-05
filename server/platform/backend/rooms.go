@@ -779,6 +779,17 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 	} else if personal != nil {
 		return nil, ErrForbidden
 	}
+	complete := preparation.Complete
+	if personal != nil {
+		complete = func(ctx context.Context, tx *sql.Tx) error {
+			if preparation.Complete != nil {
+				if err := preparation.Complete(ctx, tx); err != nil {
+					return err
+				}
+			}
+			return r.recordPersonalReservationTx(ctx, tx, roomID, *personal, characters[0], onlineOwner)
+		}
+	}
 	if r.store != nil && r.directory == nil {
 		if err := r.store.requireRoomAccount(ctx, item.owner); err != nil {
 			return nil, err
@@ -871,7 +882,7 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 			}
 		}
 		claimStarted := time.Now()
-		err := seatError(r.directory.seats().ClaimPrepared(ctx, r.directory.seatAuthority(), roomID, members, preparation.Complete))
+		err := seatError(r.directory.seats().ClaimPrepared(ctx, r.directory.seatAuthority(), roomID, members, complete))
 		r.directoryMetrics.observePhase(seatClaimPhase, claimStarted, err)
 		if err != nil {
 			r.releaseAbsent(ctx, item.room, characters)
@@ -901,9 +912,9 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 		r.releaseAbsent(ctx, item.room, characters)
 		return nil, err
 	}
-	if r.directory == nil && preparation.Complete != nil {
+	if r.directory == nil && complete != nil {
 		_, err := InTx(ctx, r.store, func(tx *sql.Tx) (struct{}, error) {
-			return struct{}{}, preparation.Complete(ctx, tx)
+			return struct{}{}, complete(ctx, tx)
 		})
 		if err != nil {
 			work, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
@@ -912,20 +923,9 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 				_ = item.room.Leave(work, character.ID)
 			}
 			r.releaseAbsent(work, item.room, characters)
-			return nil, err
+			return nil, seatError(err)
 		}
 		preparationCompleted = true
-	}
-	if personal != nil {
-		if err := r.recordPersonalReservation(ctx, roomID, *personal, characters[0], onlineOwner); err != nil {
-			if !allHeld || errors.Is(err, ErrForbidden) || errors.Is(err, admission.ErrWorldOwnerOffline) {
-				work, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-				defer cancel()
-				_ = item.room.Leave(work, characters[0].ID)
-				r.releaseAbsent(work, item.room, characters)
-			}
-			return nil, err
-		}
 	}
 	r.mu.Lock()
 	if current, ok := r.items[roomID]; ok && current.room == item.room {

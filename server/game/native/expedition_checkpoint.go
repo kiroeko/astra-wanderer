@@ -36,6 +36,7 @@ type expeditionCheckpoint struct {
 	GuardStageRevision uint64             `json:",omitempty"`
 	WorldRank          exploration.WorldRank
 	Hits               []expeditionCheckpointHits  `json:",omitempty"`
+	BossEngaged        []expeditionCheckpointHits  `json:",omitempty"`
 	Guards             []expeditionCheckpointGuard `json:",omitempty"`
 	GuardActivations   guardActivations            `json:",omitzero"`
 	Residency          *expeditionResidencyImage   `json:",omitempty"`
@@ -85,9 +86,8 @@ func (e *expedition) SaveReplayState() ([]byte, error) {
 			Campaign:              e.campaign[index]}
 	}
 	saved.Completed = slices.Sorted(maps.Keys(e.completedGuards))
-	for _, guard := range slices.Sorted(maps.Keys(e.hits)) {
-		saved.Hits = append(saved.Hits, expeditionCheckpointHits{guard, slices.Sorted(maps.Keys(e.hits[guard]))})
-	}
+	saved.Hits = checkpointParticipants(e.hits)
+	saved.BossEngaged = checkpointParticipants(e.bossEngaged)
 	for _, guard := range slices.Sorted(maps.Keys(e.guardInstances)) {
 		saved.Guards = append(saved.Guards, expeditionCheckpointGuard{guard, e.guardInstances[guard]})
 	}
@@ -217,6 +217,32 @@ func (e *expedition) RestoreReplayState(data []byte) error {
 	return nil
 }
 
+func checkpointParticipants(participants map[netcode.ActorID]map[netcode.ActorID]struct{}) []expeditionCheckpointHits {
+	var saved []expeditionCheckpointHits
+	for _, guard := range slices.Sorted(maps.Keys(participants)) {
+		saved = append(saved, expeditionCheckpointHits{guard, slices.Sorted(maps.Keys(participants[guard]))})
+	}
+	return saved
+}
+
+func restoreParticipants(dst map[netcode.ActorID]map[netcode.ActorID]struct{}, items []expeditionCheckpointHits,
+	players map[netcode.ActorID]bool, validGuard func(netcode.ActorID) bool) error {
+	for _, item := range items {
+		if !validGuard(item.Guard) || dst[item.Guard] != nil {
+			return errors.New("invalid guard participation in expedition checkpoint")
+		}
+		participants := make(map[netcode.ActorID]struct{}, len(item.Players))
+		for _, actor := range item.Players {
+			if _, duplicate := participants[actor]; duplicate || !players[actor] {
+				return errors.New("invalid participant in expedition checkpoint")
+			}
+			participants[actor] = struct{}{}
+		}
+		dst[item.Guard] = participants
+	}
+	return nil
+}
+
 func (e *expedition) restoreExpeditionActors(saved expeditionCheckpoint) error {
 	players := make(map[netcode.ActorID]bool, len(saved.Seats))
 	for index, seat := range saved.Seats {
@@ -265,18 +291,11 @@ func (e *expedition) restoreExpeditionActors(saved expeditionCheckpoint) error {
 	for _, seat := range e.rewardSeats {
 		players[seat] = true
 	}
-	for _, item := range saved.Hits {
-		if !e.checkpointGuard(item.Guard) || e.hits[item.Guard] != nil {
-			return errors.New("invalid damage history in expedition checkpoint")
-		}
-		hits := make(map[netcode.ActorID]struct{}, len(item.Players))
-		for _, actor := range item.Players {
-			if _, duplicate := hits[actor]; duplicate || !players[actor] {
-				return errors.New("invalid damage participant in expedition checkpoint")
-			}
-			hits[actor] = struct{}{}
-		}
-		e.hits[item.Guard] = hits
+	if err := restoreParticipants(e.hits, saved.Hits, players, e.checkpointGuard); err != nil {
+		return err
+	}
+	if err := restoreParticipants(e.bossEngaged, saved.BossEngaged, players, e.layout.IsWorldBoss); err != nil {
+		return err
 	}
 	e.guardActivations = saved.GuardActivations
 	if err := e.guardActivations.restore(e.layout, saved.Tick, e.rate); err != nil {

@@ -167,6 +167,12 @@ func TestPostgresQuestRoomProjectionRecoversAfterInterruptedDelivery(t *testing.
 		delivered[2].Policy.Revision != delivered[1].Policy.Revision {
 		t.Fatalf("the replacement host did not reapply the same revision: %v, %v", delivered, err)
 	}
+	if err := s.applyQuestRoomProjection(ctx, pending[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := replacement.reconcileQuestRooms(ctx, rooms); err != nil || len(delivered) != 4 {
+		t.Fatalf("a late acknowledgment erased the replacement host's confirmation: %v, %v", delivered, err)
+	}
 
 	s.CloseQuestRoom = func(context.Context, string, string) error { return context.DeadlineExceeded }
 	if err := call(ctx, exitQuest, ""); !errors.Is(err, context.DeadlineExceeded) {

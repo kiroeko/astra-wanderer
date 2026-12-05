@@ -10,6 +10,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/roles"
+	"github.com/kiroeko/astra-wanderer/server/game/schedule"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -41,8 +42,8 @@ type Schedule struct {
 	GraceSeconds uint32    `json:"grace_seconds,omitempty"`
 }
 
-func (schedule *Schedule) Allows(at time.Time) bool {
-	return schedule == nil || !at.Before(schedule.OpensAt) && at.Before(schedule.EndsAt)
+func (s *Schedule) Allows(at time.Time) bool {
+	return s == nil || schedule.Contains(at, &s.OpensAt, &s.EndsAt)
 }
 
 func (schedule *Schedule) CloseAt() time.Time {
@@ -140,7 +141,7 @@ type CompileContent struct {
 
 // Compile validates the activity and builds its replayable simulation rules.
 func (d Rule) Compile(layout *exploration.Layout, content CompileContent) (*exploration.Layout, error) {
-	if d.Schedule != nil && (d.Schedule.OpensAt.IsZero() || !d.Schedule.EndsAt.After(d.Schedule.OpensAt)) {
+	if d.Schedule != nil && !schedule.Valid(&d.Schedule.OpensAt, &d.Schedule.EndsAt) {
 		return nil, fmt.Errorf("a dungeon schedule requires an opening and a later ending time")
 	}
 	if d.Quota != nil && (d.Quota.Count == 0 || d.Quota.Reset != "" && d.Quota.Reset != "daily" &&
@@ -158,11 +159,7 @@ func (d Rule) Compile(layout *exploration.Layout, content CompileContent) (*expl
 			return nil, fmt.Errorf("invalid dungeon entrance %q on map %q", entrance.Key, entrance.Map)
 		}
 		used[entrance.Key] = true
-		root := source.Key
-		if source.Parent != "" {
-			root = source.Parent
-		}
-		if !content.Permanent(root) {
+		if !content.Permanent(source.RootMap()) {
 			return nil, fmt.Errorf("dungeon entrance %q requires a permanent source map", entrance.Key)
 		}
 	}

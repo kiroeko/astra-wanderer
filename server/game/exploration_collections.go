@@ -9,7 +9,6 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/objectives"
-	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
@@ -118,34 +117,19 @@ func (s *Service) claimCollection(ctx context.Context, room string, caller ident
 			return postgres.ErrNotFound
 		}
 		awardsExperience = node.PlayerXP > 0
-		var catalog *exploration.CollisionCatalog
-		if layout.Spatial == nil {
-			catalog, err = layout.CollisionCatalog()
-			if err != nil {
-				return err
-			}
-		}
 		actor := place.member.Actor
-		inRange := grid.InView(actor, actor.Space, node.Position.X, node.Position.Z) &&
-			layout.CanInteractAt(actor, node.SpatialPoint(), node.Radius)
+		visible := grid.InView(actor, actor.Space, node.Position.X, node.Position.Z)
 		receipt, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (exploration.CollectionReceipt, error) {
 			profile, err := member.LockCharacter(ctx, tx)
 			if err != nil {
 				return exploration.CollectionReceipt{}, err
 			}
-			var opened map[string]bool
-			if node.RequiresMechanism != "" || catalog != nil && catalog.HasPuzzleDoors() || layout.HasSpatialDoors() {
-				opened, err = exploration.ReadOpenMechanisms(ctx, tx, place.worldID, place.mapKey)
-				if err != nil {
-					return exploration.CollectionReceipt{}, err
-				}
+			geometry, err := readPointInteraction(ctx, tx, layout, place.member, node.RequiresMechanism != "")
+			if err != nil {
+				return exploration.CollectionReceipt{}, err
 			}
-			reachable := inRange && (catalog == nil ||
-				catalog.InteractionSegmentClear(exploration.Point{X: actor.X, Z: actor.Z}, node.Position, opened))
-			if reachable && layout.Spatial != nil {
-				reachable = layout.SpatialInteractionClear(spatial.Point{X: actor.X, Y: actor.Y, Z: actor.Z}, node.SpatialPoint(), opened)
-			}
-			return s.claimCollectionTx(ctx, tx, place, profile, node, generation, reachable, opened)
+			reachable := visible && geometry.reachable(actor, node.SpatialPoint(), node.Radius)
+			return s.claimCollectionTx(ctx, tx, place, profile, node, generation, reachable, geometry.opened)
 		})
 		return err
 	})

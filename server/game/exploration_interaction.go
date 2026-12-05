@@ -16,48 +16,45 @@ type worldStateReader interface {
 
 func pointReachability(ctx context.Context, db worldStateReader, layout *exploration.Layout, member RoomObservation) (
 	func(netcode.ActorState, spatial.Point, int32) bool, error) {
-	if layout == nil {
-		return nil, postgres.ErrNotFound
-	}
-	reachable, err := interactionReachability(ctx, db, layout, member)
-	if err != nil {
-		return nil, err
-	}
-	return func(actor netcode.ActorState, point spatial.Point, radius int32) bool {
-		return layout.CanInteractAt(actor, point, radius) && reachable(actor, point)
-	}, nil
+	geometry, err := readPointInteraction(ctx, db, layout, member, false)
+	return geometry.reachable, err
 }
 
-// Capture immutable terrain and the monotonic door state. A delayed portal
-// recheck can reject a path if it missed a later unlock, but cannot open a
-// closed door. Range, health and the final actor pose are checked separately.
-func interactionReachability(ctx context.Context, db worldStateReader, layout *exploration.Layout,
-	member RoomObservation) (func(netcode.ActorState, spatial.Point) bool, error) {
-	if layout.Spatial != nil {
-		var opened map[string]bool
-		if member.Personal && layout.HasSpatialDoors() {
-			var err error
-			opened, err = exploration.ReadOpenMechanisms(ctx, db, member.WorldID, layout.Key)
-			if err != nil {
-				return nil, err
-			}
-		}
-		return func(actor netcode.ActorState, target spatial.Point) bool {
-			return layout.SpatialInteractionClear(spatial.Point{X: actor.X, Y: actor.Y, Z: actor.Z}, target, opened)
-		}, nil
+type pointInteraction struct {
+	layout *exploration.Layout
+	planar *exploration.CollisionCatalog
+	opened map[string]bool
+}
+
+// Capture the map and its door state together. A portal can then recheck the
+// final source pose in the room loop without doing database I/O on a tick.
+func readPointInteraction(ctx context.Context, db worldStateReader, layout *exploration.Layout, member RoomObservation,
+	needsMechanismState bool) (pointInteraction, error) {
+	if layout == nil {
+		return pointInteraction{}, postgres.ErrNotFound
 	}
-	catalog, err := layout.CollisionCatalog()
-	if err != nil {
-		return nil, err
-	}
-	var opened map[string]bool
-	if member.Personal && catalog.HasPuzzleDoors() {
-		if opened, err = exploration.ReadOpenMechanisms(ctx, db, member.WorldID, layout.Key); err != nil {
-			return nil, err
+	geometry := pointInteraction{layout: layout}
+	var err error
+	if layout.Spatial == nil {
+		geometry.planar, err = layout.CollisionCatalog()
+		if err != nil {
+			return pointInteraction{}, err
 		}
 	}
-	return func(actor netcode.ActorState, target spatial.Point) bool {
-		return catalog.InteractionSegmentClear(exploration.Point{X: actor.X, Z: actor.Z},
-			exploration.Point{X: target.X, Z: target.Z}, opened)
-	}, nil
+	if member.Personal && (needsMechanismState || layout.HasSpatialDoors() || geometry.planar != nil && geometry.planar.HasPuzzleDoors()) {
+		geometry.opened, err = exploration.ReadOpenMechanisms(ctx, db, member.WorldID, layout.Key)
+	}
+	return geometry, err
+}
+
+func (geometry pointInteraction) reachable(actor netcode.ActorState, point spatial.Point, radius int32) bool {
+	return geometry.layout.CanInteractAt(actor, point, radius) && geometry.pathClear(actor, point)
+}
+
+func (geometry pointInteraction) pathClear(actor netcode.ActorState, point spatial.Point) bool {
+	if geometry.planar == nil {
+		return geometry.layout.SpatialInteractionClear(spatial.Point{X: actor.X, Y: actor.Y, Z: actor.Z}, point, geometry.opened)
+	}
+	return geometry.planar.InteractionSegmentClear(exploration.Point{X: actor.X, Z: actor.Z},
+		exploration.Point{X: point.X, Z: point.Z}, geometry.opened)
 }

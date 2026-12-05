@@ -155,8 +155,10 @@ func (w *formationExpedition) recoverAtBeacons(players []netcode.PlayerInput, fr
 			if fighter.health >= fighter.maxHealth {
 				continue
 			}
-			_, protected := w.layout.RevivalAt(exploration.Point{X: fighter.x, Z: fighter.z}, w.beaconUnlocks)
-			if !protected {
+			if !combat.BeaconProtection(close, index != active, func() bool {
+				_, protected := w.layout.RevivalAt(exploration.Point{X: fighter.x, Z: fighter.z}, w.beaconUnlocks)
+				return protected
+			}) {
 				continue
 			}
 			health := w.lib.recoverExpeditionPlayer(w.handle, index, fighter.maxHealth-fighter.health)

@@ -101,6 +101,43 @@ func TestPostgresSpatialCampaignTravelFormationAndBeacon(t *testing.T) {
 	room, worldID := entry.Grant.Room.ID, entry.Grant.Room.WorldID
 	base := "/v1/rooms/" + room
 	link, conn, welcome := joinCampaignFixture(t, ctx, client, entry.Grant, nil)
+	t.Run("RejectedFormationCommitKeepsLiveRoster", func(t *testing.T) {
+		if _, err := store.DB().ExecContext(ctx, `CREATE FUNCTION reject_test_formation_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN
+				RAISE EXCEPTION 'rejected formation commit';
+			END; $$;
+			CREATE CONSTRAINT TRIGGER reject_test_formation_commit AFTER UPDATE ON player_saves
+			DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.formation_revision > OLD.formation_revision)
+			EXECUTE FUNCTION reject_test_formation_commit()`); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if _, err := store.DB().ExecContext(ctx, `DROP TRIGGER reject_test_formation_commit ON player_saves;
+				DROP FUNCTION reject_test_formation_commit()`); err != nil {
+				t.Error(err)
+			}
+		}()
+		fixture.call(t, http.MethodPut, base+"/formation", token,
+			map[string]any{"character_id": owner.character, "formation_id": team.ID}, nil, http.StatusInternalServerError)
+		sendUDP(t, link, conn, &wire.Packet{Body: &wire.Packet_Move{Move: &wire.Move{
+			Epoch: welcome.Baseline.Epoch, Sequence: 1, Position: &wire.SpatialPosition{X: spawn.X, Y: spawn.Y, Z: spawn.Z},
+		}}})
+		state := waitForUDP(t, ctx, link, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(packet *wire.Packet) bool {
+			return packet.GetSnapshot().GetLastMoveSequence() >= 1
+		}).GetSnapshot()
+		actor := controlledFixtureActor(state)
+		active := combat.ReadView(netcode.ActorState{Data: actor.GetData()}).GetCharacterId()
+		if active != owner.character || state.GetControlledActorId() != welcome.Baseline.GetControlledActorId() {
+			t.Fatalf("rolled back selection changed the live fighter to %q", active)
+		}
+		var presets []formations.Preset
+		fixture.call(t, http.MethodGet, "/v1/player-save/formations", token, nil, &presets, http.StatusOK)
+		if !slices.ContainsFunc(presets, func(p formations.Preset) bool {
+			return p.Active && slices.Equal(p.Characters, []string{owner.character})
+		}) {
+			t.Fatalf("rolled back selection changed the saved roster: %+v", presets)
+		}
+	})
 	fixture.call(t, http.MethodPut, base+"/formation", token,
 		map[string]any{"character_id": owner.character, "formation_id": team.ID}, &team, http.StatusOK)
 	if !team.Active {
@@ -139,10 +176,10 @@ func TestPostgresSpatialCampaignTravelFormationAndBeacon(t *testing.T) {
 		fighter := combat.ReadView(netcode.ActorState{Data: actor.Data})
 		return fighter.CharacterId == alt.ID && fighter.Health == 205 && fighter.MaxHealth == 205
 	})
-	moveDungeonSpatial(t, ctx, link, conn, welcome, 1, spatial.Point{X: portal.X})
+	moveDungeonSpatial(t, ctx, link, conn, welcome, 2, spatial.Point{X: portal.X})
 	fixture.call(t, http.MethodPost, base+"/portals/sanctum", token, ownerInput, nil, http.StatusConflict, "wrong-height")
-	moveDungeonSpatial(t, ctx, link, conn, welcome, 2, spawn)
-	moveDungeonSpatial(t, ctx, link, conn, welcome, 3, mechanism)
+	moveDungeonSpatial(t, ctx, link, conn, welcome, 3, spawn)
+	moveDungeonSpatial(t, ctx, link, conn, welcome, 4, mechanism)
 
 	world := "/v1/personal-worlds/" + worldID
 	giveFixtureVisitAccess(t, ctx, store, progression.DefaultRules().ExperienceThresholds[4], owner.session.ID, guest.session.ID)
@@ -175,9 +212,9 @@ func TestPostgresSpatialCampaignTravelFormationAndBeacon(t *testing.T) {
 		t.Fatalf("wrong shared mechanism receipt: %+v", opened)
 	}
 	moveDungeonSpatial(t, ctx, guestLink, guestConn, guestWelcome, 3, portal)
-	moveDungeonSpatial(t, ctx, link, conn, welcome, 4, portal)
+	moveDungeonSpatial(t, ctx, link, conn, welcome, 5, portal)
 	firing := waitForUDP(t, ctx, link, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(packet *wire.Packet) bool {
-		return packet.GetSnapshot().GetLastMoveSequence() >= 4
+		return packet.GetSnapshot().GetLastMoveSequence() >= 5
 	}).GetSnapshot()
 	shoot := binary.LittleEndian.AppendUint32(nil, 1000)
 	shoot = binary.LittleEndian.AppendUint64(shoot, 0)

@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
 
+	rewardexchange "github.com/kiroeko/astra-wanderer/server/game/rewards"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/game/stamina"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
@@ -65,13 +67,15 @@ func RecordBossRewardsTx(ctx context.Context, tx *sql.Tx, rewards GuardRewards) 
 		}
 		// Anchor the window to opening the station, including delayed delivery.
 		// An empty roster closes at once and still gets the post-fight delay.
-		var closesAt time.Time
-		if err := tx.QueryRowContext(ctx, `UPDATE world_boss_rewards SET expires_at=clock_timestamp()+$2::integer*INTERVAL '1 second'
-			WHERE id=$1 RETURNING expires_at`, station, int(BossRewardLifetime/time.Second)).Scan(&closesAt); err != nil {
+		opened, closesAt, err := rewardexchange.ClaimWindowTx(ctx, tx, BossRewardLifetime, time.Time{}, time.Time{})
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE world_boss_rewards SET expires_at=$2 WHERE id=$1`, station, closesAt); err != nil {
 			return err
 		}
 		if eligible == 0 {
-			closesAt = closesAt.Add(-BossRewardLifetime)
+			closesAt = opened
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO exploration_guard_refreshes AS spawn
 			(world_id,map_key,spawn_key,defeated_at,ready_at,boss_reward_id,boss_defeat_room,boss_defeat_tick,boss_ordinal)
@@ -169,23 +173,18 @@ func ClaimBossRewardTx(ctx context.Context, tx *sql.Tx, writer assets.Writer, sc
 	if err := checkInteraction(station); err != nil {
 		return BossRewardStation{}, err
 	}
-	if err := staminaRules.SpendTx(ctx, tx, account, station.Reward.StaminaCost); err != nil {
-		return BossRewardStation{}, err
-	}
-	if cost := station.Reward.Cost; cost != nil {
-		spent, err := writer.Spend(ctx, assets.GoldCurrency, "boss-exchange", id, cost.Currencies, cost.Item)
-		if err != nil {
-			return BossRewardStation{}, err
-		}
-		if !spent {
-			return BossRewardStation{}, ErrBossRewardCost
-		}
-	}
 	items := make([]assets.ItemStack, 0, len(station.Reward.Items))
 	for _, item := range station.Reward.Items {
 		items = append(items, assets.ItemStack{Key: item.Item, Quantity: item.Quantity})
 	}
-	delivery, err := writer.DeliverReward(ctx, assets.GoldCurrency, "boss-reward", id, nil, items)
+	exchange := rewardexchange.Exchange{Source: "boss", Receipt: id, Stamina: station.Reward.StaminaCost, Items: items}
+	if cost := station.Reward.Cost; cost != nil {
+		exchange.Cost = rewardexchange.Cost{Currencies: cost.Currencies, Item: cost.Item}
+	}
+	delivery, err := rewardexchange.RedeemTx(ctx, tx, writer, staminaRules, account, exchange)
+	if errors.Is(err, rewardexchange.ErrCostUnavailable) {
+		return BossRewardStation{}, ErrBossRewardCost
+	}
 	if err != nil {
 		return BossRewardStation{}, err
 	}

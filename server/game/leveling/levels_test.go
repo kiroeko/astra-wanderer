@@ -1,10 +1,30 @@
 package leveling
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
+
+func TestPlanUpgradeSettlesLevelsGoldAndChangeTogether(t *testing.T) {
+	prices := DefaultPrices(20, 3, true)
+	materials := []Material{{Key: "experience", Experience: 4}}
+	start := Progress{Level: 1, Experience: 5}
+	if _, ok := start.PlanUpgrade(prices, 10, 12, materials); ok {
+		t.Fatal("an upgrade was offered without enough experience for one level")
+	}
+	got, ok := start.PlanUpgrade(prices, 10, 46, materials)
+	if !ok || got.Progress != (Progress{Level: 3, Experience: 6}) ||
+		got.Gold != 7 || got.Experience != 46 || len(got.Change) != 0 {
+		t.Fatalf("wrong result before the cap: %+v", got)
+	}
+	got, ok = start.PlanUpgrade(prices, 3, 46, materials)
+	if !ok || got.Progress != (Progress{Level: 3}) || got.Gold != 7 || got.Experience != 40 ||
+		!slices.Equal(got.Change, []assets.ItemStack{{Key: "experience", Quantity: 1}}) {
+		t.Fatalf("wrong result with capped levels and rounded-down change: %+v", got)
+	}
+}
 
 func TestExperienceChangeFitsTheMaterialStacks(t *testing.T) {
 	materials := []Material{

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
-	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 const RevivalPassageKey = ".revive"
@@ -250,13 +249,6 @@ func UnlockRevivalPoint(state json.RawMessage, mode, point string, at time.Time)
 		return nil, err
 	}
 	return json.Marshal(fields)
-}
-
-func (m *Layout) CanTouchBeacon(point RevivalPoint, actor netcode.ActorState) bool {
-	if m.Spatial != nil {
-		return m.Spatial.CanInteract(spatial.Point{X: actor.X, Y: actor.Y, Z: actor.Z}, point.SpatialPoint(), actor.Space, point.Radius)
-	}
-	return point.Nearby(Point{X: actor.X, Z: actor.Z})
 }
 
 func (m *Layout) UsesWorldRank() bool {

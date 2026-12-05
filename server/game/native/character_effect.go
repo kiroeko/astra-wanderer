@@ -13,8 +13,11 @@ import (
 func (w *spatialExpedition) spatialRevivalEffect(raw []byte) netcode.RoomSignalResult {
 	command, valid := combat.DecodeRevivalEffectCommand(raw)
 	seat := w.state.Seats[command.Seat]
-	if !valid || seat == nil || seat.Formation == nil || w.state.Dungeon != nil {
+	if !valid || w.state.Dungeon != nil {
 		return netcode.RoomSignalResult{Rejected: true}
+	}
+	if seat == nil || seat.Formation == nil {
+		return combat.ProjectionSeatGone()
 	}
 	form := seat.Formation
 	if command.Revision != 0 && command.Revision <= form.Revision {
@@ -35,7 +38,7 @@ func (w *spatialExpedition) spatialRevivalEffect(raw []byte) netcode.RoomSignalR
 		form.Revision = command.Revision
 		return netcode.RoomSignalResult{}
 	}
-	if form.Growth.Held(w.state.Tick) || seat.Revival.Accident != "" || !command.InCombat && w.guardThreatens(command.Seat) {
+	if !form.Hold.Allows(w.state.Tick, seat.Revival.Accident != "", w.guardThreatens(command.Seat), command.InCombat) {
 		return netcode.RoomSignalResult{Rejected: true}
 	}
 	progress := combat.FormationProgress{ID: form.ID, Revision: form.Revision, Active: form.Bodies[form.Active].ID,
@@ -50,8 +53,11 @@ func (w *spatialExpedition) spatialRevivalEffect(raw []byte) netcode.RoomSignalR
 func (w *formationExpedition) planarRevivalEffect(raw []byte, tick netcode.Tick) (netcode.RoomSignalResult, error) {
 	command, valid := combat.DecodeRevivalEffectCommand(raw)
 	form := w.forms[command.Seat]
-	if !valid || form == nil || w.layout.Home || w.dungeon != nil {
+	if !valid || w.layout.Home || w.dungeon != nil {
 		return netcode.RoomSignalResult{Rejected: true}, nil
+	}
+	if form == nil {
+		return combat.ProjectionSeatGone(), nil
 	}
 	if command.Revision != 0 && command.Revision <= form.Revision {
 		return netcode.RoomSignalResult{}, nil
@@ -70,8 +76,7 @@ func (w *formationExpedition) planarRevivalEffect(raw []byte, tick netcode.Tick)
 		form.Revision = command.Revision
 		return netcode.RoomSignalResult{}, nil
 	}
-	if form.Growth.Held(tick) || form.Revival.Accident != "" ||
-		!command.InCombat && form.LastCombat != 0 && tick-form.LastCombat <= 5*netcode.Tick(w.rate) {
+	if !form.Hold.Allows(tick, form.Revival.Accident != "", w.formationInCombat(form, tick), command.InCombat) {
 		return netcode.RoomSignalResult{Rejected: true}, nil
 	}
 	progress := combat.FormationProgress{ID: form.ID, Revision: form.Revision, Active: form.Active, Slots: form.Slots,

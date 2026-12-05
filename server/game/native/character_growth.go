@@ -13,13 +13,16 @@ func (w *spatialExpedition) updateSpatialGrowth(raw []byte) netcode.RoomSignalRe
 	rejected := netcode.RoomSignalResult{Rejected: true}
 	command, valid := combat.DecodeGrowthCommand(raw)
 	seat := w.state.Seats[command.Seat]
-	if !valid || w.state.Dungeon != nil || seat == nil || seat.Formation == nil {
+	if !valid || w.state.Dungeon != nil {
 		return rejected
+	}
+	if seat == nil || seat.Formation == nil {
+		return combat.ProjectionSeatGone()
 	}
 	form := seat.Formation
 	switch command.Phase {
 	case "prepare":
-		if form.Growth.Held(w.state.Tick) || seat.Revival.Accident != "" || w.guardThreatens(command.Seat) ||
+		if !form.Hold.Allows(w.state.Tick, seat.Revival.Accident != "", w.guardThreatens(command.Seat), false) ||
 			slices.ContainsFunc(form.Bodies, func(body spatialFormationBody) bool { return body.WithdrawUntil != 0 }) {
 			return rejected
 		}
@@ -33,25 +36,25 @@ func (w *spatialExpedition) updateSpatialGrowth(raw []byte) netcode.RoomSignalRe
 		}
 		result := combat.GrowthResult(snapshot)
 		if !result.Rejected {
-			form.Growth = &combat.GrowthLease{Token: command.Token, Until: w.state.Tick + 5*netcode.Tick(w.config.TicksPerSecond)}
+			form.Hold = combat.HoldFormation(command.Token, w.state.Tick, w.config.TicksPerSecond)
 		}
 		return result
 	case "release":
-		if form.Growth != nil && form.Growth.Token == command.Token {
-			form.Growth = nil
+		if form.Hold.Matches(command.Token) {
+			form.Hold = nil
 		}
 	case "apply":
 		if w.validateFormationProjectiles(command.Formation) != nil {
 			return rejected
 		}
 		if command.Formation.Revision <= form.Revision {
-			if form.Growth != nil && form.Growth.Token == command.Token {
-				form.Growth = nil
+			if form.Hold.Matches(command.Token) {
+				form.Hold = nil
 			}
 			return netcode.RoomSignalResult{}
 		}
-		if form.Growth.Held(w.state.Tick) && form.Growth.Token != command.Token {
-			return netcode.RoomSignalResult{Rejected: true, Payload: []byte("busy")}
+		if form.Hold.Held(w.state.Tick) && !form.Hold.Matches(command.Token) {
+			return netcode.RoomSignalResult{Rejected: true, Payload: []byte(combat.ProjectionBusy)}
 		}
 		if command.Formation.ID != form.ID || !slices.EqualFunc(form.Bodies, command.Formation.Members,
 			func(body spatialFormationBody, member combat.FormationMember) bool { return body.ID == member.ID }) {
@@ -77,8 +80,8 @@ func (w *spatialExpedition) updateSpatialGrowth(raw []byte) netcode.RoomSignalRe
 			}
 		}
 		form.Revision = command.Formation.Revision
-		if form.Growth != nil && form.Growth.Token == command.Token {
-			form.Growth = nil
+		if form.Hold.Matches(command.Token) {
+			form.Hold = nil
 		}
 	}
 	return netcode.RoomSignalResult{}
@@ -88,19 +91,19 @@ func (w *formationExpedition) updatePlanarGrowth(raw []byte, input *netcode.Tick
 	rejected := netcode.RoomSignalResult{Rejected: true}
 	command, valid := combat.DecodeGrowthCommand(raw)
 	form := w.forms[command.Seat]
-	if !valid || w.dungeon != nil || form == nil {
+	if !valid || w.dungeon != nil {
 		return rejected, nil
+	}
+	if form == nil {
+		return combat.ProjectionSeatGone(), nil
 	}
 	switch command.Phase {
 	case "prepare":
-		if form.Growth.Held(input.Tick) || form.LastCombat != 0 && input.Tick-form.LastCombat <= 5*netcode.Tick(w.rate) {
+		if !form.Hold.Allows(input.Tick, form.Revival.Accident != "", w.formationInCombat(form, input.Tick), false) || w.formationWithdrawing(form) {
 			return rejected, nil
 		}
 		snapshot := combat.GrowthSnapshot{ID: form.ID, Active: form.Active, Slots: slices.Clone(form.Slots), Health: make(map[string]int32)}
 		for id, body := range form.Fighters {
-			if body.Actor != 0 && (body.ExitAfter != 0 || w.hasPendingEffects(body.Actor)) {
-				return rejected, nil
-			}
 			health := *body.Profile.Attributes.Effective().MaxHealth
 			if index := slices.Index(w.players, body.Actor); body.Actor != 0 && index >= 0 {
 				health = w.fighters[index].health
@@ -111,22 +114,22 @@ func (w *formationExpedition) updatePlanarGrowth(raw []byte, input *netcode.Tick
 		}
 		result := combat.GrowthResult(snapshot)
 		if !result.Rejected {
-			form.Growth = &combat.GrowthLease{Token: command.Token, Until: input.Tick + 5*netcode.Tick(w.rate)}
+			form.Hold = combat.HoldFormation(command.Token, input.Tick, w.rate)
 		}
 		return result, nil
 	case "release":
-		if form.Growth != nil && form.Growth.Token == command.Token {
-			form.Growth = nil
+		if form.Hold.Matches(command.Token) {
+			form.Hold = nil
 		}
 	case "apply":
 		if command.Formation.Revision <= form.Revision {
-			if form.Growth != nil && form.Growth.Token == command.Token {
-				form.Growth = nil
+			if form.Hold.Matches(command.Token) {
+				form.Hold = nil
 			}
 			return netcode.RoomSignalResult{}, nil
 		}
-		if form.Growth.Held(input.Tick) && form.Growth.Token != command.Token {
-			return netcode.RoomSignalResult{Rejected: true, Payload: []byte("busy")}, nil
+		if form.Hold.Held(input.Tick) && !form.Hold.Matches(command.Token) {
+			return netcode.RoomSignalResult{Rejected: true, Payload: []byte(combat.ProjectionBusy)}, nil
 		}
 		if command.Formation.ID != form.ID || !slices.EqualFunc(form.Slots, command.Formation.Members,
 			func(id string, member combat.FormationMember) bool { return id == member.ID }) {
@@ -138,12 +141,12 @@ func (w *formationExpedition) updatePlanarGrowth(raw []byte, input *netcode.Tick
 			return rejected, nil
 		}
 		if w.hasPendingEffects(current.Actor) || w.next >= ArenaNPC {
-			return netcode.RoomSignalResult{Rejected: true, Payload: []byte("busy")}, nil
+			return netcode.RoomSignalResult{Rejected: true, Payload: []byte(combat.ProjectionBusy)}, nil
 		}
 		for _, member := range command.Formation.Members {
 			body := form.Fighters[member.ID]
 			if body != current && body.Actor != 0 {
-				return netcode.RoomSignalResult{Rejected: true, Payload: []byte("busy")}, nil
+				return netcode.RoomSignalResult{Rejected: true, Payload: []byte(combat.ProjectionBusy)}, nil
 			}
 		}
 		spawn := &combat.SpawnPosition{X: w.fighters[index].x, Z: w.fighters[index].z}
@@ -182,8 +185,8 @@ func (w *formationExpedition) updatePlanarGrowth(raw []byte, input *netcode.Tick
 			return rejected, err
 		}
 		form.Revision = command.Formation.Revision
-		if form.Growth != nil && form.Growth.Token == command.Token {
-			form.Growth = nil
+		if form.Hold.Matches(command.Token) {
+			form.Hold = nil
 		}
 	}
 	return netcode.RoomSignalResult{}, nil

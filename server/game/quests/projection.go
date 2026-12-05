@@ -10,6 +10,7 @@ type RoomProjection struct {
 	Generation    int64
 	Activity      []byte
 	Retire        bool
+	appliedHost   sql.NullString
 }
 
 func QueueProjectionTx(ctx context.Context, tx *sql.Tx, room, account string, activity []byte, retire bool) (RoomProjection, error) {
@@ -32,7 +33,7 @@ func RetirementPending(ctx context.Context, db RowReader, room, account string) 
 }
 
 func PendingProjections(ctx context.Context, db *sql.DB, rooms []string, host string) ([]RoomProjection, error) {
-	rows, err := db.QueryContext(ctx, `SELECT room_id, account_id, generation, activity, retire
+	rows, err := db.QueryContext(ctx, `SELECT room_id, account_id, generation, activity, retire, applied_host
 		FROM player_quest_room_projections WHERE room_id=ANY($1::varchar[]) AND applied_host IS DISTINCT FROM $2
 		AND retry_after<=statement_timestamp() ORDER BY retry_after, generation LIMIT 32`, rooms, host)
 	if err != nil {
@@ -42,7 +43,7 @@ func PendingProjections(ctx context.Context, db *sql.DB, rooms []string, host st
 	var result []RoomProjection
 	for rows.Next() {
 		var p RoomProjection
-		if err := rows.Scan(&p.Room, &p.Account, &p.Generation, &p.Activity, &p.Retire); err != nil {
+		if err := rows.Scan(&p.Room, &p.Account, &p.Generation, &p.Activity, &p.Retire, &p.appliedHost); err != nil {
 			return nil, err
 		}
 		result = append(result, p)
@@ -53,14 +54,16 @@ func PendingProjections(ctx context.Context, db *sql.DB, rooms []string, host st
 // Keep the desired state so a different host can replay it after recovery.
 func AcknowledgeProjection(ctx context.Context, db *sql.DB, p RoomProjection, host string) error {
 	_, err := db.ExecContext(ctx, `UPDATE player_quest_room_projections SET applied_host=$4
-		WHERE room_id=$1 AND account_id=$2 AND generation=$3`, p.Room, p.Account, p.Generation, host)
+		WHERE room_id=$1 AND account_id=$2 AND generation=$3 AND applied_host IS NOT DISTINCT FROM $5`,
+		p.Room, p.Account, p.Generation, host, p.appliedHost)
 	return err
 }
 
 func RetryProjection(ctx context.Context, db *sql.DB, p RoomProjection, host string) error {
 	_, err := db.ExecContext(ctx, `UPDATE player_quest_room_projections
 		SET retry_after=clock_timestamp()+interval '3 seconds' WHERE room_id=$1 AND account_id=$2 AND generation=$3
-		AND applied_host IS DISTINCT FROM $4`, p.Room, p.Account, p.Generation, host)
+		AND applied_host IS DISTINCT FROM $4 AND applied_host IS NOT DISTINCT FROM $5`,
+		p.Room, p.Account, p.Generation, host, p.appliedHost)
 	return err
 }
 

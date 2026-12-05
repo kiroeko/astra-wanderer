@@ -2,6 +2,7 @@ package game
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -14,11 +15,15 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/quests"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
+
+var errFormationPublication = &httpapi.HTTPError{Status: http.StatusServiceUnavailable, Code: "formation_publication_pending",
+	Message: "the formation was saved and is being applied to the room"}
 
 func (s *Service) savedFormations() formations.Service {
 	return formations.New(s.Store.DB(), s.HasFormationSeat, func(ctx context.Context, tx *sql.Tx, account string, preset formations.Preset) error {
@@ -47,16 +52,17 @@ func (s *Service) applyRoomFormation(w http.ResponseWriter, r *http.Request, use
 	if s.SignalRoom == nil || s.Exploration == nil {
 		return postgres.ErrNotFound
 	}
-	// Once queued, the authority may apply the edit even if the HTTP client
-	// leaves. Give the applied lineup time to commit in the same request.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
 	defer cancel()
 	var selected formations.Preset
-	err := s.Exploration.WithMember(r.PathValue("room"), user, input.Seat, func(seat ExplorationSeat) error {
+	err := s.Exploration.WithMemberTransition(ctx, r.PathValue("room"), user, input.Seat, func(seat ExplorationSeat) error {
 		member := seat.Observation()
 		if !member.HasActor || member.Actor.ControlledBy == 0 {
 			return formations.ErrLocked
 		}
+		var projection formations.RoomProjection
+		edit := combat.FormationEdit{Phase: combat.FormationPrepare, Seat: member.Actor.ControlledBy, Token: rand.Text()}
+		var preparing bool
 		var err error
 		selected, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (formations.Preset, error) {
 			if _, err := seat.LockCharacter(ctx, tx); err != nil {
@@ -94,30 +100,44 @@ func (s *Service) applyRoomFormation(w http.ResponseWriter, r *http.Request, use
 			if err != nil {
 				return formations.Preset{}, err
 			}
-			payload, err := json.Marshal(combat.FormationEdit{Seat: member.Actor.ControlledBy, Formation: admission})
-			if err != nil {
-				return formations.Preset{}, err
-			}
-			result, err := s.SignalRoom(ctx, member.ID, combat.EditFormationSignal, payload)
+			edit.Formation, preparing = admission, true
+			result, err := s.signalFormationEdit(ctx, member.ID, edit)
 			if errors.Is(err, netcode.ErrSignalRejected) || errors.Is(err, netcode.ErrSignalUnsupported) {
 				return formations.Preset{}, formations.ErrLocked
 			}
 			if err != nil {
 				return formations.Preset{}, err
 			}
-			progress := combat.FormationProgress{ID: selected.ID, Slots: selected.Characters, Active: string(result), Revision: admission.Revision}
-			if current, err := formations.ApplyRoomTx(ctx, tx, user.ID, progress); err != nil || !current {
-				if err == nil {
-					err = postgres.ErrConflict
-				}
+			edit.Phase, edit.Formation.Active = combat.FormationApply, string(result)
+			if err := formations.CommitRoomEditTx(ctx, tx, user.ID, selected, edit.Formation.Active, admission.Revision); err != nil {
 				return formations.Preset{}, err
 			}
+			projection, err = formations.QueueProjectionTx(ctx, tx, member.ID, user.ID, admission.Revision, combat.EditFormationSignal, edit)
 			selected.Active = true
-			return selected, nil
+			return selected, err
 		})
-		return err
+		apply, finish := context.WithTimeout(context.WithoutCancel(ctx), 1500*time.Millisecond)
+		defer finish()
+		if err != nil {
+			if preparing {
+				_, _ = s.signalFormationEdit(apply, member.ID, combat.FormationEdit{Phase: combat.FormationRelease, Seat: edit.Seat, Token: edit.Token})
+			}
+			return err
+		}
+		if err := s.applyFormationProjection(apply, s.Store.DB(), projection); err != nil {
+			return errFormationPublication
+		}
+		return nil
 	})
 	return httpjson.OK(w, selected, err)
+}
+
+func (s *Service) signalFormationEdit(ctx context.Context, room string, edit combat.FormationEdit) ([]byte, error) {
+	payload, err := json.Marshal(edit)
+	if err != nil {
+		return nil, err
+	}
+	return s.SignalRoom(ctx, room, combat.EditFormationSignal, payload)
 }
 
 func formationLead(formation formations.Preset, current string) string {

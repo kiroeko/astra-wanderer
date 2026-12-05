@@ -64,9 +64,9 @@
 
 待补的服务端实现和验收见[最新差异](../server/REQUIREMENTS_GAPS.md#规则确认后的实现差异)。
 
-## 待合并的服务端规则
+## 合并范围与原验收条件
 
-以 `983be691` 的现行需求、玩家入口和负责判定或写入的源码为准。有两条以上现有路径重复承担同一条已确认的规则，且收拢后可用现有玩法场景验收的，列为实施项。反向复核发现了第 09、10 项，并细化了前八项的边界。首发的服务端差异和待定内容见[核对清单](../server/REQUIREMENTS_GAPS.md#规则确认后的实现差异)。
+以下保留 `983be691` 后审计时发现的重复规则及验收条件。反向复核发现了第 09、10 项，并细化了前八项的边界。实施结果见[服务端合并验收](#服务端合并验收)。首发的其余服务端差异见[核对清单](../server/REQUIREMENTS_GAPS.md#规则确认后的实现差异)。
 
 | 条目 | 共用判定或用例 | 验收条件 |
 | --- | --- | --- |
@@ -83,7 +83,7 @@
 
 有请求键的写入沿用共用回执口径。调用方确认身份、作用域和参数。同键同参返回原结果，同键异参拒绝。进度、相关资产、领域结果和成功回执在原事务提交。发生失败时检查事务回滚，已提交后的通知失败检查补投。[玩法回执](../../server/game/action_receipts_postgres_test.go) · [食物回执](../../server/game/food_postgres_test.go) · [资产交付](../../server/platform/services/economy/assets/delivery.go)
 
-### 逐模块核对
+### 实施前逐模块核对
 
 | 领域 | 已共用的规则及本轮发现 |
 | --- | --- |
@@ -97,7 +97,7 @@
 | 背包、邮件、领奖体力、商城 | 库存、流水、整份奖励、溢出邮件及附件领取已有共同资产实现，Boss 和秘境使用同一账号体力。重复集中在可组合的兑换结算和开放时间，见 03、04。[资产交付](../../server/platform/services/economy/assets/delivery.go) · [体力](../../server/game/stamina/stamina.go) · [商城](../../server/game/shop/shop.go) |
 | 家园 | 沿用场景来访、资产、好感经验和已解锁资料的接口。家具来源及来访结束时的转赠由家园维护。复用点位检查时用家园自己的交互条件，开放按已确认的版本计划。[家园](HOME.md) · [家具](../../server/game/home/furniture.go) |
 
-### 反向复核与收口条件
+### 实施前反向复核
 
 - **从真实入口回查需求。** 在 26 个玩法源码中查到 84 处带明确 HTTP 方法的注册语句，含运营资料卡、家园和试验玩法。动态路由、账号、好友和房间入口沿 Astra 的装配核对。另从 GNS 动作、房间入席和检查点、战果消费、计时任务及账号导入和清理逆向核对，避免把恢复路径算成普通请求的测试覆盖。[玩法路由](../../server/game/http_routes.go#L32) · [生产装配](../../server/cmd/astra/main.go#L294) · [后台任务](../../server/cmd/astra/main.go#L462) · [战果消费](../../server/game/expedition_settlement.go)
 - **从数据反查写入边界。** 当前玩法 v1 有 56 张表，49 张已列入表级写入归属测试。另 7 张逐一定位写入者。其中 `player_saves` 由场景、配队、等级与任务维护各自字段，其余是 `character_growth_actions`、`farm_actions`、`player_character_buffs`、`player_food_actions`、`player_formation_room_projections` 和 `player_level_milestones`。随相关改动给新增或迁移的写入口补归属检查，账号清理及同一事务的领域协作照常覆盖。[玩法建表](../../server/game/migrations/00001_initial.sql) · [写入归属](../../server/platform/core/ownership_test.go#L19) · [存档职责](../server/GAMEPLAY_MODULES.md#跨模块用例)
@@ -110,4 +110,28 @@
 | 08 改出战编队 | 沿三维配队联测使用 `PUT /v1/rooms/{room}/formation`，以测试库的延迟约束触发器拒绝提交更高的编队修订。HTTP 返回 500，GNS 快照已有新操控角色，PostgreSQL 还保留旧编队。[房间确认与存档顺序](../../server/game/formation_http.go#L86) |
 | 09 跨图复活 | 沿跨图复活联测触发访客自动复活。目标图已经签票，玩家尚未入场时模拟第二台设备登录并确认接管。旧设备被拒，新会话查询 `/v1/player-save/revival` 得到 404，数据库仍把有效记录挂在旧会话。平台席位接管能找到同一目标房，并用 GNS 确认抵达原信标。[复活票查询](../../server/game/scene/revival_store.go#L27) · [设备席位接管](../../server/platform/backend/game_device_handoff.go#L49) |
 
-当前十项可作为已定服务端规则的实施清单。结项时重新从装配、原生入口和写入表核对实际调用路径，给未采用共用入口的同类路径标注仍然有效的玩法差异或补进清单。正式地图、角色及装备内容按其发布配置继续验收。[发行验收](../server/FIRST_RELEASE.md#发行验收)
+## 服务端合并验收
+
+| 条目 | 运行入口和已验证的结果 |
+| --- | --- |
+| 01 主世界归属与独处 | 主线、突破、食物、存档、任务回程及秘境入口使用同一主世界归属。改档复用访客检查，范围为账号涉及的全部主世界。房间最终绑定来访与席位认领共用事务，并与开始主线锁定同一世界。PostgreSQL 双事务实际等待锁，覆盖主线先提交、附图访客预留先提交，以及释放席位后重试。[地图归属](../../server/game/scene/landing.go) · [席位绑定](../../server/platform/services/rooms/admission/visits.go) · [并发回归](../../server/game/world_admission_postgres_test.go) · [等级回归](../../server/game/player_world_level_postgres_test.go) |
+| 02 地图点位交互 | 采集、宝箱、机关、任务交互、手动信标、传送及奖励点使用权威角色坐标和对应地图的点位规则。需要检查遮挡时读取已提交的机关状态，传送在离开源房前再核对最终位置。区域到达任务继续按配置区域结算。三维 GNS 覆盖错层传送、关门阻挡、开门后放行和信标。PostgreSQL 覆盖采集竞争、任务提交位置和奖励点的距离与遮挡。[交互判定](../../server/game/exploration_interaction.go) · [三维过图](../../server/game/native/spatial_campaign_windows_test.go) · [采集](../../server/game/exploration_collections_postgres_test.go) · [Boss](../../server/game/world_boss_rewards_postgres_test.go) |
+| 03 Boss 与秘境兑换 | 共用原事务内的体力扣减、物品或货币扣费及整份资产交付。保存资格名单后以数据库时间计算领奖期限，秘境应用活动清场上界。Boss 关闭后的刷新与秘境领取额度由各自模块提交。PostgreSQL 覆盖延迟开放、免费和混合资源、余额不足、溢出、重复、并发、结算回滚与截止时点。[兑换入口](../../server/game/rewards/exchange.go) · [Boss 回归](../../server/game/world_boss_rewards_postgres_test.go) · [秘境回归](../../server/game/dungeon_rewards_postgres_test.go) |
+| 04 开放时段 | 成就、秘境和商城使用相同的时段校验。恰好开始时生效，恰好截止时结束。回归覆盖无边界和单边截止，成就以事件发生时点处理晚到事件，已发出的秘境资格沿用入场截止约定。[时段判定](../../server/game/schedule/window_test.go) · [活动成就](../../server/game/player_achievements_postgres_test.go) · [秘境时钟](../../server/game/dungeon_rewards_postgres_test.go) · [商城](../../server/game/shop_quest_items_postgres_test.go) |
+| 05 限时答复 | 主世界审批、秘境邀请共用一个 20 秒期限，分别按房主与受邀者锁定待答复。PostgreSQL 覆盖同键沿用原截止、并发只保留一条同类待答复、同账号同时持有两类待答复、拒绝和到期后重新邀请，以及批准后的许可与准备期。[来访](../../server/game/world_visit_rules_postgres_test.go) · [秘境邀请](../../server/game/dungeon_invite_postgres_test.go) |
+| 06 升级结算 | 角色、光锥、圣物从同一份计算取得等级、剩余经验、金币及找零。对应领域在原事务处理材料、装备、属性和生命值。测试覆盖不满一级、跨级、到达上限和向下找零。PostgreSQL 拒绝找零入账时，等级、生命、材料和金币均回滚，同键重试仍可成功。装备回归另核对装备消耗和属性变化。[共用计算](../../server/game/leveling/levels_test.go) · [角色](../../server/game/growth_postgres_test.go) · [装备](../../server/game/growth_equipment_postgres_test.go) |
+| 07 编队生命与操作时机 | 入场、平面与三维房按同一顺序查找存活角色，信标根据角色当前出退场状态选择检测位置。改队、养成和食物共用房间的战斗状态，按各自条件执行。平面与三维回归覆盖跳过倒下角色、全队倒下、退场仍挨打和信标范围。食物跨图确认目标生命与原限制到期时间。[生命判定](../../server/game/combat/formation.go) · [平面回归](../../server/game/native/formation_expedition_test.go) · [三维回归](../../server/game/native/spatial_campaign_test.go) · [食物联测](../../server/game/native/food_windows_test.go) |
+| 08 已提交状态的房间补投 | 任务、配队、成长和食物共用房间送达和重试流程。只有应用成功或席位确已离开才确认。同一条记录的旧修订和迟到的宿主确认均不能覆盖最新结果。配队先请房间确认可改，成功提交后应用，检查点接受已提交的阵容修订。PostgreSQL 注入提交失败后，用 GNS 下一帧确认原角色继续受控。通知中断、暂时拒绝、宿主更换和重复提交也已覆盖。[补投](../../server/game/room_projection.go) · [配队故障注入](../../server/game/native/spatial_campaign_windows_test.go) · [任务补投](../../server/game/quest_guard_stages_postgres_test.go) · [养成补投](../../server/game/growth_room_postgres_test.go) |
+| 09 未抵达的场景交接 | 来访、秘境回程与自动跨图复活在确认换设备的事务内重绑未抵达的记录。复活沿用原目标和资格，替换未使用的票，并以权威角色检查点确认抵达。双宿主 PostgreSQL 与 GNS 实测覆盖离开源房前、目标签票未入场和抵达后三个接管时点，旧票无效且只保存一个席位。复活票已签发但目标因房主离开而失效时，访客回自己的原出发点复活。[场景接管](../../server/game/scene/arrival.go) · [跨图复活](../../server/game/native/world_revival_windows_test.go) · [双宿主来访](../../server/game/native/world_visit_moves_windows_test.go) · [秘境回程](../../server/game/native/dungeon_lifecycle_windows_test.go) |
+| 10 Boss 遭遇保留 | 平面和三维房使用同一在线、存活、真实参战和距离条件。平面通过 Boss 攻击起手或命中确认受攻目标，三维采用自己的交战记录；击杀奖励资格仍以击杀名单规则结算。测试覆盖已被选中而未反击、附近未参战、断线、离开及倒下。双人 GNS 核对最后一人离开后重置，以及击败后奖点继续有效。[平面回归](../../server/game/native/world_boss_test.go) · [三维联测](../../server/game/native/world_boss_windows_test.go) |
+
+配队补投由配队存储模块写入，移动交接由席位模块写入，两者已加入表级写入归属检查。释放旧席、发放新票及房间确认各自沿用已有权威边界。验收用数据库按当前 v1 从空库安装。[写入归属测试](../../server/platform/core/ownership_test.go) · [真实 PostgreSQL 验收入口](../../server/scripts/test_postgresql.py)
+
+Windows amd64 上使用 WSL 中的独立 PostgreSQL 17 和正式 GNS 原生库运行整套验收，143 项服务端必过用例和 9 项独立空库装配场景实际通过。新增的找零失败回滚用例单独复测通过，也已加入此后的必过名单。
+
+```powershell
+python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --native server/out/bridge/Release/astra_native.dll
+python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --native server/out/bridge/Release/astra_native.dll -- ./game -run=TestPostgresGrowthChangeFailureRollsBackUpgrade -v
+```
+
+谜题复位仍追踪在机关需求中。正式地图、角色和装备内容按发布配置验收。[谜题与复位](WORLDS.md#谜题与复位) · [发行验收](../server/FIRST_RELEASE.md#发行验收)

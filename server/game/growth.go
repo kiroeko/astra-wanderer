@@ -14,6 +14,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/equipment"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/game/leveling"
 	"github.com/kiroeko/astra-wanderer/server/game/roles"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
@@ -372,7 +373,7 @@ func (s *Service) executeGrowth(ctx context.Context, account, key string, reques
 		ctx = work
 	}
 	var hold growthRoomHold
-	var projection formationProjection
+	var projection formations.RoomProjection
 	response, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (json.RawMessage, error) {
 		if err := identity.LockAccounts(ctx, tx, account); err != nil {
 			if postgres.IsMissing(err) {
@@ -394,7 +395,7 @@ func (s *Service) executeGrowth(ctx context.Context, account, key string, reques
 				return nil, postgres.ErrConflict
 			}
 			if err == nil && authority.seat != nil && request.affectsCombat() {
-				projection, err = s.readPendingFormationProjection(ctx, tx, authority.seat.Observation().ID, account)
+				projection, err = formations.PendingProjection(ctx, tx, authority.seat.Observation().ID, account, s.questHost)
 			}
 			return replay, err
 		}
@@ -485,7 +486,7 @@ func (s *Service) executeGrowth(ctx context.Context, account, key string, reques
 		s.releaseGrowthHold(ctx, hold)
 		return nil, err
 	}
-	if projection.revision != 0 {
+	if projection.Revision != 0 {
 		apply, cancel := context.WithTimeout(context.WithoutCancel(ctx), 1500*time.Millisecond)
 		defer cancel()
 		if err := s.applyFormationProjection(apply, s.Store.DB(), projection); err != nil {
@@ -559,15 +560,15 @@ func (s *Service) applyExperienceMaterials(ctx context.Context, tx *sql.Tx, char
 		return growthView{}, err
 	}
 	template, _ := s.templates.Lookup(character.Template)
-	next, gold, overflow := progress.Advance(s.growth.CharacterPrices[template.Rarity], progress.Limit(), added)
-	if next.Level == progress.Level {
+	upgrade, advanced := progress.PlanUpgrade(s.growth.CharacterPrices[template.Rarity], progress.Limit(), added, materials)
+	if !advanced {
 		return growthView{}, errNoLevelGain
 	}
-	writer, err := spendGrowthBundle(ctx, tx, character, request, gold, costs)
+	writer, err := spendGrowthBundle(ctx, tx, character, request, upgrade.Gold, costs)
 	if err != nil {
 		return growthView{}, err
 	}
-	updated, err := roles.WriteLevelsTx(ctx, tx, character, next)
+	updated, err := roles.WriteLevelsTx(ctx, tx, character, upgrade.Progress)
 	if err != nil {
 		return growthView{}, err
 	}
@@ -578,8 +579,8 @@ func (s *Service) applyExperienceMaterials(ctx context.Context, tx *sql.Tx, char
 	if err := combat.WriteHealthTx(ctx, tx, character.AccountID, character.ID, view.Stats.MaxHealth); err != nil {
 		return growthView{}, err
 	}
-	if change := leveling.MakeChange(materials, overflow); len(change) > 0 {
-		delivery, err := writer.DeliverReward(ctx, assets.GoldCurrency, "growth-change", request, nil, change)
+	if len(upgrade.Change) > 0 {
+		delivery, err := writer.DeliverReward(ctx, assets.GoldCurrency, "growth-change", request, nil, upgrade.Change)
 		if err != nil {
 			return growthView{}, err
 		}

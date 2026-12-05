@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/leveling"
 	"github.com/kiroeko/astra-wanderer/server/game/roles"
@@ -412,5 +413,68 @@ func TestPostgresExperienceMaterialUsesCampaignBackpack(t *testing.T) {
 	before, err := s.characterGrowth(ctx, owner.AccountID, owner.ID)
 	if err != nil || before.Experience != 0 || before.ExperienceMaterials[0].Quantity != 0 {
 		t.Fatalf("the shared backpack or the protagonist's experience changed incorrectly: %+v, %v", before, err)
+	}
+}
+
+func TestPostgresGrowthChangeFailureRollsBackUpgrade(t *testing.T) {
+	store := testStore(t)
+	s, player, _ := progressionFixture(t, store)
+	ctx := t.Context()
+	if _, err := backend.InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
+		if _, err := roles.WriteLevelsTx(ctx, tx, player, leveling.Progress{Level: 9}); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, combat.WriteHealthTx(ctx, tx, player.AccountID, player.ID, 60)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bag, err := assets.NewRepository(store.DB(), assets.GoldCurrency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cost := assets.ItemStack{Key: "character-exp-large", Quantity: 2}
+	if err := bag.CreditReward(ctx, player.ID, "test", "cap-training", assets.WalletAmounts{assets.GoldCurrency: 100}, cost); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB().ExecContext(ctx, `ALTER TABLE asset_deliveries ADD CONSTRAINT reject_growth_change
+		CHECK (source<>'growth-change' OR receipt_id<>'cap-training') NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	upgrade := growthRequest{Character: player.ID, Operation: "experience", Materials: []assets.ItemStack{cost}}
+	var applyErr error
+	func() {
+		defer func() {
+			if _, err := store.DB().ExecContext(context.WithoutCancel(ctx), `ALTER TABLE asset_deliveries DROP CONSTRAINT reject_growth_change`); err != nil {
+				t.Error(err)
+			}
+		}()
+		_, applyErr = s.mutateGrowth(ctx, player.AccountID, "cap-training", upgrade)
+	}()
+	var state interface{ SQLState() string }
+	if !errors.As(applyErr, &state) || state.SQLState() != "23514" {
+		t.Fatalf("expected the database to reject the change delivery: %v", applyErr)
+	}
+	before, err := s.characterGrowth(ctx, player.AccountID, player.ID)
+	if err != nil || before.Level != 9 || !slices.ContainsFunc(before.ExperienceMaterials, func(item growthMaterial) bool {
+		return item.Key == cost.Key && item.Quantity == cost.Quantity
+	}) {
+		t.Fatalf("failed change delivery altered levels or materials: %+v (%v)", before, err)
+	}
+	health, err := combat.ReadHealth(ctx, store.DB(), player.AccountID, player.ID)
+	if err != nil || health == nil || *health != 60 {
+		t.Fatalf("failed change delivery altered health: %v (%v)", health, err)
+	}
+	gold, err := assets.ReadWallet(ctx, store.DB(), player.ID)
+	if err != nil || gold[assets.GoldCurrency] != 100 {
+		t.Fatalf("failed change delivery charged gold: %v (%v)", gold, err)
+	}
+	result, err := s.mutateGrowth(ctx, player.AccountID, "cap-training", upgrade)
+	var after growthView
+	if err != nil || json.Unmarshal(result, &after) != nil || after.Level != 10 || after.Change == nil {
+		t.Fatalf("the rolled back request could not retry at the cap: %s (%v)", result, err)
+	}
+	health, err = combat.ReadHealth(ctx, store.DB(), player.AccountID, player.ID)
+	if err != nil || health == nil || *health != after.Stats.MaxHealth {
+		t.Fatalf("committed level up did not restore health: %v (%v)", health, err)
 	}
 }

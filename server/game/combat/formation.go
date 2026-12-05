@@ -1,6 +1,7 @@
 package combat
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 
@@ -12,7 +13,16 @@ const (
 	FormationSize       = 3
 	SwitchFighterAction = 7
 	EditFormationSignal = "formation-edit"
+	FormationPrepare    = "prepare"
+	FormationApply      = "apply"
+	FormationRelease    = "release"
+	ProjectionNoSeat    = "seat_gone"
+	ProjectionBusy      = "busy"
 )
+
+func ProjectionSeatGone() netcode.RoomSignalResult {
+	return netcode.RoomSignalResult{Rejected: true, Payload: []byte(ProjectionNoSeat)}
+}
 
 type FormationMember struct {
 	ID       string        `json:"id"`
@@ -20,6 +30,8 @@ type FormationMember struct {
 	Trial    bool          `json:"trial,omitempty"`
 	Profile  PlayerProfile `json:"profile"`
 }
+
+func (m FormationMember) Alive() bool { return m.Profile.Health == nil || *m.Profile.Health > 0 }
 
 type FormationAdmission struct {
 	ID       string            `json:"id"`
@@ -49,8 +61,52 @@ func (f FormationAdmission) Validate() error {
 }
 
 type FormationEdit struct {
+	Phase     string             `json:"phase"`
 	Seat      netcode.ActorID    `json:"seat"`
-	Formation FormationAdmission `json:"formation"`
+	Token     string             `json:"token"`
+	Formation FormationAdmission `json:"formation,omitzero"`
+}
+
+func DecodeFormationEdit(raw []byte) (FormationEdit, bool) {
+	var edit FormationEdit
+	if json.Unmarshal(raw, &edit) != nil || edit.Seat == 0 || !keys.Valid(edit.Token, 64) {
+		return FormationEdit{}, false
+	}
+	if edit.Phase == FormationRelease {
+		return edit, true
+	}
+	return edit, (edit.Phase == FormationPrepare || edit.Phase == FormationApply) &&
+		edit.Formation.Revision != 0 && edit.Formation.Validate() == nil
+}
+
+// PreferredLivingMember keeps control on the current body if it remains eligible.
+func (f FormationAdmission) PreferredLivingMember(current string, alive func(FormationMember) bool) string {
+	var first string
+	for _, member := range f.Members {
+		if !alive(member) {
+			continue
+		}
+		if member.ID == current {
+			return current
+		}
+		if first == "" {
+			first = member.ID
+		}
+	}
+	return first
+}
+
+// NextLivingSlot searches in party order starting after the defeated fighter.
+func NextLivingSlot(current, count int, available func(int) bool) int {
+	if current < 0 || current >= count {
+		return -1
+	}
+	for offset := 1; offset < count; offset++ {
+		if slot := (current + offset) % count; available(slot) {
+			return slot
+		}
+	}
+	return -1
 }
 
 type FormationPassage struct {

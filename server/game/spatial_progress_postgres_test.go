@@ -3,6 +3,7 @@ package game
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 
@@ -102,7 +103,7 @@ func TestPostgresFormationCheckpointFencesAnOlderLineup(t *testing.T) {
 	}
 	room := directory.RoomView{ID: "formation-progress", Owner: player.AccountID, WorldID: save.WorldID,
 		CreateRoom: directory.CreateRoom{Mode: save.WorldMode, Personal: true}}
-	checkpoint := func(progress combat.FormationProgress, health int32) {
+	checkpoint := func(progress combat.FormationProgress, health int32) error {
 		t.Helper()
 		payload, err := json.Marshal(progress)
 		if err != nil {
@@ -113,14 +114,30 @@ func TestPostgresFormationCheckpointFencesAnOlderLineup(t *testing.T) {
 		_, err = postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
 			return struct{}{}, service.SavePlayerActor(ctx, tx, room, player, actor, false)
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		return err
 	}
-	checkpoint(combat.FormationProgress{ID: target.ID, Revision: revision, Active: alt.ID, Slots: []string{alt.ID, player.ID},
-		Health: map[string]int32{alt.ID: 130, player.ID: 47}}, 130)
-	checkpoint(combat.FormationProgress{ID: first.ID, Active: player.ID, Slots: first.Characters,
-		Health: map[string]int32{player.ID: 200}}, 200)
+	progress := combat.FormationProgress{ID: target.ID, Revision: revision, Active: alt.ID, Slots: []string{alt.ID, player.ID},
+		Health: map[string]int32{alt.ID: 130, player.ID: 47}}
+	if err := checkpoint(progress, 130); !errors.Is(err, postgres.ErrConflict) {
+		t.Fatalf("a checkpoint wrote a lineup before its commit: %v", err)
+	}
+	target.Characters = progress.Slots
+	_, err = postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
+		if err := formations.LockSaveTx(ctx, tx, player.AccountID); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, formations.CommitRoomEditTx(ctx, tx, player.AccountID, target, progress.Active, revision)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkpoint(progress, 130); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkpoint(combat.FormationProgress{ID: first.ID, Active: player.ID, Slots: first.Characters,
+		Health: map[string]int32{player.ID: 200}}, 200); err != nil {
+		t.Fatal(err)
+	}
 	formation, err := formations.Read(ctx, store.DB(), player.AccountID, "")
 	if err != nil || formation.ID != target.ID || !slices.Equal(formation.Characters, []string{alt.ID, player.ID}) {
 		t.Fatalf("an older checkpoint overwrote the accepted lineup: %+v (%v)", formation, err)

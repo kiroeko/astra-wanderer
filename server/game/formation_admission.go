@@ -55,15 +55,11 @@ func (s *Service) ownedFormationProfile(ctx context.Context, db worldStateReader
 
 func chooseLivingFighter(formation *combat.FormationAdmission) {
 	index := slices.IndexFunc(formation.Members, func(member combat.FormationMember) bool { return member.ID == formation.Active })
-	if index < 0 || formation.Members[index].Profile.Health == nil || *formation.Members[index].Profile.Health > 0 {
+	if index < 0 || formation.Members[index].Alive() {
 		return
 	}
-	for offset := 1; offset < len(formation.Members); offset++ {
-		member := formation.Members[(index+offset)%len(formation.Members)]
-		if member.Profile.Health == nil || *member.Profile.Health > 0 {
-			formation.Active = member.ID
-			return
-		}
+	if next := combat.NextLivingSlot(index, len(formation.Members), func(slot int) bool { return formation.Members[slot].Alive() }); next >= 0 {
+		formation.Active = formation.Members[next].ID
 	}
 }
 

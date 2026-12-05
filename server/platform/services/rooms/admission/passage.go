@@ -27,6 +27,7 @@ type Passage struct {
 	WorldID        string
 	LinkedActivity bool
 	ReservationEnd time.Time
+	DeviceRebound  bool
 	// Local checkpoint boundary after removing the source actor. The prepared
 	// receipt binds the actor rather than a tick because removal can retry.
 	SourceCheckpointTick uint64
@@ -35,6 +36,16 @@ type Passage struct {
 type PassageRoute struct {
 	Target    string
 	Available bool
+}
+
+// RebindPassagesTx moves current passage receipts with the device's durable seat.
+func RebindPassagesTx(ctx context.Context, tx *sql.Tx, account, previous, next string, generation int64) error {
+	_, err := tx.ExecContext(ctx, `UPDATE room_passages p SET session_id=$3::varchar,access_generation=$4::bigint
+		FROM hosted_seats s JOIN characters c ON c.id=s.character_id
+		WHERE p.character_id=s.character_id AND c.account_id=$1 AND p.session_id=$2
+		AND s.access_session_id=$3::varchar AND s.access_generation=$4::bigint AND p.reservation_expires>clock_timestamp()
+		AND s.room_id=CASE WHEN p.committed_at IS NULL THEN p.source_room ELSE p.target_room END`, account, previous, next, generation)
+	return err
 }
 
 // LocatePassage retains the outcome after an exploration host and its rooms
@@ -174,8 +185,9 @@ func (r Seats) CommitPassage(ctx context.Context, p Passage) error {
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE hosted_seats SET room_id = $1, access_session_id = $3, takeover_resume_hash = NULL
-			WHERE character_id = $2`, p.Target, p.Character, p.Session); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE hosted_seats SET room_id = $1, access_session_id = $3,
+			takeover_resume_hash = CASE WHEN $4 THEN takeover_resume_hash END WHERE character_id = $2`,
+			p.Target, p.Character, p.Session, p.DeviceRebound); err != nil {
 			return err
 		}
 		if p.SourceCheckpointTick != 0 {

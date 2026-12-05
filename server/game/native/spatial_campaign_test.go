@@ -262,14 +262,27 @@ func TestSpatialFormationEditAndNextLivingSlot(t *testing.T) {
 	}
 	edit := func(tick netcode.Tick, revision uint64, id string, members ...combat.FormationMember) netcode.RoomSignalResult {
 		t.Helper()
-		payload, err := json.Marshal(combat.FormationEdit{Seat: 1,
-			Formation: combat.FormationAdmission{ID: id, Revision: revision, Active: members[0].ID, Members: members}})
-		if err != nil {
-			t.Fatal(err)
+		command := combat.FormationEdit{Phase: combat.FormationPrepare, Seat: 1, Token: "test-roster",
+			Formation: combat.FormationAdmission{ID: id, Revision: revision, Active: members[0].ID, Members: members}}
+		signal := func(at netcode.Tick) netcode.RoomSignalResult {
+			payload, err := json.Marshal(command)
+			if err != nil {
+				t.Fatal(err)
+			}
+			frame := stepSpatialCampaign(t, world, netcode.TickInput{Tick: at,
+				Signals: []netcode.RoomSignal{{Name: combat.EditFormationSignal, Payload: payload}}})
+			return frame.SignalResults[0]
 		}
-		frame := stepSpatialCampaign(t, world, netcode.TickInput{Tick: tick,
-			Signals: []netcode.RoomSignal{{Name: combat.EditFormationSignal, Payload: payload}}})
-		return frame.SignalResults[0]
+		before := world.state.Seats[1].Formation.Revision
+		prepared := signal(tick)
+		if world.state.Seats[1].Formation.Revision != before {
+			t.Fatal("prepare published an uncommitted revision")
+		}
+		if prepared.Rejected {
+			return prepared
+		}
+		command.Phase, command.Formation.Active = combat.FormationApply, string(prepared.Payload)
+		return signal(tick + 1)
 	}
 	if result := edit(2, 1, "other", alpha); !result.Rejected {
 		t.Fatal("a still-withdrawing member must finish its exit")
@@ -278,10 +291,10 @@ func TestSpatialFormationEditAndNextLivingSlot(t *testing.T) {
 		t.Fatal("out-of-combat switch to a saved formation was refused")
 	}
 	charlie.Profile.Health = nil // Simulate a stale vitals read while changing the active roster.
-	if result := edit(34, 3, "other", charlie, alpha); result.Rejected || world.state.Seats[1].Formation.Bodies[0].Health != injured {
+	if result := edit(35, 3, "other", charlie, alpha); result.Rejected || world.state.Seats[1].Formation.Bodies[0].Health != injured {
 		t.Fatal("an in-room roster edit lost the parked fighter's health")
 	}
-	if result := edit(35, 2, "old", bravo); !result.Rejected {
+	if result := edit(37, 2, "old", bravo); !result.Rejected {
 		t.Fatal("an older lineup changed the current save revision")
 	}
 }

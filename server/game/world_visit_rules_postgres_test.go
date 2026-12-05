@@ -2,6 +2,7 @@ package game
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
 	"github.com/kiroeko/astra-wanderer/server/game/scene"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -21,7 +23,7 @@ import (
 func TestPostgresWorldVisitUnlockAndApprovalWindow(t *testing.T) {
 	store := testStore(t)
 	s, owner, save := progressionFixture(t, store)
-	_, first, _ := progressionFixture(t, store)
+	_, first, firstSave := progressionFixture(t, store)
 	_, second, _ := progressionFixture(t, store)
 	ctx := t.Context()
 	for _, account := range []string{owner.AccountID, first.AccountID, second.AccountID} {
@@ -94,6 +96,16 @@ func TestPostgresWorldVisitUnlockAndApprovalWindow(t *testing.T) {
 	pending := list()
 	if len(pending) != 1 || pending[0].ExpiresAt == nil || pending[0].ExpiresAt.Sub(pending[0].RequestedAt) != 20*time.Second {
 		t.Fatalf("wrong approval window: %+v", pending)
+	}
+	party, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (dungeons.Party, error) {
+		return dungeons.CreatePartyTx(ctx, tx, dungeons.Party{
+			ID: rand.Text(), Owner: first.AccountID, World: firstSave.WorldID, SourceRoom: rand.Text(),
+			SourceMap: firstSave.WorldMode, SourceEpoch: epochKey(1), Activity: "timed-dungeon", Entrance: "gate",
+			Members: []dungeons.PartyMember{{Account: first.AccountID}, {Account: owner.AccountID}},
+		}, rand.Text(), gameplayReplyWindow, nil)
+	})
+	if err != nil || party.Member(owner.AccountID).Account == "" || party.Member(owner.AccountID).Accepted {
+		t.Fatalf("a pending visit request blocked that account from receiving a dungeon invitation: %+v (%v)", party, err)
 	}
 	winner, other := firstLogin, secondLogin
 	if pending[0].ApplicantID == secondLogin.ID {

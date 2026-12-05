@@ -49,6 +49,9 @@ func TestPostgresCharacterGrowthReplaysCommittedRoomProjection(t *testing.T) {
 			if applies == 1 {
 				return nil, context.DeadlineExceeded
 			}
+			if applies == 2 {
+				return []byte(combat.ProjectionBusy), netcode.ErrSignalRejected
+			}
 			return nil, nil
 		default:
 			t.Fatalf("unexpected growth signal phase: %+v", command)
@@ -67,16 +70,20 @@ func TestPostgresCharacterGrowthReplaysCommittedRoomProjection(t *testing.T) {
 	if _, err := s.executeGrowth(ctx, owner.AccountID, "room-growth", request, growthAuthority{seat: seat}); !errors.Is(err, errGrowthPublication) {
 		t.Fatalf("committed growth returned an ambiguous failure: %v", err)
 	}
-	pending, err := s.pendingFormationProjections(ctx, []string{seat.member.ID})
+	rooms := []string{seat.member.ID}
+	pending, err := formations.PendingProjections(ctx, store.DB(), rooms, s.questHost)
 	if err != nil || len(pending) != 1 {
 		t.Fatalf("committed growth did not leave a recoverable projection: %+v (%v)", pending, err)
 	}
+	if err := s.syncFormationProjection(ctx, store.DB(), seat.member.ID, owner.AccountID); !errors.Is(err, netcode.ErrSignalRejected) {
+		t.Fatalf("a temporarily busy room acknowledged its growth update: %v", err)
+	}
 	replay, err := s.executeGrowth(ctx, owner.AccountID, "room-growth", request, growthAuthority{seat: seat})
 	var view growthView
-	if err != nil || json.Unmarshal(replay, &view) != nil || view.Level != 2 || prepares != 1 || applies != 2 {
+	if err != nil || json.Unmarshal(replay, &view) != nil || view.Level != 2 || prepares != 1 || applies != 3 {
 		t.Fatalf("retry repeated growth or failed to republish: %s (%v) prepares=%d applies=%d", replay, err, prepares, applies)
 	}
-	pending, err = s.pendingFormationProjections(ctx, []string{seat.member.ID})
+	pending, err = formations.PendingProjections(ctx, store.DB(), rooms, s.questHost)
 	if err != nil || len(pending) != 0 {
 		t.Fatalf("room acknowledgment did not settle the outbox: %+v (%v)", pending, err)
 	}

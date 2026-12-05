@@ -12,6 +12,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/rewards"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
@@ -122,15 +123,13 @@ func RecordClearTx(ctx context.Context, tx *sql.Tx, clear Clear, digest []byte) 
 			return err
 		}
 	}
-	var cutoff *time.Time
-	if !clear.EventClosesAt.IsZero() {
-		cutoff = &clear.EventClosesAt
-	}
 	// Set the clock after building the claim roster. Both become visible
 	// in the same commit, including after a delayed or recovered delivery.
-	_, err = tx.ExecContext(ctx, `UPDATE dungeon_completions SET claim_until=
-		GREATEST(cleared_at,LEAST(clock_timestamp()+$2::integer*INTERVAL '1 second',$3::timestamptz)) WHERE room_id=$1`,
-		clear.Room, exploration.DungeonRewardSeconds, cutoff)
+	_, expires, err := rewards.ClaimWindowTx(ctx, tx, exploration.DungeonRewardSeconds*time.Second, clear.At, clear.EventClosesAt)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE dungeon_completions SET claim_until=$2 WHERE room_id=$1`, clear.Room, expires)
 	return err
 }
 

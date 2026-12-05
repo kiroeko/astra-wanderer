@@ -118,9 +118,16 @@ func (maps Maps) LandingClear(ctx context.Context, db worlds.StateReader, world,
 	return point.Y == 0 && catalog.WalkableWithDoors(0, exploration.Point{X: point.X, Z: point.Z}, opened), nil
 }
 
-func (maps Maps) InMainWorld(root, mode string) bool {
+func (maps Maps) MainWorldRoot(mode string) string {
 	layout := maps[mode]
-	return layout != nil && !layout.Home && layout.Dungeon == nil && (mode == root || layout.Parent == root)
+	if layout == nil || layout.Home || layout.Dungeon != nil {
+		return ""
+	}
+	return layout.RootMap()
+}
+
+func (maps Maps) InMainWorld(root, mode string) bool {
+	return root != "" && maps.MainWorldRoot(mode) == root
 }
 
 func (maps Maps) SafeWorldLanding(ctx context.Context, db worlds.StateReader, world MainWorld) (Landing, error) {

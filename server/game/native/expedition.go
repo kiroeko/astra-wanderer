@@ -64,6 +64,7 @@ type expedition struct {
 	npcs                      []expeditionNPC
 	events                    []arenaEvent
 	hits                      map[netcode.ActorID]map[netcode.ActorID]struct{}
+	bossEngaged               map[netcode.ActorID]map[netcode.ActorID]struct{}
 	rewardSeats               map[netcode.ActorID]netcode.ActorID
 	projectilePrincipals      map[netcode.ActorID]string
 	criticalGuards            map[uint32]struct{}
@@ -194,6 +195,7 @@ func (e *expedition) configureRuntime(seats, npcCapacity, eventCapacity int, rat
 	e.projectiles = newExpeditionProjectiles(seats, e.layout.ProjectileSkills())
 	e.worldObjects = expeditionWorldObjects{}
 	e.hits = make(map[netcode.ActorID]map[netcode.ActorID]struct{})
+	e.bossEngaged = make(map[netcode.ActorID]map[netcode.ActorID]struct{})
 	e.criticalGuards = make(map[uint32]struct{}, len(e.layout.CriticalEncounters))
 	e.guardInstances = make(map[netcode.ActorID]guardInstance)
 	e.guardActivations = newGuardActivations(e.layout)
@@ -270,6 +272,9 @@ func (e *expedition) changeSeat(change netcode.SeatChange) error {
 		e.projectiles.clearSeat(seat)
 		for _, hits := range e.hits {
 			delete(hits, change.Actor)
+		}
+		for _, engaged := range e.bossEngaged {
+			delete(engaged, change.Actor)
 		}
 		return nil
 	}
@@ -559,6 +564,10 @@ func (e *expedition) frame(applied []bool) (netcode.Frame, error) {
 		}
 		if world.Kind == ArenaDefeatedEvent && world.Target >= ArenaNPC {
 			e.markGuardDefeat(world.Target)
+			delete(e.bossEngaged, world.Target)
+		}
+		if world.Source >= ArenaNPC {
+			e.recordBossEngagement(world)
 		}
 		if world.Source != 0 && world.Source < ArenaNPC && world.Target >= ArenaNPC {
 			e.trackDefeat(&world, finisher)

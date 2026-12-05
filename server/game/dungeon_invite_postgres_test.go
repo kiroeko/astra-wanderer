@@ -39,7 +39,7 @@ func TestPostgresDungeonInviteChecksQualificationBeforePreparation(t *testing.T)
 				ID: rand.Text(), Owner: host.AccountID, World: save.WorldID, SourceRoom: rand.Text(),
 				SourceMap: save.WorldMode, SourceEpoch: epochKey(1), Activity: activity.Key, Entrance: "gate",
 				Members: []dungeons.PartyMember{{Account: host.AccountID}, {Account: guest.AccountID}},
-			}, rand.Text(), nil)
+			}, rand.Text(), gameplayReplyWindow, nil)
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -109,7 +109,7 @@ func TestPostgresDungeonInviteDeadlineAndExclusiveRecipient(t *testing.T) {
 				ID: rand.Text(), Owner: from.account, World: from.world, SourceRoom: "fixture-room", SourceMap: from.mode,
 				SourceEpoch: epochKey(1), Activity: "invite-time", Entrance: "gate",
 				Members: []dungeons.PartyMember{{Account: from.account}, {Account: guest.AccountID}},
-			}, key, nil)
+			}, key, gameplayReplyWindow, nil)
 		})
 	}
 	request := func(method, party, suffix string, want int, code string) {

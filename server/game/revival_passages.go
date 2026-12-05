@@ -3,6 +3,7 @@ package game
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/scene"
 	"github.com/kiroeko/astra-wanderer/server/platform/application/jobs"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
@@ -21,12 +23,34 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
+var errRevivalPending = &httpapi.HTTPError{Status: http.StatusServiceUnavailable, Code: "revival_reentry_pending",
+	Message: "the revival ticket is being prepared for this device"}
+
 func (s *Service) currentRevival(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
-	grant, err := scene.ReadRevivalGrant(r.Context(), s.Store.DB(), user)
+	grant, err := s.readRevivalGrant(r.Context(), user)
 	if postgres.IsMissing(err) {
 		err = postgres.ErrNotFound
+	} else if errors.Is(err, scene.ErrRevivalPending) {
+		err = errRevivalPending
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	return httpjson.OK(w, grant, err)
+}
+
+func (s *Service) readRevivalGrant(ctx context.Context, user identity.Identity) (admission.Grant, error) {
+	grant, err := scene.ReadRevivalGrant(ctx, s.Store.DB(), user)
+	if s.ActivityRooms == nil || err != nil && !errors.Is(err, scene.ErrRevivalPending) {
+		return grant, err
+	}
+	held, lookupErr := s.ActivityRooms.CharacterRoom(ctx, grant.Character)
+	if postgres.IsMissing(lookupErr) || errors.Is(lookupErr, postgres.ErrNotFound) || lookupErr == nil && held.ID != grant.Room.ID {
+		// A retired target leaves the game free to resolve its normal safe landing.
+		return admission.Grant{}, sql.ErrNoRows
+	}
+	if lookupErr != nil {
+		return admission.Grant{}, lookupErr
+	}
+	return grant, err
 }
 
 // The room owns the countdown and the actor revision. The worker handles
@@ -95,8 +119,19 @@ func (s *Service) continueRevivalPassages(ctx context.Context, host string) erro
 func (s *Service) finishRevivalPassage(ctx context.Context, passage scene.RevivalPassage) error {
 	target := revivalDestination{mapKey: passage.Destination.Mode, point: passage.Destination.Beacon, accident: passage.Destination.Accident}
 	grant, err := s.reviveBetweenMaps(ctx, passage.Source, passage.User, passage.Character, passage.Key, target)
+	if errors.Is(err, identity.ErrForbidden) && s.ActivityRooms != nil {
+		// A new device can hold the source seat without having rejoined yet.
+		// Keep the work until that seat can supply a live actor again.
+		held, lookupErr := s.ActivityRooms.CharacterRoom(ctx, passage.Character)
+		if lookupErr == nil && (held.ID == passage.Source || held.ID == passage.Target) {
+			return nil
+		}
+		if lookupErr != nil && !postgres.IsMissing(lookupErr) && !errors.Is(lookupErr, postgres.ErrNotFound) {
+			return lookupErr
+		}
+	}
 	if benignRevivalError(err) {
-		return scene.DiscardRevival(ctx, s.Store.DB(), passage.Key)
+		return scene.DiscardRevival(ctx, s.Store.DB(), passage)
 	}
 	if err != nil {
 		return err

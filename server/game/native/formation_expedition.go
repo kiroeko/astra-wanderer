@@ -30,10 +30,10 @@ type formationSeat struct {
 	Fighters          map[string]*formationFighter
 	LastCombat        netcode.Tick
 	Activity          *combat.ActivityPolicy
-	LastBeacon        string              `json:",omitempty"`
-	Revival           revivalClock        `json:",omitzero"`
-	Growth            *combat.GrowthLease `json:",omitempty"`
-	CampaignPrincipal string              `json:",omitempty"`
+	LastBeacon        string                `json:",omitempty"`
+	Revival           revivalClock          `json:",omitzero"`
+	Hold              *combat.FormationHold `json:",omitempty"`
+	CampaignPrincipal string                `json:",omitempty"`
 }
 
 type formationExpedition struct {
@@ -126,6 +126,9 @@ func (w *formationExpedition) stageSeats(input netcode.TickInput, translated *ne
 				for _, participants := range w.hits {
 					delete(participants, change.Actor)
 				}
+				for _, participants := range w.bossEngaged {
+					delete(participants, change.Actor)
+				}
 				delete(w.forms, change.Actor)
 			} else {
 				translated.Seats = append(translated.Seats, change)
@@ -209,7 +212,7 @@ func (w *formationExpedition) hasPendingEffects(actor netcode.ActorID) bool {
 }
 
 func (w *formationExpedition) switchBody(input *netcode.TickInput, form *formationSeat, id string) (bool, error) {
-	if id == form.Active || !slices.Contains(form.Slots, id) {
+	if !slices.Contains(form.Slots, id) || !w.availableBody(form, id) {
 		return false, nil
 	}
 	old, next := form.Fighters[form.Active], form.Fighters[id]
@@ -219,19 +222,10 @@ func (w *formationExpedition) switchBody(input *netcode.TickInput, form *formati
 	}
 	if next.Actor != 0 {
 		index := slices.Index(w.players, next.Actor)
-		if index < 0 || w.fighters[index].health <= 0 {
-			return false, nil
-		}
 		if form.Activity != nil {
-			if bounds := form.Activity.Bounds; bounds != nil && !bounds.Contains(w.fighters[index].x, w.fighters[index].z) {
-				return false, nil
-			}
 			w.activities[index] = *form.Activity
 		}
 	} else {
-		if next.Profile.Health != nil && *next.Profile.Health <= 0 {
-			return false, nil
-		}
 		point := &combat.SpawnPosition{X: w.fighters[previous].x, Z: w.fighters[previous].z}
 		if err := w.joinBody(input, next, point, form.Activity); err != nil {
 			return false, err
@@ -241,6 +235,21 @@ func (w *formationExpedition) switchBody(input *netcode.TickInput, form *formati
 	next.ExitAfter, form.Active = 0, id
 	w.cancelPlanarCharges(previous, true, &w.canceledCharges)
 	return true, nil
+}
+
+func (w *formationExpedition) availableBody(form *formationSeat, id string) bool {
+	if id == form.Active {
+		return false
+	}
+	next := form.Fighters[id]
+	if next.Actor == 0 {
+		return next.Alive()
+	}
+	index := slices.Index(w.players, next.Actor)
+	if index < 0 || w.fighters[index].health <= 0 {
+		return false
+	}
+	return form.Activity == nil || form.Activity.Bounds == nil || form.Activity.Bounds.Contains(w.fighters[index].x, w.fighters[index].z)
 }
 
 func (w *formationExpedition) switchDefeatedBodies(input *netcode.TickInput, players []netcode.PlayerInput) error {
@@ -254,14 +263,10 @@ func (w *formationExpedition) switchDefeatedBodies(input *netcode.TickInput, pla
 			continue
 		}
 		start := slices.Index(form.Slots, form.Active)
-		for step := 1; step < len(form.Slots); step++ {
-			id := form.Slots[(start+step)%len(form.Slots)]
-			changed, err := w.switchBody(input, form, id)
-			if err != nil {
+		next := combat.NextLivingSlot(start, len(form.Slots), func(slot int) bool { return w.availableBody(form, form.Slots[slot]) })
+		if next >= 0 {
+			if _, err := w.switchBody(input, form, form.Slots[next]); err != nil {
 				return err
-			}
-			if changed {
-				break
 			}
 		}
 	}
@@ -298,7 +303,7 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 		}
 		form := w.forms[command.Actor]
 		if form != nil {
-			if form.Growth.Held(input.Tick) || form.Revival.Accident != "" {
+			if form.Hold.Held(input.Tick) || form.Revival.Accident != "" {
 				continue
 			}
 			if w.dungeon != nil && !w.livingFormation(form) {
@@ -328,7 +333,7 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 			player.Move = netcode.Direction{}
 		}
 		if form := w.forms[player.Actor]; form != nil {
-			if form.Growth.Held(input.Tick) || form.Revival.Accident != "" || w.dungeon != nil && !w.livingFormation(form) {
+			if form.Hold.Held(input.Tick) || form.Revival.Accident != "" || w.dungeon != nil && !w.livingFormation(form) {
 				player.Move = netcode.Direction{}
 			}
 			player.Actor = form.Fighters[form.Active].Actor
@@ -519,7 +524,7 @@ func (w *formationExpedition) CaptureSeatTransfer(actor netcode.ActorID) ([]byte
 	if form == nil {
 		return w.expedition.CaptureSeatTransfer(actor)
 	}
-	if form.Growth.Held(w.tick) {
+	if form.Hold.Held(w.tick) {
 		return nil, netcode.ErrRoomBusy
 	}
 	raw, err := w.expedition.CaptureSeatTransfer(form.Fighters[form.Active].Actor)

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/backpack"
+	"github.com/kiroeko/astra-wanderer/server/game/schedule"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
@@ -56,8 +57,7 @@ func Resolve(definitions []Definition, inventory assets.InventoryRules, maxLevel
 		if !keys.Valid(rule.Key, 64) || seen[rule.Key] || rule.Name == "" || len(rule.Name) > 192 ||
 			rule.Kind != BattlePass && rule.Kind != Achievement || rule.Target < 1 || rule.Target > maxObjectiveTarget ||
 			rule.MinPlayerLevel < 0 || rule.MinPlayerLevel > maxLevel ||
-			rule.StartsAt != nil && rule.StartsAt.IsZero() || rule.EndsAt != nil && rule.EndsAt.IsZero() ||
-			rule.StartsAt != nil && rule.EndsAt != nil && !rule.StartsAt.Before(*rule.EndsAt) {
+			!schedule.Valid(rule.StartsAt, rule.EndsAt) {
 			return Catalog{}, fmt.Errorf("invalid objective %q", rule.Key)
 		}
 		if !rule.validCondition(maxLevel, sourceExists) {
@@ -130,7 +130,7 @@ type Event struct {
 }
 
 func (rule Definition) active(at time.Time) bool {
-	return (rule.StartsAt == nil || !at.Before(*rule.StartsAt)) && (rule.EndsAt == nil || at.Before(*rule.EndsAt))
+	return schedule.Contains(at, rule.StartsAt, rule.EndsAt)
 }
 
 func (rule Definition) usesLifetimeCount() bool {

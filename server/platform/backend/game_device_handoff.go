@@ -55,6 +55,9 @@ func (a *API) loginGameDevice(ctx context.Context, input sessions.PasswordLogin)
 						if err := directory.RebindDeviceSeatsTx(ctx, tx, user.ID, previous, issued.SessionID, generation, hash); err != nil {
 							return Session{}, err
 						}
+						if err := admission.RebindPassagesTx(ctx, tx, user.ID, previous, issued.SessionID, generation); err != nil {
+							return Session{}, err
+						}
 						if a.rebindGameDeviceTx != nil {
 							if err := a.rebindGameDeviceTx(ctx, tx, user.ID, previous, issued.SessionID); err != nil {
 								return Session{}, err
@@ -108,27 +111,58 @@ func (r *Rooms) heldDeviceSeatTx(ctx context.Context, tx *sql.Tx, account string
 // applyDeviceReplacement runs under the character's transition lock. The
 // old link and resume hash are fenced before the new placement is published.
 func (r *Rooms) applyDeviceReplacement(ctx context.Context, character string, placed placement) (bool, error) {
+	if placed.room == nil {
+		return false, nil
+	}
 	next, err := gameaccess.ReplacementDevice(ctx, r.store.db, placed.account, placed.access.Session)
 	if err != nil || next.Session == "" {
 		return false, err
 	}
+	passage := placed.passage
+	authorityRoom := placed.room.Name()
+	finishDeparture := passage != nil && !passage.committed && (placed.room == passage.target || passage.departure != nil)
+	if finishDeparture {
+		authorityRoom = passage.intent.Source
+	}
 	if d := r.directory; d != nil {
-		bound, err := d.projection().DeviceSeatBound(ctx, d.node.ID, d.incarnation, placed.room.Name(), character, next.Session,
+		bound, err := d.projection().DeviceSeatBound(ctx, d.node.ID, d.incarnation, authorityRoom, character, next.Session,
 			next.Generation, next.ResumeHash)
+		if err == nil && !bound && finishDeparture && authorityRoom != passage.intent.Target {
+			// A lost commit reply can leave the cached receipt pending even
+			// though the durable seat is already on the target map.
+			authorityRoom = passage.intent.Target
+			bound, err = d.projection().DeviceSeatBound(ctx, d.node.ID, d.incarnation, authorityRoom, character, next.Session,
+				next.Generation, next.ResumeHash)
+		}
 		if err != nil || !bound {
 			return false, err
 		}
 	}
 	if placed.personalWorld != "" {
-		valid, _, err := r.store.personalPresence(ctx, placed.personalWorld, placed.room.Name(), character, next.Session)
+		valid, _, err := r.store.personalPresence(ctx, placed.personalWorld, authorityRoom, character, next.Session)
 		if err != nil || !valid {
 			return false, err
+		}
+	}
+	if passage != nil {
+		passage.intent.Session, passage.intent.Generation = next.Session, next.Generation
+		if finishDeparture {
+			passage.intent.DeviceRebound = true
+			if err := r.finishPassage(ctx, character, passage); err != nil {
+				return false, err
+			}
+			placed = r.placementOf(character)
 		}
 	}
 	_, err = placed.room.RebindSeatResume(ctx, character, next.ResumeHash)
 	placed.takeoverTicket = errors.Is(err, netcode.ErrSeatNotResumable)
 	if placed.takeoverTicket {
-		_, err = placed.room.RebindSeatTicket(ctx, character, next.ResumeHash)
+		var ticket netcode.SeatReservation
+		ticket, err = placed.room.RebindSeatTicket(ctx, character, next.ResumeHash)
+		if err == nil && passage != nil && passage.committed && passage.target == placed.room {
+			passage.ticket = ticket
+			passage.grant = r.reservationGrant(passage.grant.Room, r.modes[passage.grant.Room.Mode], character, ticket)
+		}
 	}
 	if errors.Is(err, netcode.ErrSeatNotResumable) || errors.Is(err, netcode.ErrRoomClosed) {
 		return false, nil

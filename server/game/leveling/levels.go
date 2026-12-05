@@ -75,7 +75,7 @@ func (g Progress) Valid(limit int) bool {
 		g.Experience >= 0 && g.Experience <= MaxExperience && (g.Level != limit || g.Experience == 0)
 }
 
-func (g Progress) Advance(prices Prices, limit int, added int64) (Progress, int64, int64) {
+func (g Progress) advance(prices Prices, limit int, added int64) (Progress, int64, int64) {
 	total := g.Experience + added
 	level := g.Level
 	var gold int64
@@ -94,6 +94,22 @@ func (g Progress) Advance(prices Prices, limit int, added int64) (Progress, int6
 	}
 	next.Experience = total
 	return next, gold, 0
+}
+
+type Upgrade struct {
+	Progress   Progress
+	Gold       int64
+	Experience int64
+	Change     []assets.ItemStack
+}
+
+// PlanUpgrade determines the entire exchange before any materials are consumed.
+func (g Progress) PlanUpgrade(prices Prices, limit int, added int64, materials []Material) (Upgrade, bool) {
+	next, gold, overflow := g.advance(prices, limit, added)
+	if next.Level <= g.Level {
+		return Upgrade{}, false
+	}
+	return Upgrade{Progress: next, Gold: gold, Experience: added - overflow, Change: MakeChange(materials, overflow)}, true
 }
 
 type Material struct {

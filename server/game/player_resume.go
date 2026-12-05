@@ -67,18 +67,16 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 		save.WorldID, save.WorldMode, save.SafePosition = home.ID, home.Mode, home.SafePosition
 		save.SafeMap = home.SafeMap
 	}
-	permanent := room.Personal && layout != nil && !layout.Home && home.ID != "" && (room.Mode == home.Mode || layout.Parent == home.Mode)
+	permanent := room.Personal && home.ID != "" && s.landings().InMainWorld(home.Mode, room.Mode)
 	ownPermanent := permanent && room.Owner == profile.AccountID
-	if permanent && !departing {
-		if err := admission.MarkVisitEnteredTx(ctx, tx, home.ID, room.ID, profile.ID, room.Mode); err != nil {
-			return err
+	if permanent {
+		if !departing {
+			if err := admission.MarkVisitEnteredTx(ctx, tx, home.ID, room.ID, profile.ID, room.Mode); err != nil {
+				return err
+			}
 		}
-		if err := scene.ConfirmCampaignArrivalTx(ctx, tx, profile.AccountID, profile.ID, room.WorldID, room.ID); err != nil {
-			return err
-		}
-	} else if permanent {
 		// A quick departure can be the first durable sample after admission.
-		if err := scene.ConfirmVisitArrivalTx(ctx, tx, profile.AccountID, room.WorldID, room.ID); err != nil {
+		if err := scene.ConfirmCampaignArrivalTx(ctx, tx, profile.AccountID, profile.ID, room.WorldID, room.ID); err != nil {
 			return err
 		}
 	}
@@ -217,7 +215,7 @@ func (s *Service) restorePlayerActor(ctx context.Context, room directory.RoomVie
 		return nil, err
 	}
 	layout := s.layouts[room.Mode]
-	if home.ID != "" && (home.Mode == room.Mode || layout.Parent == home.Mode) {
+	if home.ID != "" && s.landings().InMainWorld(home.Mode, room.Mode) {
 		if landing := save.questLanding; landing != nil && home.ID == save.WorldID && room.Mode == landing.Mode {
 			restore.Spawn = &combat.SpawnPosition{X: landing.Position.X, Z: landing.Position.Z}
 			restore.SpawnY = landing.Position.Y

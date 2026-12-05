@@ -221,9 +221,16 @@ func (r *Rooms) HasWorldGuestsTx(ctx context.Context, tx *sql.Tx, world, owner s
 	if r.directory != nil {
 		return roomdirectory.HasWorldGuestsTx(ctx, tx, world, owner)
 	}
-	for _, placed := range r.placementSnapshot() {
-		if placed.personalWorld == world && placed.visitMap == "" && placed.account != owner && placed.room != nil && !placed.room.Closed() {
-			return true, nil
+	for character, placed := range r.placementSnapshot() {
+		if placed.personalWorld != world || placed.visitMap != "" || placed.account == owner || placed.room == nil || placed.room.Closed() {
+			continue
+		}
+		var bound bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM personal_world_memberships
+			WHERE character_id=$1 AND world_id=$2 AND room_id=$3 AND session_id=$4 AND token<>'')`,
+			character, world, placed.room.Name(), placed.access.Session).Scan(&bound)
+		if err != nil || bound {
+			return bound, err
 		}
 	}
 	return false, nil
@@ -256,37 +263,15 @@ func (s *Store) validatePersonalReservation(ctx context.Context, proof personalR
 	return err
 }
 
-func (r *Rooms) recordPersonalReservation(ctx context.Context, room string, proof personalReservation, character Character, onlineOwner string) error {
-	generation := ""
+func (r *Rooms) recordPersonalReservationTx(ctx context.Context, tx *sql.Tx, room string, proof personalReservation, character Character, onlineOwner string) error {
+	authority := admission.HostAuthority{HostID: r.node.ID}
 	if r.directory != nil {
-		generation = r.directory.incarnation
+		authority = r.directory.seatAuthority()
 	}
-	query := `UPDATE personal_world_memberships m SET
-		previous_room_id=CASE WHEN $5<>'' THEN $5 WHEN m.room_id<>$4 THEN '' ELSE m.previous_room_id END,
-		room_id=$4,host_id=$6,host_incarnation=$7,
-		recover_until=CASE WHEN $5<>'' THEN m.recover_until END,updated_at=statement_timestamp()
-		FROM world_states w WHERE m.character_id=$1 AND m.world_id=$2 AND m.token=$3 AND m.session_id=$8
-			AND w.id=m.world_id AND m.visit_map=$9 AND ($5='' OR m.room_id=$5 OR m.previous_room_id=$5)
-			AND EXISTS (SELECT 1 FROM authorized_personal_world_memberships v WHERE v.character_id=m.character_id)`
-	if onlineOwner != "" {
-		query += ` AND EXISTS (SELECT 1 FROM online_game_presence p WHERE p.account_id=w.owner_id AND p.in_game)`
-	}
-	result, err := r.store.db.ExecContext(ctx, query,
-		character.ID, proof.WorldID, proof.Token, room, proof.RecoverFrom, r.node.ID, generation,
-		character.roomAccess.Session, proof.MapKey)
-	if err != nil {
-		return err
-	}
-	count, err := result.RowsAffected()
-	if err == nil && count != 1 {
-		if onlineOwner != "" {
-			if err := admission.RequireOnlineOwner(ctx, r.store.db, onlineOwner); err != nil {
-				return err
-			}
-		}
-		return ErrForbidden
-	}
-	return err
+	return admission.RecordPersonalReservationTx(ctx, tx, admission.PersonalSeatReservation{
+		World: proof.WorldID, Map: proof.MapKey, Token: proof.Token, PreviousRoom: proof.RecoverFrom, OnlineOwner: onlineOwner,
+		Room: room, Character: character.ID, Session: character.roomAccess.Session, Authority: authority,
+	})
 }
 
 func (r *Rooms) movePersonalPresence(ctx context.Context, world, source, target, character, session string) error {

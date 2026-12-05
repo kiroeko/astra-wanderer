@@ -31,8 +31,8 @@ func (s *Service) RetireEmptyRoom(room directory.CreateRoom) bool {
 // host the character. Normal room modes declare their own simulation data.
 func (s *Service) PreparePlayerAdmission(ctx context.Context, room directory.RoomView, profile characters.Profile, raw []byte) ([]byte, error) {
 	root := room.Mode
-	if layout := s.layouts[root]; layout != nil && layout.Parent != "" {
-		root = layout.Parent
+	if layout := s.layouts[room.Mode]; layout != nil {
+		root = layout.RootMap()
 	}
 	if root != s.startingWorld && s.worldPolicies[root].Lifetime == WorldPermanent && !room.Personal {
 		return nil, errQuestActivity

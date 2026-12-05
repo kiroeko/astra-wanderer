@@ -358,20 +358,20 @@ func (s *Service) upgradeEquipment(ctx context.Context, tx *sql.Tx, writer asset
 	if experience < 1 || experience > leveling.MaxExperience {
 		return nil, postgres.ErrInvalid
 	}
-	next, gold, overflow := progress.Levels(*item).Advance(s.growth.equipmentPrices(spec), limit, experience)
-	if next.Level == item.Level {
+	upgrade, advanced := progress.Levels(*item).PlanUpgrade(s.growth.equipmentPrices(spec), limit, experience, materials)
+	if !advanced {
 		return nil, errNoLevelGain
 	}
-	if _, err := spendGrowthBundle(ctx, tx, character, receipt, gold, request.Materials); err != nil {
+	if _, err := spendGrowthBundle(ctx, tx, character, receipt, upgrade.Gold, request.Materials); err != nil {
 		return nil, err
 	}
 	if err := s.consumeEquipment(ctx, tx, writer, character.AccountID, receipt, request.Sources); err != nil {
 		return nil, err
 	}
-	item.Level, progress.Experience = next.Level, next.Experience
-	progress.InvestedExperience += experience - overflow
-	if change := leveling.MakeChange(materials, overflow); len(change) > 0 {
-		delivery, err := writer.DeliverReward(ctx, assets.GoldCurrency, "growth-change", receipt, nil, change)
+	item.Level, progress.Experience = upgrade.Progress.Level, upgrade.Progress.Experience
+	progress.InvestedExperience += upgrade.Experience
+	if len(upgrade.Change) > 0 {
+		delivery, err := writer.DeliverReward(ctx, assets.GoldCurrency, "growth-change", receipt, nil, upgrade.Change)
 		return &delivery, err
 	}
 	return nil, nil

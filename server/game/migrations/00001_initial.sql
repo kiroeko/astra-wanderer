@@ -186,10 +186,11 @@ CREATE TABLE player_formation_room_projections (
     room_id VARCHAR(64) COLLATE "C" NOT NULL,
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     revision BIGINT NOT NULL CHECK (revision > 0),
-    signal VARCHAR(64) COLLATE "C" NOT NULL CHECK (signal IN ('character-growth', 'character-revival-effect')),
+    signal VARCHAR(64) COLLATE "C" NOT NULL CHECK (signal IN ('character-growth', 'character-revival-effect', 'formation-edit')),
     payload JSONB NOT NULL CHECK (jsonb_typeof(payload)='object'),
     applied_host VARCHAR(64) COLLATE "C",
     updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    retry_after TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (room_id,account_id)
 );
 
@@ -282,7 +283,7 @@ CREATE TABLE dungeon_parties (
     source_epoch CHAR(16) COLLATE "C" NOT NULL,
     activity_key VARCHAR(64) COLLATE "C" NOT NULL,
     entrance_key VARCHAR(64) COLLATE "C" NOT NULL,
-    invite_until TIMESTAMPTZ(6) NOT NULL DEFAULT (statement_timestamp() + interval '20 seconds'),
+    invite_until TIMESTAMPTZ(6) NOT NULL,
     ready_until TIMESTAMPTZ(6) NOT NULL DEFAULT (statement_timestamp() + interval '90 seconds'),
     check_after TIMESTAMPTZ(6) NOT NULL DEFAULT (statement_timestamp() + interval '90 seconds'),
     started BOOLEAN NOT NULL DEFAULT FALSE,
@@ -338,6 +339,7 @@ CREATE TABLE player_revival_passages (
     session_id VARCHAR(64) COLLATE "C" NOT NULL,
     host_id VARCHAR(64) COLLATE "C" NOT NULL,
     source_room VARCHAR(64) COLLATE "C" NOT NULL,
+    target_room VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
     destination JSONB NOT NULL CHECK (jsonb_typeof(destination) = 'object'),
     grant_data JSONB CHECK (jsonb_typeof(grant_data) = 'object'),
     expires_at TIMESTAMPTZ(6) NOT NULL

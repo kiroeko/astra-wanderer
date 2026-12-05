@@ -44,10 +44,7 @@ func (s *Service) stageQuestLanding(ctx context.Context, tx *sql.Tx, account str
 	if landing == nil || !completed && member.Mode != quest.RoomVariant {
 		return nil
 	}
-	root := landing.Mode
-	if layout := s.layouts[root]; layout != nil && layout.Parent != "" {
-		root = layout.Parent
-	}
+	root := s.landings().MainWorldRoot(landing.Mode)
 	world, err := scene.ReadMainWorldByMode(ctx, tx, account, root)
 	if err != nil {
 		return err

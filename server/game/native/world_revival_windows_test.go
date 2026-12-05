@@ -26,6 +26,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/sessions"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
 
@@ -34,7 +35,7 @@ func TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps(t *testing.T) {
 	if dsn == "" || dll == "" {
 		t.Skip("requires PostgreSQL and the combined GNS and C++ bridge")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 170*time.Second)
 	defer cancel()
 	store, work, bin, config := preparePersonalRecoveryHost(t, ctx, dsn, dll, 0, false)
 	mapFile := filepath.Join(work, "expedition.json")
@@ -57,7 +58,7 @@ func TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps(t *testing.T) {
 	entryNode, _ := startProductionRecoveryHost(t, ctx, bin, config, work, rand.Text())
 	client := testSockets(t)
 	apiBase := entryNode
-	request := func(method, path, token, key string, input, output any, want int) {
+	sendRequest := func(t *testing.T, method, path, token, key string, input, output any, want int) {
 		t.Helper()
 		var body []byte
 		if input != nil {
@@ -91,7 +92,11 @@ func TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps(t *testing.T) {
 			}
 		}
 	}
-	player := func() (backend.Session, game.PlayerSave) {
+	request := func(method, path, token, key string, input, output any, want int) {
+		t.Helper()
+		sendRequest(t, method, path, token, key, input, output, want)
+	}
+	player := func() (backend.Session, game.PlayerSave, sessions.PasswordLogin) {
 		t.Helper()
 		username, password := strings.ToLower(rand.Text()), rand.Text()
 		registerFixtureCampaignPlayer(t, ctx, store, ownerNode, username, password, "Beacon visitor", json.RawMessage(`{"level":1}`))
@@ -99,10 +104,10 @@ func TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps(t *testing.T) {
 		request(http.MethodPost, "/v1/sessions", "", "", map[string]string{"username": username, "password": password}, &login, http.StatusCreated)
 		var save game.PlayerSave
 		request(http.MethodGet, "/v1/player-save", login.AccessToken, "", nil, &save, http.StatusOK)
-		return login, save
+		return login, save, sessions.PasswordLogin{Username: username, Password: password}
 	}
-	owner, ownerSave := player()
-	visitor, visitorSave := player()
+	owner, ownerSave, _ := player()
+	visitor, visitorSave, login := player()
 	partner, err := store.CreateCharacter(ctx, visitor.ID, "Beacon partner", "vanguard", json.RawMessage(`{"level":1}`))
 	if err != nil {
 		t.Fatal(err)
@@ -239,6 +244,113 @@ func TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps(t *testing.T) {
 		body := controlledFixtureActor(p.GetSnapshot())
 		return body != nil && combat.ReadView(netcode.ActorState{Data: body.Data}).GetReviveAtTick() != 0
 	})
+	parent := t
+	if !t.Run("AutomaticRevivalSurvivesDeviceTakeover", func(t *testing.T) {
+		request := func(method, path, token, key string, input, output any, want int) {
+			t.Helper()
+			sendRequest(t, method, path, token, key, input, output, want)
+		}
+		takeover := func(room string) []byte {
+			t.Helper()
+			var confirmation, replacement sessions.PasswordLoginResult
+			login.ReplaceSession = ""
+			request(http.MethodPost, "/v1/sessions", "", "", login, &confirmation, http.StatusAccepted)
+			if confirmation.ConfirmSession != visitor.SessionID {
+				t.Fatal("confirmation must refer to the current device")
+			}
+			login.ReplaceSession = confirmation.ConfirmSession
+			request(http.MethodPost, "/v1/sessions", "", "", login, &replacement, http.StatusCreated)
+			if replacement.Session == nil || replacement.Handoff == nil || replacement.Handoff.Room != room {
+				t.Fatalf("replacement did not inherit the seat in %s", room)
+			}
+			request(http.MethodGet, "/v1/player-save/revival", visitor.AccessToken, "", nil, nil, http.StatusUnauthorized)
+			visitor = *replacement.Session
+			resume, err := base64.RawURLEncoding.DecodeString(replacement.Handoff.ResumeToken)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return resume
+		}
+		awaitGrant := func() admission.Grant {
+			t.Helper()
+			var grant admission.Grant
+			wait, stop := context.WithTimeout(ctx, 22*time.Second)
+			defer stop()
+			awaitRecovery(t, wait, func() bool {
+				code, err := front.request(http.MethodGet, "/v1/player-save/revival", visitor.AccessToken, nil, &grant)
+				return err == nil && code == http.StatusOK
+			})
+			if grant.Room.ID != lookout.Room.ID || grant.Ticket == "" {
+				t.Fatalf("automatic revival lost the selected beacon map: %+v", grant.Room)
+			}
+			return grant
+		}
+
+		// Replace the connected source device while the countdown runs.
+		resume := takeover(den.Room.ID)
+		var bound admission.Grant
+		request(http.MethodGet, "/v1/rooms/"+den.Room.ID+"/session-handoff/"+visitorSave.ProtagonistID,
+			visitor.AccessToken, "", nil, &bound, http.StatusOK)
+		joinCampaignFixture(t, ctx, client, bound, resume)
+
+		// Replace the device again after the target has issued an unused ticket.
+		previous := awaitGrant()
+		takeover(lookout.Room.ID)
+		rebound := awaitGrant()
+		if rebound.Ticket == previous.Ticket {
+			t.Fatal("the new session reused the previous device's ticket")
+		}
+		_, _, denied := connectCampaignFixture(t, ctx, client, previous, nil)
+		if denied.GetFailure() == nil {
+			t.Fatal("an old revival ticket still admits the previous device")
+		}
+		var effective int
+		if err := store.DB().QueryRowContext(ctx, `SELECT count(*) FROM hosted_seats
+			WHERE character_id=$1 AND room_id=$2 AND access_session_id=$3`,
+			visitorSave.ProtagonistID, rebound.Room.ID, visitor.SessionID).Scan(&effective); err != nil || effective != 1 {
+			t.Fatalf("device replacement did not keep one target seat: %d (%v)", effective, err)
+		}
+		_, _, ready := joinCampaignFixture(t, ctx, client, rebound, nil)
+		body := controlledFixtureActor(ready.Baseline)
+		health := combat.ReadView(netcode.ActorState{Data: body.GetData()})
+		if body.GetX() != 700 || health.GetHealth() == 0 || health.GetHealth() != health.GetMaxHealth() {
+			t.Fatal("rebound ticket did not reach the saved beacon with a living formation")
+		}
+		awaitRecovery(t, ctx, func() bool {
+			var arrived bool
+			err := store.DB().QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM player_revival_passages
+				WHERE character_id=$1 AND target_room=$2)`, visitorSave.ProtagonistID, rebound.Room.ID).Scan(&arrived)
+			return err == nil && arrived
+		})
+
+		resume = takeover(rebound.Room.ID)
+		request(http.MethodGet, "/v1/player-save/revival", visitor.AccessToken, "", nil, nil, http.StatusNotFound)
+		request(http.MethodGet, "/v1/rooms/"+rebound.Room.ID+"/session-handoff/"+visitorSave.ProtagonistID,
+			visitor.AccessToken, "", nil, &bound, http.StatusOK)
+		_, _, resumed := joinCampaignFixture(parent, ctx, client, bound, resume)
+		if resumed.Baseline.GetControlledActorId() != ready.Baseline.GetControlledActorId() {
+			t.Fatal("a post-arrival takeover created a different seat")
+		}
+	}) {
+		return
+	}
+	request(http.MethodPost, "/v1/rooms/"+lookout.Room.ID+"/portals/return-trail", visitor.AccessToken, "fallback-to-trail",
+		visitorInput, &trail, http.StatusOK)
+	joinCampaignFixture(t, ctx, client, trail, nil)
+	request(http.MethodPost, "/v1/rooms/"+trail.Room.ID+"/portals/to-den", visitor.AccessToken, "fallback-to-den", visitorInput, &den, http.StatusOK)
+	link, _, _ = joinCampaignFixture(t, ctx, client, den, nil)
+	waitForUDP(t, ctx, link, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(p *wire.Packet) bool {
+		body := controlledFixtureActor(p.GetSnapshot())
+		return body != nil && combat.ReadView(netcode.ActorState{Data: body.GetData()}).GetReviveAtTick() != 0
+	})
+	var unarrived admission.Grant
+	awaitRecovery(t, ctx, func() bool {
+		code, err := front.request(http.MethodGet, "/v1/player-save/revival", visitor.AccessToken, nil, &unarrived)
+		return err == nil && code == http.StatusOK
+	})
+	if unarrived.Room.ID != lookout.Room.ID {
+		t.Fatal("the fallback scenario did not first issue a ticket in the visited world")
+	}
 	link.Close()
 	ownerLink.Close()
 	if _, err := store.DB().ExecContext(ctx, `UPDATE account_presence SET expires_at=statement_timestamp()-interval '1 second'
@@ -252,6 +364,7 @@ func TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps(t *testing.T) {
 			visitorSave.ProtagonistID, partner.ID).Scan(&lost, &defeated)
 		return err == nil && lost && defeated
 	})
+	request(http.MethodGet, "/v1/player-save/revival", visitor.AccessToken, "", nil, nil, http.StatusNotFound)
 	var fallback gameEntry
 	request(http.MethodPost, "/v1/player-save/continue", visitor.AccessToken, "", struct{}{}, &fallback, http.StatusOK)
 	_, _, restarted := joinCampaignFixture(t, ctx, client, fallback.Grant, nil)
@@ -408,6 +521,18 @@ func TestPostgresSpatialAccidentAndTimedRevival(t *testing.T) {
 
 func joinCampaignFixture(t *testing.T, ctx context.Context, lib *gns.Library, grant admission.Grant, resume []byte) (*gns.Endpoint, netcode.Connection, *wire.Welcome) {
 	t.Helper()
+	endpoint, connection, packet := connectCampaignFixture(t, ctx, lib, grant, resume)
+	welcome := packet.GetWelcome()
+	if welcome == nil {
+		t.Fatalf("the authority refused the campaign fixture: %v", packet.GetFailure())
+	}
+	acknowledgeProductionWelcome(t, endpoint, connection, welcome)
+	reportObservedSnapshot(t, endpoint, connection, welcome.Baseline)
+	return endpoint, connection, welcome
+}
+
+func connectCampaignFixture(t *testing.T, ctx context.Context, lib *gns.Library, grant admission.Grant, resume []byte) (*gns.Endpoint, netcode.Connection, *wire.Packet) {
+	t.Helper()
 	endpoint, connection, err := lib.Dial(grant.Room.Node.UDP, true)
 	if err != nil {
 		t.Fatal(err)
@@ -428,13 +553,7 @@ func joinCampaignFixture(t *testing.T, ctx context.Context, lib *gns.Library, gr
 		}
 		return event.Kind == netcode.Message
 	}, func(p *wire.Packet) bool { return p.GetWelcome() != nil || p.GetFailure() != nil })
-	welcome := packet.GetWelcome()
-	if welcome == nil {
-		t.Fatalf("the authority refused the campaign fixture: %v", packet.GetFailure())
-	}
-	acknowledgeProductionWelcome(t, endpoint, connection, welcome)
-	reportObservedSnapshot(t, endpoint, connection, welcome.Baseline)
-	return endpoint, connection, welcome
+	return endpoint, connection, packet
 }
 
 func reportObservedSnapshot(t *testing.T, endpoint *gns.Endpoint, connection netcode.Connection, snapshot *wire.Snapshot) {

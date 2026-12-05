@@ -6,11 +6,13 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/rewards"
 	"github.com/kiroeko/astra-wanderer/server/game/stamina"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -148,24 +150,18 @@ func ClaimTx(ctx context.Context, tx *sql.Tx, writer assets.Writer, ruleConfig R
 	if err := ruleConfig.spendClaim(ctx, tx, account, mode, at); err != nil {
 		return RewardReceipt{}, err
 	}
-	if err := staminaRules.SpendTx(ctx, tx, account, rule.StaminaCost); err != nil {
-		return RewardReceipt{}, err
-	}
 	receipt := dungeonRewardReceipt(room, epoch, character, rule, time.Time{})
+	exchange := rewards.Exchange{Source: "dungeon", Receipt: receipt.ID, Stamina: rule.StaminaCost, Currencies: rule.Grant.Currencies}
 	if price := rule.Cost; price != nil {
-		spent, err := writer.Spend(ctx, assets.GoldCurrency, "dungeon-exchange", receipt.ID, price.Currencies, price.Item)
-		if err != nil {
-			return RewardReceipt{}, err
-		}
-		if !spent {
-			return RewardReceipt{}, ErrRewardCost
-		}
+		exchange.Cost = rewards.Cost{Currencies: price.Currencies, Item: price.Item}
 	}
-	var items []assets.ItemStack
 	if rule.Grant.Item.Quantity != 0 {
-		items = append(items, rule.Grant.Item)
+		exchange.Items = []assets.ItemStack{rule.Grant.Item}
 	}
-	receipt.Delivery, err = writer.DeliverReward(ctx, assets.GoldCurrency, "dungeon-reward", receipt.ID, rule.Grant.Currencies, items)
+	receipt.Delivery, err = rewards.RedeemTx(ctx, tx, writer, staminaRules, account, exchange)
+	if errors.Is(err, rewards.ErrCostUnavailable) {
+		return RewardReceipt{}, ErrRewardCost
+	}
 	if err != nil {
 		return RewardReceipt{}, err
 	}

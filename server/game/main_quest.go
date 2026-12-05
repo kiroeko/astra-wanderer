@@ -15,32 +15,30 @@ var errMainQuestGuests = &httpapi.HTTPError{Status: http.StatusConflict, Code: "
 	Message: "the current world still has guest seats"}
 
 func (s *Service) startMainQuest(ctx context.Context, tx *sql.Tx, account string, quest quests.Definition, member RoomObservation) error {
-	if !member.Personal || member.WorldID == "" {
-		return quests.ErrEntry
-	}
-	world, err := scene.ReadMainWorld(ctx, tx, account, member.WorldID)
-	if postgres.IsMissing(err) {
-		return quests.ErrEntry
-	}
+	world, err := s.ownedMainWorld(ctx, tx, account, member)
 	if err != nil {
 		return err
-	}
-	layout := s.layouts[member.Mode]
-	if member.Mode != world.Mode && (layout == nil || layout.Parent != world.Mode) {
-		return quests.ErrEntry
 	}
 	if s.HasWorldGuests == nil {
 		return errQuestActivity
 	}
-	guests, err := s.HasWorldGuests(ctx, tx, world.ID, account)
-	if err != nil {
+	if err := s.requireWorldsWithoutGuests(ctx, tx, account, []string{world.ID}, errMainQuestGuests); err != nil {
 		return err
-	}
-	if guests {
-		return errMainQuestGuests
 	}
 	if err := quests.PauseOtherDialoguesTx(ctx, tx, account, quest.Key); err != nil {
 		return err
 	}
 	return quests.OpenMainRunTx(ctx, tx, account, quest.Key, world.ID)
+}
+
+// The room write transaction already locks the world against guest admission.
+func (s *Service) ownedMainWorld(ctx context.Context, tx *sql.Tx, account string, member RoomObservation) (scene.MainWorld, error) {
+	if !member.Personal || member.WorldID == "" {
+		return scene.MainWorld{}, quests.ErrEntry
+	}
+	world, err := scene.ReadMainWorld(ctx, tx, account, member.WorldID)
+	if postgres.IsMissing(err) || err == nil && !s.landings().InMainWorld(world.Mode, member.Mode) {
+		return scene.MainWorld{}, quests.ErrEntry
+	}
+	return world, err
 }

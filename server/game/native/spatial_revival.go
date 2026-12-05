@@ -3,6 +3,7 @@
 package native
 
 import (
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
@@ -52,11 +53,10 @@ func (w *spatialExpedition) recoverSpatialBeacons(players []netcode.PlayerInput,
 		}
 		for i := range seat.Formation.Bodies {
 			body := &seat.Formation.Bodies[i]
-			heal := protected
-			if body.WithdrawUntil != 0 {
-				_, heal = w.layout.RevivalAtSpatial(body.LastPosition, body.LastSpace, w.worldObjects.active, w.state.BeaconUnlocks)
-			}
-			if heal {
+			if combat.BeaconProtection(protected, body.WithdrawUntil != 0, func() bool {
+				_, heal := w.layout.RevivalAtSpatial(body.LastPosition, body.LastSpace, w.worldObjects.active, w.state.BeaconUnlocks)
+				return heal
+			}) {
 				body.Health = body.MaxHealth
 			}
 		}

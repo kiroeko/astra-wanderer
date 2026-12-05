@@ -10,12 +10,22 @@ import (
 
 const GrowthSignal = "character-growth"
 
-type GrowthLease struct {
+type FormationHold struct {
 	Token string       `json:"token"`
 	Until netcode.Tick `json:"until"`
 }
 
-func (l *GrowthLease) Held(tick netcode.Tick) bool { return l != nil && tick < l.Until }
+func HoldFormation(token string, tick netcode.Tick, rate uint32) *FormationHold {
+	return &FormationHold{Token: token, Until: tick + 5*netcode.Tick(rate)}
+}
+
+func (h *FormationHold) Held(tick netcode.Tick) bool { return h != nil && tick < h.Until }
+
+func (h *FormationHold) Matches(token string) bool { return h != nil && h.Token == token }
+
+func (h *FormationHold) Allows(tick netcode.Tick, recovering, inCombat, allowCombat bool) bool {
+	return !h.Held(tick) && !recovering && (!inCombat || allowCombat)
+}
 
 type GrowthCommand struct {
 	Phase     string             `json:"phase"`

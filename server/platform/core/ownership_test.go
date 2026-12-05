@@ -25,6 +25,7 @@ func TestDomainWriteOwnership(t *testing.T) {
 		updates       = "platform/services/economy/updates/"
 		characters    = "platform/services/identity/characters/"
 		roomDirectory = "platform/services/rooms/directory/"
+		roomAdmission = "platform/services/rooms/admission/"
 		roomResults   = "platform/services/rooms/results/"
 		matchmaking   = "platform/services/rooms/matchmaking/"
 		worlds        = "platform/services/worlds/"
@@ -81,6 +82,7 @@ func TestDomainWriteOwnership(t *testing.T) {
 		"room_listings":                     roomDirectory,
 		"room_reward_results":               roomResults,
 		"room_reward_receipts":              roomResults,
+		"room_passages":                     roomAdmission,
 		"reward_outbox":                     roomResults,
 		"match_tickets":                     matchmaking,
 		"match_ticket_members":              matchmaking,
@@ -146,6 +148,7 @@ func TestDomainWriteOwnership(t *testing.T) {
 		"player_profile_renames":            profile,
 		"player_quests":                     quests,
 		"player_quest_room_projections":     quests,
+		"player_formation_room_projections": formations,
 		"player_quest_defeats":              quests,
 		"player_quest_item_deliveries":      quests,
 		"player_main_quest_runs":            quests,
