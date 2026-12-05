@@ -177,3 +177,10 @@
 | [家园来访的场景和回程](../requirements/REVIEW.md#家园来访的场景和回程) | 已修正。双宿主 `TestPostgresDungeonPartyReadyFromIndependentHome` 核对主世界与家园互通、非好友拒绝、获批后离线房主的家园可来访，以及主动结束来访或原席失效后返回最初的家园坐标。`TestPostgresProductionWorldLifecycles/home_visits` 核对改档后原访客可重连、解除好友后收回席位。 |
 | [家园的血量与阵亡](../requirements/REVIEW.md#家园的血量与阵亡) | 已修正。`TestPostgresDungeonPartyReadyFromIndependentHome` 核对家园 GNS 快照无血量和复活状态，离开家园后按持久冒险血量入场。地图加载拒绝家园敌人和战斗配置。`TestPostgresProductionWorldLifecycles` 核对开箱、机关和家具操作。血量显示归客户端。 |
 | [家园中的秘境准备](../requirements/REVIEW.md#家园中的秘境准备) | 已修正。双宿主 `TestPostgresDungeonPartyReadyFromIndependentHome` 核对已接受邀请者从家园准备、入口集合票可重试，随后进入同一场秘境。出秘境后通过来访回程恢复原家园位置。准备界面归客户端。 |
+
+## 汇总验收
+
+2026 年 12 月 5 日在 Windows x64 完成 68 条适用服务端规则的验收。PostgreSQL 19 临时实例从空库初始化当前 v1，正式宿主加载 ABI 8 原生桥接库。双宿主用例在同一台机器运行，通过实际 GNS 连接、票据和快照验证。家园按现有平面地图配置验收，首发保持关闭。
+
+- 按 `test_postgresql.py` 的必过清单分批运行，125 个主服及平台用例和 9 个独立装配用例实际报告 `PASS`。首次汇总中，资格回归保留的匹配票进入下一用例。资格回归补上正常取消请求后，同库连续两轮通过，再以必过检查复跑通过。掉落重开用例已使用当前测试名纳入必过清单。[验收入口](../../server/scripts/test_postgresql.py)
+- 主服、平台和独立示例的常规 Go 测试通过。C++ 模拟的 5 项 CTest 通过。C# 网络 SDK 通过预测、插值、回滚、断线恢复及消息契约测试。[网络 SDK 测试](../../client/network/Astra.Network.Tests)
