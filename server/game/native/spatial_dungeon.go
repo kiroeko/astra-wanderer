@@ -220,7 +220,7 @@ func closestSpatialGuardTarget(w *spatialExpedition, targets []spatialGuardTarge
 			}) {
 			continue
 		}
-		if _, safe := w.layout.RevivalAtSpatial(target.position, space, w.worldObjects.active); safe {
+		if w.layout.MonsterExcluded(target.position, space, w.state.BeaconUnlocks) {
 			continue
 		}
 		delta := target.position.Sub(point)

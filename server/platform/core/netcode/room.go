@@ -905,7 +905,7 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 			s.proposedPosition = nil
 		}
 		input.Players = append(input.Players, PlayerInput{Actor: id, Move: s.move, Position: s.proposedPosition,
-			Observing: observing, ObservedSnapshot: s.observedSnapshot})
+			Observing: observing, Link: s.linkVersion, ObservedSnapshot: s.observedSnapshot})
 		s.proposedPosition = nil
 		if observing && s.welcomed {
 			input.Inputs = s.stepInputs.consume(input.Inputs, r.config.InputsPerTick)

@@ -123,6 +123,9 @@ public sealed partial class BackendClient
         (await AuthorizedAsync<RevivalReply>(HttpMethod.Put, $"v1/rooms/{Uri.EscapeDataString(grant.Room.Id)}/revive",
             new { character_id = grant.CharacterId }, stop, request)).Grant;
 
+    public Task<BackendGrant> CurrentRevivalAsync(CancellationToken stop = default) =>
+        AuthorizedAsync<BackendGrant>(HttpMethod.Get, "v1/player-save/revival", null, stop);
+
     public async Task ActivateRevivalPointAsync(BackendGrant grant, string point, CancellationToken stop = default) =>
         await AuthorizedAsync<object>(HttpMethod.Put,
             $"v1/rooms/{Uri.EscapeDataString(grant.Room.Id)}/revival-points/{Uri.EscapeDataString(point)}",

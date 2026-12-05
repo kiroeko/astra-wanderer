@@ -82,16 +82,16 @@
 
 | 子单元 | 验收状态与证据 |
 | --- | --- |
-| [大世界意外死亡后的复活](../requirements/REVIEW.md#大世界意外死亡后的复活) | 待核对。 |
+| [大世界意外死亡后的复活](../requirements/REVIEW.md#大世界意外死亡后的复活) | 已修正。真实 PostgreSQL 与 GNS 的 `TestPostgresSpatialAccidentAndTimedRevival` 从权威三维危害区触发坠落，核对本人最近保存的安全位置及 20% 血量，并与随后被守卫击倒的满血规则联测。 |
 | [整队阵亡后重新进入游戏](../requirements/REVIEW.md#整队阵亡后重新进入游戏) | 待核对。 |
-| [主世界整队复活后的血量](../requirements/REVIEW.md#主世界整队复活后的血量) | 待核对。 |
-| [重生信标内的即时回血](../requirements/REVIEW.md#重生信标内的即时回血) | 待核对。 |
-| [重生信标的解锁与生效](../requirements/REVIEW.md#重生信标的解锁与生效) | 待核对。 |
+| [主世界整队复活后的血量](../requirements/REVIEW.md#主世界整队复活后的血量) | 已修正。真实 GNS 的 `TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps` 验证跨图确认满血并重取同一张票，`TestPostgresSpatialAccidentAndTimedRevival` 验证同图到期和原席重连满血。 |
+| [重生信标内的即时回血](../requirements/REVIEW.md#重生信标内的即时回血) | 已修正。`TestPostgresBeaconRecoversWholeFormation` 核对进范围后满血、切出复活的后台角色和血量落库。原生 `TestSpatialBeaconsRespectHeightAndWithdrawingBody` 核对错层隔离、退场体自身位置和回后台后的回血。 |
+| [重生信标的解锁与生效](../requirements/REVIEW.md#重生信标的解锁与生效) | 已修正。双宿主 GNS 的 `TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps` 验证走进锁定点不会解锁、房主交互发布已解锁、访客可使用但无权解锁。原生 `TestExpeditionBeaconRestoresOnlyOccupyingFormation` 核对解锁前没有治疗及检查点恢复。 |
 | [地图怪物禁区](../requirements/REVIEW.md#地图怪物禁区) | 待核对。 |
-| [主世界的起始重生信标](../requirements/REVIEW.md#主世界的起始重生信标) | 待核对。 |
-| [玩家在来访世界的信标和安全点记录](../requirements/REVIEW.md#玩家在来访世界的信标和安全点记录) | 待核对。 |
-| [任务场景的重生信标](../requirements/REVIEW.md#任务场景的重生信标) | 待核对。 |
-| [整队阵亡后的复活提示](../requirements/REVIEW.md#整队阵亡后的复活提示) | 待核对。 |
+| [主世界的起始重生信标](../requirements/REVIEW.md#主世界的起始重生信标) | 已修正。`TestPostgresSpatialAccidentAndTimedRevival` 验证没有后续信标时回到三维起点，`TestPostgresTutorialReentryRevivesAtHiddenStart` 验证起始信标未加入公开地图。 |
+| [玩家在来访世界的信标和安全点记录](../requirements/REVIEW.md#玩家在来访世界的信标和安全点记录) | 已修正。PostgreSQL `TestPostgresWorldBeaconsUseAuthoritativeVisitOrder` 验证访客本人信标比房主解锁优先、缺记录用房主最后解锁，旧事件不会覆盖新的到访。双宿主跨图复活验证访客记录独立于自己的世界。 |
+| [任务场景的重生信标](../requirements/REVIEW.md#任务场景的重生信标) | 已修正。`TestMainQuestDungeonCannotContainAnimatedDialogue` 核对缺少系统信标时拒绝任务配置。`TestPostgresTutorialReentryRevivesAtHiddenStart` 用真实登录和 GNS 核对教程从阵亡存档到教程信标，而不是本世界普通营地。 |
+| [整队阵亡后的复活提示](../requirements/REVIEW.md#整队阵亡后的复活提示) | 服务端已修正。GNS `TestPostgresSpatialAccidentAndTimedRevival` 核对快照倒计时、到期触发和原席重连提前执行；`TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps` 核对主动确认。客户端负责呈现。 |
 
 ### 世界来访
 

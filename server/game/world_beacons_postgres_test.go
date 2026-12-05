@@ -8,6 +8,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 func TestPostgresWorldBeaconsUseAuthoritativeVisitOrder(t *testing.T) {
@@ -31,7 +32,11 @@ func TestPostgresWorldBeaconsUseAuthoritativeVisitOrder(t *testing.T) {
 	visit := func(character, mapKey, point string, seconds int) {
 		t.Helper()
 		write(func(tx *sql.Tx) error {
-			return s.recordBeaconVisit(ctx, tx, saved.WorldID, mapKey, combat.BeaconVisit{Principal: character, Point: point},
+			world, err := worlds.ReadPersonal(ctx, tx, saved.WorldID)
+			if err != nil {
+				return err
+			}
+			return s.recordBeaconVisit(ctx, tx, world, mapKey, combat.BeaconVisit{Principal: character, Point: point},
 				start.Add(time.Duration(seconds)*time.Second))
 		})
 	}
@@ -47,12 +52,47 @@ func TestPostgresWorldBeaconsUseAuthoritativeVisitOrder(t *testing.T) {
 	visit(owner.ID, root, camp, 1)
 	check(root, camp)
 	write(func(tx *sql.Tx) error {
-		return touchWorldBeacon(ctx, tx, saved.WorldID, root, lookout, start.Add(2*time.Second), true)
+		world, err := worlds.LockPersonalTx(ctx, tx, saved.WorldID)
+		if err != nil {
+			return err
+		}
+		at := start.Add(2 * time.Second)
+		data, err := exploration.UnlockRevivalPoint(world.Data, root, lookout, at)
+		if err != nil {
+			return err
+		}
+		if _, err := worlds.SaveTx(ctx, tx, world, data); err != nil {
+			return err
+		}
+		return upsertWorldBeacon(ctx, tx, world.ID, owner.AccountID, worldBeaconVisit{Map: root, Point: lookout, VisitedAt: at})
 	})
 	check(root, lookout)
 	visit(owner.ID, child, camp, 3)
 	check(child, camp)
 	visit(owner.ID, root, camp, 2)
+	write(func(tx *sql.Tx) error {
+		world, err := readMainWorld(ctx, tx, owner.AccountID, saved.WorldID)
+		if err != nil {
+			return err
+		}
+		target, err := s.worldRevivalDestination(ctx, tx, visitor.AccountID, owner.AccountID, world)
+		if err != nil || target.mapKey != root || target.point.Key != lookout {
+			t.Fatalf("visitor without a visit did not use the last manual unlock: %+v (%v)", target, err)
+		}
+		return nil
+	})
+	visit(visitor.ID, child, camp, 2)
+	write(func(tx *sql.Tx) error {
+		world, err := readMainWorld(ctx, tx, owner.AccountID, saved.WorldID)
+		if err != nil {
+			return err
+		}
+		target, err := s.worldRevivalDestination(ctx, tx, visitor.AccountID, owner.AccountID, world)
+		if err != nil || target.mapKey != child || target.point.Key != camp {
+			t.Fatalf("visitor's personal beacon did not take precedence: %+v (%v)", target, err)
+		}
+		return nil
+	})
 	visit(visitor.ID, root, lookout, 5)
 	check(child, camp)
 	visit(owner.ID, root, lookout, 4)
@@ -64,11 +104,11 @@ func TestPostgresWorldBeaconsUseAuthoritativeVisitOrder(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if len(worlds) != 1 || len(worlds[0].RevivalUnlocks) != 3 || !validArchivedWorldProgress(worlds[0], []string{owner.ID}) {
+		if len(worlds) != 1 || len(worlds[0].RevivalVisits) != 3 || !validArchivedWorldProgress(worlds[0], []string{owner.ID}) {
 			t.Fatalf("invalid beacon data in the account archive: %+v", worlds)
 		}
-		for _, point := range worlds[0].RevivalUnlocks {
-			if err := upsertWorldBeacon(ctx, tx, other.WorldID, point); err != nil {
+		for _, point := range worlds[0].RevivalVisits {
+			if err := upsertWorldBeacon(ctx, tx, other.WorldID, visitor.AccountID, point); err != nil {
 				return err
 			}
 		}

@@ -181,7 +181,7 @@ func (d DungeonRule) Compile(layout *exploration.Layout, start PlayerStart, layo
 	if layout != nil && !layout.ValidDungeonPosition(d.Reward.Point.Position) {
 		return nil, fmt.Errorf("dungeon reward point must be in the playable area")
 	}
-	return d.compileChallenge(layout)
+	return d.compileChallenge(layout, false)
 }
 
 // CompileQuestDungeon uses the same challenge rules. The quest owns entry and rewards.
@@ -189,14 +189,14 @@ func (d DungeonRule) CompileQuestDungeon(layout *exploration.Layout) (*explorati
 	if len(d.Entrances) != 0 || d.Schedule != nil || d.Quota != nil || d.Unlock != nil || d.Lineup != nil || d.Reward != nil {
 		return nil, fmt.Errorf("a quest dungeon takes challenge settings only")
 	}
-	return d.compileChallenge(layout)
+	return d.compileChallenge(layout, true)
 }
 
-func (d DungeonRule) compileChallenge(layout *exploration.Layout) (*exploration.Layout, error) {
+func (d DungeonRule) compileChallenge(layout *exploration.Layout, quest bool) (*exploration.Layout, error) {
 	if layout == nil || layout.Parent != "" || layout.Home ||
 		layout.HasWorldLoot() || len(layout.CriticalEncounters) != 0 || len(layout.CollectionNodes) != 0 ||
-		len(layout.WorldObjects) != 0 || len(layout.RevivalPoints) != 0 || len(layout.Portals) != 0 ||
-		layout.TracksGuardDefeats() {
+		len(layout.WorldObjects) != 0 || !quest && len(layout.RevivalPoints) != 0 || len(layout.Portals) != 0 ||
+		len(layout.RecoveryHazards) != 0 || layout.TracksGuardDefeats() {
 		return nil, fmt.Errorf("a dungeon requires an independent expedition map without open-world rewards or portals")
 	}
 	for _, percent := range []uint32{d.GuardHealthPercent, d.GuardDamagePercent} {
@@ -207,7 +207,7 @@ func (d DungeonRule) compileChallenge(layout *exploration.Layout) (*exploration.
 	compiled := *layout
 	scenario := &exploration.DungeonScenario{StreamMap: d.StreamMap, LoadSeconds: uint32(d.LoadTimeout() / time.Second),
 		TimeLimitSeconds: d.TimeLimitSeconds, Interactions: slices.Clone(d.Interactions), Mechanisms: slices.Clone(d.Mechanisms),
-		GuardHealthPercent: d.GuardHealthPercent, GuardDamagePercent: d.GuardDamagePercent}
+		GuardHealthPercent: d.GuardHealthPercent, GuardDamagePercent: d.GuardDamagePercent, Quest: quest}
 	compiled.Dungeon = scenario
 	compiled.ForbidCharacterSwitch = false
 	compiled.EncounterScaling = nil

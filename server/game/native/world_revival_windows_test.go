@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,6 +18,8 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -26,7 +27,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
 
-func TestPostgresVisitorRevivesAtOwnersBeaconAcrossMaps(t *testing.T) {
+func TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps(t *testing.T) {
 	dsn, dll := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
 	if dsn == "" || dll == "" {
 		t.Skip("requires PostgreSQL and the combined GNS and C++ bridge")
@@ -99,14 +100,14 @@ func TestPostgresVisitorRevivesAtOwnersBeaconAcrossMaps(t *testing.T) {
 	}
 	owner, ownerSave := player()
 	visitor, visitorSave := player()
-	// The visitor can make the passage before the first guard hit defeats them.
-	if _, err := store.DB().ExecContext(ctx, `INSERT INTO player_character_vitals (character_id,health) VALUES ($1,1)`,
-		visitorSave.ProtagonistID); err != nil {
-		t.Fatal(err)
-	}
+	giveFixtureVisitAccess(t, ctx, store, game.DefaultPlayerProgressRules().ExperienceThresholds[4], owner.ID, visitor.ID)
 	ownerInput := map[string]string{"character_id": ownerSave.ProtagonistID}
 	visitorInput := map[string]string{"character_id": visitorSave.ProtagonistID}
 	var ownerWorld struct{ Grant admission.Grant }
+	var visitorWorld struct{ Grant admission.Grant }
+	request(http.MethodPost, "/v1/player-save/continue", visitor.AccessToken, "", struct{}{}, &visitorWorld, http.StatusOK)
+	joinCampaignFixture(t, ctx, client, visitorWorld.Grant, nil)
+	waitForEnteredVisitSeat(t, ctx, store.DB(), visitorSave.ProtagonistID, visitorWorld.Grant.Room.ID)
 	request(http.MethodPost, "/v1/player-save/continue", owner.AccessToken, "", struct{}{}, &ownerWorld, http.StatusOK)
 	// Exercise gameplay HTTP forwarding through the other host.
 	if ownerWorld.Grant.Room.Node.API == entryNode {
@@ -117,22 +118,54 @@ func TestPostgresVisitorRevivesAtOwnersBeaconAcrossMaps(t *testing.T) {
 	request(http.MethodPost, "/v1/rooms/"+ownerWorld.Grant.Room.ID+"/portals/to-lookout", owner.AccessToken, "owner-to-lookout",
 		ownerInput, &lookout, http.StatusOK)
 	joinCampaignFixture(t, ctx, client, lookout, nil)
+	path := "/v1/rooms/" + lookout.Room.ID + "/exploration?character_id=" + ownerSave.ProtagonistID
+	var status game.ExplorationStatus
+	request(http.MethodGet, path, owner.AccessToken, "", nil, &status, http.StatusOK)
+	if len(status.UnlockedRevivalPoints) != 0 {
+		t.Fatal("walking into a locked beacon unlocked it")
+	}
 	request(http.MethodPut, "/v1/rooms/"+lookout.Room.ID+"/revival-points/platform", owner.AccessToken, "",
 		ownerInput, nil, http.StatusNoContent)
+	request(http.MethodGet, path, owner.AccessToken, "", nil, &status, http.StatusOK)
+	if len(status.UnlockedRevivalPoints) != 1 || status.UnlockedRevivalPoints[0] != "platform" {
+		t.Fatalf("the activation status did not expose the unlocked beacon: %+v", status.UnlockedRevivalPoints)
+	}
 	var latest game.PlayerSave
 	request(http.MethodGet, "/v1/player-save", owner.AccessToken, "", nil, &latest, http.StatusOK)
 	if latest.RevivalMap != lookout.Room.Mode || latest.RevivalPoint != "platform" {
 		t.Fatalf("the manual activation in the linked map was not selected: %+v", latest)
 	}
+	awaitRecovery(t, ctx, func() bool {
+		err := store.DB().QueryRowContext(ctx, `SELECT map_key,x FROM player_world_safe_points WHERE world_id=$1 AND account_id=$2`,
+			ownerSave.WorldID, owner.ID).Scan(&latest.SafeMap, &latest.SafePosition.X)
+		return err == nil && latest.SafeMap == "lookout" && latest.SafePosition.X == 700
+	})
 	world := "/v1/personal-worlds/" + ownerSave.WorldID
+	request(http.MethodPut, world+"/visit-policy", owner.AccessToken, "", map[string]string{"policy": "anyone_request"}, nil, http.StatusOK)
 	request(http.MethodPost, "/v1/player-save/world-visits/"+owner.ID, visitor.AccessToken, "", struct{}{}, nil, http.StatusNoContent)
 	request(http.MethodPut, world+"/visit-requests/"+visitor.ID, owner.AccessToken, "",
 		map[string]bool{"allow": true}, nil, http.StatusNoContent)
-	var visit, den admission.Grant
-	request(http.MethodPost, world+"/visit", visitor.AccessToken, "", visitorInput, &visit, http.StatusOK)
-	joinCampaignFixture(t, ctx, client, visit, nil)
+	var visit, trail, den admission.Grant
+	front := dungeonRewardFixture{ctx: ctx, store: store, origin: apiBase}
+	awaitRecovery(t, ctx, func() bool {
+		code, err := front.request(http.MethodGet, "/v1/player-save/world-visits/current", visitor.AccessToken, nil, &visit)
+		return err == nil && code == http.StatusOK
+	})
+	_, _, visited := joinCampaignFixture(t, ctx, client, visit, nil)
+	if actor := controlledFixtureActor(visited.Baseline); visit.Room.ID != lookout.Room.ID || actor.GetX() != 700 {
+		t.Fatalf("the visit missed the lookout beacon: %+v, %+v", visit.Room, actor)
+	}
+	waitForEnteredVisitSeat(t, ctx, store.DB(), visitorSave.ProtagonistID, visit.Room.ID)
+	awaitRecovery(t, ctx, func() bool {
+		var exists bool
+		err := store.DB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM player_revival_visits WHERE world_id=$1 AND account_id=$2
+			AND map_key='lookout' AND point_key='platform')`, ownerSave.WorldID, visitor.ID).Scan(&exists)
+		return err == nil && exists
+	})
 	request(http.MethodPut, "/v1/rooms/"+visit.Room.ID+"/revive", visitor.AccessToken, "still-alive", visitorInput, nil, http.StatusConflict)
-	request(http.MethodPost, "/v1/rooms/"+visit.Room.ID+"/portals/to-den", visitor.AccessToken, "visitor-to-den", visitorInput, &den, http.StatusOK)
+	request(http.MethodPost, "/v1/rooms/"+visit.Room.ID+"/portals/return-trail", visitor.AccessToken, "visitor-to-trail", visitorInput, &trail, http.StatusOK)
+	joinCampaignFixture(t, ctx, client, trail, nil)
+	request(http.MethodPost, "/v1/rooms/"+trail.Room.ID+"/portals/to-den", visitor.AccessToken, "visitor-to-den", visitorInput, &den, http.StatusOK)
 	link, _, welcome := joinCampaignFixture(t, ctx, client, den, nil)
 	dead := waitForUDP(t, ctx, link, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message },
 		func(p *wire.Packet) bool {
@@ -144,7 +177,7 @@ func TestPostgresVisitorRevivesAtOwnersBeaconAcrossMaps(t *testing.T) {
 	}
 
 	var first, repeated struct{ Grant admission.Grant }
-	path := "/v1/rooms/" + den.Room.ID + "/revive"
+	path = "/v1/rooms/" + den.Room.ID + "/revive"
 	request(http.MethodPut, path, visitor.AccessToken, "visitor-revival", visitorInput, &first, http.StatusOK)
 	request(http.MethodPut, path, visitor.AccessToken, "visitor-revival", visitorInput, &repeated, http.StatusOK)
 	if first.Grant.Room.ID != lookout.Room.ID || first.Grant.Room.WorldID != ownerSave.WorldID || first.Grant.Room.Node.ID != lookout.Room.Node.ID ||
@@ -155,13 +188,13 @@ func TestPostgresVisitorRevivesAtOwnersBeaconAcrossMaps(t *testing.T) {
 	actor := controlledFixtureActor(arrived.Baseline)
 	view := combat.ReadView(netcode.ActorState{Data: actor.GetData()})
 	if actor.GetX() != 700 || actor.GetZ() != 0 || view.GetHealth() != view.GetMaxHealth() || view.GetHealth() == 0 {
-		t.Fatalf("the revived visitor did not arrive at the room owner's latest beacon: %+v, %v", actor, view)
+		t.Fatalf("the revived visitor did not arrive at their own last beacon: %+v, %v", actor, view)
 	}
 	request(http.MethodPut, "/v1/rooms/"+lookout.Room.ID+"/revival-points/platform", visitor.AccessToken, "",
 		visitorInput, nil, http.StatusForbidden)
 	var visitorAfter game.PlayerSave
 	request(http.MethodGet, "/v1/player-save", visitor.AccessToken, "", nil, &visitorAfter, http.StatusOK)
-	if visitorAfter.WorldID != visitorSave.WorldID || visitorAfter.RevivalMap != "" || visitorAfter.RevivalPoint != "" {
+	if visitorAfter.WorldID != visitorSave.WorldID || visitorAfter.RevivalMap == "lookout" || visitorAfter.RevivalPoint == "platform" {
 		t.Fatalf("visiting wrote the foreign beacon into the player's own world: %+v", visitorAfter)
 	}
 	var seatCount int
@@ -171,14 +204,14 @@ func TestPostgresVisitorRevivesAtOwnersBeaconAcrossMaps(t *testing.T) {
 	}
 }
 
-func TestPostgresGodotTutorialRevivesInPlace(t *testing.T) {
-	dsn, dll, godot := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL"), os.Getenv("ASTRA_TEST_GODOT_EXE")
-	if dsn == "" || dll == "" || godot == "" {
-		t.Skip("requires PostgreSQL, GNS, and the Godot .NET console executable")
+func TestPostgresTutorialReentryRevivesAtHiddenStart(t *testing.T) {
+	dsn, dll := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
+	if dsn == "" || dll == "" {
+		t.Skip("requires PostgreSQL and the combined GNS and C++ bridge")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
 	defer cancel()
-	origin, work := startNativeWorldFixture(t, ctx, []string{"expedition", "forest-chamber"}, nil)
+	origin, _ := startNativeWorldFixture(t, ctx, []string{"expedition", "forest-chamber"}, nil)
 	store, err := backend.OpenStore(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -195,22 +228,116 @@ func TestPostgresGodotTutorialRevivesInPlace(t *testing.T) {
 		SELECT protagonist_id,0 FROM player_saves WHERE account_id=$1`, account.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.DB().ExecContext(ctx, `INSERT INTO player_revival_unlocks (world_id,map_key,point_key,unlocked_at,visited_at)
-		SELECT world_id,'expedition','camp',statement_timestamp(),statement_timestamp() FROM player_saves WHERE account_id=$1`, account.ID); err != nil {
+	if _, err := store.DB().ExecContext(ctx, `INSERT INTO player_revival_visits (world_id,account_id,map_key,point_key,visited_at)
+		SELECT world_id,account_id,'expedition','camp',statement_timestamp() FROM player_saves WHERE account_id=$1`, account.ID); err != nil {
 		t.Fatal(err)
 	}
-	if output, err := exec.CommandContext(ctx, "python", "-B", "../../scripts/prepare_godot_fixture.py", godot, work).CombinedOutput(); err != nil {
-		t.Fatalf("prepare the Godot revival scene: %v\n%s", err, output)
+	fixture := dungeonRewardFixture{ctx: ctx, origin: origin, store: store}
+	var login backend.Session
+	fixture.call(t, http.MethodPost, "/v1/sessions", "", map[string]string{"username": username, "password": password}, &login, http.StatusCreated)
+	var entry gameEntry
+	fixture.call(t, http.MethodPost, "/v1/player-save/continue", login.AccessToken, struct{}{}, &entry, http.StatusOK)
+	_, _, welcome := joinCampaignFixture(t, ctx, testSockets(t), entry.Grant, nil)
+	actor := controlledFixtureActor(welcome.Baseline)
+	state := combat.ReadView(netcode.ActorState{Data: actor.GetData()})
+	if actor.GetX() != -1500 || actor.GetZ() != -11000 || state.GetHealth() == 0 || state.GetHealth() != state.GetMaxHealth() {
+		t.Fatalf("tutorial did not resume fully healed at its own starting beacon: %+v, %+v", actor, state)
 	}
-	script, err := filepath.Abs("testdata/godot-tutorial-revival.gd")
+	if bytes.Contains(entry.Grant.Map, []byte("world-start")) {
+		t.Fatal("the hidden world start was sent as a public beacon")
+	}
+}
+
+func TestPostgresSpatialAccidentAndTimedRevival(t *testing.T) {
+	dsn, dll := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
+	if dsn == "" || dll == "" {
+		t.Skip("requires PostgreSQL and the combined GNS and C++ bridge")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	store, work, bin, config := preparePersonalRecoveryHost(t, ctx, dsn, dll, 0, false)
+	root := spatialCampaignLayout(t)
+	root.SpatialCampaign = false
+	safe := spatial.Point{X: -17_000}
+	fall := spatial.Point{X: -16_000, Y: -3_000}
+	root.RecoveryHazards = []exploration.RecoveryHazard{{Cause: "fall", Bounds: spatial.Between(
+		fall.Sub(spatial.Point{X: 200, Y: 200, Z: 200}), fall.Add(spatial.Point{X: 200, Y: 200, Z: 200}))}}
+	root.Spatial.Simulation.Regions[0].Guards[0].Strike = &spatial.GuardStrike{Damage: 1_000, Range: 900, CooldownMS: 200}
+	data, err := json.Marshal(map[string]any{"format_version": 1, "maps": []exploration.Layout{root}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := exec.CommandContext(ctx, godot, "--headless", "--path", filepath.Join(work, "scene"), "--max-fps", "90", "--script", script)
-	run.Env = append(os.Environ(), "ASTRA_REVIVAL_ORIGIN="+origin, "ASTRA_REVIVAL_USERNAME="+username, "ASTRA_REVIVAL_PASSWORD="+password)
-	output, err := run.CombinedOutput()
-	if err != nil || !strings.Contains(string(output), "TUTORIAL_REVIVAL_GODOT_PASS") {
-		t.Fatalf("Godot could not revive in place using the prompt: %v\n%s", err, output)
+	mapFile := filepath.Join(work, "revival-spatial.json")
+	if err := os.WriteFile(mapFile, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data, err = json.Marshal(map[string]any{"format_version": 1, "database": map[string]string{"dsn": dsn},
+		"host": map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true,
+			"cluster_key": rand.Text() + rand.Text(), "dll": dll, "exploration_config": mapFile,
+			"effect_journal_directory": filepath.Join(work, "effects")},
+		"gameplay": map[string]any{"starting_world": root.Key, "enabled_modes": []string{root.Key}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	front, _ := startProductionRecoveryHost(t, ctx, bin, config, work, rand.Text())
+	fixture := dungeonRewardFixture{ctx: ctx, store: store, origin: front}
+	pilot := fixture.createPilot(t)
+	var entry gameEntry
+	fixture.call(t, http.MethodPost, "/v1/player-save/continue", pilot.session.AccessToken, struct{}{}, &entry, http.StatusOK)
+	lib := testSockets(t)
+	link, conn, welcome := joinCampaignFixture(t, ctx, lib, entry.Grant, nil)
+	moveDungeonSpatial(t, ctx, link, conn, welcome, 1, safe)
+	awaitRecovery(t, ctx, func() bool {
+		var x int32
+		err := store.DB().QueryRowContext(ctx, `SELECT x FROM player_world_safe_points WHERE world_id=$1 AND account_id=$2`,
+			entry.Grant.Room.WorldID, pilot.session.ID).Scan(&x)
+		return err == nil && x == safe.X
+	})
+	moveDungeonSpatial(t, ctx, link, conn, welcome, 2, fall)
+	waitActor := func(link *gns.Endpoint, ready func(*wire.Actor, *combat.View) bool) *wire.Snapshot {
+		t.Helper()
+		return waitForUDP(t, ctx, link, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message },
+			func(packet *wire.Packet) bool {
+				actor := controlledFixtureActor(packet.GetSnapshot())
+				return actor != nil && ready(actor, combat.ReadView(netcode.ActorState{Data: actor.GetData()}))
+			}).GetSnapshot()
+	}
+	rescued := waitActor(link, func(actor *wire.Actor, view *combat.View) bool {
+		return actor.GetX() == safe.X && actor.GetY() == safe.Y && view.GetHealth() == combat.AccidentRecoveryHealth(view.GetMaxHealth()) &&
+			view.GetRecoveryAccident() == ""
+	})
+	reportObservedSnapshot(t, link, conn, rescued)
+	death := spatial.Point{X: 500}
+	moveDungeonSpatial(t, ctx, link, conn, welcome, 3, death)
+	dead := waitActor(link, func(_ *wire.Actor, view *combat.View) bool {
+		return view.GetHealth() == 0 && view.GetReviveAtTick() > 0 && view.GetRecoveryAccident() == ""
+	})
+	link.Close()
+	link, conn, reattached := joinCampaignFixture(t, ctx, lib, entry.Grant, welcome.ResumeToken)
+	if reattached.ActorId != welcome.ActorId {
+		t.Fatal("a lost link was replaced with a new seat")
+	}
+	start := root.StartPosition()
+	fullAtStart := func(actor *wire.Actor, view *combat.View) bool {
+		return actor.GetX() == start.X && actor.GetY() == start.Y && view.GetHealth() == view.GetMaxHealth() && view.GetHealth() > 0
+	}
+	again := waitActor(link, fullAtStart)
+	deadBefore := combat.ReadView(netcode.ActorState{Data: controlledFixtureActor(dead).GetData()})
+	if again.Tick >= deadBefore.GetReviveAtTick() {
+		t.Fatal("the reattached formation waited until the old countdown expired")
+	}
+	reportObservedSnapshot(t, link, conn, again)
+	moveDungeonSpatial(t, ctx, link, conn, reattached, 4, death)
+	countdown := waitActor(link, func(_ *wire.Actor, view *combat.View) bool {
+		return view.GetHealth() == 0 && view.GetReviveAtTick() > 0
+	})
+	due := combat.ReadView(netcode.ActorState{Data: controlledFixtureActor(countdown).GetData()}).GetReviveAtTick()
+	afterCountdown := waitActor(link, fullAtStart)
+	if afterCountdown.Tick < due {
+		t.Fatalf("automatic recovery happened before the countdown: got %d, want >=%d", afterCountdown.Tick, due)
 	}
 }
 
@@ -267,11 +394,11 @@ const revivalMaps = `{"format_version":1,"maps":[
    "revival_points":[{"key":"camp","position":{"x":0,"z":0},"radius":300,"automatic":true}],
    "portals":[
      {"key":"to-lookout","name":"Lookout","destination":"lookout","position":{"x":0,"z":0},"arrival":{"x":700,"z":0},"radius":400},
-     {"key":"to-den","name":"Den","destination":"den","position":{"x":0,"z":0},"arrival":{"x":0,"z":0},"radius":400}]},
+     {"key":"to-den","name":"Den","destination":"den","position":{"x":700,"z":0},"arrival":{"x":0,"z":0},"radius":400}]},
   {"key":"lookout","name":"Lookout","parent":"expedition","capacity":4,"bounds":{"min":{"x":-4000,"z":-2000},"max":{"x":4000,"z":2000}},
    "camp":{"x":0,"z":0},"detection_range":1000,"guards":[{"x":-3000,"z":0}],
    "revival_points":[{"key":"platform","position":{"x":700,"z":0},"radius":300}],
-   "portals":[{"key":"return-trail","name":"Trail","destination":"expedition","position":{"x":-1000,"z":0},"arrival":{"x":0,"z":0},"radius":300}]},
+   "portals":[{"key":"return-trail","name":"Trail","destination":"expedition","position":{"x":700,"z":0},"arrival":{"x":700,"z":0},"radius":300}]},
   {"key":"den","name":"Den","parent":"expedition","capacity":4,"bounds":{"min":{"x":-4000,"z":-2000},"max":{"x":4000,"z":2000}},
    "camp":{"x":0,"z":0},"detection_range":1800,"guards":[{"x":600,"z":0}],
    "portals":[{"key":"return-trail","name":"Trail","destination":"expedition","position":{"x":-1000,"z":0},"arrival":{"x":0,"z":0},"radius":300}]}]}`

@@ -142,19 +142,39 @@ func (e *expedition) reviveInPlace(payload []byte) (bool, error) {
 		return false, errors.New("cannot clear the defeated expedition actor")
 	}
 	e.projectiles.clearSeat(seat)
-	return true, e.spawn(seat, profile)
+	if err := e.spawn(seat, profile); err != nil {
+		return false, err
+	}
+	if command.Accident != "" && e.lib.restoreExpeditionPlayer(e.handle, seat, combat.AccidentRecoveryHealth(e.fighters[seat].maxHealth), 0) != 0 {
+		return false, errors.New("cannot restore the explorer after an accident")
+	}
+	return true, nil
 }
 
 func (e *expedition) revivalPosition(command combat.ReviveInPlace) (int, combat.SpawnPosition, bool) {
 	seat := slices.Index(e.players, command.Actor)
-	if seat < 0 || !e.campaign[seat] || e.revisions[seat] != command.Revision || e.fighters[seat].health != 0 {
+	if seat < 0 || !e.campaign[seat] || e.revisions[seat] != command.Revision {
+		return 0, combat.SpawnPosition{}, false
+	}
+	if command.Accident != "" {
+		if command.Landing == nil || command.Landing.Y != 0 || command.Beacon != "" {
+			return 0, combat.SpawnPosition{}, false
+		}
+		p := *command.Landing
+		point := combat.SpawnPosition{X: p.X, Z: p.Z}
+		bounds := e.activities[seat].Bounds
+		valid := e.catalog.WalkableWithDoors(0, point, e.worldObjects.active) &&
+			(bounds == nil || bounds.Contains(point.X, point.Z))
+		return seat, point, valid
+	}
+	if e.fighters[seat].health != 0 || command.Landing != nil {
 		return 0, combat.SpawnPosition{}, false
 	}
 	if command.Beacon == "" {
 		return seat, combat.SpawnPosition{X: e.fighters[seat].x, Z: e.fighters[seat].z}, true
 	}
 	point, found := e.layout.Revival(command.Beacon)
-	if !found || !e.catalog.Walkable(0, point.Position) {
+	if !found || !point.Unlocked(e.beaconUnlocks) || !e.catalog.WalkableWithDoors(0, point.Position, e.worldObjects.active) {
 		return 0, combat.SpawnPosition{}, false
 	}
 	if bounds := e.activities[seat].Bounds; bounds != nil && !bounds.Contains(point.Position.X, point.Position.Z) {

@@ -22,6 +22,10 @@ message View {
   // This body fell and another member can take control on the following tick.
   bool awaiting_formation_switch = 16;
   uint32 guard_drop_quantity = 17;
+  // Server tick at which a defeated expedition formation automatically revives.
+  uint64 revive_at_tick = 18;
+  // Authored fall or drowning volume awaiting the authority's safe return.
+  string recovery_accident = 19;
 }
 
 message ProjectileSkillView {

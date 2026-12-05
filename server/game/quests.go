@@ -296,6 +296,12 @@ func (start PlayerStart) WithQuests(content []QuestDefinition, layouts map[strin
 				return PlayerStart{}, fmt.Errorf("quest %q needs a distinct top-level room variant", quest.Key)
 			}
 			variants[quest.RoomVariant] = true
+			if !slices.ContainsFunc(layout.RevivalPoints, func(point exploration.RevivalPoint) bool {
+				return point.Automatic && (quest.Area == nil || quest.Area.Mode != layout.Key ||
+					quest.Area.Bounds.ContainsPosition(point.Position.X, point.Height, point.Position.Z))
+			}) {
+				return PlayerStart{}, fmt.Errorf("quest %q requires a system-unlocked revival beacon in %q", quest.Key, layout.Key)
+			}
 		}
 		if quest.Required {
 			required++

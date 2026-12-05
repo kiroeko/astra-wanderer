@@ -60,7 +60,7 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 		normalBatch.Events = make([]netcode.WorldEvent, 0, len(batch.Events))
 		var completed []encounterResult
 		var refreshes []guardRefresh
-		var beacon *combat.BeaconVisit
+		var beacons []combat.BeaconVisit
 		var dungeon *questDungeonOutcome
 		for i, event := range batch.Events {
 			if layout.Dungeon != nil && event.Kind == combat.DungeonClearedEvent {
@@ -81,14 +81,11 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 				continue
 			}
 			if event.Kind == combat.BeaconEnteredEvent {
-				if beacon != nil {
-					return postgres.ErrConflict
-				}
 				var visit combat.BeaconVisit
 				if err := json.Unmarshal(event.ServerData, &visit); err != nil {
 					return err
 				}
-				beacon = &visit
+				beacons = append(beacons, visit)
 				continue
 			}
 			encounter, isCritical := critical[event.Target]
@@ -118,10 +115,10 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 			}
 			completed = append(completed, result)
 		}
-		if !source.Recoverable && !settlement && len(completed) == 0 && len(refreshes) == 0 && beacon == nil && dungeon == nil && worldParticipants == nil {
+		if !source.Recoverable && !settlement && len(completed) == 0 && len(refreshes) == 0 && len(beacons) == 0 && dungeon == nil && worldParticipants == nil {
 			return ordinary(ctx, normalBatch)
 		}
-		return stagePersonalResult(ctx, submit, source, layout, kind, normalBatch, completed, refreshes, beacon, dungeon, worldParticipants)
+		return stagePersonalResult(ctx, submit, source, layout, kind, normalBatch, completed, refreshes, beacons, dungeon, worldParticipants)
 	}
 }
 

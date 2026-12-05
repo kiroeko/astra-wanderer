@@ -41,22 +41,36 @@ func (r *Rooms) LocalActivity(id string) (admission.ActivityInstance, error) {
 	if !r.LeaseActive() || !r.modes[item.definition.Mode].acceptsLinkedActivity() {
 		return admission.ActivityInstance{}, ErrForbidden
 	}
-	runtime := admission.ActivityInstance{EntryDeadline: item.room.EntryDeadline()}
-	for _, member := range item.room.Members() {
+	return admission.ActivityInstance{EntryDeadline: item.room.EntryDeadline(), Members: r.localActorSeats(item.room)}, nil
+}
+
+// LocalActorSeats supplies read-only checkpoints for a local room. Gameplay
+// still revalidates a seat through its write capability.
+func (r *Rooms) LocalActorSeats(id string) []admission.ActivitySeat {
+	room, found := r.localRoom(id)
+	if !found || room.Closed() || !r.LeaseActive() {
+		return nil
+	}
+	return r.localActorSeats(room)
+}
+
+func (r *Rooms) localActorSeats(room *netcode.Room) []admission.ActivitySeat {
+	var seats []admission.ActivitySeat
+	for _, member := range room.Members() {
 		if member.State == netcode.MemberReserved {
 			continue
 		}
 		placed := r.placementOf(member.Principal)
-		if placed.room != item.room || placed.progress == nil {
+		if placed.room != room || placed.progress == nil {
 			continue
 		}
 		actor, _ := placed.progress.actor.Latest()
-		runtime.Members = append(runtime.Members, admission.ActivitySeat{
+		seats = append(seats, admission.ActivitySeat{
 			Account: placed.account, Character: member.Principal, Session: placed.access.Session, Actor: actor,
 			Connected: member.State == netcode.MemberConnected,
 		})
 	}
-	return runtime, nil
+	return seats
 }
 
 func (r *Rooms) CloseActivity(ctx context.Context, id string) error {

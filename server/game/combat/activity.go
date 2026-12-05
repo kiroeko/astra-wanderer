@@ -81,7 +81,11 @@ type PlayerRelocation struct {
 }
 
 type ReviveInPlace struct {
-	Actor    netcode.ActorID `json:"actor"`
-	Revision uint32          `json:"revision"`
-	Beacon   string          `json:"beacon,omitempty"`
+	Actor    netcode.ActorID          `json:"actor"`
+	Revision uint32                   `json:"revision"`
+	Beacon   string                   `json:"beacon,omitempty"`
+	Accident string                   `json:"accident,omitempty"`
+	Landing  *netcode.SpatialPosition `json:"landing,omitempty"`
 }
+
+func AccidentRecoveryHealth(maximum int32) int32 { return max(1, (maximum+4)/5) }

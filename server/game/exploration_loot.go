@@ -53,13 +53,14 @@ type ExplorationProgress struct {
 }
 
 type ExplorationStatus struct {
-	Progress    ExplorationProgress     `json:"progress"`
-	Drops       []Loot                  `json:"drops"`
-	Nodes       []CollectionNodeView    `json:"nodes"`
-	Home        *HomeDecorations        `json:"home,omitempty"`
-	Dungeon     *DungeonCompletionView  `json:"dungeon,omitempty"`
-	DungeonRun  *combat.DungeonProgress `json:"dungeon_run,omitempty"`
-	BossRewards []BossRewardStation     `json:"boss_rewards,omitempty"`
+	Progress              ExplorationProgress     `json:"progress"`
+	Drops                 []Loot                  `json:"drops"`
+	Nodes                 []CollectionNodeView    `json:"nodes"`
+	Home                  *HomeDecorations        `json:"home,omitempty"`
+	Dungeon               *DungeonCompletionView  `json:"dungeon,omitempty"`
+	DungeonRun            *combat.DungeonProgress `json:"dungeon_run,omitempty"`
+	BossRewards           []BossRewardStation     `json:"boss_rewards,omitempty"`
+	UnlockedRevivalPoints []string                `json:"unlocked_revival_points,omitempty"`
 }
 
 type PickupReceipt struct {

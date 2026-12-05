@@ -63,8 +63,11 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 	puzzle.ForbidCharacterSwitch = true
 	questMap := trial
 	questMap.Key = "skyway-quest"
+	questMap.RevivalPoints = []exploration.RevivalPoint{{Key: "quest-entry", Position: exploration.Point{X: upper.X, Z: upper.Z},
+		Height: upper.Y, Radius: 150, Automatic: true}}
 	dialogueMap := trial
 	dialogueMap.Key = "skyway-scene"
+	dialogueMap.RevivalPoints = questMap.RevivalPoints
 	layouts = append(layouts, sourceLayout, trial, puzzle, questMap, dialogueMap)
 	rawMaps, err := json.Marshal(map[string]any{"format_version": 1, "maps": layouts})
 	if err != nil {

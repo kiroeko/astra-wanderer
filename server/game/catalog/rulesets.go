@@ -318,6 +318,9 @@ func describeSpatialExpedition(c *Catalog, _ Settings, declaration modeDeclarati
 	if layout.Dungeon != nil {
 		signals = append(signals, combat.DungeonInteractSignal, combat.DungeonReturnSignal)
 		checkpoint = nil
+		if layout.Dungeon.Quest {
+			signals = append(signals, combat.ReviveInPlaceSignal)
+		}
 	} else if layout.SpatialCampaign {
 		signals = append(signals, combat.ReviveInPlaceSignal, combat.EditFormationSignal, combat.GrowthSignal, combat.RelocatePlayerSignal)
 	}

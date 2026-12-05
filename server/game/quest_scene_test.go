@@ -17,6 +17,11 @@ func TestMainQuestDungeonCannotContainAnimatedDialogue(t *testing.T) {
 	for i := range maps {
 		layouts[maps[i].Key] = &maps[i]
 	}
+	questLayout, err := layouts["skyway"].WithStartingBeacon()
+	if err != nil {
+		t.Fatal(err)
+	}
+	layouts["skyway"] = &questLayout
 	templates, err := NewTemplateCatalog([]TemplateSpec{{Key: "starter", Name: "Starter", Initial: json.RawMessage(`{"level":1}`)}})
 	if err != nil {
 		t.Fatal(err)
@@ -32,6 +37,12 @@ func TestMainQuestDungeonCannotContainAnimatedDialogue(t *testing.T) {
 	if _, err := start.WithQuests(append(cloneQuests(start.quests), quest), layouts); err != nil {
 		t.Fatal(err)
 	}
+	points := questLayout.RevivalPoints
+	questLayout.RevivalPoints = nil
+	if _, err := start.WithQuests(append(cloneQuests(start.quests), quest), layouts); err == nil || !strings.Contains(err.Error(), "system-unlocked revival beacon") {
+		t.Fatalf("accepted a task map without an active beacon: %v", err)
+	}
+	questLayout.RevivalPoints = points
 	quest.Steps[0].Mode = "skyway"
 	if _, err := start.WithQuests(append(cloneQuests(start.quests), quest), layouts); err == nil || !strings.Contains(err.Error(), `"scene"`) {
 		t.Fatalf("accepted an animated dialogue inside its dungeon: %v", err)

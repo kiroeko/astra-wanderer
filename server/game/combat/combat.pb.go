@@ -40,8 +40,12 @@ type View struct {
 	// This body fell and another member can take control on the following tick.
 	AwaitingFormationSwitch bool   `protobuf:"varint,16,opt,name=awaiting_formation_switch,json=awaitingFormationSwitch,proto3" json:"awaiting_formation_switch,omitempty"`
 	GuardDropQuantity       uint32 `protobuf:"varint,17,opt,name=guard_drop_quantity,json=guardDropQuantity,proto3" json:"guard_drop_quantity,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// Server tick at which a defeated expedition formation automatically revives.
+	ReviveAtTick uint64 `protobuf:"varint,18,opt,name=revive_at_tick,json=reviveAtTick,proto3" json:"revive_at_tick,omitempty"`
+	// Authored fall or drowning volume awaiting the authority's safe return.
+	RecoveryAccident string `protobuf:"bytes,19,opt,name=recovery_accident,json=recoveryAccident,proto3" json:"recovery_accident,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *View) Reset() {
@@ -179,6 +183,20 @@ func (x *View) GetGuardDropQuantity() uint32 {
 	return 0
 }
 
+func (x *View) GetReviveAtTick() uint64 {
+	if x != nil {
+		return x.ReviveAtTick
+	}
+	return 0
+}
+
+func (x *View) GetRecoveryAccident() string {
+	if x != nil {
+		return x.RecoveryAccident
+	}
+	return ""
+}
+
 type ProjectileSkillView struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Action    uint32                 `protobuf:"varint,1,opt,name=action,proto3" json:"action,omitempty"`
@@ -253,7 +271,7 @@ var File_astra_game_v1_combat_proto protoreflect.FileDescriptor
 
 const file_astra_game_v1_combat_proto_rawDesc = "" +
 	"\n" +
-	"\x1aastra/game/v1/combat.proto\x12\rastra.game.v1\"\x8f\x05\n" +
+	"\x1aastra/game/v1/combat.proto\x12\rastra.game.v1\"\xe2\x05\n" +
 	"\x04View\x12\x16\n" +
 	"\x06health\x18\x01 \x01(\x11R\x06health\x12\x1d\n" +
 	"\n" +
@@ -271,7 +289,9 @@ const file_astra_game_v1_combat_proto_rawDesc = "" +
 	"\x12character_template\x18\x0e \x01(\tR\x11characterTemplate\x12 \n" +
 	"\vwithdrawing\x18\x0f \x01(\bR\vwithdrawing\x12:\n" +
 	"\x19awaiting_formation_switch\x18\x10 \x01(\bR\x17awaitingFormationSwitch\x12.\n" +
-	"\x13guard_drop_quantity\x18\x11 \x01(\rR\x11guardDropQuantity\"\x87\x01\n" +
+	"\x13guard_drop_quantity\x18\x11 \x01(\rR\x11guardDropQuantity\x12$\n" +
+	"\x0erevive_at_tick\x18\x12 \x01(\x04R\freviveAtTick\x12+\n" +
+	"\x11recovery_accident\x18\x13 \x01(\tR\x10recoveryAccident\"\x87\x01\n" +
 	"\x13ProjectileSkillView\x12\x16\n" +
 	"\x06action\x18\x01 \x01(\rR\x06action\x12\x1d\n" +
 	"\n" +

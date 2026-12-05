@@ -61,6 +61,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	layouts = append(layouts, exploration.Layout{Key: stageMap, Name: "Staged quest map", Capacity: 1,
 		Bounds: exploration.Rect{Min: exploration.Point{X: -3000, Z: -3000}, Max: exploration.Point{X: 3000, Z: 3000}},
 		Guards: []exploration.Point{{X: 950, Z: 100}, {X: 1170, Z: 120}}, GuardSpawnKeys: []string{"before", "after"},
+		RevivalPoints:  []exploration.RevivalPoint{{Key: "stage-entry", Radius: 150, Automatic: true}},
 		DetectionRange: 100})
 	layoutData, err := json.Marshal(map[string]any{"format_version": 1, "maps": layouts})
 	if err != nil {

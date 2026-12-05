@@ -14,6 +14,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 var errInteractionOutOfRange = &httpapi.HTTPError{
@@ -78,6 +79,22 @@ func (s *Service) explorationStatus(ctx context.Context, room string, caller ide
 	}
 	if err == nil && place.worldID != "" && len(s.layouts[place.mapKey].BossRewards) != 0 {
 		status.BossRewards, err = s.nearbyBossRewards(ctx, place, caller.ID, grid)
+	}
+	layout := s.layouts[place.mapKey]
+	if err == nil && place.worldID != "" && len(layout.RevivalPoints) != 0 {
+		saved, err := worlds.ReadPersonal(ctx, s.Store.DB(), place.worldID)
+		if err != nil {
+			return status, err
+		}
+		unlocks, err := exploration.ReadRevivalUnlocks(saved.Data)
+		if err != nil {
+			return status, err
+		}
+		for _, point := range layout.RevivalPoints {
+			if !point.Hidden && point.Unlocked(unlocks[layout.Key]) {
+				status.UnlockedRevivalPoints = append(status.UnlockedRevivalPoints, point.Key)
+			}
+		}
 	}
 	return status, err
 }

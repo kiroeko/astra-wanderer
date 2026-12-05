@@ -43,7 +43,7 @@ type personalExpeditionResult struct {
 	Ordinary  exploration.GuardRewards       `json:"ordinary"`
 	Critical  []encounterResult              `json:"critical,omitempty"`
 	Refreshes []guardRefresh                 `json:"refreshes,omitempty"`
-	Beacon    *combat.BeaconVisit            `json:"beacon,omitempty"`
+	Beacons   []combat.BeaconVisit           `json:"beacons,omitempty"`
 	Dungeon   *questDungeonOutcome           `json:"quest_dungeon,omitempty"`
 }
 
@@ -54,7 +54,7 @@ func (result personalExpeditionResult) ordered() bool {
 
 func stagePersonalResult(ctx context.Context, submit func(context.Context, outbox.Message) error, source directory.PersonalResultSource,
 	layout *exploration.Layout, kind uint32, batch netcode.RoomEvents, critical []encounterResult, refreshes []guardRefresh,
-	beacon *combat.BeaconVisit, dungeon *questDungeonOutcome, participants func() []string) error {
+	beacons []combat.BeaconVisit, dungeon *questDungeonOutcome, participants func() []string) error {
 	var rewards exploration.GuardRewards
 	var err error
 	if participants != nil && slices.ContainsFunc(batch.Events, func(event netcode.WorldEvent) bool { return event.Kind == kind }) {
@@ -69,8 +69,8 @@ func stagePersonalResult(ctx context.Context, submit func(context.Context, outbo
 		return err
 	}
 	rewards.WorldID = source.World
-	result := personalExpeditionResult{Source: source, Ordinary: rewards, Critical: critical, Refreshes: refreshes, Beacon: beacon, Dungeon: dungeon}
-	if !result.ordered() && len(rewards.Defeats) == 0 && beacon == nil {
+	result := personalExpeditionResult{Source: source, Ordinary: rewards, Critical: critical, Refreshes: refreshes, Beacons: beacons, Dungeon: dungeon}
+	if !result.ordered() && len(rewards.Defeats) == 0 && len(beacons) == 0 {
 		return nil
 	}
 	if !validGuardRefreshes(refreshes, rewards.MapKey, rewards.OccurredAt) {
@@ -101,12 +101,14 @@ func (s *Service) PersistPersonalExpeditionResult(ctx context.Context, message o
 	ordinary := result.Ordinary
 	if ordinary.Room != result.Source.Room || ordinary.WorldID != result.Source.World || ordinary.MapKey != result.Source.Mode ||
 		ordinary.Epoch == 0 || ordinary.Tick == 0 || ordinary.OccurredAt.IsZero() || ordinary.ExpiresAt.IsZero() ||
-		len(ordinary.Drops) == 0 && len(ordinary.Defeats) == 0 && !result.ordered() && result.Beacon == nil ||
+		len(ordinary.Drops) == 0 && len(ordinary.Defeats) == 0 && !result.ordered() && len(result.Beacons) == 0 ||
 		!validGuardRefreshes(result.Refreshes, ordinary.MapKey, ordinary.OccurredAt) {
 		return errors.New("invalid personal expedition result")
 	}
-	if visit := result.Beacon; visit != nil && (!keys.Valid(visit.Principal, 64) || !keys.Valid(visit.Point, 64)) {
-		return errors.New("invalid beacon visit")
+	for _, visit := range result.Beacons {
+		if !keys.Valid(visit.Principal, 64) || !keys.Valid(visit.Point, 64) {
+			return errors.New("invalid beacon visit")
+		}
 	}
 	if dungeon := result.Dungeon; dungeon != nil && (dungeon.Character != "" && !keys.Valid(dungeon.Character, 64) ||
 		message.Key != fmt.Sprintf("%s/%d/%d", ordinary.Room, ordinary.Epoch, ordinary.Tick)) {
@@ -155,8 +157,8 @@ func (s *Service) persistExpeditionResult(ctx context.Context, tx *sql.Tx, resul
 
 func (s *Service) writeExpeditionOutcomes(ctx context.Context, tx *sql.Tx, saved worlds.Snapshot, result personalExpeditionResult) ([]netcode.ActorID, bool, error) {
 	ordinary := result.Ordinary
-	if visit := result.Beacon; visit != nil {
-		if err := s.recordBeaconVisit(ctx, tx, saved.ID, ordinary.MapKey, *visit, ordinary.OccurredAt); err != nil {
+	for _, visit := range result.Beacons {
+		if err := s.recordBeaconVisit(ctx, tx, saved, ordinary.MapKey, visit, ordinary.OccurredAt); err != nil {
 			return nil, false, err
 		}
 	}

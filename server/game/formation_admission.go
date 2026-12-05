@@ -117,7 +117,7 @@ func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.
 	if err != nil {
 		return nil, err
 	}
-	if room.Personal && room.Owner == anchor.AccountID && len(s.layouts[room.Mode].RevivalPoints) != 0 {
+	if room.Personal && !s.layouts[room.Mode].Home && len(s.layouts[room.Mode].RevivalPoints) != 0 {
 		profile.BeaconPrincipal = anchor.ID
 	}
 	active := save.ResumeCharacterID
@@ -143,8 +143,13 @@ func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.
 		for i := range formation.Members {
 			formation.Members[i].Profile.Health = nil
 		}
-	} else if !locked {
-		chooseLivingFighter(&formation)
+	} else {
+		if err := s.restoreDefeatedAdmission(ctx, tx, room, anchor.AccountID, save, &profile, &formation); err != nil {
+			return nil, err
+		}
+		if !locked {
+			chooseLivingFighter(&formation)
+		}
 	}
 	profile.Formation = &formation
 	return json.Marshal(profile)

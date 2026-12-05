@@ -240,6 +240,13 @@ func (s *Service) continuePlayer(w http.ResponseWriter, r *http.Request, user id
 	if err != nil {
 		return err
 	}
+	if grant, err := s.readRevivalGrant(ctx, user); err == nil {
+		return httpjson.OK(w, struct {
+			Grant admission.Grant `json:"grant"`
+		}{Grant: grant}, nil)
+	} else if !postgres.IsMissing(err) {
+		return err
+	}
 	if save.dungeonRoom != "" {
 		save, err = s.resumeAfterDungeon(ctx, user, save)
 		if err != nil {
@@ -282,6 +289,10 @@ func (s *Service) continuePlayer(w http.ResponseWriter, r *http.Request, user id
 				}
 				mode = landing.Mode
 			}
+		}
+		mode, err = s.resumeDefeatedWorld(ctx, user.ID, save, mode)
+		if err != nil {
+			return err
 		}
 		if active != nil && mode == active.RoomVariant {
 			enter = func(ctx context.Context, user identity.Identity, character, mode string) (admission.Grant, error) {

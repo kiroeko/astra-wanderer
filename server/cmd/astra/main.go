@@ -462,11 +462,12 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 		workers.Go(func() { gameService.RunGrowthRoomProjection(runCtx, localRooms, logger) })
 		workers.Go(func() { gameService.RunDungeonLifecycle(runCtx, localRooms, logger) })
 		workers.Go(func() { gameService.RunDungeonReturns(runCtx, host.Node, logger) })
+		workers.Go(func() { gameService.RunRevival(runCtx, host.Node, localRooms, rooms.LocalActorSeats, logger) })
 	}
 	workers.Go(func() {
 		jobs.Periodic(runCtx, time.Minute, time.Second, nil, func(work context.Context) {
 			if err := errors.Join(gameService.PruneExpiredLoot(work), gameService.PruneInventoryMail(work), gameService.PruneDungeonParties(work),
-				gameService.PruneDungeonReturns(work)); err != nil && runCtx.Err() == nil {
+				gameService.PruneDungeonReturns(work), gameService.PruneRevivalPassages(work)); err != nil && runCtx.Err() == nil {
 				logger.Warn("Temporary gameplay records could not be cleaned up", "error", err)
 			}
 		})

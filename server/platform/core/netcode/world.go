@@ -139,6 +139,8 @@ type PlayerInput struct {
 	Position *SpatialPosition `json:",omitempty"`
 	// Observing includes an attached peer waiting for its first current baseline.
 	Observing bool `json:",omitempty"`
+	// Link identifies the current attachment to a retained seat.
+	Link uint64 `json:",omitempty"`
 	// ObservedSnapshot is the latest authority snapshot reported by this link.
 	ObservedSnapshot Tick `json:",omitempty"`
 }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
@@ -76,6 +77,7 @@ type expedition struct {
 	residency                 expeditionResidency
 	projectiles               expeditionProjectiles
 	worldObjects              expeditionWorldObjects
+	beaconUnlocks             map[string]time.Time
 }
 
 func (lib *Library) NewExpedition(initial []byte) (netcode.World, error) {
@@ -149,15 +151,9 @@ func (e *expedition) configureRuntime(seats, npcCapacity, eventCapacity int, rat
 	}
 	e.Close()
 	e.handle, e.rate = handle, rate
-	if len(e.layout.RevivalPoints) > 0 {
-		zones := make([]nativeSafeZone, 0, len(e.layout.RevivalPoints))
-		for _, point := range e.layout.RevivalPoints {
-			zones = append(zones, nativeSafeZone{center: point.Position, radius: point.Radius})
-		}
-		if e.lib.setExpeditionSafeZones(handle, zones) != 0 {
-			e.Close()
-			return errors.New("cannot configure expedition revival protection")
-		}
+	if err := e.configureSafeZones(nil); err != nil {
+		e.Close()
+		return err
 	}
 	if dungeon := e.layout.Dungeon; dungeon != nil {
 		for _, id := range slices.Sorted(maps.Keys(dungeon.GuardProfiles)) {
@@ -319,6 +315,9 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 		}
 	}
 	if input.WorldState != nil {
+		if err := e.applyBeaconUnlocks(input.WorldState); err != nil {
+			return netcode.Frame{}, err
+		}
 		completed, err := e.layout.CompletedEncounterGuards(input.WorldState.Data)
 		if err != nil {
 			return netcode.Frame{}, fmt.Errorf("read completed encounters: %w", err)

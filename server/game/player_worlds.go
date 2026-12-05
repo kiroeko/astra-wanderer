@@ -76,7 +76,7 @@ func writeWorldSafePoint(ctx context.Context, tx *sql.Tx, world, account, mode s
 
 func (s *Service) worldLandingClear(ctx context.Context, db worldStateReader, world, mode string, point worlds.PersonalPosition) (bool, error) {
 	layout := s.layouts[mode]
-	if layout == nil || layout.Home || layout.Dungeon != nil {
+	if layout == nil || layout.Home || layout.Dungeon != nil || layout.AccidentAt(spatial.Point(point)) != "" {
 		return false, nil
 	}
 	if layout.Spatial != nil {
@@ -138,6 +138,7 @@ func (s *Service) personalSafeLanding(ctx context.Context, db worldStateReader, 
 	}
 	if account != owner {
 		home.SafeMap, home.SafePosition = "", worlds.PersonalPosition{}
+		home.RevivalMap, home.RevivalPoint = "", ""
 		err := db.QueryRowContext(ctx, `SELECT map_key,x,y,z FROM player_world_safe_points WHERE world_id=$1 AND account_id=$2`,
 			world, account).Scan(&home.SafeMap, &home.SafePosition.X, &home.SafePosition.Y, &home.SafePosition.Z)
 		if err != nil && !postgres.IsMissing(err) {
@@ -148,14 +149,7 @@ func (s *Service) personalSafeLanding(ctx context.Context, db worldStateReader, 
 }
 
 func mapStart(layout *exploration.Layout) worlds.PersonalPosition {
-	if layout.Spatial != nil {
-		return worlds.PersonalPosition(layout.Spatial.Camp)
-	}
-	start := layout.Camp
-	if layout.PlayerStart != nil {
-		start = *layout.PlayerStart
-	}
-	return worlds.PersonalPosition{X: start.X, Z: start.Z}
+	return worlds.PersonalPosition(layout.StartPosition())
 }
 
 func (s *Service) registerMainWorlds(routes PlayerRoutes) {

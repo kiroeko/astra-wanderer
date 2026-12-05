@@ -20,8 +20,8 @@ import (
 
 func (s *Service) hasCampaignVitals(room directory.RoomView) bool {
 	layout := s.layouts[room.Mode]
-	return layout != nil && (layout.Dungeon != nil || layout.SpatialCampaign && room.Personal ||
-		layout.Spatial == nil && (room.Personal || s.worldPolicies[room.Mode].EndsWhenVacant()))
+	return layout != nil && (layout.Dungeon != nil || (layout.SpatialCampaign || layout.Spatial == nil) &&
+		(room.Personal || s.worldPolicies[room.Mode].EndsWhenVacant()))
 }
 
 // SavePlayerActor records only authority-approved actor data. A separate safe
@@ -60,6 +60,10 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 			if err := admission.MarkVisitEnteredTx(ctx, tx, home.ID, room.ID, profile.ID, room.Mode); err != nil {
 				return err
 			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM player_revival_passages
+				WHERE character_id=$1 AND grant_data->'room'->>'id'=$2`, profile.ID, room.ID); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE player_world_visit_moves SET arrived=TRUE WHERE account_id=$1
 			AND target_world=$2 AND NOT arrived AND grant_data->'room'->>'id'=$3`, profile.AccountID, home.ID, room.ID); err != nil {
@@ -94,7 +98,11 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 			}
 			if _, questDungeon := s.questDungeon(room.Mode); !questDungeon {
 				for _, character := range slices.Sorted(maps.Keys(formation.Health)) {
-					if err := saveCharacterHealth(ctx, tx, profile.AccountID, character, formation.Health[character]); err != nil {
+					health := formation.Health[character]
+					if formation.Accident != "" && character == formation.Active {
+						health = combat.AccidentRecoveryHealth(fighter.GetMaxHealth())
+					}
+					if err := saveCharacterHealth(ctx, tx, profile.AccountID, character, health); err != nil {
 						return err
 					}
 				}

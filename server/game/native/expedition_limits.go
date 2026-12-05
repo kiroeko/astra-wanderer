@@ -41,11 +41,10 @@ func ExpeditionEventBudget(seats, maxActors int, layout *exploration.Layout) (in
 	if err := netcode.CheckReliableEventBudget(immediate, 13*flights+defeatPayload, flights, 25*flights); err != nil {
 		return 0, fmt.Errorf("combat for %d seats with up to %d live projectiles: %w", seats, flights, err)
 	}
-	// At most one formation owns the permanent world. Its beacon visit
-	// is a private event and uses no additional wire budget.
+	// Active players may reach a beacon together. Visits are private.
 	private := 0
 	if len(layout.RevivalPoints) != 0 {
-		private = 1
+		private = seats
 	}
 	return immediate + flights + private, nil
 }

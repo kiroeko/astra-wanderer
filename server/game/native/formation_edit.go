@@ -111,6 +111,19 @@ func (w *formationExpedition) stageFormationSignals(input netcode.TickInput, tra
 }
 
 func (w *formationExpedition) formationRevival(form *formationSeat, revive combat.ReviveInPlace) (bool, []combat.ReviveInPlace) {
+	if revive.Accident != "" {
+		if revive.Accident != form.Revival.Accident {
+			return false, nil
+		}
+		if _, _, valid := w.revivalPosition(revive); !valid {
+			return false, nil
+		}
+		form.Revival.Accident, form.Revival.Due, form.LastBeacon = "", 0, ""
+		return true, nil
+	}
+	if form.Revival.Accident != "" || w.dungeon.frozen() || w.layout.Dungeon != nil && !w.layout.Dungeon.Quest {
+		return false, nil
+	}
 	var also []combat.ReviveInPlace
 	for _, id := range form.Slots {
 		body := form.Fighters[id]
@@ -141,7 +154,7 @@ func (w *formationExpedition) formationRevival(form *formationSeat, revive comba
 			body.Profile.Health, body.Profile.Passage = nil, nil
 		}
 	}
-	form.Recovery = nil
+	form.LastBeacon = ""
 	return true, also
 }
 

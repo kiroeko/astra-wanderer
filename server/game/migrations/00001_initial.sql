@@ -277,16 +277,34 @@ CREATE TABLE dungeon_party_members (
 CREATE INDEX dungeon_party_account ON dungeon_party_members (account_id, party_id);
 CREATE INDEX dungeon_party_character ON dungeon_party_members (character_id) WHERE character_id IS NOT NULL;
 
-CREATE TABLE player_revival_unlocks (
+CREATE TABLE player_revival_visits (
     world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_main_worlds(world_id) ON DELETE CASCADE,
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     map_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (map_key <> ''),
     point_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (point_key <> ''),
-    unlocked_at TIMESTAMPTZ(6) NOT NULL,
-    visited_at TIMESTAMPTZ(6) NOT NULL CHECK (visited_at >= unlocked_at),
-    PRIMARY KEY (world_id, map_key, point_key)
+    visited_at TIMESTAMPTZ(6) NOT NULL,
+    PRIMARY KEY (world_id, account_id, map_key, point_key)
 );
 
-CREATE INDEX player_revival_unlocks_latest ON player_revival_unlocks (world_id, visited_at DESC, map_key, point_key);
+CREATE INDEX player_revival_visits_latest ON player_revival_visits (world_id, account_id, visited_at DESC, map_key, point_key);
+CREATE INDEX player_revival_visits_account ON player_revival_visits (account_id);
+
+CREATE TABLE player_revival_passages (
+    request_key VARCHAR(96) COLLATE "C" PRIMARY KEY,
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    session_id VARCHAR(64) COLLATE "C" NOT NULL,
+    host_id VARCHAR(64) COLLATE "C" NOT NULL,
+    source_room VARCHAR(64) COLLATE "C" NOT NULL,
+    destination JSONB NOT NULL CHECK (jsonb_typeof(destination) = 'object'),
+    grant_data JSONB CHECK (jsonb_typeof(grant_data) = 'object'),
+    expires_at TIMESTAMPTZ(6) NOT NULL
+);
+
+CREATE INDEX player_revival_passages_host ON player_revival_passages (host_id, expires_at) WHERE grant_data IS NULL;
+CREATE INDEX player_revival_passages_account ON player_revival_passages (account_id, session_id, expires_at DESC);
+CREATE INDEX player_revival_passages_character ON player_revival_passages (character_id);
+CREATE INDEX player_revival_passages_expiry ON player_revival_passages (expires_at);
 
 CREATE TABLE player_quests (
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,

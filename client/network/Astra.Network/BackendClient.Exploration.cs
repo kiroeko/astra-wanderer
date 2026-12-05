@@ -4,7 +4,7 @@ namespace Astra.Network;
 
 public sealed record BackendMapRect(Position Min, Position Max);
 public sealed record BackendPortal(string Key, string Name, Position Position, int Radius);
-public sealed record BackendRevivalPoint(string Key, Position Position, int Radius, bool Automatic = false);
+public sealed record BackendRevivalPoint(string Key, Position Position, int Radius, bool Automatic = false, int Height = 0);
 public sealed record BackendWorldObject(string Key, string Name, Position Position, int Radius, bool Active);
 public sealed record BackendWorldObjectReceipt(string Id, string WorldId, string MapKey, string ObjectKey, bool Active, ulong Revision);
 public sealed record BackendMap(string Key, string Name, BackendMapRect Bounds, Position Camp, bool Indoor,
@@ -20,7 +20,8 @@ public sealed record BackendLoot(string Id, Position Position, BackendItem Item,
     string SourceRoom = "", ulong RoomEpoch = 0, ulong DefeatTick = 0, uint GuardActor = 0, int Height = 0, uint Space = 0);
 public sealed record BackendProgress(int Level, long Experience);
 public sealed record BackendExploration(BackendProgress Progress, BackendLoot[] Drops, BackendCollectionNode[] Nodes,
-    BackendHomeDecorations? Home = null, BackendDungeonCompletion? Dungeon = null, BackendDungeonRun? DungeonRun = null);
+    BackendHomeDecorations? Home = null, BackendDungeonCompletion? Dungeon = null, BackendDungeonRun? DungeonRun = null,
+    string[]? UnlockedRevivalPoints = null);
 public sealed record BackendPickup(string Id, BackendItem Item, BackendProgress Progress);
 
 public static class ExplorationPortalView

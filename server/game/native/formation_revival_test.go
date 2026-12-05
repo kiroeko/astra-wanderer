@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
@@ -74,8 +76,20 @@ func TestExpeditionBeaconRestoresOnlyOccupyingFormation(t *testing.T) {
 	step(netcode.TickInput{InitialWorldData: exploration.EncodeRoomStart(exploration.WorldRank{Revision: 2, Level: 2}, nil),
 		Seats: []netcode.SeatChange{{Actor: 1, Join: true, Initial: profile(layout.Camp)},
 			{Actor: 2, Join: true, Initial: profile(exploration.Point{X: -1_000})}}})
-	for range 30 {
-		step(netcode.TickInput{})
+	_, before := stats(step(netcode.TickInput{}), 1)
+	if before.Health["alpha"] != 50 || before.Health["bravo"] != 0 {
+		t.Fatalf("the locked beacon affected the formation: %+v", before.Health)
+	}
+	unlocked, err := exploration.UnlockRevivalPoint([]byte("{}"), layout.Key, "camp", time.Unix(1, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := step(netcode.TickInput{WorldState: &netcode.WorldStateInput{Revision: 1, Data: unlocked}})
+	active, inside := stats(frame, 1)
+	_, outside := stats(frame, 2)
+	if inside.Health["alpha"] != 200 || inside.Health["bravo"] != 200 || inside.Health["charlie"] != 200 ||
+		combat.ReadView(active).GetHealth() != 200 || outside.Health["alpha"] != 50 || outside.Health["bravo"] != 0 {
+		t.Fatalf("wrong immediate recovery: in beacon %+v, outside %+v", inside.Health, outside.Health)
 	}
 	checkpoint, err := world.SaveReplayState()
 	if err != nil {
@@ -85,25 +99,41 @@ func TestExpeditionBeaconRestoresOnlyOccupyingFormation(t *testing.T) {
 	if err := world.RestoreReplayState(checkpoint); err != nil {
 		t.Fatal(err)
 	}
-	var frame netcode.Frame
-	for world.tick < netcode.Tick(cfg.TicksPerSecond) {
-		frame = step(netcode.TickInput{})
-	}
-	_, before := stats(frame, 1)
-	if before.Health["alpha"] != 50 || before.Health["bravo"] != 0 {
-		t.Fatalf("the recovery pulse ran early: %+v", before.Health)
-	}
-	frame = step(netcode.TickInput{})
-	active, inside := stats(frame, 1)
-	_, outside := stats(frame, 2)
-	if inside.Health["alpha"] != 74 || inside.Health["bravo"] != 24 || inside.Health["charlie"] != 200 ||
-		combat.ReadView(active).GetHealth() != 74 || outside.Health["alpha"] != 50 || outside.Health["bravo"] != 0 {
-		t.Fatalf("wrong recovery at rank two: in beacon %+v, outside %+v", inside.Health, outside.Health)
-	}
 	frame = step(netcode.TickInput{Commands: []netcode.Command{{Actor: 1, ControlledActor: active.ID,
 		Sequence: 1, Kind: combat.SwitchFighterAction, Payload: []byte{1}}}})
 	revived, state := stats(frame, 1)
-	if !frame.CommandApplied[0] || state.Active != "bravo" || combat.ReadView(revived).GetHealth() != 24 {
+	if !frame.CommandApplied[0] || state.Active != "bravo" || combat.ReadView(revived).GetHealth() != 200 {
 		t.Fatalf("recovered roster member could not take control: %+v", state)
+	}
+}
+
+func TestSpatialBeaconsRespectHeightAndWithdrawingBody(t *testing.T) {
+	layout := spatialCampaignLayout(t)
+	layout.RevivalPoints = []exploration.RevivalPoint{{Key: "upper", Position: exploration.Point{X: -17_600},
+		Height: 4_000, Radius: 300, Automatic: true}}
+	w := openSpatialCampaign(t, layout)
+	hurt := int32(40)
+	member := func(id string) combat.FormationMember {
+		return combat.FormationMember{ID: id, Template: "starter", Profile: combat.PlayerProfile{Health: &hurt}}
+	}
+	player := netcode.PlayerInput{Actor: 1, Observing: true, Position: &netcode.SpatialPosition{X: -17_600}}
+	frame := stepSpatialCampaign(t, w, netcode.TickInput{Tick: 1, Seats: []netcode.SeatChange{
+		spatialCampaignJoin(t, "a", member("a"), member("b"))}, Players: []netcode.PlayerInput{player}})
+	a := dungeonFighter(t, frame, 1)
+	if combat.ReadView(a).GetHealth() != hurt {
+		t.Fatal("a beacon affected the floor below it")
+	}
+	stepSpatialCampaign(t, w, netcode.TickInput{Tick: 2, Players: []netcode.PlayerInput{player},
+		Commands: []netcode.Command{{Actor: 1, ControlledActor: a.ID, Kind: combat.SwitchFighterAction, Payload: []byte{1}}}})
+	player.Position = &netcode.SpatialPosition{X: -17_600, Y: 4_000}
+	stepSpatialCampaign(t, w, netcode.TickInput{Tick: 3, Players: []netcode.PlayerInput{player}})
+	f := w.state.Seats[1].Formation
+	if f.Active != 1 || f.Bodies[1].Health != f.Bodies[1].MaxHealth || f.Bodies[0].Health != hurt {
+		t.Fatalf("wrong bodies healed on changing floors: %+v", f.Bodies)
+	}
+	stepSpatialCampaign(t, w, netcode.TickInput{Tick: f.Bodies[0].WithdrawUntil, Players: []netcode.PlayerInput{player}})
+	if f.Bodies[0].Actor != 0 || f.Bodies[0].Health != f.Bodies[0].MaxHealth ||
+		!layout.MonsterExcluded(spatial.Point(*player.Position), w.state.Seats[1].Space, nil) {
+		t.Fatal("the withdrawn body did not heal once it reached the bench")
 	}
 }

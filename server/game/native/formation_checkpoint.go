@@ -72,9 +72,8 @@ func (w *formationExpedition) RestoreReplayState(data []byte) error {
 		return errors.New("dungeon preparation checkpoint contains active guards")
 	}
 	for _, form := range w.forms {
-		if beacon := form.Recovery; beacon != nil {
-			if _, found := w.layout.Revival(beacon.Point); !found || beacon.NextPulse <= w.tick ||
-				beacon.NextPulse-w.tick > netcode.Tick(w.rate) {
+		if form.LastBeacon != "" {
+			if point, found := w.layout.Revival(form.LastBeacon); !found || !point.Unlocked(w.beaconUnlocks) {
 				return errors.New("invalid beacon recovery in the formation checkpoint")
 			}
 		}

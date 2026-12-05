@@ -146,7 +146,7 @@ func (w *spatialExpedition) advanceFormation(seat *spatialSeat) {
 			body.Actor, body.WithdrawUntil = 0, 0
 		}
 	}
-	if !w.state.Dungeon.frozen() && f.Bodies[f.Active].Health == 0 {
+	if seat.Revival.Accident == "" && !w.state.Dungeon.frozen() && f.Bodies[f.Active].Health == 0 {
 		for offset := 1; offset < len(f.Bodies); offset++ {
 			if w.switchFighter(seat, (f.Active+offset)%len(f.Bodies)) {
 				break
@@ -203,6 +203,16 @@ func (w *spatialExpedition) appendSeatActors(actors []netcode.ActorState, id net
 	}
 	active := w.spatialBodyActor(&f.Bodies[f.Active], seat.Position, seat.Space, false)
 	active.ControlledBy = id
+	if seat.Revival.Due != 0 {
+		view := combat.ReadView(active)
+		view.ReviveAtTick, view.RecoveryAccident = uint64(seat.Revival.Due), seat.Revival.Accident
+		active = combat.WithView(active, view)
+		progress.ReviveReady = seat.Revival.ready(w.state.Tick)
+		progress.Accident = seat.Revival.Accident
+		if seat.Revival.Accident != "" {
+			active.MoveUnitsPerTick = 0
+		}
+	}
 	active.SeatData, _ = json.Marshal(progress)
 	return append(actors, active)
 }
@@ -259,29 +269,47 @@ func (w *spatialExpedition) CaptureSeatTransfer(id netcode.ActorID) ([]byte, err
 
 func (w *spatialExpedition) reviveSpatialFormation(payload []byte) bool {
 	var revive combat.ReviveInPlace
-	if !w.layout.SpatialCampaign || w.state.Dungeon != nil || json.Unmarshal(payload, &revive) != nil {
+	if !w.layout.SpatialCampaign || w.layout.Dungeon != nil && !w.layout.Dungeon.Quest ||
+		w.state.Dungeon.frozen() || json.Unmarshal(payload, &revive) != nil {
 		return false
 	}
 	for _, seat := range w.state.Seats {
 		formation := seat.Formation
 		active := &formation.Bodies[formation.Active]
-		if active.Actor != revive.Actor || active.Motion != revive.Revision || seat.alive() {
+		if active.Actor != revive.Actor || active.Motion != revive.Revision {
 			continue
+		}
+		if revive.Accident != "" {
+			if revive.Accident != seat.Revival.Accident || revive.Landing == nil || revive.Beacon != "" {
+				return false
+			}
+			landing := spatial.Point(*revive.Landing)
+			if !seat.allowsActivity(landing) || !w.allowsPosition(landing, landing, seat) || w.layout.AccidentAt(landing) != "" {
+				return false
+			}
+			seat.Position, seat.Space, seat.LandingTick = landing, w.spaceAt(landing), w.state.Tick
+			active.Health = combat.AccidentRecoveryHealth(active.MaxHealth)
+			active.Motion++
+			seat.Revival.Accident, seat.Revival.Due, seat.LastBeacon = "", 0, ""
+			return true
+		}
+		if seat.alive() || seat.Revival.Accident != "" || revive.Landing != nil {
+			return false
 		}
 		if revive.Beacon != "" {
 			beacon, found := w.layout.Revival(revive.Beacon)
 			landing := beacon.SpatialPoint()
-			if !found || !seat.allowsActivity(landing) || !w.allowsPosition(landing, landing, seat) {
+			if !found || !beacon.Unlocked(w.state.BeaconUnlocks) || !seat.allowsActivity(landing) || !w.allowsPosition(landing, landing, seat) {
 				return false
 			}
-			seat.Position, seat.Space = landing, w.spaceAt(landing)
+			seat.Position, seat.Space, seat.LandingTick = landing, w.spaceAt(landing), w.state.Tick
 		}
 		for i := range formation.Bodies {
 			body := &formation.Bodies[i]
 			body.Health = body.MaxHealth
 		}
 		active.Motion++
-		seat.Recovery = nil
+		seat.LastBeacon = ""
 		return true
 	}
 	return false

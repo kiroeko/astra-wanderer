@@ -30,7 +30,8 @@ type formationSeat struct {
 	Fighters        map[string]*formationFighter
 	LastCombat      netcode.Tick
 	Activity        *combat.ActivityPolicy
-	Recovery        *formationBeacon    `json:",omitempty"`
+	LastBeacon      string              `json:",omitempty"`
+	Revival         revivalClock        `json:",omitzero"`
 	Growth          *combat.GrowthLease `json:",omitempty"`
 	BeaconPrincipal string              `json:",omitempty"`
 }
@@ -249,7 +250,7 @@ func (w *formationExpedition) switchBody(input *netcode.TickInput, form *formati
 func (w *formationExpedition) switchDefeatedBodies(input *netcode.TickInput, players []netcode.PlayerInput) error {
 	for _, player := range players {
 		form := w.forms[player.Actor]
-		if form == nil || len(form.Slots) < 2 {
+		if form == nil || len(form.Slots) < 2 || form.Revival.Accident != "" {
 			continue
 		}
 		body := form.Fighters[form.Active]
@@ -272,6 +273,9 @@ func (w *formationExpedition) switchDefeatedBodies(input *netcode.TickInput, pla
 }
 
 func (w *formationExpedition) Step(input netcode.TickInput, history netcode.History) (netcode.Frame, error) {
+	if err := w.applyBeaconUnlocks(input.WorldState); err != nil {
+		return netcode.Frame{}, err
+	}
 	wasReturning := w.dungeon != nil && w.dungeon.Phase == combat.DungeonReturning
 	translated := input
 	translated.Seats, translated.Commands, translated.Players, translated.Signals = nil, nil, nil, nil
@@ -298,7 +302,7 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 		}
 		form := w.forms[command.Actor]
 		if form != nil {
-			if form.Growth.Held(input.Tick) {
+			if form.Growth.Held(input.Tick) || form.Revival.Accident != "" {
 				continue
 			}
 			if w.dungeon != nil && !w.livingFormation(form) {
@@ -328,7 +332,7 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 			player.Move = netcode.Direction{}
 		}
 		if form := w.forms[player.Actor]; form != nil {
-			if form.Growth.Held(input.Tick) || w.dungeon != nil && !w.livingFormation(form) {
+			if form.Growth.Held(input.Tick) || form.Revival.Accident != "" || w.dungeon != nil && !w.livingFormation(form) {
 				player.Move = netcode.Direction{}
 			}
 			player.Actor = form.Fighters[form.Active].Actor
@@ -390,6 +394,7 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 	if err := w.progressDungeon(input.Tick, &frame); err != nil {
 		return netcode.Frame{}, err
 	}
+	w.advanceRevivalClocks(input)
 	if w.dungeon != nil && w.dungeon.Phase == combat.DungeonReturning && !wasReturning {
 		frame.Events = append(frame.Events, netcode.WorldEvent{Kind: combat.DungeonReturningEvent})
 	}
@@ -424,6 +429,9 @@ func (w *formationExpedition) projectFormation(frame *netcode.Frame) {
 				actor := &frame.Actors[index]
 				view := combat.ReadView(*actor)
 				view.CharacterId, view.CharacterTemplate, view.Withdrawing = id, fighter.Template, fighter.ExitAfter != 0
+				if id == form.Active {
+					view.ReviveAtTick, view.RecoveryAccident = uint64(form.Revival.Due), form.Revival.Accident
+				}
 				*actor = combat.WithView(*actor, view)
 				progress.Health[id] = view.Health
 			} else if fighter.Profile.Health != nil {
@@ -433,13 +441,15 @@ func (w *formationExpedition) projectFormation(frame *netcode.Frame) {
 		if index, found := indices[form.Fighters[form.Active].Actor]; found {
 			actor := &frame.Actors[index]
 			progress.Threatened, progress.BossEncounter = w.explorationThreat(seat, *actor)
+			progress.ReviveReady = form.Revival.ready(w.tick)
+			progress.Accident = form.Revival.Accident
 			if progress.Health[form.Active] == 0 && !progress.AllDefeated() {
 				view := combat.ReadView(*actor)
 				view.AwaitingFormationSwitch = true
 				*actor = combat.WithView(*actor, view)
 			}
 			actor.ControlledBy = seat
-			if w.dungeon.frozen() {
+			if w.dungeon.frozen() || form.Revival.Accident != "" {
 				actor.MoveUnitsPerTick = 0
 			}
 			actor.SeatData, _ = json.Marshal(progress)
@@ -471,7 +481,7 @@ func (w *formationExpedition) explorationThreat(seat netcode.ActorID, actor netc
 		return false, false
 	}
 	point := exploration.Point{X: actor.X, Z: actor.Z}
-	_, protected := w.layout.RevivalAt(point)
+	protected := w.layout.MonsterExcludedPlanar(point, w.beaconUnlocks)
 	reach := int64(w.layout.DetectionRange)
 	for _, npc := range w.npcs[:w.last.npcCount] {
 		if npc.fighter.health <= 0 {

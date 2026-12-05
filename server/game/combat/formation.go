@@ -67,6 +67,8 @@ type FormationProgress struct {
 	Dungeon       *DungeonProgress `json:"dungeon,omitempty"`
 	Threatened    bool             `json:"threatened,omitempty"`
 	BossEncounter bool             `json:"boss_encounter,omitempty"`
+	ReviveReady   bool             `json:"revive_ready,omitempty"`
+	Accident      string           `json:"accident,omitempty"`
 }
 
 func (p FormationProgress) AllDefeated() bool {

@@ -12,6 +12,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
@@ -40,6 +41,7 @@ type expeditionCheckpoint struct {
 	Residency          *expeditionResidencyImage   `json:",omitempty"`
 	Mechanisms         *expeditionMechanismImage   `json:",omitempty"`
 	Projectiles        expeditionProjectileImage
+	BeaconUnlocks      map[string]time.Time `json:",omitempty"`
 }
 
 type expeditionCheckpointSeat struct {
@@ -70,7 +72,8 @@ func (e *expedition) SaveReplayState() ([]byte, error) {
 		Seats: make([]expeditionCheckpointSeat, len(e.players)), Loaded: e.worldEncounterStateLoaded,
 		GuardStage: e.guardStage, GuardStageRevision: e.guardStageRevision,
 		WorldRank: e.worldRank, GuardActivations: e.guardActivations,
-		Residency: e.residency.checkpoint(), Mechanisms: e.worldObjects.checkpoint(), Projectiles: e.projectiles.checkpoint()}
+		Residency: e.residency.checkpoint(), Mechanisms: e.worldObjects.checkpoint(), Projectiles: e.projectiles.checkpoint(),
+		BeaconUnlocks: e.beaconUnlocks}
 	for index, id := range e.players {
 		profile := e.profiles[index]
 		saved.Seats[index] = expeditionCheckpointSeat{
@@ -163,6 +166,12 @@ func (e *expedition) RestoreReplayState(data []byte) error {
 	}
 	next.guardStage, next.guardStageRevision = saved.GuardStage, saved.GuardStageRevision
 	next.worldRank = saved.WorldRank
+	if !validBeaconImage(e.layout, saved.BeaconUnlocks) {
+		return errors.New("invalid expedition beacon checkpoint")
+	}
+	if err := next.configureSafeZones(saved.BeaconUnlocks); err != nil {
+		return err
+	}
 	if err := next.restoreExpeditionActors(saved); err != nil {
 		return err
 	}

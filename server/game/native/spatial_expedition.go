@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
@@ -35,11 +36,12 @@ type spatialSeat struct {
 	Formation            *spatialFormation      `json:",omitempty"`
 	Activity             *combat.ActivityPolicy `json:",omitempty"`
 	Vaults               map[uint32]uint8
-	LastCombat           netcode.Tick     `json:",omitempty"`
-	LandingTick          netcode.Tick     `json:",omitempty"`
-	NextProtectionSample netcode.Tick     `json:",omitempty"`
-	BeaconPrincipal      string           `json:",omitempty"`
-	Recovery             *formationBeacon `json:",omitempty"`
+	LastCombat           netcode.Tick `json:",omitempty"`
+	LandingTick          netcode.Tick `json:",omitempty"`
+	NextProtectionSample netcode.Tick `json:",omitempty"`
+	BeaconPrincipal      string       `json:",omitempty"`
+	LastBeacon           string       `json:",omitempty"`
+	Revival              revivalClock `json:",omitzero"`
 }
 
 type protectionDenial struct {
@@ -76,6 +78,7 @@ type spatialState struct {
 	Charges           []spatialCharge           `json:",omitempty"`
 	Mechanisms        *expeditionMechanismImage `json:",omitempty"`
 	MechanismCells    []netcode.ChunkID         `json:",omitempty"`
+	BeaconUnlocks     map[string]time.Time      `json:",omitempty"`
 }
 
 type spatialGuardEncounter struct {
@@ -347,6 +350,9 @@ func (w *spatialExpedition) positionVerdict(from, to spatial.Point, seat *spatia
 
 func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (netcode.Frame, error) {
 	w.state.Tick = input.Tick
+	if err := w.applySpatialBeaconUnlocks(input.WorldState); err != nil {
+		return netcode.Frame{}, err
+	}
 	mechanisms, _, err := w.worldObjects.applyState(w.layout, nil, input.WorldState)
 	if err != nil {
 		return netcode.Frame{}, err
@@ -403,7 +409,7 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 		}
 		w.connectedPlayers++
 		previous := seat.Position
-		if player.Position != nil && player.ObservedSnapshot >= seat.LandingTick && seat.fighter().Health > 0 &&
+		if player.Position != nil && player.ObservedSnapshot >= seat.LandingTick && seat.fighter().Health > 0 && seat.Revival.Accident == "" &&
 			(seat.Formation == nil || !seat.Formation.Growth.Held(input.Tick)) {
 			point := spatial.Point{X: player.Position.X, Y: player.Position.Y, Z: player.Position.Z}
 			if point != previous && seat.allowsActivity(point) {
@@ -435,7 +441,7 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 	w.advanceSpatialProjectiles(input.Tick, &frame, fighting)
 	for i, command := range input.Commands {
 		seat := w.state.Seats[command.Actor]
-		if seat == nil || seat.fighter().Health <= 0 || dungeon.frozen() ||
+		if seat == nil || seat.fighter().Health <= 0 || seat.Revival.Accident != "" || dungeon.frozen() ||
 			seat.Formation != nil && seat.Formation.Growth.Held(input.Tick) ||
 			seat.Formation != nil && command.ControlledActor != seat.fighter().Actor {
 			continue
@@ -476,6 +482,7 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 		return netcode.Frame{}, err
 	}
 	w.recoverSpatialBeacons(input.Players, &frame)
+	w.advanceSpatialRevivalClocks(input)
 	if err := w.publishSpatialMechanisms(input, mechanisms, &frame); err != nil {
 		return netcode.Frame{}, err
 	}
@@ -759,7 +766,8 @@ func (w *spatialExpedition) RestoreReplayState(data []byte) error {
 	if state.Revision != w.state.Revision || len(state.Seats) > w.config.MaxPlayers ||
 		state.Seats == nil || state.GuardHealth == nil || state.GuardUntil == nil || state.Resident == nil ||
 		state.NextFighter < firstFormationActor || state.NextFighter > spatialGuardBase ||
-		!state.Dungeon.valid(w.layout.Dungeon, state.Tick) || !state.WorldRank.Valid() || !state.GuardStage.ValidFor(len(w.guards)) {
+		!state.Dungeon.valid(w.layout.Dungeon, state.Tick) || !state.WorldRank.Valid() || !state.GuardStage.ValidFor(len(w.guards)) ||
+		!validBeaconImage(w.layout, state.BeaconUnlocks) {
 		return errors.New("spatial checkpoint belongs to a different map or room configuration")
 	}
 	objects, err := w.restoreSpatialMechanisms(state)
@@ -779,6 +787,11 @@ func (w *spatialExpedition) RestoreReplayState(data []byte) error {
 		}
 		if err := seat.validFormation(state.NextFighter, state.Tick, used); err != nil {
 			return err
+		}
+		if seat.LastBeacon != "" {
+			if point, found := w.layout.Revival(seat.LastBeacon); !found || !point.Unlocked(state.BeaconUnlocks) {
+				return errors.New("invalid spatial beacon checkpoint")
+			}
 		}
 		for index, value := range seat.Vaults {
 			if int(index) >= len(w.mapDef.Vaults) || value != vaultKey && value != (vaultKey|vaultClaimed) {

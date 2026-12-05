@@ -36,6 +36,11 @@ func progressionFixture(t *testing.T, store *backend.Store) (*Service, character
 	for i := range layouts {
 		byKey[layouts[i].Key] = &layouts[i]
 	}
+	questLayout, err := byKey["skyway"].WithStartingBeacon()
+	if err != nil {
+		t.Fatal(err)
+	}
+	byKey["skyway"] = &questLayout
 	start, err := NewPlayerStart(templates, "starter", *byKey["expedition"])
 	if err != nil {
 		t.Fatal(err)
@@ -320,8 +325,8 @@ func TestPostgresPlayerSafeReturnPersistsDefeatedFormation(t *testing.T) {
 	if save := read(); save.Health == nil || *save.Health != 0 {
 		t.Fatalf("the defeated character's vitals should remain independent: %+v", save)
 	}
-	if _, err := store.DB().ExecContext(ctx, `INSERT INTO player_revival_unlocks (world_id,map_key,point_key,unlocked_at,visited_at)
-		VALUES ($1,$2,'southern-lookout',statement_timestamp(),statement_timestamp())`, initial.WorldID, initial.WorldMode); err != nil {
+	if _, err := store.DB().ExecContext(ctx, `INSERT INTO player_revival_visits (world_id,account_id,map_key,point_key,visited_at)
+		VALUES ($1,$2,$3,'southern-lookout',statement_timestamp())`, initial.WorldID, profile.AccountID, initial.WorldMode); err != nil {
 		t.Fatal(err)
 	}
 	defeatedAt := worlds.PersonalPosition{X: 100, Z: 400}

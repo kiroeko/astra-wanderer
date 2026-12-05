@@ -248,7 +248,7 @@ func (state *dungeonCombatState) progress(rule *exploration.DungeonScenario, tic
 		return true, nil
 	}
 	reason := ""
-	if len(alive) == 0 {
+	if len(alive) == 0 && !rule.Quest {
 		reason = "defeat"
 	} else if state.Deadline != 0 && tick >= state.Deadline {
 		reason = "challenge_timeout"

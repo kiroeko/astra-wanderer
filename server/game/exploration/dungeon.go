@@ -18,6 +18,7 @@ type DungeonScenario struct {
 	Mechanisms         []DungeonMechanism                  `json:"mechanisms,omitempty"`
 	GuardProfiles      map[uint32]combat.FighterAttributes `json:"guard_profiles,omitempty"`
 	StreamMap          bool                                `json:"stream_map,omitempty"`
+	Quest              bool                                `json:"quest,omitempty"`
 	LoadSeconds        uint32                              `json:"load_seconds"`
 	TimeLimitSeconds   uint32                              `json:"time_limit_seconds,omitempty"`
 	GuardHealthPercent uint32                              `json:"guard_health_percent,omitempty"`

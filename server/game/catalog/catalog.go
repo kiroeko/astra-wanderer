@@ -55,8 +55,13 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	}
 	var start game.PlayerStart
 	foundStart := false
-	for _, layout := range layouts {
+	for i, layout := range layouts {
 		if layout.Key == startMode {
+			layout, err = layout.WithStartingBeacon()
+			if err != nil {
+				return nil, fmt.Errorf("starting world %q: %w", startMode, err)
+			}
+			layouts[i] = layout
 			start, err = game.NewPlayerStart(templates, template, layout)
 			if err != nil {
 				return nil, err
@@ -113,7 +118,11 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 		delete(activities, startMode)
 	}
 	questDungeons := make(map[string]*game.DungeonRule)
+	questMaps := make(map[string]bool)
 	for _, quest := range start.Definition().Quests {
+		if quest.RoomVariant != "" {
+			questMaps[quest.RoomVariant] = true
+		}
 		if quest.RoomVariant != "" && defaultActivities {
 			delete(activities, quest.RoomVariant)
 		}
@@ -148,6 +157,16 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	inventoryRules := start.Definition().Inventory
 	for i := range declarations {
 		declaration := &declarations[i]
+		if layout := declaration.layout; layout != nil && layout.Parent == "" && !layout.Home {
+			if policy, _ := start.WorldPolicy(layout.Key); policy.Lifetime == game.WorldPermanent {
+				compiled, err := layout.WithStartingBeacon()
+				if err != nil {
+					return nil, fmt.Errorf("starting world %q: %w", layout.Key, err)
+				}
+				declaration.layout = &compiled
+				questLayouts[layout.Key] = &compiled
+			}
+		}
 		if layout := declaration.layout; layout != nil && layout.Spatial != nil {
 			root := declaration.key
 			if layout.Parent != "" {
@@ -155,7 +174,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			}
 			policy, _ := start.WorldPolicy(root)
 			compiled := *layout
-			compiled.SpatialCampaign = policy.UsesSavedWorld()
+			compiled.SpatialCampaign = policy.UsesSavedWorld() || questMaps[layout.Key]
 			declaration.layout = &compiled
 			questLayouts[declaration.key] = &compiled
 		}
@@ -231,9 +250,6 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			}
 			if err := validateGroundInventory(declaration.layout, inventoryRules); err != nil {
 				return nil, err
-			}
-			if len(layout.RevivalPoints) != 0 && (!defined || policy.Lifetime != game.WorldPermanent) {
-				return nil, fmt.Errorf("map %q requires a permanent exploration world for revival points", layout.Key)
 			}
 			if layout.Spatial != nil && len(layout.WorldObjects) != 0 && (!defined || !policy.RecordChanges) {
 				return nil, fmt.Errorf("spatial map %q requires a world that records mechanism changes", layout.Key)

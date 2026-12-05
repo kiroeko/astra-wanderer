@@ -102,32 +102,32 @@ func TestPostgresBeaconRecoversWholeFormation(t *testing.T) {
 		}
 		return nil
 	}
-	if first := controlled(welcome.Baseline); first.GetHealth() != 50 || first.GetCharacterId() != pilot.ID {
-		t.Fatalf("expected the saved wounded protagonist on join, got %v", first)
+	if first := controlled(welcome.Baseline); first.GetCharacterId() != pilot.ID {
+		t.Fatalf("expected the protagonist on join, got %v", first)
 	}
 	message := func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message }
-	pulse := waitForUDP(t, ctx, link, message, func(packet *wire.Packet) bool {
-		view := controlled(packet.GetSnapshot())
-		return view.GetCharacterId() == pilot.ID && view.GetHealth() > 50
-	}).GetSnapshot()
-	if first := controlled(pulse); first.GetHealth() != 74 {
-		t.Fatalf("rank-two beacon healed a different amount: %v", first)
+	full := welcome.Baseline
+	if view := controlled(full); view.GetHealth() != view.GetMaxHealth() {
+		full = waitForUDP(t, ctx, link, message, func(packet *wire.Packet) bool {
+			view := controlled(packet.GetSnapshot())
+			return view.GetCharacterId() == pilot.ID && view.GetHealth() == view.GetMaxHealth()
+		}).GetSnapshot()
 	}
 	sendUDP(t, link, connection, &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
-		Epoch: pulse.Epoch, Sequence: 1, IssuedTick: pulse.Tick + 1, Kind: combat.SwitchFighterAction,
-		ControlledActorId: pulse.ControlledActorId, Payload: []byte{1},
+		Epoch: full.Epoch, Sequence: 1, IssuedTick: full.Tick + 1, Kind: combat.SwitchFighterAction,
+		ControlledActorId: full.ControlledActorId, Payload: []byte{1},
 	}}})
 	changed := waitForUDP(t, ctx, link, message, func(packet *wire.Packet) bool {
 		return controlled(packet.GetSnapshot()).GetCharacterId() == parked.ID
 	}).GetSnapshot()
-	if health := controlled(changed).GetHealth(); health != 24 {
-		t.Fatalf("the switched reserve revived with %d health, want 24", health)
+	if view := controlled(changed); view.GetHealth() == 0 || view.GetHealth() != view.GetMaxHealth() {
+		t.Fatalf("the switched reserve was expected to be fully healed: %+v", view)
 	}
 	awaitRecovery(t, ctx, func() bool {
 		var first, second int32
 		err := store.DB().QueryRowContext(ctx, `SELECT a.health,b.health FROM player_character_vitals a
 			JOIN player_character_vitals b ON b.character_id=$2 WHERE a.character_id=$1`, pilot.ID, parked.ID).Scan(&first, &second)
-		return err == nil && first >= 74 && second >= 24
+		return err == nil && first == controlled(full).GetMaxHealth() && second == controlled(changed).GetMaxHealth()
 	})
 	call("/v1/player-save", session.AccessToken, nil, &save, http.StatusOK)
 	if save.RevivalMap != "expedition" || save.RevivalPoint != "camp" {

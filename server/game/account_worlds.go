@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -23,7 +24,7 @@ type accountWorldExport struct {
 	VisitPolicy    worlds.VisitPolicy            `json:"visit_policy"`
 	MapVisits      map[string]worlds.VisitPolicy `json:"map_visits,omitempty"`
 	Furniture      []archivedHomeFurniture       `json:"furniture,omitempty"`
-	RevivalUnlocks []worldBeaconVisit            `json:"revival_unlocks"`
+	RevivalVisits  []worldBeaconVisit            `json:"revival_visits"`
 	Positions      []accountWorldPosition        `json:"positions"`
 	Collections    []accountCollectionState      `json:"collections"`
 	GuardRefreshes []guardRefresh                `json:"guard_refreshes"`
@@ -53,8 +54,8 @@ func exportAccountWorlds(ctx context.Context, tx *sql.Tx, account string, rows, 
 			FROM home_furniture f WHERE f.world_id=w.id AND f.visit_handle IS NULL),'[]') AS furniture,
 		COALESCE(safe.map_key,'') AS safe_map,
 		json_build_object('x',COALESCE(safe.x,0),'y',COALESCE(safe.y,0),'z',COALESCE(safe.z,0)) AS safe_position,
-		COALESCE((SELECT json_agg(json_build_object('map',r.map_key,'point',r.point_key,'unlocked_at',r.unlocked_at,
-			'visited_at',r.visited_at) ORDER BY r.map_key,r.point_key) FROM player_revival_unlocks r WHERE r.world_id=w.id),'[]') AS revival_unlocks,
+		COALESCE((SELECT json_agg(json_build_object('map',r.map_key,'point',r.point_key,'visited_at',r.visited_at)
+			ORDER BY r.map_key,r.point_key) FROM player_revival_visits r WHERE r.world_id=w.id AND r.account_id=$1),'[]') AS revival_visits,
 		COALESCE((SELECT json_agg(json_build_object('character',p.character_id,'map',p.mode_key,
 			'position',json_build_object('x',p.x,'y',p.y,'z',p.z)) ORDER BY p.character_id,p.mode_key)
 			FROM personal_world_positions p JOIN characters c ON c.id=p.character_id
@@ -105,7 +106,7 @@ func validImportedWorlds(start PlayerStart, archive accountPlayerSaveExport, cha
 			policy := start.worldPolicies[world.Mode]
 			cursor, accepted := cursors[world.Quest]
 			if !known || !accepted || cursor.Completed || quest.RoomVariant != world.Mode ||
-				!policy.RecordChanges || policy.Lifetime != WorldTemporary || len(world.RevivalUnlocks) != 0 {
+				!policy.RecordChanges || policy.Lifetime != WorldTemporary || len(world.RevivalVisits) != 0 {
 				return false
 			}
 		}
@@ -125,14 +126,17 @@ func validImportedWorlds(start PlayerStart, archive accountPlayerSaveExport, cha
 }
 
 func validArchivedWorldProgress(world accountWorldExport, characters []string) bool {
-	points := make(map[[2]string]bool, len(world.RevivalUnlocks))
+	if _, err := exploration.ReadRevivalUnlocks(world.State); err != nil {
+		return false
+	}
+	points := make(map[[2]string]bool, len(world.RevivalVisits))
 	mapCounts := make(map[string]int)
 	var last worldBeaconVisit
-	for _, point := range world.RevivalUnlocks {
+	for _, point := range world.RevivalVisits {
 		key := [2]string{point.Map, point.Point}
 		mapCounts[point.Map]++
 		if !keys.Valid(point.Map, 64) || !keys.Valid(point.Point, 64) || points[key] || mapCounts[point.Map] > 128 ||
-			point.UnlockedAt.IsZero() || point.VisitedAt.Before(point.UnlockedAt) {
+			point.VisitedAt.IsZero() {
 			return false
 		}
 		points[key] = true
@@ -227,8 +231,8 @@ func restoreArchivedWorldProgress(ctx context.Context, tx *sql.Tx, account, worl
 		if err := writeWorldSafePoint(ctx, tx, world, account, previous.SafeMap, previous.SafePosition); err != nil {
 			return err
 		}
-		for _, point := range previous.RevivalUnlocks {
-			if err := upsertWorldBeacon(ctx, tx, world, point); err != nil {
+		for _, point := range previous.RevivalVisits {
+			if err := upsertWorldBeacon(ctx, tx, world, account, point); err != nil {
 				return err
 			}
 		}

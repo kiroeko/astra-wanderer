@@ -3,45 +3,62 @@
 package native
 
 import (
-	"encoding/json"
-
-	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
+func (w *spatialExpedition) advanceSpatialRevivalClocks(input netcode.TickInput) {
+	if !w.layout.SpatialCampaign || w.layout.Home || w.layout.Dungeon != nil && !w.layout.Dungeon.Quest || w.state.Dungeon.frozen() {
+		return
+	}
+	for _, player := range input.Players {
+		if seat := w.state.Seats[player.Actor]; seat != nil && seat.Formation != nil {
+			hazard := ""
+			if w.layout.Dungeon == nil && seat.fighter().Health > 0 {
+				hazard = w.layout.AccidentAt(seat.Position)
+			}
+			seat.Revival.advance(input.Tick, w.config.TicksPerSecond, player, seat.alive(), hazard)
+		}
+	}
+}
+
+func (w *spatialExpedition) applySpatialBeaconUnlocks(state *netcode.WorldStateInput) error {
+	if state == nil || len(w.layout.RevivalPoints) == 0 {
+		return nil
+	}
+	unlocks, err := exploration.ReadRevivalUnlocks(state.Data)
+	if err == nil {
+		w.state.BeaconUnlocks = unlocks[w.layout.Key]
+	}
+	return err
+}
+
 func (w *spatialExpedition) recoverSpatialBeacons(players []netcode.PlayerInput, frame *netcode.Frame) {
-	if !w.layout.SpatialCampaign || w.state.Dungeon != nil || len(w.layout.RevivalPoints) == 0 {
+	if len(w.layout.RevivalPoints) == 0 {
 		return
 	}
 	for _, player := range players {
 		seat := w.state.Seats[player.Actor]
-		if seat == nil {
+		if seat == nil || seat.Formation == nil {
 			continue
 		}
-		beacon, close := w.layout.RevivalAtSpatial(seat.Position, seat.Space, w.worldObjects.active)
-		if !player.Observing || !close {
-			seat.Recovery = nil
+		if !player.Observing || !seat.alive() {
+			seat.LastBeacon = ""
 			continue
 		}
-		if seat.Recovery == nil || seat.Recovery.Point != beacon.Key {
-			seat.Recovery = &formationBeacon{Point: beacon.Key, NextPulse: w.state.Tick + netcode.Tick(w.config.TicksPerSecond)}
+		beacon, protected := w.layout.RevivalAtSpatial(seat.Position, seat.Space, w.worldObjects.active, w.state.BeaconUnlocks)
+		if seat.fighter().Health > 0 {
+			enterBeacon(seat.fighter().Actor, seat.BeaconPrincipal, beacon.Key, &seat.LastBeacon, frame)
 		}
-		if seat.fighter().Health > 0 && seat.BeaconPrincipal != "" && !seat.Recovery.Observed {
-			payload, _ := json.Marshal(combat.BeaconVisit{Principal: seat.BeaconPrincipal, Point: beacon.Key})
-			frame.Events = append(frame.Events, netcode.WorldEvent{Kind: combat.BeaconEnteredEvent, Source: seat.fighter().Actor,
-				ServerData: payload, Recipients: &netcode.EventRecipients{Only: []netcode.ActorID{}}})
-			seat.Recovery.Observed = true
-		}
-		if w.state.Tick < seat.Recovery.NextPulse {
-			continue
-		}
-		seat.Recovery.NextPulse = w.state.Tick + netcode.Tick(w.config.TicksPerSecond)
 		for i := range seat.Formation.Bodies {
 			body := &seat.Formation.Bodies[i]
-			if body.WithdrawUntil != 0 && !beacon.SpatialPoint().Near(body.LastPosition, beacon.Radius) {
-				continue
+			heal := protected
+			if body.WithdrawUntil != 0 {
+				_, heal = w.layout.RevivalAtSpatial(body.LastPosition, body.LastSpace, w.worldObjects.active, w.state.BeaconUnlocks)
 			}
-			body.Health = min(body.MaxHealth, body.Health+beacon.RecoveryAmount(body.MaxHealth, w.state.WorldRank.Level))
+			if heal {
+				body.Health = body.MaxHealth
+			}
 		}
 	}
 }

@@ -16,7 +16,7 @@ func TestExpeditionActivityBoundsAndHealthSurviveCheckpoint(t *testing.T) {
 	layout := residencyLayout(0)
 	layout.Blockers = nil
 	camp := layout.Camp
-	layout.RevivalPoints = []exploration.RevivalPoint{{Key: "camp", Position: camp, Radius: 30}}
+	layout.RevivalPoints = []exploration.RevivalPoint{{Key: "camp", Position: camp, Radius: 30, Automatic: true}}
 	world := residencyWorld(t, lib, layout)
 	const actorID netcode.ActorID = 7
 	health := int32(63)
@@ -98,9 +98,9 @@ func TestExpeditionRevivalPointProtectsAgainstGuards(t *testing.T) {
 	layout.Blockers = nil
 	layout.DetectionRange = 3_000
 	layout.Guards = []exploration.Point{{X: layout.Camp.X, Z: layout.Camp.Z + 500}}
-	layout.RevivalPoints = []exploration.RevivalPoint{{Key: "camp", Position: layout.Camp, Radius: 300}}
+	layout.MonsterExclusionZones = []exploration.MonsterExclusionZone{{Position: layout.Camp, Radius: 300}}
 	protected := residencyWorld(t, lib, layout)
-	layout.RevivalPoints = nil
+	layout.MonsterExclusionZones = nil
 	ordinary := residencyWorld(t, lib, layout)
 	const actor netcode.ActorID = 7
 	input := netcode.TickInput{Seats: []netcode.SeatChange{{Actor: actor, Join: true}}, Players: []netcode.PlayerInput{{Actor: actor, Observing: true}}}

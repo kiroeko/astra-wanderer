@@ -73,6 +73,8 @@ type Layout struct {
 	SafeReturns                 []Rect                    `json:"safe_returns,omitempty"`
 	SpatialSafeReturns          []spatial.Box             `json:"spatial_safe_returns,omitempty"`
 	RevivalPoints               []RevivalPoint            `json:"revival_points,omitempty"`
+	MonsterExclusionZones       []MonsterExclusionZone    `json:"monster_exclusion_zones,omitempty"`
+	RecoveryHazards             []RecoveryHazard          `json:"recovery_hazards,omitempty"`
 	Blockers                    []Rect                    `json:"blockers"`
 	Guards                      []Point                   `json:"guards"`
 	GuardSpawnKeys              []string                  `json:"guard_spawn_keys,omitempty"`
@@ -167,7 +169,7 @@ func (m *Layout) View() (MapView, error) {
 		view := m.Spatial.View()
 		return MapView{Key: m.Key, Name: m.Name, Bounds: m.Bounds, Camp: m.Camp, CellSize: m.InterestGrid().CellSize,
 			Revision: m.spatialRevision, Spatial: &view, RangedSkills: m.ProjectileSkills(),
-			ForbidCharacterSwitch: m.ForbidCharacterSwitch, RevivalPoints: slices.Clone(m.RevivalPoints),
+			ForbidCharacterSwitch: m.ForbidCharacterSwitch, RevivalPoints: m.publicRevivalPoints(),
 			Indoor: m.Parent != "", PuzzleDoors: m.HasSpatialDoors(), MechanismLocations: m.mechanismLocations()}, nil
 	}
 	catalog, err := m.CollisionCatalog()
@@ -176,7 +178,7 @@ func (m *Layout) View() (MapView, error) {
 	}
 	view := MapView{Key: m.Key, Revision: catalog.groundRevision, Name: m.Name, Bounds: m.Bounds,
 		Camp: m.Camp, Indoor: m.Parent != "", Home: m.Home, CellSize: m.InterestGrid().CellSize, PuzzleDoors: catalog.HasPuzzleDoors(),
-		RangedSkills: m.ProjectileSkills(), ForbidCharacterSwitch: m.ForbidCharacterSwitch, RevivalPoints: slices.Clone(m.RevivalPoints)}
+		RangedSkills: m.ProjectileSkills(), ForbidCharacterSwitch: m.ForbidCharacterSwitch, RevivalPoints: m.publicRevivalPoints()}
 	if m.Furnishing != nil {
 		view.FurnitureItems = slices.Clone(m.Furnishing.Items)
 	}

@@ -459,9 +459,9 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 ### 重生信标
 
-永久探索地图的 `revival_points` 定义信标。每项配置 `key`、`position` 和 `radius`，三维地图用 `height` 给出 Y。半径取 1 到 5,000，单位与地图相同。守卫出生点须在安全区外。配置 `automatic: true` 后房主首次进入即可解锁，默认由房主在范围内交互解锁。范围重叠时按最近的中心判定，等距按地图配置顺序。[三维地图与落点](../network/SPATIAL_WORLD.md#永久地图与安全落点)
+地图的 `revival_points` 定义信标。每项配置 `key`、`position` 和 `radius`，三维地图用 `height` 给出 Y。半径取 1 到 5,000，单位与地图相同。守卫出生点须在安全区外。`automatic: true` 由系统在入场时启用，其余信标由房主在范围内交互解锁。`hidden: true` 将信标从公开地图的显示清单中隐藏。永久主地图可按起点配置隐形系统信标，未单独配置时由地图起点生成。专用任务地图必须显式配置一处可用的系统信标。范围重叠时按最近中心及地图配置顺序选择。[三维地图与落点](../network/SPATIAL_WORLD.md#永久地图与安全落点)
 
-队伍在范围内每满一秒模拟时间获得一次恢复。可选的 `recovery` 对象包含 `first_level_percent` 和 `per_level_percent`，分别是世界一档时每次恢复的最大生命百分比，以及世界每升一档增加的百分点。默认 10% 和 2 个百分点。每次至少恢复 1 点，至多回到该角色的生命上限。
+信标按范围即时回血。`monster_exclusion_zones` 用相同的坐标、半径配置单独的怪物禁区。`recovery_hazards` 配置地图内的 `bounds`，原因 `cause` 支持 `fall` 和 `drown`，只用于主世界的意外恢复。
 
 ## 房间频率和容量
 
