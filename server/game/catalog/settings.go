@@ -14,6 +14,8 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/native"
+	"github.com/kiroeko/astra-wanderer/server/game/shop"
+	"github.com/kiroeko/astra-wanderer/server/game/stamina"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -55,10 +57,10 @@ type Settings struct {
 	Quests              []game.QuestDefinition        `json:"quests,omitempty"`
 	Objectives          []game.ObjectiveDefinition    `json:"objectives,omitempty"`
 	PlayerProgression   *game.PlayerProgressRules     `json:"player_progression,omitempty"`
-	Stamina             *game.StaminaRules            `json:"stamina,omitempty"`
+	Stamina             *stamina.Rules                `json:"stamina,omitempty"`
 	Profiles            *game.ProfileRules            `json:"profiles,omitempty"`
 	Inventory           *assets.InventoryRules        `json:"inventory,omitempty"`
-	Shop                []game.ShopOffer              `json:"shop,omitempty"`
+	Shop                []shop.Offer                  `json:"shop,omitempty"`
 	WorldCombat         *exploration.EncounterScaling `json:"world_combat,omitempty"`
 	Worlds              map[string]game.WorldPolicy   `json:"worlds,omitempty"`
 	Growth              *game.GrowthRules             `json:"growth,omitempty"`

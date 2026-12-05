@@ -3,6 +3,8 @@ package game
 import (
 	"net/http"
 
+	"github.com/kiroeko/astra-wanderer/server/game/backpack"
+	"github.com/kiroeko/astra-wanderer/server/game/mail"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 )
 
@@ -28,8 +30,9 @@ type GameplayRoutes interface {
 
 func (s *Service) RegisterRoutes(routes GameplayRoutes) {
 	s.registerPlayerSave(routes)
-	s.registerInventory(routes)
-	s.registerStamina(routes)
+	backpack.RegisterRoutes(routes.Protect, s.Store.DB(), s.destroyBackpackEquipment)
+	mail.RegisterRoutes(routes.Protect, s.Store.DB())
+	s.stamina.RegisterRoutes(routes.Protect, s.Store.DB())
 	s.registerProfiles(routes)
 	s.registerWorldVisits(routes)
 	s.registerActivities(routes)
@@ -37,7 +40,7 @@ func (s *Service) RegisterRoutes(routes GameplayRoutes) {
 	s.registerDungeonRewards(routes)
 	s.registerBossRewards(routes)
 	s.registerFormations(routes)
-	s.registerShop(routes)
+	s.shop.RegisterRoutes(routes.Protect, s.Store.DB())
 	s.registerQuests(routes)
 	s.registerPlayerObjectives(routes)
 	s.registerRevival(routes)

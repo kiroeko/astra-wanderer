@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
@@ -339,7 +340,7 @@ func (s *Service) RenamePlayerTx(ctx context.Context, tx *sql.Tx, account identi
 		return identity.Account{}, postgres.ErrConflict
 	}
 	if account.DisplayName != name {
-		writer, err := lockPlayerBackpack(ctx, tx, account.ID)
+		writer, err := backpack.LockTx(ctx, tx, account.ID)
 		if err != nil {
 			return identity.Account{}, err
 		}

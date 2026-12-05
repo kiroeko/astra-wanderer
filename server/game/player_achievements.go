@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
@@ -144,7 +145,7 @@ func (s *Service) claimAchievement(w http.ResponseWriter, r *http.Request, user 
 	receipt, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (AchievementClaimReceipt, error) {
 		return s.claimAchievementTx(ctx, tx, user, key)
 	})
-	return httpjson.OK(w, receipt, inventoryError(err))
+	return httpjson.OK(w, receipt, backpack.HTTPError(err))
 }
 
 func (s *Service) claimAchievementTx(ctx context.Context, tx *sql.Tx, user identity.Identity, key string) (AchievementClaimReceipt, error) {
@@ -172,7 +173,7 @@ func (s *Service) claimAchievementTx(ctx context.Context, tx *sql.Tx, user ident
 	if !earned {
 		return AchievementClaimReceipt{}, errAchievementLocked
 	}
-	backpack, err := lockPlayerBackpack(ctx, tx, user.ID)
+	backpack, err := backpack.LockTx(ctx, tx, user.ID)
 	if err != nil {
 		return AchievementClaimReceipt{}, err
 	}

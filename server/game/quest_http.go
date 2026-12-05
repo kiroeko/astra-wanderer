@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
@@ -180,7 +181,7 @@ func (s *Service) acceptInLiveWorld(w http.ResponseWriter, r *http.Request, user
 		// Concurrent accepts can commit before this request acquires the quest lock.
 		return s.changeQuestAcceptance(w, r, user)
 	}
-	return httpjson.OK(w, view, inventoryError(err))
+	return httpjson.OK(w, view, backpack.HTTPError(err))
 }
 
 func (s *Service) changeQuestAcceptance(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
@@ -271,7 +272,7 @@ func (s *Service) changeRoomQuest(w http.ResponseWriter, r *http.Request, user i
 		return errQuestExitConfirmation
 	}
 	view, err := s.runRoomQuest(r.Context(), user, r.PathValue("room"), r.PathValue("step"), quest, action, input)
-	return httpjson.OK(w, view, inventoryError(err))
+	return httpjson.OK(w, view, backpack.HTTPError(err))
 }
 
 type roomQuestInput struct {
@@ -352,7 +353,7 @@ func (s *Service) changeRoomQuestTx(ctx context.Context, tx *sql.Tx, account, st
 	var writer assets.Writer
 	if action == completeQuestStep && s.questUsesBackpack(quest) {
 		var err error
-		writer, err = lockPlayerBackpack(ctx, tx, account)
+		writer, err = backpack.LockTx(ctx, tx, account)
 		if err != nil {
 			return QuestView{}, policy, err
 		}

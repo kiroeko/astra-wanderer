@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
@@ -223,7 +224,7 @@ func (s *Service) awardPlayerExperience(ctx context.Context, tx *sql.Tx, account
 	if amount == 0 {
 		return nil
 	}
-	writer, err := lockPlayerBackpack(ctx, tx, account)
+	writer, err := backpack.LockTx(ctx, tx, account)
 	if err != nil {
 		return err
 	}

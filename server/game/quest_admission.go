@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 
+	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -173,7 +174,7 @@ func (s *Service) prepareQuestVariant(ctx context.Context, account, key string, 
 			return nil, errQuestEntry
 		}
 		if step := quest.Steps[quest.stepIndex(cursor.Step)]; step.DungeonClear && len(step.RequiredItems) != 0 {
-			writer, err := lockPlayerBackpack(ctx, tx, account)
+			writer, err := backpack.LockTx(ctx, tx, account)
 			if err != nil {
 				return nil, err
 			}

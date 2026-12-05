@@ -29,7 +29,7 @@ func TestPostgresGameRouteGroupsAuthenticateBeforeDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := &Service{}
+	service := &Service{Store: store}
 	service.RegisterRoutes(api)
 	for _, test := range []struct {
 		name, method, path, token string

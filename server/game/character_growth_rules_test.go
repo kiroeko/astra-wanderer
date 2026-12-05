@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
@@ -166,7 +167,7 @@ func TestPostgresCharacterEquipmentConsumesUnlockedGearAndPreservesRankValue(t *
 	wear("wear-a-again", owner.ID, a)
 	wear("wear-b", teammate.ID, b)
 	request := growthRequest{Character: teammate.ID, Operation: "equipment-upgrade", Item: b, Sources: []string{a}}
-	if _, err := s.mutateGrowth(ctx, owner.AccountID, "locked-source", request); !errors.Is(err, errEquipmentLocked) {
+	if _, err := s.mutateGrowth(ctx, owner.AccountID, "locked-source", request); !errors.Is(err, backpack.ErrEquipmentLocked) {
 		t.Fatalf("the equipped source accepted consumption while locked: %v", err)
 	}
 	unlocked := false

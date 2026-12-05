@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -232,7 +233,7 @@ func TestPostgresCharacterEquipmentIsSharedByFormations(t *testing.T) {
 		t.Fatalf("archive did not restore the character's equipment: %+v (%v)", importedGrowth, err)
 	}
 	destroy := growthRequest{Character: owner.ID, Operation: "equipment-destroy", Item: instance}
-	if _, err := s.mutateGrowth(ctx, owner.AccountID, "destroy-locked", destroy); !errors.Is(err, errEquipmentLocked) {
+	if _, err := s.mutateGrowth(ctx, owner.AccountID, "destroy-locked", destroy); !errors.Is(err, backpack.ErrEquipmentLocked) {
 		t.Fatalf("equipped & locked gear was not protected: %v", err)
 	}
 	locked := false

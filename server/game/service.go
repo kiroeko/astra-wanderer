@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/shop"
+	"github.com/kiroeko/astra-wanderer/server/game/stamina"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
@@ -106,9 +108,9 @@ type Service struct {
 	quests             questCatalog
 	objectives         objectiveCatalog
 	progression        PlayerProgressRules
-	stamina            StaminaRules
+	stamina            stamina.Rules
 	profiles           ProfileRules
-	shop               []ShopOffer
+	shop               shop.Catalog
 	worldPolicies      map[string]WorldPolicy
 	enabledHomes       map[string]bool
 	questHost          string

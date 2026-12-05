@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -132,7 +133,7 @@ func TestPostgresSharedBackpackAndMail(t *testing.T) {
 	}
 	assertBag := func(account string) assets.Backpack {
 		t.Helper()
-		result, err := s.readBackpack(ctx, account)
+		result, err := backpack.Read(ctx, store.DB(), account)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -194,7 +195,7 @@ func TestPostgresSharedBackpackAndMail(t *testing.T) {
 		t.Fatalf("could not export shared backpack: %v", err)
 	}
 	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
-		writer, err := lockPlayerBackpack(ctx, tx, visitor.AccountID)
+		writer, err := backpack.LockTx(ctx, tx, visitor.AccountID)
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -250,7 +251,7 @@ func TestPostgresSharedBackpackAndMail(t *testing.T) {
 	operator := rand.Text()
 	grant := func(key string, input assets.Grant) (assets.GrantReceipt, error) {
 		return postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (assets.GrantReceipt, error) {
-			writer, err := lockPlayerBackpack(ctx, tx, owner.AccountID)
+			writer, err := backpack.LockTx(ctx, tx, owner.AccountID)
 			if err != nil {
 				return assets.GrantReceipt{}, err
 			}

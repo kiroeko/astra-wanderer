@@ -21,6 +21,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/stamina"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -483,10 +484,10 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 	for range 2 {
 		change(origin, http.MethodPut, rewardPath, player.AccessToken, fmt.Sprintf(`{"character_id":%q}`, protagonist), http.StatusOK)
 	}
-	var stamina game.StaminaView
-	call(second, "/v1/player-save/stamina", player.AccessToken, nil, &stamina, http.StatusOK)
-	if stamina.Balance != 260 {
-		t.Fatalf("boss reward did not charge stamina exactly once: %+v", stamina)
+	var staminaView stamina.View
+	call(second, "/v1/player-save/stamina", player.AccessToken, nil, &staminaView, http.StatusOK)
+	if staminaView.Balance != 260 {
+		t.Fatalf("boss reward did not charge stamina exactly once: %+v", staminaView)
 	}
 	siblingBody := fmt.Sprintf(`{"character_id":%q}`, siblingCharacter)
 	change(origin, http.MethodPut, "/v1/rooms/"+siblingMap.Room.ID+"/boss-rewards/"+station, siblingGuest.AccessToken, siblingBody, http.StatusNotFound)

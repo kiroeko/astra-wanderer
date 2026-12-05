@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/shop"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -27,7 +29,7 @@ func TestPostgresShopUsesExactBalanceAndAtomicReceipt(t *testing.T) {
 	user := session.Identity
 	const credit = "duplicate-credit"
 	const reward = "shop-bundle"
-	start, err := (PlayerStart{}).WithShop([]ShopOffer{
+	start, err := (PlayerStart{}).WithShop([]shop.Offer{
 		{Key: "bundle", Name: "Bundle", Currency: credit, Price: math.MaxUint64 - 3,
 			Reward: assets.RewardBundle{Items: []assets.ItemStack{{Key: reward, Quantity: 2}}}},
 		{Key: "voucher", Name: "Voucher", Currency: credit, Price: 3,
@@ -41,13 +43,13 @@ func TestPostgresShopUsesExactBalanceAndAtomicReceipt(t *testing.T) {
 		Currencies: assets.WalletBalances{credit: math.MaxUint64}, Items: []assets.ItemStack{{Key: reward, Quantity: 998}}})
 
 	type outcome struct {
-		receipt ShopExchange
+		receipt shop.Exchange
 		err     error
 	}
 	replies := make(chan outcome, 2)
 	for range 2 {
 		go func() {
-			receipt, err := service.exchangeShopOffer(ctx, user, "bundle", "same-purchase")
+			receipt, err := service.shop.Exchange(ctx, store.DB(), user, "bundle", "same-purchase")
 			replies <- outcome{receipt, err}
 		}()
 	}
@@ -57,10 +59,10 @@ func TestPostgresShopUsesExactBalanceAndAtomicReceipt(t *testing.T) {
 		len(first.receipt.Delivery.Mail[0].Attachments) != 1 || first.receipt.Delivery.Mail[0].Attachments[0].Quantity != 2 {
 		t.Fatalf("exchange did not replay one full-precision purchase and overflow: %+v / %+v", first, repeat)
 	}
-	if _, err := service.exchangeShopOffer(ctx, user, "voucher", "same-purchase"); !errors.Is(err, postgres.ErrConflict) {
+	if _, err := service.shop.Exchange(ctx, store.DB(), user, "voucher", "same-purchase"); !errors.Is(err, postgres.ErrConflict) {
 		t.Fatalf("a different offer reused the receipt: %v", err)
 	}
-	if _, err := service.exchangeShopOffer(ctx, user, "bundle", "insufficient"); !errors.Is(err, errShopFunds) {
+	if _, err := service.shop.Exchange(ctx, store.DB(), user, "bundle", "insufficient"); !errors.Is(err, shop.ErrFunds) {
 		t.Fatalf("purchase accepted with insufficient currency: %v", err)
 	}
 
@@ -73,38 +75,53 @@ func TestPostgresShopUsesExactBalanceAndAtomicReceipt(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if _, err := service.exchangeShopOffer(ctx, user, "voucher", "forced-shop-rollback"); err == nil {
+	if _, err := service.shop.Exchange(ctx, store.DB(), user, "voucher", "forced-shop-rollback"); err == nil {
 		t.Fatal("purchase succeeded after the receipt was rejected")
 	}
-	backpack, err := service.readBackpack(ctx, profile.AccountID)
-	if err != nil || backpack.Currencies[credit] != 3 || len(backpack.Items) != 1 ||
-		backpack.Items[0].Key != reward || backpack.Items[0].Quantity != 998 {
-		t.Fatalf("failed purchase left balances or stock changed: %+v (%v)", backpack, err)
+	stock, err := backpack.Read(ctx, store.DB(), profile.AccountID)
+	if err != nil || stock.Currencies[credit] != 3 || len(stock.Items) != 1 ||
+		stock.Items[0].Key != reward || stock.Items[0].Quantity != 998 {
+		t.Fatalf("failed purchase left balances or stock changed: %+v (%v)", stock, err)
 	}
 	closed := time.Now().Add(-time.Minute)
-	service.shop[0].EndsAt = &closed
-	if receipt, err := service.exchangeShopOffer(ctx, user, "bundle", "same-purchase"); err != nil || !reflect.DeepEqual(first.receipt, receipt) {
+	offers := start.shop.Definitions()
+	offers[0].EndsAt = &closed
+	service.shop, err = shop.Resolve(offers, start.inventoryRules())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt, err := service.shop.Exchange(ctx, store.DB(), user, "bundle", "same-purchase"); err != nil || !reflect.DeepEqual(first.receipt, receipt) {
 		t.Fatalf("closing the offer changed its saved receipt: %+v (%v)", receipt, err)
 	}
-	if _, err := service.exchangeShopOffer(ctx, user, "bundle", "after-close"); !errors.Is(err, errShopClosed) {
+	if _, err := service.shop.Exchange(ctx, store.DB(), user, "bundle", "after-close"); !errors.Is(err, shop.ErrClosed) {
 		t.Fatalf("closed offer accepted an exchange: %v", err)
 	}
-	oversized := ShopOffer{Key: "oversized", Name: "Oversized", Currency: credit, Price: 1,
+	oversized := shop.Offer{Key: "oversized", Name: "Oversized", Currency: credit, Price: 1,
 		Reward: assets.RewardBundle{Items: []assets.ItemStack{{Key: "oversized-stack", Quantity: assets.StackLimit + 1}}}}
-	if _, err := (PlayerStart{}).WithShop([]ShopOffer{oversized}); !errors.Is(err, assets.ErrInvalid) {
+	if _, err := (PlayerStart{}).WithShop([]shop.Offer{oversized}); !errors.Is(err, assets.ErrInvalid) {
 		t.Fatalf("unclaimable offer passed authoring validation: %v", err)
 	}
-	service.shop = append(service.shop, oversized)
-	if _, err := service.exchangeShopOffer(ctx, user, oversized.Key, "unclaimable-offer"); !errors.Is(err, assets.ErrInvalid) {
-		t.Fatalf("the shared reward path accepted an unclaimable offer: %v", err)
+	// A valid published offer can become ungrantable after an inventory policy update.
+	liveRules := start.inventoryRules()
+	liveRules.Items["market-voucher"] = assets.ItemDefinition{Category: assets.Material, GrantDisabled: true}
+	if err := assets.ConfigureInventory(ctx, store.DB(), liveRules); err != nil {
+		t.Fatal(err)
 	}
-	backpack, err = service.readBackpack(ctx, profile.AccountID)
-	if err != nil || backpack.Currencies[credit] != 3 {
-		t.Fatalf("unclaimable offer charged the account: %+v (%v)", backpack, err)
+	t.Cleanup(func() {
+		if err := assets.ConfigureInventory(context.Background(), store.DB(), start.inventoryRules()); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := service.shop.Exchange(ctx, store.DB(), user, "voucher", "ungrantable-offer"); !errors.Is(err, assets.ErrInvalid) {
+		t.Fatalf("the shared reward path accepted an ungrantable offer: %v", err)
+	}
+	stock, err = backpack.Read(ctx, store.DB(), profile.AccountID)
+	if err != nil || stock.Currencies[credit] != 3 {
+		t.Fatalf("ungrantable offer charged the account: %+v (%v)", stock, err)
 	}
 	mail, err := assets.ReadMail(ctx, store.DB(), profile.ID, 0)
 	if err != nil || len(mail) != 1 || mail[0].ID != first.receipt.Delivery.Mail[0].ID {
-		t.Fatalf("unclaimable offer wrote an attachment: %+v (%v)", mail, err)
+		t.Fatalf("ungrantable offer wrote an attachment: %+v (%v)", mail, err)
 	}
 	api, err := backend.NewAPI(store, &backend.Rooms{}, backend.APIOptions{Templates: service.templates.Public()})
 	if err != nil {
@@ -116,7 +133,7 @@ func TestPostgresShopUsesExactBalanceAndAtomicReceipt(t *testing.T) {
 	req.Header.Set("Idempotency-Key", "same-purchase")
 	out := httptest.NewRecorder()
 	api.ServeHTTP(out, req)
-	var replay ShopExchange
+	var replay shop.Exchange
 	if out.Code != http.StatusOK || json.Unmarshal(out.Body.Bytes(), &replay) != nil || !reflect.DeepEqual(replay, first.receipt) {
 		t.Fatalf("the exchange endpoint changed the saved receipt: %d %s", out.Code, out.Body)
 	}
@@ -194,7 +211,7 @@ func grantBackpackForTest(t *testing.T, service *Service, account, key string, r
 	t.Helper()
 	ctx := t.Context()
 	_, err := postgres.InTx(ctx, service.Store.DB(), func(tx *sql.Tx) (assets.Delivery, error) {
-		writer, err := lockPlayerBackpack(ctx, tx, account)
+		writer, err := backpack.LockTx(ctx, tx, account)
 		if err != nil {
 			return assets.Delivery{}, err
 		}

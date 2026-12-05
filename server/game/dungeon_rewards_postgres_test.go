@@ -8,8 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/stamina"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -32,7 +34,7 @@ func TestPostgresDungeonClaimsAreAtomicAndIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (assets.Delivery, error) {
-		writer, err := lockPlayerBackpack(ctx, tx, player.AccountID)
+		writer, err := backpack.LockTx(ctx, tx, player.AccountID)
 		if err != nil {
 			return assets.Delivery{}, err
 		}
@@ -99,7 +101,7 @@ func TestPostgresDungeonClaimsAreAtomicAndIdempotent(t *testing.T) {
 	if err := store.DB().QueryRowContext(ctx, "SELECT count(*) FROM dungeon_reward_usage WHERE account_id=$1", player.AccountID).Scan(&usage); err != nil || usage != 0 {
 		t.Fatalf("a rejected claim consumed quota: %d (%v)", usage, err)
 	}
-	if balance, _, err := readStamina(ctx, store.DB(), player.AccountID, false); err != nil || balance.Balance != 300 {
+	if balance, err := stamina.ReadSnapshot(ctx, store.DB(), player.AccountID); err != nil || balance.Balance != 300 {
 		t.Fatalf("a rejected claim spent stamina: %+v (%v)", balance, err)
 	}
 	first, err := claim(player, batch.Room)
@@ -110,7 +112,7 @@ func TestPostgresDungeonClaimsAreAtomicAndIdempotent(t *testing.T) {
 		first.Delivery.Mail[0].ExpiresAt != nil {
 		t.Fatalf("claim retry changed the receipt: %+v (%v) / %+v (%v)", first, err, second, again)
 	}
-	if balance, _, err := readStamina(ctx, store.DB(), player.AccountID, false); err != nil || balance.Balance != 260 || first.StaminaCost != 40 {
+	if balance, err := stamina.ReadSnapshot(ctx, store.DB(), player.AccountID); err != nil || balance.Balance != 260 || first.StaminaCost != 40 {
 		t.Fatalf("stamina was not charged exactly once: %+v (%v)", balance, err)
 	}
 	batch.Tick++

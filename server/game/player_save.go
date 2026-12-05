@@ -11,7 +11,9 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/shop"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
+	"github.com/kiroeko/astra-wanderer/server/game/stamina"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -63,11 +65,11 @@ type PlayerStart struct {
 	quests          questCatalog
 	objectives      objectiveCatalog
 	progression     PlayerProgressRules
-	stamina         StaminaRules
+	stamina         stamina.Rules
 	profiles        ProfileRules
 	initialAffinity []AffinityUnlock
 	inventory       assets.InventoryRules
-	shop            []ShopOffer
+	shop            shop.Catalog
 	worldPolicies   map[string]WorldPolicy
 	homes           map[string]bool
 }
@@ -79,18 +81,18 @@ type PlayerStartDefinition struct {
 	Quests        []QuestDefinition       `json:"quests"`
 	Objectives    []ObjectiveDefinition   `json:"objectives,omitempty"`
 	Progression   PlayerProgressRules     `json:"player_progression"`
-	Stamina       StaminaRules            `json:"stamina"`
+	Stamina       stamina.Rules           `json:"stamina"`
 	Profiles      ProfileRules            `json:"profiles"`
 	Inventory     assets.InventoryRules   `json:"inventory"`
-	Shop          []ShopOffer             `json:"shop,omitempty"`
+	Shop          []shop.Offer            `json:"shop,omitempty"`
 	WorldPolicies map[string]WorldPolicy  `json:"world_policies"`
 }
 
 func (start PlayerStart) Definition() PlayerStartDefinition {
 	return PlayerStartDefinition{Template: start.template.Key, World: start.mode, Position: start.position,
 		Quests: cloneQuests(start.quests), Objectives: cloneObjectives(start.objectives), Progression: start.progression.clone(),
-		Stamina: start.stamina.clone(), Profiles: start.profiles.clone(), Inventory: start.inventoryRules(),
-		Shop: cloneShopOffers(start.shop), WorldPolicies: maps.Clone(start.worldPolicies)}
+		Stamina: start.stamina.Clone(), Profiles: start.profiles.clone(), Inventory: start.inventoryRules(),
+		Shop: start.shop.Definitions(), WorldPolicies: maps.Clone(start.worldPolicies)}
 }
 
 func NewPlayerStart(templates TemplateCatalog, templateKey string, layout exploration.Layout) (PlayerStart, error) {
@@ -104,7 +106,7 @@ func NewPlayerStart(templates TemplateCatalog, templateKey string, layout explor
 	}
 	start := PlayerStart{template: spec.public(), mode: layout.Key,
 		position: spawn, quests: defaultQuests(layout, spatial.Point(spawn)),
-		stamina: defaultStaminaRules(), profiles: defaultProfileRules()}
+		stamina: stamina.DefaultRules(), profiles: defaultProfileRules()}
 	return start.WithProgression(nil)
 }
 
@@ -127,7 +129,7 @@ func (start PlayerStart) Initialize(ctx context.Context, tx *sql.Tx, account ide
 	if err := assets.BindBackpackTx(ctx, tx, account.ID, character.ID); err != nil {
 		return characters.Profile{}, err
 	}
-	if err := start.stamina.initialize(ctx, tx, account.ID); err != nil {
+	if err := start.stamina.InitializeTx(ctx, tx, account.ID); err != nil {
 		return characters.Profile{}, err
 	}
 	if err := start.profiles.initialize(ctx, tx, account.ID); err != nil {
@@ -176,14 +178,6 @@ func writePlayerSave(ctx context.Context, tx *sql.Tx, account string, save Playe
 		    resume_character_id=EXCLUDED.resume_character_id,away=EXCLUDED.away,resume_map_key=EXCLUDED.resume_map_key`,
 		account, save.ProtagonistID, save.WorldID, save.ResumeCharacterID, save.Away, save.ResumeMap)
 	return postgres.ChangedRevision(result, err)
-}
-
-func lockPlayerBackpack(ctx context.Context, tx *sql.Tx, account string) (assets.Writer, error) {
-	backpack, err := assets.AccountBackpack(ctx, tx, account)
-	if err != nil {
-		return assets.Writer{}, err
-	}
-	return assets.LockCharacterTx(ctx, tx, backpack)
 }
 
 func readPlayerSave(ctx context.Context, db interface {
@@ -329,4 +323,22 @@ func (s *Service) continuePlayer(w http.ResponseWriter, r *http.Request, user id
 		Grant    admission.Grant `json:"grant"`
 		Dialogue *QuestDialogue  `json:"dialogue,omitempty"`
 	}{Grant: grant, Dialogue: save.Dialogue}, err)
+}
+
+func (start PlayerStart) WithStamina(config *stamina.Rules) (PlayerStart, error) {
+	rules, err := stamina.Resolve(config)
+	if err != nil {
+		return PlayerStart{}, err
+	}
+	start.stamina = rules
+	return start, nil
+}
+
+func (start PlayerStart) WithShop(offers []shop.Offer) (PlayerStart, error) {
+	catalog, err := shop.Resolve(offers, start.inventoryRules())
+	if err != nil {
+		return PlayerStart{}, err
+	}
+	start.shop = catalog
+	return start, nil
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
+	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -66,7 +67,7 @@ func (s *Service) applyQuestDungeonOutcome(ctx context.Context, tx *sql.Tx, save
 		}
 		if s.questUsesBackpack(quest) {
 			var err error
-			writer, err = lockPlayerBackpack(ctx, tx, owner)
+			writer, err = backpack.LockTx(ctx, tx, owner)
 			if err != nil {
 				return false, err
 			}

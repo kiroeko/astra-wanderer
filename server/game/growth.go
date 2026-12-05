@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
@@ -330,7 +331,7 @@ func (s *Service) mutateGrowth(ctx context.Context, account, key string, request
 
 func (s *Service) mutatePlayerGrowth(r *http.Request, caller identity.Identity, request growthRequest) (json.RawMessage, error) {
 	result, err := s.executeGrowth(r.Context(), caller.ID, r.Header.Get("Idempotency-Key"), request, growthAuthority{caller: &caller})
-	return result, inventoryError(err)
+	return result, backpack.HTTPError(err)
 }
 
 func (s *Service) executeGrowth(ctx context.Context, account, key string, request growthRequest, authority growthAuthority) (json.RawMessage, error) {

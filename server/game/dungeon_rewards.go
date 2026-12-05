@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
@@ -95,7 +96,7 @@ func (s *Service) registerDungeonRewards(routes RoomRoutes) {
 			return postgres.ErrInvalid
 		}
 		receipt, err := s.claimDungeonReward(r.Context(), r.PathValue("room"), user, input.Character)
-		return httpjson.OK(w, receipt, inventoryError(err))
+		return httpjson.OK(w, receipt, backpack.HTTPError(err))
 	})
 }
 
@@ -163,7 +164,7 @@ func (s *Service) claimDungeonRewardTx(ctx context.Context, tx *sql.Tx, writer a
 	if err := activity.spendDungeonClaim(ctx, tx, account, at); err != nil {
 		return DungeonRewardReceipt{}, err
 	}
-	if err := s.stamina.spend(ctx, tx, account, rule.StaminaCost); err != nil {
+	if err := s.stamina.SpendTx(ctx, tx, account, rule.StaminaCost); err != nil {
 		return DungeonRewardReceipt{}, err
 	}
 	receipt := dungeonRewardReceipt(room, epoch, character, rule, time.Time{})

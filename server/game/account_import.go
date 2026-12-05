@@ -12,7 +12,9 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
+	"github.com/kiroeko/astra-wanderer/server/game/stamina"
 	"github.com/kiroeko/astra-wanderer/server/platform/application/accountrestore"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -55,7 +57,7 @@ func prepareAccountImportData(raw json.RawMessage, sourceCharacters []string, st
 	if player != nil {
 		if !keys.Valid(player.WorldID, 64) || !keys.Valid(player.WorldMode, 64) || !keys.Valid(player.ResumeMap, 64) ||
 			!slices.Contains(sourceCharacters, player.ProtagonistID) || !slices.Contains(sourceCharacters, player.ResumeCharacterID) ||
-			!validArchivedPlayerRank(player.WorldProgress) || !player.Stamina.valid() || !player.Backpack.Valid() || player.Health != nil ||
+			!validArchivedPlayerRank(player.WorldProgress) || !player.Stamina.Valid() || !player.Backpack.Valid() || player.Health != nil ||
 			player.OverflowExperience < 0 || player.OverflowExperience >= maxPlayerExperience ||
 			player.OverflowExperience > 0 && player.UnlockedWorldLevel != maxWorldLevel ||
 			!player.Profile.valid(sourceCharacters) ||
@@ -135,12 +137,12 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 		return err
 	}
 	if err := writer.RestoreBackpack(ctx, archive.Backpack); err != nil {
-		return inventoryError(err)
+		return backpack.HTTPError(err)
 	}
 	if err := validateRestoredEquipment(ctx, tx, account, archive.Backpack.Equipment); err != nil {
 		return err
 	}
-	if err := writeStamina(ctx, tx, account, archive.Stamina); err != nil {
+	if err := stamina.ImportSnapshotTx(ctx, tx, account, archive.Stamina); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET player_experience=$2,world_level=$3,unlocked_world_level=$4,

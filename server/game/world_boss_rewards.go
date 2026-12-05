@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
@@ -121,7 +122,7 @@ func (s *Service) registerBossRewards(routes RoomRoutes) {
 			return postgres.ErrInvalid
 		}
 		station, err := s.claimBossReward(r.Context(), r.PathValue("room"), user, input.Character, reward)
-		return httpjson.OK(w, station, inventoryError(err))
+		return httpjson.OK(w, station, backpack.HTTPError(err))
 	})
 }
 
@@ -142,7 +143,7 @@ func (s *Service) claimBossReward(ctx context.Context, room string, caller ident
 			if _, err := seat.LockCharacter(ctx, tx); err != nil {
 				return BossRewardStation{}, err
 			}
-			writer, err := lockPlayerBackpack(ctx, tx, caller.ID)
+			writer, err := backpack.LockTx(ctx, tx, caller.ID)
 			if err != nil {
 				return BossRewardStation{}, err
 			}
@@ -180,7 +181,7 @@ func (s *Service) claimBossRewardTx(ctx context.Context, tx *sql.Tx, writer asse
 	if !now.Before(station.ExpiresAt) {
 		return BossRewardStation{}, errBossRewardExpired
 	}
-	if err := s.stamina.spend(ctx, tx, account, station.Reward.StaminaCost); err != nil {
+	if err := s.stamina.SpendTx(ctx, tx, account, station.Reward.StaminaCost); err != nil {
 		return BossRewardStation{}, err
 	}
 	if cost := station.Reward.Cost; cost != nil {

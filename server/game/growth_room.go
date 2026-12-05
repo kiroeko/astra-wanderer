@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/platform/application/jobs"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
@@ -56,7 +57,7 @@ func (s *Service) roomGrowth(w http.ResponseWriter, r *http.Request, caller iden
 			growthAuthority{caller: &caller, seat: seat})
 		return err
 	})
-	return httpjson.OK(w, result, inventoryError(err))
+	return httpjson.OK(w, result, backpack.HTTPError(err))
 }
 
 func (r growthRequest) affectsCombat() bool {

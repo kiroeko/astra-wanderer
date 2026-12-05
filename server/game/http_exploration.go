@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -34,7 +35,7 @@ func (s *Service) RegisterExplorationRoutes(a GameplayRoutes) {
 			return postgres.ErrInvalid
 		}
 		receipt, err := s.collect(r.Context(), room, user, input.Character, r.PathValue("drop"))
-		return httpjson.OK(w, receipt, inventoryError(err))
+		return httpjson.OK(w, receipt, backpack.HTTPError(err))
 	})
 	a.ProtectRoom("POST /v1/rooms/{room}/collections/{node}/claim", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
 		room, node := r.PathValue("room"), r.PathValue("node")
@@ -47,7 +48,7 @@ func (s *Service) RegisterExplorationRoutes(a GameplayRoutes) {
 			return postgres.ErrInvalid
 		}
 		receipt, err := s.claimCollection(r.Context(), room, user, input.Character, node, input.Generation)
-		return httpjson.OK(w, receipt, inventoryError(err))
+		return httpjson.OK(w, receipt, backpack.HTTPError(err))
 	})
 	a.Protect("POST /v1/rooms/{room}/portals/{portal}", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
 		room, portal, request := r.PathValue("room"), r.PathValue("portal"), r.Header.Get("Idempotency-Key")

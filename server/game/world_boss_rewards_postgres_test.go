@@ -7,8 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/stamina"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -51,7 +53,7 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 	}
 	claim := func(where lootLocation, account string) (BossRewardStation, error) {
 		return postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (BossRewardStation, error) {
-			writer, err := lockPlayerBackpack(ctx, tx, account)
+			writer, err := backpack.LockTx(ctx, tx, account)
 			if err != nil {
 				return BossRewardStation{}, err
 			}
@@ -81,15 +83,15 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 		}
 	}
 	adjust(owner.AccountID, 39)
-	if _, err := claim(place, owner.AccountID); !errors.Is(err, errStaminaInsufficient) {
+	if _, err := claim(place, owner.AccountID); !errors.Is(err, stamina.ErrInsufficient) {
 		t.Fatalf("insufficient stamina gave a reward: %v", err)
 	}
 	adjust(owner.AccountID, 300)
 	if _, err := claim(place, owner.AccountID); !errors.Is(err, errBossRewardCost) {
 		t.Fatalf("claim ignored the configured item and currency cost: %v", err)
 	}
-	if stamina, _, err := readStamina(ctx, store.DB(), owner.AccountID, false); err != nil || stamina.Balance != 300 {
-		t.Fatalf("failed asset debit also charged stamina: %+v (%v)", stamina, err)
+	if balance, err := stamina.ReadSnapshot(ctx, store.DB(), owner.AccountID); err != nil || balance.Balance != 300 {
+		t.Fatalf("failed asset debit also charged stamina: %+v (%v)", balance, err)
 	}
 	bag, err := assets.NewRepository(store.DB(), assets.GoldCurrency)
 	if err != nil {
@@ -115,8 +117,8 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 		first.Delivery.Mail[0].Attachments[0].Key != "boss-material" || first.Delivery.Mail[0].Attachments[1].Key != full.Key {
 		t.Fatalf("receipt timing or replay failed: %+v (%v), %+v (%v)", first, err, second, retry)
 	}
-	if stamina, _, err := readStamina(ctx, store.DB(), owner.AccountID, false); err != nil || stamina.Balance != 260 {
-		t.Fatalf("claim did not debit exactly once: %+v (%v)", stamina, err)
+	if balance, err := stamina.ReadSnapshot(ctx, store.DB(), owner.AccountID); err != nil || balance.Balance != 260 {
+		t.Fatalf("claim did not debit exactly once: %+v (%v)", balance, err)
 	}
 	if wallet, err := assets.ReadWallet(ctx, store.DB(), owner.ID); err != nil || wallet["boss-credit"] != 0 {
 		t.Fatalf("claim left the configured currency cost uncharged: %+v (%v)", wallet, err)
@@ -168,8 +170,8 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 		if station, err := claim(place, visitor.AccountID); err != nil || station.Delivery == nil {
 			t.Fatalf("claim with stamina cost %d required another asset: %+v (%v)", cost, station, err)
 		}
-		if stamina, _, err := readStamina(ctx, store.DB(), visitor.AccountID, false); err != nil || stamina.Balance != 125-cost {
-			t.Fatalf("claim with stamina cost %d charged the wrong amount: %+v (%v)", cost, stamina, err)
+		if balance, err := stamina.ReadSnapshot(ctx, store.DB(), visitor.AccountID); err != nil || balance.Balance != 125-cost {
+			t.Fatalf("claim with stamina cost %d charged the wrong amount: %+v (%v)", cost, balance, err)
 		}
 	}
 }

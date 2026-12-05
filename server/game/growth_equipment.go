@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
@@ -22,8 +23,6 @@ var errEquipmentLevel = &httpapi.HTTPError{Status: http.StatusConflict, Code: "e
 	Message: "this equipment has reached its current level limit"}
 var errEquipmentRefinement = &httpapi.HTTPError{Status: http.StatusConflict, Code: "equipment_refinement_max",
 	Message: "this light cone has reached maximum refinement"}
-var errEquipmentLocked = &httpapi.HTTPError{Status: http.StatusConflict, Code: "equipment_locked",
-	Message: "unlock the equipment before consuming or destroying it"}
 
 func (s *Service) registerEquipmentManagementRoutes(a PlayerRoutes, path string) {
 	a.Protect("GET /v1/player-save/inventory/equipment/{instance}", func(w http.ResponseWriter, r *http.Request, caller identity.Identity) error {
@@ -271,7 +270,7 @@ func (s *Service) craftGrowthEquipment(ctx context.Context, tx *sql.Tx, characte
 	}
 	item, err := writer.CraftEquipment(ctx, spec.Key, receipt, spec.assetDefinition())
 	if err != nil {
-		return growthGear{}, inventoryError(err)
+		return growthGear{}, backpack.HTTPError(err)
 	}
 	return equipmentDetails(item, spec)
 }
@@ -445,7 +444,7 @@ func equipmentMaterial(ctx context.Context, writer assets.Writer, target assets.
 		return assets.Equipment{}, err
 	}
 	if source.Locked {
-		return assets.Equipment{}, errEquipmentLocked
+		return assets.Equipment{}, backpack.ErrEquipmentLocked
 	}
 	if source.Category != target.Category {
 		return assets.Equipment{}, postgres.ErrInvalid
@@ -456,7 +455,7 @@ func equipmentMaterial(ctx context.Context, writer assets.Writer, target assets.
 func (s *Service) consumeEquipment(ctx context.Context, tx *sql.Tx, writer assets.Writer, account, receipt string, ids []string) error {
 	for i, id := range ids {
 		if _, err := writer.DestroyEquipment(ctx, id, growthReceipt(receipt, i)); err != nil {
-			return inventoryError(err)
+			return backpack.HTTPError(err)
 		}
 	}
 	return releaseEquipment(ctx, tx, account, ids, "")
@@ -465,7 +464,7 @@ func (s *Service) consumeEquipment(ctx context.Context, tx *sql.Tx, writer asset
 func (s *Service) destroyEquipmentInstance(ctx context.Context, tx *sql.Tx, writer assets.Writer, account, instance, receipt string) error {
 	destroyed, err := writer.DestroyEquipment(ctx, instance, receipt)
 	if err != nil || !destroyed {
-		return inventoryError(err)
+		return backpack.HTTPError(err)
 	}
 	if err := releaseEquipment(ctx, tx, account, []string{instance}, ""); err != nil {
 		return err

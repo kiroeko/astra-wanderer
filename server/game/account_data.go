@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
+	"github.com/kiroeko/astra-wanderer/server/game/stamina"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
@@ -29,7 +30,7 @@ type accountPlayerSaveExport struct {
 	PlayerSave
 	Profile            accountPlayerProfile   `json:"profile"`
 	OverflowExperience int64                  `json:"overflow_experience,omitempty"`
-	Stamina            staminaBalance         `json:"stamina"`
+	Stamina            stamina.Snapshot       `json:"stamina"`
 	Worlds             []accountWorldExport   `json:"worlds"`
 	Quests             []questCursor          `json:"quests"`
 	Objectives         []objectiveTally       `json:"objectives,omitempty"`
@@ -77,7 +78,7 @@ func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.Ra
 		if err != nil {
 			return nil, fmt.Errorf("export backpack: %w", err)
 		}
-		archive.PlayerSave.Stamina, _, err = readStamina(ctx, tx, account, false)
+		archive.PlayerSave.Stamina, err = stamina.ReadSnapshot(ctx, tx, account)
 		if err != nil {
 			return nil, fmt.Errorf("export player stamina: %w", err)
 		}
