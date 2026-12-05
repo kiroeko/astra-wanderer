@@ -175,11 +175,7 @@ func TestPostgresAchievementClaimsAreAtomicAndReplayable(t *testing.T) {
 	checkReceipt(claim(user, "patrol"))
 
 	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
-		writer, err := lockPlayerBackpack(ctx, tx, player.AccountID)
-		if err != nil {
-			return struct{}{}, err
-		}
-		return struct{}{}, s.applyPlayerExperience(ctx, tx, writer, player.AccountID, "rank", s.progression.ExperienceThresholds[1], 0)
+		return struct{}{}, s.awardPlayerExperience(ctx, tx, player.AccountID, "rank", s.progression.ExperienceThresholds[1])
 	}); err != nil {
 		t.Fatal(err)
 	}

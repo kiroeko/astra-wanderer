@@ -482,15 +482,15 @@ func (s *Service) advanceQuest(ctx context.Context, tx *sql.Tx, writer assets.Wr
 		if err := s.finishQuestWorldUnlocks(ctx, tx, account, quest); err != nil {
 			return questCursor{}, err
 		}
-		if err := s.applyPlayerExperience(ctx, tx, writer, account, "quest/"+quest.Key, quest.PlayerXP,
-			s.progression.breakthroughRank(quest.Key)); err != nil {
+		experience, err := s.applyPlayerExperience(ctx, tx, account, quest.PlayerXP, s.progression.breakthroughRank(quest.Key))
+		if err != nil {
 			return questCursor{}, err
 		}
 		if err := s.objectives.record(ctx, tx, objectiveEvent{Kind: objectiveQuest, Map: member.Mode, Source: quest.Key,
 			Key: quest.Key, At: time.Now().UTC(), Account: account}); err != nil {
 			return questCursor{}, err
 		}
-		updated.RewardReceipt, err = s.grantQuestReward(ctx, tx, writer, account, quest, cursor.Attempt)
+		updated.RewardReceipt, err = s.grantQuestReward(ctx, tx, writer, account, quest, cursor.Attempt, experience)
 		if err != nil {
 			return questCursor{}, err
 		}

@@ -4,15 +4,119 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
+
+func TestPostgresPlayerExperienceSharesDirectReward(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		remaining, authored int64
+	}{
+		{name: "quest-maximum", authored: 5},
+		{name: "chest-crossing-maximum", remaining: 10},
+		{name: "chest-exact-maximum", remaining: 25},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := testStore(t)
+			s, pilot, save := progressionFixture(t, store)
+			ctx, account := t.Context(), pilot.AccountID
+			finishFixtureTutorial(t, store, account)
+			currency := s.progression.Overflow.Currency
+			cap := s.progression.ExperienceThresholds[maxPlayerLevel-1]
+			if _, err := store.DB().ExecContext(ctx, `UPDATE player_saves
+				SET player_experience=$2,unlocked_world_level=8,world_level=8 WHERE account_id=$1`, account, cap-tc.remaining); err != nil {
+				t.Fatal(err)
+			}
+			const item = "full-material"
+			stack := assets.ItemStack{Key: item, Quantity: 1}
+			grantBackpackForTest(t, s, account, "initial-stock", assets.RewardBundle{
+				Items: []assets.ItemStack{{Key: item, Quantity: assets.StackLimit}},
+			})
+			var claim func() assets.Delivery
+			if tc.name == "quest-maximum" {
+				quest := QuestDefinition{Key: "experience-reward", Kind: "side", Name: "Experience reward", PlayerXP: 25,
+					Entry:  &QuestEntry{Trigger: questEnterOnAccept},
+					Reward: &QuestReward{Items: []assets.ItemStack{stack}, Currencies: assets.WalletAmounts{currency: tc.authored}},
+					Steps: []QuestStep{{Key: "arrive", Text: "Collect", Mode: save.WorldMode,
+						Reach: &QuestReach{Position: spatial.Point(save.Position), Radius: 100}}},
+				}
+				s.quests = append(s.quests, quest)
+				member := RoomObservation{ID: "reward-room", WorldID: save.WorldID, Mode: save.WorldMode, Personal: true, Owner: account,
+					HasActor: true, Actor: combat.WithView(netcode.ActorState{ID: 1, X: save.Position.X, Y: save.Position.Y, Z: save.Position.Z}, &combat.View{Health: 100})}
+				act := func(action questAction, attempt int64) QuestView {
+					t.Helper()
+					view, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (QuestView, error) {
+						view, _, err := s.changeRoomQuestTx(ctx, tx, account, "arrive", action, member, quest, "", attempt)
+						return view, err
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					return view
+				}
+				entered := act(enterQuest, 0)
+				claim = func() assets.Delivery {
+					finished := act(completeQuestStep, entered.Attempt)
+					if finished.Status != "completed" || finished.RewardReceipt == nil {
+						t.Fatalf("quest did not commit a reward: %+v", finished)
+					}
+					return finished.RewardReceipt.Delivery
+				}
+			} else {
+				node := exploration.CollectionNode{Key: "experience-chest", Kind: exploration.CollectionChest, PlayerXP: 25,
+					Reward: exploration.Drop{Item: item, Quantity: 1}}
+				claim = func() assets.Delivery {
+					receipt, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (CollectionReceipt, error) {
+						return s.claimCollectionTx(ctx, tx, lootLocation{worldID: save.WorldID, mapKey: save.WorldMode}, pilot, node, 1, true, nil)
+					})
+					if err != nil || receipt.Delivery == nil {
+						t.Fatalf("chest did not commit a reward: %+v (%v)", receipt, err)
+					}
+					return *receipt.Delivery
+				}
+			}
+			first := claim()
+			if retry := claim(); !reflect.DeepEqual(first, retry) {
+				t.Fatalf("retry changed the reward: first=%+v retry=%+v", first, retry)
+			}
+			wallet, err := assets.ReadWallet(ctx, store.DB(), pilot.ID)
+			if err != nil || wallet[currency] != 0 || len(first.Items)+len(first.Currencies) != 0 {
+				t.Fatalf("part of the reward entered the backpack: %+v, %v (%v)", first, wallet, err)
+			}
+			coins := uint64(tc.authored + (25-tc.remaining)/s.progression.Overflow.ExperiencePerCredit)
+			wanted := map[string]uint64{item: 1}
+			if coins > 0 {
+				wanted[currency] = coins
+			}
+			got := make(map[string]uint64)
+			for _, message := range first.Mail {
+				for _, attachment := range message.Attachments {
+					if (message.ExpiresAt == nil) != (attachment.Key == currency) {
+						t.Fatalf("wrong expiry group for %+v", attachment)
+					}
+					got[attachment.Key] += attachment.Quantity
+				}
+			}
+			if len(first.Mail) != len(wanted) || !reflect.DeepEqual(got, wanted) {
+				t.Fatalf("wrong mailed reward: got %v, want %v", got, wanted)
+			}
+			progress, err := s.playerSaveView(ctx, account)
+			if err != nil || progress.PlayerExperience != cap || progress.PlayerLevel != maxPlayerLevel {
+				t.Fatalf("player did not keep the capped progression: %+v (%v)", progress.WorldProgress, err)
+			}
+		})
+	}
+}
 
 func TestPostgresWorldLevelUnlockAndAdjustment(t *testing.T) {
 	store := testStore(t)

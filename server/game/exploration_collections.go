@@ -292,7 +292,12 @@ func (s *Service) claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootL
 		if err != nil {
 			return CollectionReceipt{}, err
 		}
-		delivery, err := writer.DeliverReward(ctx, assets.GoldCurrency, "collection", receipt.ID, nil, []assets.ItemStack{receipt.Item})
+		credits, err := s.applyPlayerExperience(ctx, tx, profile.AccountID, node.PlayerXP, 0)
+		if err != nil {
+			return CollectionReceipt{}, err
+		}
+		delivery, err := writer.Deliver(ctx, assets.GoldCurrency, "collection", receipt.ID,
+			assets.RewardBundle{Items: []assets.ItemStack{receipt.Item}, Currencies: credits})
 		if err != nil {
 			return CollectionReceipt{}, err
 		}
@@ -301,8 +306,13 @@ func (s *Service) claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootL
 		if err != nil {
 			return CollectionReceipt{}, err
 		}
-	} else if err := awardExplorationItem(ctx, tx, profile.ID, "collection", receipt.ID, receipt.Item); err != nil {
-		return CollectionReceipt{}, err
+	} else {
+		if err := awardExplorationItem(ctx, tx, profile.ID, "collection", receipt.ID, receipt.Item); err != nil {
+			return CollectionReceipt{}, err
+		}
+		if err := s.awardPlayerExperience(ctx, tx, profile.AccountID, "collection/"+receipt.ID, node.PlayerXP); err != nil {
+			return CollectionReceipt{}, err
+		}
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO exploration_collection_receipts
 		(world_id, map_key, character_id, node_key, generation, id, item_key, quantity, level_after, experience_after, claimed_at, available_at,delivery)
@@ -310,9 +320,6 @@ func (s *Service) claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootL
 		receipt.Item.Key, receipt.Item.Quantity, receipt.Progress.Level, receipt.Progress.Experience, claimedAt, available, deliveryJSON)
 	receipt.AvailableAt = collectionTime(available)
 	if err != nil {
-		return CollectionReceipt{}, err
-	}
-	if err := s.awardPlayerExperience(ctx, tx, profile.AccountID, "collection/"+receipt.ID, node.PlayerXP); err != nil {
 		return CollectionReceipt{}, err
 	}
 	event := objectiveEvent{Kind: objectiveCollection, Map: place.mapKey, Source: node.Key,

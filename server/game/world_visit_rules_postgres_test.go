@@ -11,7 +11,6 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
@@ -44,7 +43,7 @@ func TestPostgresWorldVisitUnlockAndApprovalWindow(t *testing.T) {
 	apply := func(account string, amount int64) {
 		t.Helper()
 		_, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
-			return struct{}{}, s.applyPlayerExperience(ctx, tx, assets.Writer{}, account, "visit-test", amount, 0)
+			return struct{}{}, s.awardPlayerExperience(ctx, tx, account, "visit-test", amount)
 		})
 		if err != nil {
 			t.Fatal(err)

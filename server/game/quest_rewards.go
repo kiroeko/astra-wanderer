@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"time"
 
@@ -62,14 +63,18 @@ type QuestRewardReceipt struct {
 }
 
 func (s *Service) grantQuestReward(ctx context.Context, tx *sql.Tx, writer assets.Writer, account string,
-	quest QuestDefinition, attempt int64) (*QuestRewardReceipt, error) {
-	if quest.Reward == nil {
+	quest QuestDefinition, attempt int64, experience assets.WalletBalances) (*QuestRewardReceipt, error) {
+	if quest.Reward == nil && len(experience) == 0 {
 		return nil, nil
+	}
+	var authored QuestReward
+	if quest.Reward != nil {
+		authored = *quest.Reward
 	}
 	receipt := fmt.Sprintf("%s/%d", quest.Key, attempt)
 	granted := &QuestRewardReceipt{GrantedAt: time.Now().UTC()}
 	var conversion acquisitionReceipt
-	if key := quest.Reward.CharacterTemplate; key != "" {
+	if key := authored.CharacterTemplate; key != "" {
 		spec, found := s.templates.lookup(key)
 		if !found {
 			return nil, postgres.ErrInvalid
@@ -81,7 +86,13 @@ func (s *Service) grantQuestReward(ctx context.Context, tx *sql.Tx, writer asset
 		conversion = character
 		granted.Character = &conversion
 	}
-	reward := quest.Reward.bundleWithAcquisition(conversion)
+	reward := authored.bundleWithAcquisition(conversion)
+	for key, amount := range experience {
+		if math.MaxUint64-reward.Currencies[key] < amount {
+			return nil, assets.ErrInvalid
+		}
+		reward.Currencies[key] += amount
+	}
 	if len(reward.Currencies)+len(reward.Items) > 0 {
 		delivery, err := writer.Deliver(ctx, assets.GoldCurrency, "quest", receipt, reward)
 		if err != nil {
