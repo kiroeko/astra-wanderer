@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/game/progression"
 )
 
 func TestPostgresPersonalWorldSharedDoorAndResourceRefresh(t *testing.T) {
@@ -28,10 +30,16 @@ func TestPostgresPersonalWorldSharedDoorAndResourceRefresh(t *testing.T) {
 	character := registerFixtureCampaignPlayer(t, ctx, store, origin, owner.Username, owner.Password, "World owner",
 		[]byte(`{"level":1,"positions":{"expedition":{"x":0,"z":0}},"attributes":{"max_health":5000,"move_units_per_tick":24,"attack_damage":1000,"attack_range":1400}}`))
 	owner.Character = character.ID
+	guest := createPersonalRecoveryPlayer(t, ctx, store, origin)
+	var guestAccount string
+	if err := store.DB().QueryRowContext(ctx, "SELECT account_id FROM characters WHERE id=$1", guest.Character).Scan(&guestAccount); err != nil {
+		t.Fatal(err)
+	}
+	giveFixtureVisitAccess(t, ctx, store, progression.DefaultRules().ExperienceThresholds[4], character.AccountID, guestAccount)
 	fixture := struct {
 		Origin       string
 		Owner, Guest personalRecoveryPlayer
-	}{origin, owner, createPersonalRecoveryPlayer(t, ctx, store, origin)}
+	}{origin, owner, guest}
 	client := startProductionManagedClient(t, ctx, managed, "personal-puzzle", fixture)
 	client.readFields("PERSONAL_PUZZLE_PASS", 0)
 	client.finish()
@@ -46,7 +54,7 @@ const puzzleMap = `{
     "camp": {"x": 0, "z": 0},
     "guards": [{"x": 2150, "z": 0}], "guard_spawn_keys": ["scout"], "ordinary_guard_respawn_seconds": 6, "detection_range": 100,
     "blockers": [{"min": {"x": 1150, "z": -260}, "max": {"x": 1390, "z": -220}}],
-    "world_objects": [{"key": "gate-switch", "name": "Gate switch", "position": {"x": 1100, "z": 0}, "radius": 450,
+    "world_objects": [{"key": "gate-switch", "name": "Gate switch", "position": {"x": 1100, "z": 0}, "radius": 450, "reset_group":"gate",
       "opens_door": {"min": {"x": 1300, "z": -300}, "max": {"x": 1320, "z": 1100}}}],
     "collection_nodes": [
       {"key": "gate-chest", "name": "Gate chest", "position": {"x": 1750, "z": 450}, "kind": "chest",

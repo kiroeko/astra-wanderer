@@ -62,8 +62,8 @@ func (c *CollisionCatalog) AppendDoorChanges(dst []netcode.RegionChange, key str
 		if open {
 			record.Record.Data = slices.Clone(record.Record.Data)
 		} else {
-			record.Remove = true
-			record.Record.Data = nil
+			record = netcode.RegionChange{Remove: true,
+				Record: netcode.RoomRecord{Collection: record.Record.Collection, ID: record.Record.ID}}
 		}
 		dst = append(dst, record)
 	}

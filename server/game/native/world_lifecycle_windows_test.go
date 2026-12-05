@@ -841,10 +841,15 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	})
 	ownHome := func(t *testing.T, session backend.Session, character string) (admission.Grant, *gns.Endpoint) {
 		t.Helper()
-		mountMain(t, session, character)
-		enter := "/v1/player-save/world-visits/" + session.ID + "/maps/" + homeMap + "/enter"
-		var home admission.Grant
-		call(enter, session.AccessToken, struct{}{}, &home, http.StatusOK)
+		var entry gameEntry
+		call("/v1/player-save/continue", session.AccessToken, struct{}{}, &entry, http.StatusOK)
+		home := entry.Grant
+		if home.Room.Mode != homeMap {
+			joinCampaignFixture(t, ctx, sockets, entry.Grant, nil)
+			waitForEnteredVisitSeat(t, ctx, store.DB(), character, entry.Grant.Room.ID)
+			enter := "/v1/player-save/world-visits/" + session.ID + "/maps/" + homeMap + "/enter"
+			call(enter, session.AccessToken, struct{}{}, &home, http.StatusOK)
+		}
 		link, _, _ := joinCampaignFixture(t, ctx, sockets, home, nil)
 		waitForEnteredVisitSeat(t, ctx, store.DB(), character, home.Room.ID)
 		return home, link

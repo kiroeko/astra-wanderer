@@ -29,13 +29,37 @@ func TestPostgresExpeditionPursuitAcrossOneRoomSeam(t *testing.T) {
 	work := t.TempDir()
 	store, host, node := startSeamPursuitHost(t, ctx, work, dsn, dll)
 	command := exec.CommandContext(ctx, "dotnet", managed, "expedition-seam", host)
-	command.Stdin = bytes.NewReader(fixtureCampaignCredentials(t, ctx, store, host, "Seam explorer 1", "Seam explorer 2"))
+	command.Stdin = bytes.NewReader(seamSDKCredentials(t, ctx, store, host))
 	output, err := command.CombinedOutput()
 	t.Logf("%s", output)
 	if err != nil {
 		t.Fatalf("native C# seam pursuit: %v", err)
 	}
 	assertSeamPursuitPersistence(t, ctx, store, node, output)
+}
+
+func seamSDKCredentials(t *testing.T, ctx context.Context, store *backend.Store, host string) []byte {
+	t.Helper()
+	players := make([]map[string]string, 0, 2)
+	for i, name := range []string{"Seam explorer 1", "Seam explorer 2"} {
+		username, password := strings.ToLower(rand.Text()), rand.Text()
+		character := registerFixtureCampaignPlayer(t, ctx, store, host, username, password, name, nil)
+		if i == 1 {
+			var err error
+			character, err = store.CreateCharacter(ctx, character.AccountID, name+" fighter", "seam-bravo", json.RawMessage(`{
+				"level":1,"positions":{"expedition":{"x":7350,"z":80}},
+				"attributes":{"max_health":5000,"move_units_per_tick":22,"attack_damage":6,"attack_range":1800}}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		players = append(players, map[string]string{"username": username, "password": password, "character": character.ID})
+	}
+	raw, err := json.Marshal(players)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }
 
 func TestPostgresGodotExpeditionPursuitAcrossOneRoomSeam(t *testing.T) {
@@ -152,7 +176,7 @@ func startSeamPursuitHost(t *testing.T, ctx context.Context, work, dsn, dll stri
 			"enabled_modes":       []string{"expedition", "forest-chamber"},
 			"special_room_modes":  []string{"expedition"},
 			"character_templates": json.RawMessage(seamPursuitTemplates), "starting_character": "seam-alpha",
-			"growth": game.GrowthRules{Equipment: []equipment.Spec{emblem}},
+			"growth": map[string]any{"equipment": []equipment.Spec{emblem}},
 		},
 	})
 	if err != nil {
@@ -189,7 +213,10 @@ func assertSeamPursuitPersistence(t *testing.T, ctx context.Context, store *back
 		count(*),
 		count(DISTINCT d.character_id) FILTER (WHERE d.character_id IN ($3, $4) AND d.claimed_at IS NOT NULL
 			AND d.position_x >= 8000 AND d.item_key = 'seam-mark' AND d.quantity = 1),
-		(SELECT count(*) FROM asset_ledger WHERE character_id IN ($3, $4) AND source = 'loot')
+		(SELECT count(*) FROM asset_ledger l JOIN exploration_drops pickup ON pickup.id=l.receipt_id
+			JOIN characters fighter ON fighter.id=pickup.character_id
+			JOIN player_saves account ON account.account_id=fighter.account_id AND account.protagonist_id=l.character_id
+			WHERE pickup.room_id=$2 AND pickup.character_id IN ($3,$4) AND l.source='loot' AND l.item_key='seam-mark' AND l.item_delta=1)
 		FROM exploration_drops d WHERE d.room_id = $2`,
 		node, proof[0], proof[1], proof[2]).Scan(&rooms, &seats, &drops, &claimed, &ledger)
 	if err != nil || rooms != 1 || seats != 2 || drops != 2 || claimed != 2 || ledger != 2 {
@@ -213,6 +240,7 @@ const seamPursuitMap = `{
         "8": {"key": "ordinary-bow", "speed": 24000, "lifetime_ms": 500, "cooldown_ms": 1000, "damage": 24},
         "9": {"key": "charged-bow", "requires_grant": true, "speed": 24000, "lifetime_ms": 500, "held_flight_ms": 6000, "cooldown_ms": 8000, "damage": 55,
           "hold":{"tiers":[{"hold_ms":1000,"cooldown_ms":8000,"power_percent":150}]}},
+        "10": {"key": "burst", "requires_grant": true, "speed": 24000, "lifetime_ms": 500, "cooldown_ms": 12000, "damage": 65},
         "12": {"key": "test-bolt", "speed": 6000, "lifetime_ms": 500, "cooldown_ms": 1000, "damage": 6}
       },
       "portals": [

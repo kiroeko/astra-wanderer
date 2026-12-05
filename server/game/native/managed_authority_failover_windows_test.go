@@ -104,13 +104,16 @@ func TestPostgresManagedArenaRecoversAcrossSignedProductionHosts(t *testing.T) {
 	if seats[0][0] == seats[1][0] || seats[0][1] != seats[1][1] {
 		t.Fatalf("expected distinct actor IDs and a shared room epoch: %v", seats)
 	}
+	var saved uint64
+	awaitRecovery(t, ctx, func() bool {
+		return store.DB().QueryRowContext(ctx, `SELECT tick FROM hosted_room_checkpoints WHERE room_id = $1`, room.ID).Scan(&saved) == nil
+	})
 
 	lead, partner := clients[0], clients[1]
 	partner.write("HIT")
 	wounded := partner.read("HIT", 1)[0]
 	lead.write("BUFF %d", wounded)
 	buff := lead.read("BUFF", 2)
-	var saved uint64
 	awaitRecovery(t, ctx, func() bool {
 		err := store.DB().QueryRowContext(ctx, `SELECT tick FROM hosted_room_checkpoints WHERE room_id = $1`, room.ID).Scan(&saved)
 		return err == nil && saved >= buff[0]

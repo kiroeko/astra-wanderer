@@ -27,15 +27,36 @@ internal static class PersonalPuzzleChecks
 
         var original = await owner.OpenPersonalWorldAsync("expedition", fixture.Owner.Character, stop);
         var world = original.Room.WorldId!;
-        await guest.RequestWorldVisitAsync(owner.Session!.Id, stop);
-        await owner.ResolveWorldVisitAsync(world, guest.Session!.Id, allow: true, stop);
-        var visitor = await guest.VisitPersonalWorldAsync(world, fixture.Guest.Character, stop);
-        Require(original.Room.Id == visitor.Room.Id, "Puzzle participants joined different rooms.");
+        var departed = (await guest.ContinuePlayerAsync(stop)).Grant;
         await owner.PrepareUdpAsync(original.Room.Node, stop);
 
         using (var first = Dial(owner, original))
-        using (var second = Dial(guest, visitor))
         {
+            await owner.RequestFriendAsync(guest.Session!.Id, stop);
+            await guest.AcceptFriendAsync(owner.Session!.Id, stop);
+            await owner.SetWorldVisitPolicyAsync(world, "friends_open", stop);
+            BackendGrant visitor;
+            using (var starting = Dial(guest, departed))
+            {
+                await Until([first, starting], default, () => first.RecordsReady && starting.RecordsReady,
+                    "joining both players' home worlds", stop);
+                while (true)
+                {
+                    try
+                    {
+                        visitor = await guest.EnterFriendWorldAsync(owner.Session.Id, stop);
+                        break;
+                    }
+                    catch (BackendException error) when (error.Code is "world_visit_source_required" or "world_owner_offline")
+                    {
+                        first.Update();
+                        starting.Update();
+                        await Task.Delay(40, stop);
+                    }
+                }
+            }
+            Require(original.Room.Id == visitor.Room.Id, "Puzzle participants joined different rooms.");
+            using var second = Dial(guest, visitor);
             var clients = new[] { first, second };
             await Until(clients, default, () => clients.All(seat => seat.RecordsReady && LocalX(seat) != int.MinValue), "joining the puzzle room", stop);
             await Until(clients, new(1, 0), () => clients.All(seat => LocalX(seat) == DoorX - 1), "stopping at the closed door", stop);
@@ -50,6 +71,11 @@ internal static class PersonalPuzzleChecks
             await Until(clients, default, () => clients.All(seat => seat.Records.Keys.Any(key => key.Collection == "puzzle.open-doors") &&
                 seat.MapCollision!.TryReadSegment(new(DoorX - 1, 0), new(DoorX + 40, 0), out var geometry) &&
                 geometry.All(block => block.Mechanism != Switch)), "applying the door record to both followers' collision", stop);
+            await owner.ResetPuzzleAsync(original.Room.Id, original.CharacterId, "gate", "reset-door", stop);
+            await Until(clients, default, () => clients.All(seat => seat.MapCollision!.TryReadSegment(
+                new(DoorX - 1, 0), new(DoorX + 40, 0), out var geometry) && geometry.Any(block => block.Mechanism == Switch)),
+                "restoring the doorway collision on both clients", stop);
+            await owner.ActivateWorldObjectAsync(original.Room.Id, original.CharacterId, Switch, "reopen-door", stop);
             await Until(clients, new(1, 0), () => clients.All(seat => LocalX(seat) >= 1_650), "crossing the opened door", stop);
             foreach (var seat in clients)
                 seat.Update(default);

@@ -137,7 +137,7 @@ func startNativeWorldFixture(t *testing.T, ctx context.Context, modes, special [
 	}
 	work := t.TempDir()
 	config := filepath.Join(work, "config.json")
-	gameplay := map[string]any{"enabled_modes": modes, "expedition_recovery": true}
+	gameplay := map[string]any{"enabled_modes": modes}
 	if len(special) != 0 {
 		gameplay["special_room_modes"] = special
 	}

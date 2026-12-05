@@ -132,6 +132,10 @@ func checkProductionArenaHostLoss(t *testing.T, takeOver bool) {
 			pilot, link = endpoint, conn
 		}
 	}
+	var saved uint64
+	awaitRecovery(t, ctx, func() bool {
+		return store.DB().QueryRowContext(ctx, `SELECT tick FROM hosted_room_checkpoints WHERE room_id = $1`, room.ID).Scan(&saved) == nil
+	})
 	attack := func(endpoint *gns.Endpoint, conn netcode.Connection, action *wire.Action) *wire.ActionResult {
 		t.Helper()
 		sendUDP(t, endpoint, conn, &wire.Packet{Body: &wire.Packet_Action{Action: action}})
@@ -142,11 +146,11 @@ func checkProductionArenaHostLoss(t *testing.T, takeOver bool) {
 		}
 		return result
 	}
-	base := wells[1].Baseline
+	base := waitForUDP(t, ctx, pilot, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message },
+		func(packet *wire.Packet) bool { return packet.GetSnapshot().GetTick() >= saved }).GetSnapshot()
 	buffAction := &wire.Action{Epoch: base.Epoch, Sequence: 1, IssuedTick: base.Tick, Kind: ArenaAttackBuff,
 		Payload: binary.LittleEndian.AppendUint32(nil, 0)}
 	buff := attack(pilot, link, buffAction)
-	var saved uint64
 	awaitRecovery(t, ctx, func() bool {
 		err := store.DB().QueryRowContext(ctx, `SELECT tick FROM hosted_room_checkpoints WHERE room_id = $1`, room.ID).Scan(&saved)
 		return err == nil && saved >= buff.Tick

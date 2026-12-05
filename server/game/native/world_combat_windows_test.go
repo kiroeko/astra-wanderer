@@ -408,14 +408,16 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 		t.Fatalf("the guest did not release their seat: %+v", view)
 	}
 	solo := moveUntil(owner, ArenaNPC+2, 63)
-	assertStrength(solo, ArenaNPC+1, 78, 9, 3)
+	// The previous fight ended when the guard lost its visitor target. The
+	// owner's approach starts a new encounter scaled for the remaining seat.
+	assertStrength(solo, ArenaNPC+1, 63, 9, 3)
 	assertStrength(solo, ArenaNPC+2, 63, 9, 3)
 	if _, err := store.DB().ExecContext(ctx, `UPDATE player_saves SET world_change_after=clock_timestamp()-interval '1 second' WHERE account_id=$1`, player.ID); err != nil {
 		t.Fatal(err)
 	}
 	change(second, http.MethodPut, "/v1/player-save/world-level", player.AccessToken, `{"level":1}`, http.StatusOK)
 	lowered := moveUntil(owner, ArenaNPC+3, 50)
-	assertStrength(lowered, ArenaNPC+2, 63, 9, 3)
+	assertStrength(lowered, ArenaNPC+2, 50, 8, 2)
 	assertStrength(lowered, ArenaNPC+3, 50, 8, 0)
 	call(second, "/v1/player-save/continue", siblingGuest.AccessToken, struct{}{}, &siblingOwn, http.StatusOK)
 	join(siblingOwn.Grant)

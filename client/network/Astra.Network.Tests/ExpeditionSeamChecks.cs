@@ -7,7 +7,7 @@ internal static partial class ExplorationChecks
 {
     private const int SeamX = 8000;
     private const int PursuitStopX = 8220;
-    private sealed record SeamPlayer(string Username, string Password, string Name);
+    private sealed record SeamPlayer(string Username, string Password, string Name, string Character);
 
     internal static async Task RunSeamPursuitAsync(string host)
     {
@@ -22,8 +22,7 @@ internal static partial class ExplorationChecks
         {
             var player = players[i];
             await apis[i].LoginAsync(player.Username, player.Password, stop);
-            characters[i] = i == 0 ? (await apis[i].CharactersAsync(stop)).Single()
-                : await apis[i].CreateCharacterAsync(player.Name + " fighter", "seam-bravo", stop);
+            characters[i] = (await apis[i].CharactersAsync(stop)).Single(character => character.Id == player.Character);
         }
         var forest = await first.CreateRoomAsync("Same-room guard pursuit", "expedition", false, stop);
         var grants = await Task.WhenAll(apis.Select((api, i) => api.ReserveAsync(forest.Id, characters[i].Id, stop)));

@@ -330,7 +330,7 @@ func (r *Rooms) transfer(ctx context.Context, from, to string, caller Identity, 
 	if caller.ID != member.Room.Owner && r.modes[member.Room.Mode].visitScope() != r.modes[target.Mode].visitScope() {
 		return admission.Grant{}, ErrForbidden
 	}
-	if caller.ID != member.Room.Owner && (r.modes[member.Room.Mode].RequireOnlineOwnerForVisitors ||
+	if member.Room.Personal && caller.ID != member.Room.Owner && (r.modes[member.Room.Mode].RequireOnlineOwnerForVisitors ||
 		r.modes[target.Mode].RequireOnlineOwnerForVisitors) {
 		if err := admission.RequireOwnerForContinuingVisit(ctx, r.store.db, member.Room.WorldID, member.Room.Owner); err != nil {
 			return admission.Grant{}, err
