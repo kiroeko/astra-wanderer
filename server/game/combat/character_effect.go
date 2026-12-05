@@ -66,7 +66,7 @@ type CharacterEffectCommand struct {
 	Revision  uint64          `json:"revision,omitempty"`
 	Health    int32           `json:"health,omitempty"`
 	Target    EffectTarget    `json:"target,omitempty"`
-	Buffs     []TimedBuff     `json:"buffs,omitempty"`
+	Buffs     []LiveBuff      `json:"buffs,omitempty"`
 }
 
 func DecodeCharacterEffectCommand(raw []byte) (CharacterEffectCommand, bool) {
@@ -86,7 +86,7 @@ func DecodeCharacterEffectCommand(raw []byte) (CharacterEffectCommand, bool) {
 	if cmd.Phase == FormationPrepare {
 		return cmd, cmd.Revision == 0 && cmd.Formation == "" && cmd.Health == 0
 	}
-	return cmd, cmd.Phase == FormationApply && cmd.Revision != 0 && keys.Valid(cmd.Formation, 64) && cmd.Health >= 0 && cmd.Health <= 1_000_000 && ValidTimedBuffs(cmd.Buffs)
+	return cmd, cmd.Phase == FormationApply && cmd.Revision != 0 && keys.Valid(cmd.Formation, 64) && cmd.Health >= 0 && cmd.Health <= 1_000_000 && validStoredBuffLayers(cmd.Buffs)
 }
 
 // CharacterEffectTarget reports the eligible target and the live party vitals

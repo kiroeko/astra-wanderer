@@ -197,7 +197,7 @@ func (w *spatialExpedition) strikeSpatialGuards(frame *netcode.Frame) {
 		if encounter, locked := w.state.GuardEncounters[id]; locked {
 			power = encounter.Damage
 		}
-		damage := min(target.body.Health, max(0, power-combat.EffectiveModifiers(target.body.Buffs, w.state.Tick).Defense))
+		damage := min(target.body.Health, max(0, power-combat.EffectiveModifiers(target.body.Buffs, w.state.Tick, w.wallTimeMS).Defense))
 		target.body.Health -= damage
 		w.state.GuardReady[id] = w.state.Tick + w.residencyTicks(tuning.CooldownMS)
 		frame.Events = append(frame.Events, netcode.WorldEvent{Kind: ArenaHitEvent, Source: spatialGuardBase + netcode.ActorID(id),

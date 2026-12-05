@@ -467,6 +467,8 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 `gameplay.food.effects` 是食物和技能共用的效果目录。用 `health` 配置回复点数，或同时用 `revive: true` 配置倒下角色的复活生命。`buff` 定义 `key`、`duration_seconds`、`attack` 或 `defense`，其中减伤按固定点数扣除。可选的 `max_stacks`、`exclusive_group` 和 `priority` 设定叠层与互斥。`block_reapply` 用于太阳煎蛋这类限制，生效期间保持原到期时间。地图的 `skill_effects` 可用动作编号引用同目录的效果，例如 `{"8":"herbal-recovery"}`。配置的效果在该动作正式释放后作用于施放者，复活效果由可选择倒下角色的入口调用。[食物与战斗效果](GAMEPLAY_DESIGN.md#食物与战斗效果)
 
+每个角色可同时保存 16 层未到期的食物 Buff。其中包含用于重复复活限制的层。达到总量后使用需要新增一层的食物会被拒绝，库存保留。刷新已有层沿用该效果的叠层规则。[满编入场与配队数据验证](../../server/game/combat/timed_buffs_test.go)
+
 `collection_nodes` 用 `kind: "chest"` 配置房主一次性宝箱，用 `kind: "gather"` 配置共享冷却的采集点。采集点填写 `respawn_seconds`，每次成功固定发放 `reward.item` 的 1 件。宝箱用 `reward.item` 和 `reward.quantity` 指定固定奖励。3D 节点用 `height` 提供高度，平面地图为零。
 
 ### 重生信标

@@ -43,12 +43,11 @@ func (rule TimedBuffRule) Valid() bool {
 }
 
 type TimedBuff struct {
-	Character   string        `json:"character_id"`
-	Key         string        `json:"key"`
-	ExpiresAt   time.Time     `json:"expires_at"`
-	Layer       uint64        `json:"layer"`
-	Rule        TimedBuffRule `json:"rule"`
-	RemainingMS int64         `json:"remaining_ms,omitempty"`
+	Character string        `json:"character_id"`
+	Key       string        `json:"key"`
+	ExpiresAt time.Time     `json:"expires_at"`
+	Layer     uint64        `json:"layer"`
+	Rule      TimedBuffRule `json:"rule"`
 }
 
 // ApplyTimedBuffTx replaces the oldest layer at the configured stack cap.
@@ -138,22 +137,31 @@ func ReadCharacterBuffs(ctx context.Context, db interface {
 	return buffs, err
 }
 
-func BuffTimeRemaining(buffs []TimedBuff, now time.Time) []TimedBuff {
-	buffs = slices.Clone(buffs)
-	for i := range buffs {
-		buffs[i].RemainingMS = max(0, buffs[i].ExpiresAt.Sub(now).Milliseconds())
+// StoredBuffLayers brings the runtime fields to the room. It omits fields the
+// owner and the persistence rule already supply, such as duration and stack cap.
+func StoredBuffLayers(buffs []TimedBuff) []LiveBuff {
+	if len(buffs) == 0 {
+		return nil
 	}
-	return slices.DeleteFunc(buffs, func(buff TimedBuff) bool { return buff.RemainingMS == 0 })
+	layers := make([]LiveBuff, 0, len(buffs))
+	for _, buff := range buffs {
+		layer := buff.Rule.liveLayer(buff.Layer)
+		layer.Key = ""
+		layer.ExpiresAtMS = buff.ExpiresAt.UnixMilli()
+		layers = append(layers, layer)
+	}
+	return layers
 }
 
-func ValidTimedBuffs(buffs []TimedBuff) bool {
+func validStoredBuffLayers(buffs []LiveBuff) bool {
 	if len(buffs) > MaxTimedBuffLayers {
 		return false
 	}
 	var last uint64
 	for _, buff := range buffs {
-		if buff.Layer <= last || buff.Key != buff.Rule.Key || !buff.Rule.Valid() || buff.ExpiresAt.IsZero() ||
-			buff.RemainingMS < 0 || buff.RemainingMS > int64(buff.Rule.DurationSeconds)*1000+1000 {
+		if buff.Key != "" || buff.ExclusiveGroup != "" && !keys.Valid(buff.ExclusiveGroup, 64) ||
+			buff.Attack < 0 || buff.Attack > 1_000_000 || buff.Defense < 0 || buff.Defense > 1_000_000 ||
+			buff.Layer <= last || buff.ExpiresAtMS <= 0 || buff.UntilTick != 0 {
 			return false
 		}
 		last = buff.Layer
@@ -162,38 +170,42 @@ func ValidTimedBuffs(buffs []TimedBuff) bool {
 }
 
 type LiveBuff struct {
-	Rule   TimedBuffRule
-	Layer  uint64
-	Until  netcode.Tick
-	Stored bool
+	Key            string       `json:"key,omitempty"`
+	Layer          uint64       `json:"layer"`
+	ExpiresAtMS    int64        `json:"expires_at_ms,omitempty"`
+	UntilTick      netcode.Tick `json:"until_tick,omitempty"`
+	ExclusiveGroup string       `json:"group,omitempty"`
+	Priority       int32        `json:"priority,omitempty"`
+	CombatModifiers
 }
 
-func StartLiveBuffs(buffs []TimedBuff, at netcode.Tick, hz uint32) []LiveBuff {
-	live := make([]LiveBuff, 0, len(buffs))
-	for _, buff := range buffs {
-		if buff.RemainingMS > 0 {
-			live = append(live, LiveBuff{Rule: buff.Rule, Layer: buff.Layer, Until: at + netcode.Tick((buff.RemainingMS*int64(hz)+999)/1000), Stored: true})
-		}
+func (rule TimedBuffRule) liveLayer(id uint64) LiveBuff {
+	return LiveBuff{Key: rule.Key, Layer: id, ExclusiveGroup: rule.ExclusiveGroup, Priority: rule.Priority, CombatModifiers: rule.CombatModifiers}
+}
+
+func (buff LiveBuff) expired(tick netcode.Tick, wallTimeMS int64) bool {
+	if buff.ExpiresAtMS != 0 {
+		return wallTimeMS >= buff.ExpiresAtMS
 	}
-	return live
+	return tick >= buff.UntilTick
 }
 
-func ReplaceStoredBuffs(current []LiveBuff, stored []TimedBuff, tick netcode.Tick, hz uint32) []LiveBuff {
-	current = slices.DeleteFunc(current, func(buff LiveBuff) bool { return buff.Stored || buff.Until <= tick })
-	return append(current, StartLiveBuffs(stored, tick, hz)...)
+func ReplaceStoredBuffs(current, stored []LiveBuff, tick netcode.Tick) []LiveBuff {
+	current = slices.DeleteFunc(current, func(buff LiveBuff) bool { return buff.ExpiresAtMS != 0 || buff.UntilTick <= tick })
+	return append(current, stored...)
 }
 
-func ApplySkillBuff(current []LiveBuff, rule TimedBuffRule, tick netcode.Tick, hz uint32) []LiveBuff {
+func ApplySkillBuff(current []LiveBuff, rule TimedBuffRule, tick netcode.Tick, wallTimeMS int64, hz uint32) []LiveBuff {
 	if rule.Key == "" {
 		return current
 	}
-	current = slices.DeleteFunc(current, func(buff LiveBuff) bool { return buff.Until <= tick })
+	current = slices.DeleteFunc(current, func(buff LiveBuff) bool { return buff.expired(tick, wallTimeMS) })
 	var count int
 	var sequence uint64 = 1 << 63
 	oldest := -1
 	for i, buff := range current {
 		sequence = max(sequence, buff.Layer)
-		if !buff.Stored && buff.Rule.Key == rule.Key {
+		if buff.ExpiresAtMS == 0 && buff.Key == rule.Key {
 			count++
 			if oldest == -1 || buff.Layer < current[oldest].Layer {
 				oldest = i
@@ -203,33 +215,37 @@ func ApplySkillBuff(current []LiveBuff, rule TimedBuffRule, tick netcode.Tick, h
 	if count != 0 && rule.BlockReapply {
 		return current
 	}
+	until := tick + netcode.Tick(rule.DurationSeconds)*netcode.Tick(hz)
 	if count >= max(1, rule.MaxStacks) {
-		current[oldest].Until = tick + netcode.Tick(rule.DurationSeconds)*netcode.Tick(hz)
-		current[oldest].Rule = rule
+		layer := rule.liveLayer(current[oldest].Layer)
+		layer.UntilTick = until
+		current[oldest] = layer
 		return current
 	}
 	if len(current) >= MaxTimedBuffLayers*2 {
 		return current
 	}
-	return append(current, LiveBuff{Rule: rule, Layer: sequence + 1, Until: tick + netcode.Tick(rule.DurationSeconds)*netcode.Tick(hz)})
+	layer := rule.liveLayer(sequence + 1)
+	layer.UntilTick = until
+	return append(current, layer)
 }
 
 // EffectiveModifiers selects one live layer per exclusive group, then sums
 // the modifiers of the winners and the ungrouped layers.
-func EffectiveModifiers(buffs []LiveBuff, tick netcode.Tick) CombatModifiers {
+func EffectiveModifiers(buffs []LiveBuff, tick netcode.Tick, wallTimeMS int64) CombatModifiers {
 	var result CombatModifiers
-	for i, buff := range buffs {
-		if buff.Until <= tick {
+	for _, buff := range buffs {
+		if buff.expired(tick, wallTimeMS) {
 			continue
 		}
-		if group := buff.Rule.ExclusiveGroup; group != "" && slices.ContainsFunc(buffs, func(other LiveBuff) bool {
-			return other.Until > tick && other.Rule.ExclusiveGroup == group && (other.Rule.Priority > buff.Rule.Priority ||
-				other.Rule.Priority == buff.Rule.Priority && other.Layer < buffs[i].Layer)
+		if group := buff.ExclusiveGroup; group != "" && slices.ContainsFunc(buffs, func(other LiveBuff) bool {
+			return !other.expired(tick, wallTimeMS) && other.ExclusiveGroup == group && (other.Priority > buff.Priority ||
+				other.Priority == buff.Priority && other.Layer < buff.Layer)
 		}) {
 			continue
 		}
-		result.Attack = min(1_000_000, result.Attack+buff.Rule.Attack)
-		result.Defense = min(1_000_000, result.Defense+buff.Rule.Defense)
+		result.Attack = min(1_000_000, result.Attack+buff.Attack)
+		result.Defense = min(1_000_000, result.Defense+buff.Defense)
 	}
 	return result
 }

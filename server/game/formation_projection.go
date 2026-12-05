@@ -3,11 +3,9 @@ package game
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"log/slog"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
@@ -24,18 +22,6 @@ func storeFormationProjection(ctx context.Context, tx *sql.Tx, room, account str
 func (s *Service) applyFormationProjection(ctx context.Context, db formations.ProjectionStore, projection formations.RoomProjection) error {
 	if projection.Revision == 0 {
 		return nil
-	}
-	if projection.Signal == combat.CharacterEffectSignal {
-		var command combat.CharacterEffectCommand
-		if err := json.Unmarshal(projection.Payload, &command); err != nil {
-			return err
-		}
-		command.Buffs = combat.BuffTimeRemaining(command.Buffs, time.Now())
-		payload, err := json.Marshal(command)
-		if err != nil {
-			return err
-		}
-		projection.Payload = payload
 	}
 	if err := s.deliverRoomProjection(ctx, projection.Room, projection.Signal, projection.Payload); err != nil {
 		return err

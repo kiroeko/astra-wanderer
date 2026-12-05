@@ -948,6 +948,7 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 	if traceStep {
 		simulationStarted = r.actionTrace.now()
 	}
+	input.WallTimeMS = time.Now().UnixMilli()
 	frame, err := r.world.Step(input, r.latest)
 	if traceStep {
 		finished := r.actionTrace.now()

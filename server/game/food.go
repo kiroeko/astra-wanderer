@@ -192,10 +192,11 @@ func (s *Service) commitFoodEffect(ctx context.Context, tx *sql.Tx, member RoomO
 		}
 		buff = &layer
 	}
-	command.Buffs, err = combat.ReadCharacterBuffs(ctx, tx, input.Character)
+	buffs, err := combat.ReadCharacterBuffs(ctx, tx, input.Character)
 	if err != nil {
 		return foodReceipt{}, formations.RoomProjection{}, err
 	}
+	command.Buffs = combat.StoredBuffLayers(buffs)
 	command.Health = min(effect.Health, target.MaxHealth)
 	command.Phase = combat.FormationApply
 	command.Formation = target.ID

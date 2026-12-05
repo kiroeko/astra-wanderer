@@ -84,7 +84,7 @@ func (w *spatialExpedition) newSpatialFighter(profile combat.PlayerProfile, acto
 		health = min(health, *profile.Health)
 	}
 	fighter := spatialFighter{Actor: actor, Health: health, MaxHealth: *stats.MaxHealth, Speed: *stats.MoveSpeed,
-		Buffs: combat.StartLiveBuffs(profile.TimedBuffs, w.state.Tick, w.config.TicksPerSecond)}
+		Buffs: slices.Clone(profile.TimedBuffs)}
 	if p := profile.Passage; p != nil {
 		for action, wait := range p.ActionWait {
 			if _, melee := w.attacks[action]; melee || w.canUseSpatialProjectile(action, profile) {

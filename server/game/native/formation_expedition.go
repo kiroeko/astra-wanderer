@@ -43,6 +43,7 @@ type formationExpedition struct {
 	next         netcode.ActorID
 	dungeon      *dungeonCombatState
 	dungeonSeats int
+	wallTimeMS   int64
 }
 
 // NewFormationExpedition keeps the transport seat and each physical combatant
@@ -155,7 +156,7 @@ func (w *formationExpedition) stageSeats(input netcode.TickInput, translated *ne
 		for _, character := range f.Members {
 			form.Slots = append(form.Slots, character.ID)
 			form.Fighters[character.ID] = &formationFighter{FormationMember: character,
-				Buffs: combat.StartLiveBuffs(character.Profile.TimedBuffs, input.Tick, w.rate)}
+				Buffs: slices.Clone(character.Profile.TimedBuffs)}
 		}
 		body := form.Fighters[form.Active]
 		body.Profile.Passage = profile.Passage
@@ -276,6 +277,7 @@ func (w *formationExpedition) switchDefeatedBodies(input *netcode.TickInput, pla
 }
 
 func (w *formationExpedition) Step(input netcode.TickInput, history netcode.History) (netcode.Frame, error) {
+	w.wallTimeMS = input.WallTimeMS
 	if err := w.applyBeaconUnlocks(input.WorldState); err != nil {
 		return netcode.Frame{}, err
 	}
@@ -411,7 +413,7 @@ func (w *formationExpedition) planarModifiers(body netcode.ActorID, tick netcode
 	if form := w.forms[w.rewardSeats[body]]; form != nil {
 		for _, fighter := range form.Fighters {
 			if fighter.Actor == body {
-				return combat.EffectiveModifiers(fighter.Buffs, tick)
+				return combat.EffectiveModifiers(fighter.Buffs, tick, w.wallTimeMS)
 			}
 		}
 	}

@@ -135,7 +135,7 @@ if os.name == "nt":
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresWorldCombatLocksRankAndPartyPerEncounter"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresWorldBossRetainsParticipantsAndDefeat"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresSpatialFoodRevivalSurvivesPassageAndLogin"))
-    for scenario in ("beacon_first", "food_first", "food_and_skill"):
+    for scenario in ("beacon_first", "food_first", "food_and_skill", "expires_while_joining"):
         REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", f"TestPostgresCharacterEffectsUseAuthorityAndSharedBuffRules/{scenario}"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresWorldPuzzleResetsForBothPlayers"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestExpeditionPuzzleDoorOpensMovementAndSurvivesReload"))

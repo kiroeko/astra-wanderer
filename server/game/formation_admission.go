@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"slices"
-	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
@@ -55,7 +54,7 @@ func (s *Service) ownedFormationProfile(ctx context.Context, db worldStateReader
 	if err != nil {
 		return combat.FormationMember{}, err
 	}
-	member.Profile.TimedBuffs = combat.BuffTimeRemaining(buffs, time.Now())
+	member.Profile.TimedBuffs = combat.StoredBuffLayers(buffs)
 	return member, nil
 }
 

@@ -227,7 +227,7 @@ func (w *formationExpedition) editFormation(input *netcode.TickInput, raw []byte
 			body := form.Fighters[member.ID]
 			if body == nil {
 				form.Fighters[member.ID] = &formationFighter{FormationMember: member,
-					Buffs: combat.StartLiveBuffs(member.Profile.TimedBuffs, input.Tick, w.rate)}
+					Buffs: slices.Clone(member.Profile.TimedBuffs)}
 			} else if !slices.Contains(form.Slots, member.ID) && body.Actor == 0 {
 				member.Profile.Health, member.Profile.Passage = body.Profile.Health, body.Profile.Passage
 				body.FormationMember = member

@@ -78,7 +78,7 @@ func TestPostgresCharacterEffectsUseAuthorityAndSharedBuffRules(t *testing.T) {
 		conn       netcode.Connection
 		welcome    *wire.Welcome
 	}
-	start := func(t *testing.T) player {
+	start := func(t *testing.T, expireBeforeJoin bool) player {
 		t.Helper()
 		pilot := fixture.createPilot(t)
 		t.Cleanup(func() {
@@ -125,8 +125,33 @@ func TestPostgresCharacterEffectsUseAuthorityAndSharedBuffRules(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		var expires time.Time
+		if expireBeforeJoin {
+			buff, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (combat.TimedBuff, error) {
+				return combat.ApplyTimedBuffTx(ctx, tx, pilot.character, combat.TimedBuffRule{
+					Key: "expires-in-transit", DurationSeconds: 3, CombatModifiers: combat.CombatModifiers{Attack: 100},
+				})
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			expires = buff.ExpiresAt
+		}
 		var entry gameEntry
 		fixture.call(t, http.MethodPost, "/v1/player-save/continue", pilot.session.AccessToken, struct{}{}, &entry, http.StatusOK)
+		if expireBeforeJoin {
+			remaining := time.Until(expires)
+			if remaining <= 0 {
+				t.Fatal("buff must still be active when the grant is issued")
+			}
+			timer := time.NewTimer(remaining + 10*time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		}
 		link, conn, welcome := joinCampaignFixture(t, ctx, sockets, entry.Grant, nil)
 		if actor := controlledFixtureActor(welcome.Baseline); actor.GetX() != 950 {
 			t.Fatalf("fixture did not start outside beacon recovery: %v", actor)
@@ -160,7 +185,7 @@ func TestPostgresCharacterEffectsUseAuthorityAndSharedBuffRules(t *testing.T) {
 		}
 	}
 	t.Run("beacon_first", func(t *testing.T) {
-		p := start(t)
+		p := start(t, false)
 		moveIntoBeacon(t, p)
 		fixture.call(t, http.MethodPost, foodPath(p), p.session.AccessToken, body(p, p.ally, "sun-egg"), nil, http.StatusConflict, "beacon-won")
 		checkStock(t, p, "sun-egg", 1)
@@ -170,7 +195,7 @@ func TestPostgresCharacterEffectsUseAuthorityAndSharedBuffRules(t *testing.T) {
 		}
 	})
 	t.Run("food_first", func(t *testing.T) {
-		p := start(t)
+		p := start(t, false)
 		block, err := store.DB().BeginTx(ctx, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -224,7 +249,7 @@ func TestPostgresCharacterEffectsUseAuthorityAndSharedBuffRules(t *testing.T) {
 		checkStock(t, p, "sun-egg", 0)
 	})
 	t.Run("food_and_skill", func(t *testing.T) {
-		p := start(t)
+		p := start(t, false)
 		actor := func(health, attack int32) *wire.Snapshot {
 			t.Helper()
 			return waitForUDP(t, ctx, p.link, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(packet *wire.Packet) bool {
@@ -265,5 +290,14 @@ func TestPostgresCharacterEffectsUseAuthorityAndSharedBuffRules(t *testing.T) {
 			Payload: expeditionArrowPayload(a.MotionRevision, projectile.Point{X: 1}),
 		}}})
 		actor(120, base+7)
+	})
+	t.Run("expires_while_joining", func(t *testing.T) {
+		attack := func(p player) int32 {
+			return combat.ReadView(netcode.ActorState{Data: controlledFixtureActor(p.welcome.Baseline).GetData()}).GetAttackDamage()
+		}
+		want := attack(start(t, false))
+		if got := attack(start(t, true)); got != want {
+			t.Fatalf("the entry ticket extended a stored buff: attack = %d, want %d", got, want)
+		}
 	})
 }

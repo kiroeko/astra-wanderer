@@ -42,7 +42,7 @@ func (w *spatialExpedition) canUseSpatialProjectile(action uint32, profile comba
 
 func (w *spatialExpedition) spatialProjectileDamage(action uint32, profile combat.PlayerProfile, body *spatialFighter) int32 {
 	return min(1_000_000, w.layout.RangedSkills[action].Damage+profile.RangedDamageBonus+profile.ActionDamageBonus(action)+
-		combat.EffectiveModifiers(body.Buffs, w.state.Tick).Attack)
+		combat.EffectiveModifiers(body.Buffs, w.state.Tick, w.wallTimeMS).Attack)
 }
 
 func (w *spatialExpedition) spatialSkillViews(body *spatialFighter, profile combat.PlayerProfile) []*combat.ProjectileSkillView {

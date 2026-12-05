@@ -40,7 +40,7 @@ func (w *spatialExpedition) spatialCharacterEffect(raw []byte) netcode.RoomSigna
 		}
 		effect := combat.CharacterEffect{Health: command.Health, Revive: command.Target == combat.EffectDowned}
 		target.Health = effect.HealthAfter(target.Health, target.MaxHealth)
-		target.Buffs = combat.ReplaceStoredBuffs(target.Buffs, command.Buffs, w.state.Tick, w.config.TicksPerSecond)
+		target.Buffs = combat.ReplaceStoredBuffs(target.Buffs, command.Buffs, w.state.Tick)
 		form.Revision = command.Revision
 		if form.EffectHold.Matches(command.Token) {
 			form.EffectHold = nil
@@ -95,7 +95,7 @@ func (w *formationExpedition) planarCharacterEffect(raw []byte, tick netcode.Tic
 			return netcode.RoomSignalResult{}, err
 		}
 		form.Revision = command.Revision
-		target.Buffs = combat.ReplaceStoredBuffs(target.Buffs, command.Buffs, tick, w.rate)
+		target.Buffs = combat.ReplaceStoredBuffs(target.Buffs, command.Buffs, tick)
 		if form.EffectHold.Matches(command.Token) {
 			form.EffectHold = nil
 		}
@@ -148,7 +148,7 @@ func (w *formationExpedition) applyPlanarSkillEffects(input netcode.TickInput, f
 			if err := w.healPlanarFighter(body, effect.Health, effect.Revive); err != nil {
 				return err
 			}
-			body.Buffs = combat.ApplySkillBuff(body.Buffs, effect.Restriction, input.Tick, w.rate)
+			body.Buffs = combat.ApplySkillBuff(body.Buffs, effect.Restriction, input.Tick, input.WallTimeMS, w.rate)
 			changed = true
 			break
 		}
@@ -162,7 +162,7 @@ func (w *formationExpedition) applyPlanarSkillEffects(input netcode.TickInput, f
 func (w *spatialExpedition) applySpatialSkillEffect(fighter *spatialFighter, action uint32) {
 	if effect, found := w.layout.ResolvedSkillEffects[action]; found {
 		fighter.Health = effect.HealthAfter(fighter.Health, fighter.MaxHealth)
-		fighter.Buffs = combat.ApplySkillBuff(fighter.Buffs, effect.Restriction, w.state.Tick, w.config.TicksPerSecond)
+		fighter.Buffs = combat.ApplySkillBuff(fighter.Buffs, effect.Restriction, w.state.Tick, w.wallTimeMS, w.config.TicksPerSecond)
 	}
 }
 

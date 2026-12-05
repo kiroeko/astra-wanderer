@@ -93,11 +93,12 @@ type spatialGuardEncounter struct {
 }
 
 type spatialExpedition struct {
-	lib    *Library
-	layout *exploration.Layout
-	mapDef *spatial.Definition
-	config netcode.RoomConfig
-	state  spatialState
+	lib        *Library
+	layout     *exploration.Layout
+	mapDef     *spatial.Definition
+	config     netcode.RoomConfig
+	state      spatialState
+	wallTimeMS int64
 
 	regions, vaults, targets, areas, prewarm, projectileBlockers octree
 	meleeBlockers                                                octree
@@ -369,6 +370,7 @@ func (w *spatialExpedition) positionVerdict(from, to spatial.Point, seat *spatia
 
 func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (netcode.Frame, error) {
 	w.state.Tick = input.Tick
+	w.wallTimeMS = input.WallTimeMS
 	if err := w.applySpatialBeaconUnlocks(input.WorldState); err != nil {
 		return netcode.Frame{}, err
 	}

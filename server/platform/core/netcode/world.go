@@ -182,6 +182,9 @@ type TickInput struct {
 	Seats    []SeatChange
 	Players  []PlayerInput
 	Commands []Command
+	// WallTimeMS is sampled by the room before stepping. Replay preserves it
+	// for gameplay state whose expiry continues while a room is offline.
+	WallTimeMS int64 `json:",omitempty"`
 	// AdmissionsPending covers unexpired reservations and a live entry window.
 	// Replay uses the recorded value so a mode never consults wall time in Step.
 	AdmissionsPending    bool             `json:",omitempty"`

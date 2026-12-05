@@ -9,7 +9,7 @@ import (
 )
 
 // MaxRoomSignalBytes bounds both a server request and its reply.
-const MaxRoomSignalBytes = 8 << 10
+const MaxRoomSignalBytes = 16 << 10
 
 const maxQueuedSignals = 32
 
