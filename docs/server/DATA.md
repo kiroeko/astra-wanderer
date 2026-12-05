@@ -120,7 +120,7 @@ PostgreSQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订�
 
 `world_states` 以账号和持久玩法作为唯一归属。`id` 是持续世界的编号，`format_version` 为 1。`state_data` 必须是 UTF-8 编码的 JSON 对象，原始 JSON 和 PostgreSQL JSONB 文本的大小上限均为 32 KiB。世界创建时 `revision` 从 1 开始，每次写入须匹配当前修订，并递增一次。创建运行实例时按登记的模式读取当前存档。每个世界有一个顶层房间，个人世界的子地图房间可以共享该世界 ID，并留在同一个宿主。宿主租约过期后，另一节点可以重新打开保存的世界。[世界存档写入归属](ARCHITECTURE.md#持久数据的写入归属)
 
-个人远征另存访客授权、当前恢复席位和角色在各地图的位置。世界 JSONB 收录按地图索引的共享机关和关键遭遇完成标记。重要遭遇奖励使用世界、地图、遭遇键与领取角色导出稳定编号。`exploration_encounter_awards` 与世界完成标记、库存及 `encounter` 资产流水在同一事务提交。[个人世界数据合同](PLAYER_WORLDS.md)
+个人远征另存访客授权、当前恢复席位和角色在各地图的位置。世界 JSONB 收录按地图索引的共享机关和关键遭遇完成标记。`exploration_encounter_awards` 按世界、地图、遭遇和受领角色存一份发放回执。世界完成标记、整份奖励与资产流水共享提交事务。地面掉落的成功回执在 `exploration_drops` 的 `claimed_at`、`level_after` 和 `experience_after` 中同时保存。[个人世界数据合同](PLAYER_WORLDS.md)
 
 `storage_objects` 以集合、账号和键唯一标识一个 JSON 对象，`format_version` 当前为 1。`revision` 是每次写入生成的修订字符串。条件修改与删除按完整主键和旧修订执行。重建同一个键会取得新的修订，之前的写入请求无法覆盖重建数据。分页按区分大小写的对象键向后读取。
 

@@ -80,4 +80,19 @@ func TestPostgresLaunchConfigurationExposesItsWorldAndDungeon(t *testing.T) {
 		t.Fatalf("launch did not admit the configured dungeon: %+v", entry.Grant.Room)
 	}
 	joinCampaignFixture(t, ctx, sockets, entry.Grant, nil)
+
+	explorer := fixture.createPilot(t)
+	if _, err := store.DB().ExecContext(ctx, `UPDATE personal_world_positions SET x=6000,z=-1600 WHERE character_id=$1`, explorer.character); err != nil {
+		t.Fatal(err)
+	}
+	fixture.call(t, http.MethodPost, "/v1/player-save/continue", explorer.session.AccessToken, struct{}{}, &entry, http.StatusOK)
+	joinCampaignFixture(t, ctx, sockets, entry.Grant, nil)
+	waitForEnteredVisitSeat(t, ctx, store.DB(), explorer.character, entry.Grant.Room.ID)
+	var chamber admission.Grant
+	fixture.call(t, http.MethodPost, "/v1/rooms/"+entry.Grant.Room.ID+"/portals/chamber", explorer.session.AccessToken,
+		map[string]string{"character_id": explorer.character}, &chamber, http.StatusOK, "launch-chamber")
+	if chamber.Room.Mode != "forest-chamber" || chamber.Room.WorldID != entry.Grant.Room.WorldID {
+		t.Fatalf("launch did not link the configured secondary map to the main world: %+v", chamber.Room)
+	}
+	joinCampaignFixture(t, ctx, sockets, chamber, nil)
 }

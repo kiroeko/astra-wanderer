@@ -1,8 +1,32 @@
 # 玩法需求与服务端实现差异
 
-本次审查基线为 `2c23947`。以下清单列出从已确认的玩法规则核对到服务端入口、房间权限、持久化和结算时发现的差异。每条附有当前行为、证据和修复后的验收条件。已复现的条目注明了测试边界。源码确认的条目仍需在修复时补实际用例。首发和后续开放条件沿用各模块的需求。[玩法需求索引](../requirements/README.md) · [共用玩法规则](../requirements/COMMON_RULES.md) · [原清单验收记录](REVIEW_ACCEPTANCE.md)
+审查以 `2c23947` 为基线，从已确认的玩法规则逐条核对服务端入口、房间权限、持久化和结算。下面先记录修复行为与回归证据，随后保留基线发现和原验收条件，便于定位对应规则。首发和后续开放条件沿用各模块的需求。[玩法需求索引](../requirements/README.md) · [共用玩法规则](../requirements/COMMON_RULES.md) · [原清单验收记录](REVIEW_ACCEPTANCE.md)
 
-## 已确认差异
+## 修复与验收记录
+
+| 编号 | 已修正的行为 | 回归证据 |
+| --- | --- | --- |
+| 01 | 好友直入和批准申请都要求房主实际在游戏内。短断时原席仍有效，原席过期后大厅心跳无法让访客继续留在该世界。 | `TestPostgresWorldVisitApprovalMovesAcrossHostsAndPreservesOrigin` 用真实 GNS 验证大厅拒绝、入场后批准、原席重连、过期清退和原点回程。 [来访联测](../../server/game/native/world_visit_moves_windows_test.go) |
+| 02 | 宿主故障后，原来访资格仍有效时，房主和访客按各自在该世界的可用安全点恢复。旧宿主或旧房被清理时保留已入场房主的恢复期限，访客可先于房主重新连入。安全点失效时使用可用信标。 | `TestPostgresRecoverVisitedWorldUsesEachPlayersSafePoint` 强停旧宿主，双方先取票、访客先入场，落在同一世界的不同坐标。`TestPostgresWorldSafetyFollowsEachVisitorAndBossExit` 验证附属地图的安全点和失效信标回退。 [恢复联测](../../server/game/native/world_visit_moves_windows_test.go) · [安全点回归](../../server/game/player_progression_postgres_test.go) |
+| 03 | 设备接管在换会话的事务内重新绑定秘境来源和待完成回程。符合来访条件时回实际出发的世界，来访资格失效时回自己的安全点。 | `TestPostgresSoloAndPublicDungeonReturnUseTheDepartedWorld` 验证挑战中接管、原 Actor ID、旧会话拒绝和公开匹配回退。`TestPostgresDungeonReturnResumesWhenWorldReopens` 验证回程已提交但暂时无法入场时换设备并重开宿主。 [秘境生命周期联测](../../server/game/native/dungeon_lifecycle_windows_test.go) |
+| 04 | 每个机关独立配置交互资格和经验受领者。在权威房间与存档事务内核对授权，世界修订、回执和奖励一同提交。 | `TestPostgresRecoverVisitedWorldUsesEachPlayersSafePoint` 验证访客可交互的机关、仅编辑者可用的机关、奖励只给房主和重开后重试。`TestPostgresGameplayReceiptsRollBackAndReplay` 核对回滚。 [机关联测](../../server/game/native/world_visit_moves_windows_test.go) · [回执回归](../../server/game/action_receipts_postgres_test.go) |
+| 05 | 大世界 Boss 允许免费、体力、道具、货币或组合兑换。扣费、发奖及领取资格在同一事务内结算。 | `TestPostgresWorldBossLocksRosterAndRedeemsAtomically` 覆盖三种配置、扣费失败回滚、获奖资格、重开、过期和原回执重放。 [Boss 兑换回归](../../server/game/world_boss_rewards_postgres_test.go) |
+| 06 | 有活动范围的共享世界任务可从实际所在房间接取并立即进入。使用该席位的权威地图与坐标判定，接取、参与和房间活动限制同事务登记。 | `TestPostgresRecoverVisitedWorldUsesEachPlayersSafePoint` 覆盖大厅拒绝、范围外拒绝且无记录、范围内接取即参与。`TestPostgresBoundedWorldQuestKeepsARevivalDestination` 检查写入的活动边界。 [任务联测](../../server/game/native/world_visit_moves_windows_test.go) · [任务事务回归](../../server/game/quest_rules_postgres_test.go) |
+| 07 | 受限任务在加载配置时校验可用信标。角色团灭后，主动复活和重新登入统一选择任务场景的信标。 | GNS 联测让访客被守卫击败，确认满血回到任务信标并保持节点。另一位玩家从保存的团灭状态走「开始游戏」并恢复同一任务。PostgreSQL 用例验证即使最近的普通信标在另一张地图，重登也选任务地图。 [任务复活联测](../../server/game/native/world_visit_moves_windows_test.go) · [信标回归](../../server/game/quest_rules_postgres_test.go) |
+| 08 | 任务奖励包含重复角色时，先计算转换结果，再合并道具与货币。整份直发，装不下时按期限分封。 | `TestPostgresQuestCharacterConversionDeliversOneReward` 验证第 2 至第 8 次在容量不足时的结果、分封和重放。 [任务奖励回归](../../server/game/quest_rules_postgres_test.go) |
+| 09 | Astra 仅挂载账号初始化与受控获取。平台仍可按应用配置挂载通用创角。 | `TestPostgresTrialAccountAccess` 验证运营开通后仅有一名主角，玩家用已登录会话调用通用创角返回 HTTP 405。 [账号回归](../../server/game/player_save_postgres_test.go) |
+| 10 | 目录拒绝把唯一物品等不可累积的道具配为命座材料或抽取返还。 | `TestAcquisitionInventoryRequiresRepeatableRewards` 核对无效配置诊断。`TestPostgresCharacterCopiesGrantMaterialsThenOverflow` 验证第 2 至第 9 次、失败回滚、并发同键和账本。 [配置回归](../../server/game/template_test.go) · [成长回归](../../server/game/growth_postgres_test.go) |
+| 11 | 发奖和运营邮件都检查每封附件能否装进空背包。商城拒绝不可领取的配置，在交易中再次检查，失败时保留余额。 | `TestPostgresShopUsesExactBalanceAndAtomicReceipt` 和 `TestPostgresSharedBackpackAndMail` 检查 999 与 1,000、暂时满仓、出错回滚、币种溢出、运营邮件和整封领取。 [商城回归](../../server/game/shop_quest_items_postgres_test.go) · [背包和邮件回归](../../server/game/inventory_postgres_test.go) |
+| 12 | 养成找零尊重每种材料的堆叠上限，返回能交付的最大经验值，余数向下舍。 | `TestExperienceChangeFitsTheMaterialStacks` 复验 25、101 面额和 100,829 经验，穷举小组合对照最大值。真实 PostgreSQL 跑角色、光锥和圣物养成回归。 [找零回归](../../server/game/growth_change_test.go) · [成长回归](../../server/game/growth_postgres_test.go) |
+| 13 | 权威拾取结果带着当时的进度一并持久化。原掉落重试读原结果。 | `TestPostgresGroundDropsReopenWithWorldAndMap` 用新房间重新打开原地图。玩家进度随后改变，重复拾取仍返回原进度且背包只增加一次。 [掉落回归](../../server/game/exploration_loot_instance_postgres_test.go) |
+| 14 | 同一次击杀按受领者合并其直接奖励，关键遭遇完成回执和整份发奖继续共用事务。 | `TestPostgresDirectGuardRewardsGroupByKill` 验证两名受领者各自发放，同 tick 两次击杀分别结算。`TestPostgresCriticalEncounterCompletionAndDirectRewards` 检查失败回滚、关键遭遇重放和账本对账。 [击杀结算回归](../../server/game/expedition_encounters_postgres_test.go) |
+| 15 | Compose 初始化取明确的首发模式清单，发布包携带同一配置。当前首发模板开放 `expedition`、`forest-chamber`、`forest-trial`。 | `TestPostgresLaunchConfigurationExposesItsWorldAndDungeon` 用仓库首发配置启服后实际登录、进入主地图、附属地图与秘境，关闭的活动和家园直接取票也被拒绝。另复验 Compose 初始化和 `check-config`。 [首发配置](../../server/configs/config.launch.json) · [生产入口联测](../../server/game/native/launch_config_windows_test.go) |
+
+服务端修复提交为 `3a68472`。在 Windows amd64 上执行了 `go -C server test ./...` 和 `go -C server/platform test ./...`。使用隔离的 PostgreSQL 19 空库运行 `go -C server test -count=1 ./game`，79 项通过，掉落并发批次用 `ASTRA_TEST_DROP_BURST_ROUNDS=8` 实际执行。平台的账号删除、撤权、跨宿主操作转发、席位交接及运营发奖回滚共 8 项 PostgreSQL 用例通过。使用 GNS 和 C++ 原生库另跑 7 项联机用例与 1 项活动区和血量检查点用例，均实际通过。 [平台验收入口](../../server/scripts/test_postgresql.py) · [GNS 测试目录](../../server/game/native/)
+
+`check-config` 与 Compose 初始化通过。用 `server/scripts/package_deploy.py --package server --arch amd64 --arch arm64` 从修复提交生成发布包，核对每份包内的首发白名单和 Compose 架构。当前 v1 更新了拾取回执、关键遭遇发奖和来访回执表，本轮以新建空库复验。 [数据库初始化](DATA.md) · [部署入口](DOCKER.md)
+
+## 审查时确认的差异
 
 ### 01 房主停在大厅时仍能接待新访客
 
@@ -94,13 +118,12 @@
 
 验收时以实际首发配置打包并启动，核对登录入口、活动列表、取票与跨图开放条件。已开放主世界和秘境照常进入。家园和独立小游戏关闭时，直接调用对应入口也无法取得入场票。
 
-## 仍待复验的边界
+## 本轮补验的来访边界
 
-| 场景 | 已有依据 | 验收条件 |
-| --- | --- | --- |
-| 转往另一个来访世界时，目标在释放来源席位后关闭 | 过图先校验目标，再退出来源、记下已离场，最后取目标票。取票返回确定拒绝时，当前分支会清理过图任务。此前恢复测试覆盖了成功迁移与返回首次出发点。尚未在两个宿主间卡住目标拒绝的窗口。 [来访过图](../../server/game/world_visit_moves.go#L221) · [来访与回程规则](../requirements/WORLD_VISITS.md#离场与续接) | 注入目标房主下线或撤权。玩家仍可继续原来访，或得到明确可用的安全回程，最终只持有一个席位。连同任务期间限制、换设备后继续和重复操作一起验。 |
-| 房主原席过期后仍有大厅心跳 | 已复现大厅心跳可放行新访问。已有访客的保留和回收判断还要联测，避免把准确的原席恢复期限和账号在线租约混用。 [房主在线判断](../../server/platform/services/rooms/admission/visit_presence.go) · [来访规则](../requirements/WORLD_VISITS.md#离场与续接) | A 和 B 已在一个世界。A 短断时 B 可以继续，A 的原席确认超期后即使大厅心跳仍存，B 能收到离场原因并取回原出发点。 |
-| 正式开服配置与发布产物 | 已核对仓库示例和默认目录。首发内容文件、发布包和最终拓扑仍需在同一个候选构建上代入核对。 [首版发行验收](FIRST_RELEASE.md#发行验收) | 确认实际选装的地图、活动、成长和掉落表，跑真实八人同世界、首发地图、目标公网和跨节点恢复，保留货币与物品对账。 |
+- 目标世界在来源席位释放后关闭时，持久回执切换到本人第一次出发的位置。重复提交原访问请求仍返回同一张回程票。双宿主联测在来源释放提交时关闭目标，核对回程坐标和唯一席位。另用 PostgreSQL 注入房主离线拒绝。 [来访过图](../../server/game/world_visit_moves.go) · [双宿主联测](../../server/game/native/world_visit_moves_windows_test.go) · [离线回程回归](../../server/game/world_visit_rules_postgres_test.go)
+- 房主从原席短断、成功续接及最终续接超时分别有联测。原席过期后，大厅心跳仍存也会清退已有访客并保留原回程坐标。 [房主在线判断](../../server/platform/services/rooms/admission/visit_presence.go) · [来访联测](../../server/game/native/world_visit_moves_windows_test.go)
+
+正式内容及公网拓扑沿用发行验收。代入真实首发地图、活动、成长和掉落表，运行八人同世界、目标公网及跨节点恢复并对账。[首版发行验收](FIRST_RELEASE.md#发行验收)
 
 ## 待确认的规则
 
@@ -112,7 +135,7 @@
 
 ## 核对范围与回归证据
 
-这里记录已核对的模块及入口。既有回归证明的是表内的具体行为。上面的差异、配置组合和待复验场景仍需各自闭环。[原清单验收](REVIEW_ACCEPTANCE.md)
+这里保留基线审查时使用的模块和入口证据。上面的修复记录补充了本轮结果。[原清单验收](REVIEW_ACCEPTANCE.md)
 
 | 需求范围 | 已核对的入口与代表性证据 |
 | --- | --- |

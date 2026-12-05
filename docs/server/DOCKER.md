@@ -33,6 +33,8 @@ docker compose ps -a
 curl --cacert server/configs/compose.local/tls.crt https://localhost:17443/readyz
 ```
 
+初次生成的启动 JSON 继承首发玩法白名单，包含林地主地图、石室和林地试炼。直接运行的测试服可复制开发示例后自行选择开放模式。已有 Compose 配置在升级时按实际开放的玩法核对 `gameplay.enabled_modes`。[首发模式配置](../../server/configs/config.launch.json) · [启动 JSON 指南](CONFIGURATION.md#玩法与角色)
+
 默认向本机发布 HTTPS `https://localhost:17443` 和 UDP `127.0.0.1:17000`。Windows 客户端访问运行在 NAT 模式的 WSL Docker 时，在首次配置时用 WSL 的 IPv4 生成公告地址、证书和端口映射。在 PowerShell 的仓库根目录执行以下命令。
 
 ```powershell

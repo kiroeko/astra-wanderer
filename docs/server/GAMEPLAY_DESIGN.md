@@ -45,7 +45,7 @@
 
 永久世界的开放地图可设为所有人可申请、好友可申请、好友可直接加入或禁止来访。房主和访客均须达到玩家等级 5，房主解锁时默认允许好友申请。同一个房主最多同时审批一条申请，提交时固定 20 秒期限。批准在同一事务下登记持久过图任务，宿主释放原席、保存首次离开自己世界的位置，再使用房主有效安全点签发目标票。`world_visit_ready` 通知到达后，原会话可用 `GET /v1/player-save/world-visits/current` 取得票据。主动回程用 `POST /v1/player-save/world-visits/current/return`。档位变更保留已入场访客，主线暂停来访或明确撤销权限时继续使用主动清退规则。[审批期限回归](../../server/game/world_visit_rules_postgres_test.go) · [双宿主来访联测](../../server/game/native/world_visit_moves_windows_test.go)
 
-新来访要求房主已入场在线，已有来访允许在房主原席的恢复期限内继续。宿主终止来访时，在同一事务写入结束原因并发布席位变更。访客收到 GNS 离场原因后取得自己的回程席位，使用最初记录的出发坐标，位置不可用时重新选择安全点。当前在线校验的偏差已记录。[来访规则](../requirements/WORLD_VISITS.md) · [回程联测](../../server/game/native/world_visit_moves_windows_test.go) · [房主在线判定差异](REQUIREMENTS_GAPS.md#01-房主停在大厅时仍能接待新访客)
+新来访使用房间宿主发布的在场状态，已有来访允许在房主原席的恢复期限内继续。宿主终止来访时，在同一事务写入结束原因并发布席位变更。访客收到 GNS 离场原因后取得自己的回程席位，使用最初记录的出发坐标，位置不可用时重新选择安全点。来源已释放而目标拒绝入场时，原过图任务转为安全回程。[来访规则](../requirements/WORLD_VISITS.md) · [回程联测](../../server/game/native/world_visit_moves_windows_test.go) · [房主在线判定验收](REQUIREMENTS_GAPS.md#01-房主停在大厅时仍能接待新访客)
 
 家园使用独立的持久世界和席位。房主可以禁止来访、开放好友直接进入或只接受好友申请。主线进入和野外客席取消只检查主世界，家园继续按自己的策略运行。编辑写入与家园席位、当前会话及房主的编辑授权在同一事务复核。[家园准入](PLAYER_WORLDS.md#家园准入)
 
@@ -220,7 +220,7 @@ Godot 收到服务端发来的掉落后根据交互范围提供拾取操作。�
 
 编队当前角色倒下后自动切换到存活角色。个人全队倒下时进入观战状态。所有出战编队倒下时整场失败。探索读接口的 `dungeon_run` 返回 `phase`、阶段截止 tick、当前交互目标、观战标记和失败或回程原因。阶段依次使用 `preparing`、`fighting`、`failed` 或 `cleared`，到期进入 `returning`。Godot 在整场失败时显示「确定」，服务端在失败十秒后走同一回程流程。[Godot 失败和回程验收](../../server/game/native/testdata/godot-dungeon-failure.gd)
 
-本世界组队的房主在加载或挑战时主动退出会通知全队回程。房主断线保留原席并由服务器继续推进，重连期满只释放他的席位。领奖期间每人可独立返回。三种入场方式均按实际入场前的世界回程。访客的原世界无法返回时使用自己世界的安全点。安全回程在释放原席前记录，源房关闭后仍可重试。后台使用原会话和普通世界准入完成回程，按席位唯一约束阻止旧回程挤掉新房间。宿主在模拟循环外执行过图、存档与关闭。[回程需求](../requirements/DUNGEONS.md#秘境掉线与返回) · [回程与重连联测](../../server/game/native/dungeon_party_windows_test.go) · [单人、匹配与回程补办](../../server/game/native/dungeon_lifecycle_windows_test.go)
+本世界组队的房主在加载或挑战时主动退出会通知全队回程。房主断线保留原席并由服务器继续推进，重连期满只释放他的席位。领奖期间每人可独立返回。三种入场方式均按实际入场前的世界回程。访客的原世界无法返回时使用自己世界的安全点。安全回程在释放原席前记录，源房关闭后仍可重试。设备接管与秘境来源、待完成回程一起重新绑定到新会话。后台使用当前绑定的会话与目标世界准入完成回程，按席位唯一约束阻止旧回程挤掉新房间。宿主在模拟循环外执行过图、存档与关闭。[回程需求](../requirements/DUNGEONS.md#秘境掉线与返回) · [回程与重连联测](../../server/game/native/dungeon_party_windows_test.go) · [单人、匹配与回程补办](../../server/game/native/dungeon_lifecycle_windows_test.go)
 
 ## 首轮验收
 
