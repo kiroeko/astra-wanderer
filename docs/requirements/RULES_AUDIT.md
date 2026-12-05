@@ -56,7 +56,7 @@
 
 1. **最先成功进入的玩法保留活动名额。** 主线、限制活动的任务和普通秘境共用这个规则。被另一项占用时，玩家可以按其玩法规则退出或放弃后再进入。任务要求的专属秘境沿用任务的名额。并发准入和三维双人续接已通过。[阶段与权限](COMMON_RULES.md#一次只参加一项限制活动的玩法) · [活动回归](../../server/game/activity_admission_postgres_test.go)
 2. **分别在关键事件和领奖点开放时确定资格与期限。** Boss 以击杀确定名单，秘境以通关确定名单。Boss 奖励点首次开放后最多保留 60 秒，普通秘境保留三分钟。两者按对应的条件领取和兑换。[资格和结算](COMMON_RULES.md#领奖资格与结算) · [Boss 时钟](../../server/game/exploration/boss_store.go#L34) · [秘境时钟](../../server/game/dungeons/results.go#L132)
-3. **用同一份回程和状态保留规则。** 先查原场能否续接，再决定目标世界和落点，最后应用已有的状态保留或复活规则。来访结束和秘境退场各自使用已保存的出发处或入场前安全点。服务端现有场景模块共用交接和回执。[回程与复活](COMMON_RULES.md#回程与复活) · [场景模块](../server/GAMEPLAY_MODULES.md#跨模块用例)
+3. **用同一份回程和状态保留规则。** 先查原场能否续接，再决定目标世界和落点，最后应用已有的状态保留或复活规则。来访结束和秘境退场各自使用已保存的出发处或入场前安全点。两者共用换设备接线，自动跨图复活的接管差异见第 09 项。[回程与复活](COMMON_RULES.md#回程与复活) · [场景模块](../server/GAMEPLAY_MODULES.md#跨模块用例)
 4. **Boss 按实际参战者保留战斗。** 同一次遭遇仍有在线、存活玩家参战时保留血量和强度。房主和访客重进使用同一判定。已生成的个人奖励点各自保留资格和期限。双人三维联测覆盖原席断线续接、传送和最后一名参战者离场。[Boss 规则](EXPLORATION_REWARDS.md#大世界-boss-领奖) · [双人联测](../../server/game/native/world_boss_windows_test.go)
 5. **分别判断领受资格和当前交互。** Boss 和秘境首次兑换共用存活、空间、范围和场景可达性规则。Boss 奖励确认后直发背包，只有主世界普通怪产生地面素材。领取成功后，当前有效席位可以重读回执。[交互规则](COMMON_RULES.md#成功结算) · [Boss 兑换回归](../../server/game/world_boss_rewards_postgres_test.go)
 6. **限时答复和入场准备分别管理。** 来访审批和本世界秘境邀请共用 20 秒答复窗，各自占用接收者的一条待答名额。接受、拒绝和到期释放名额。获准或接受以后再走各自的入场或准备阶段。[限时答复](COMMON_RULES.md#限时答复)
@@ -66,18 +66,20 @@
 
 ## 待合并的服务端规则
 
-以 `0e8acb5` 的现行需求、玩家入口和负责判定或写入的源码为准。有两条以上现有路径重复承担同一条已确认的规则，且收拢后可用现有玩法场景验收的，列为实施项。本节的证据来自静态核对，验收条件用于后续实现。首发的服务端差异和待定内容见[核对清单](../server/REQUIREMENTS_GAPS.md#规则确认后的实现差异)。
+以 `983be691` 的现行需求、玩家入口和负责判定或写入的源码为准。有两条以上现有路径重复承担同一条已确认的规则，且收拢后可用现有玩法场景验收的，列为实施项。反向复核发现了第 09、10 项，并细化了前八项的边界。首发的服务端差异和待定内容见[核对清单](../server/REQUIREMENTS_GAPS.md#规则确认后的实现差异)。
 
 | 条目 | 共用判定或用例 | 验收条件 |
 | --- | --- | --- |
-| 01 主世界归属与独处 | 主线、等级突破及改档共用主世界归属和无访客检查。主线与突破检查当前世界，改档检查这次涉及的所有主世界。既有席位查询已涵盖当前访问范围内的附属地图、预留和仍可接回的席位。进入主线后暂停野外来访，由主线负责。[主线](../../server/game/main_quest.go#L16) · [突破与改档](../../server/game/player_world_level.go#L47) · [地图归属](../../server/game/scene/landing.go#L121) · [访客席位](../../server/platform/services/rooms/directory/authority_seats.go#L153) | 附属地图的有效访客席位能阻止相应操作，席位结束后可以重试。并发时先提交的野外来访席位阻止主线开始，先提交的主线开始阻止野外来访。家园按自己的访问档位开放。 |
-| 02 地图点位交互 | 扩展 Boss 和秘境已用的点位检查，让采集、宝箱、机关、任务的主动交互及适用的传送入口共用存活、空间、范围和通路判定。调用方提供当前角色观测、地图和机关状态，各玩法仍负责角色权限、前置条件和奖励。过门使用最终位姿核对，区域到达目标按区域条件完成。[共用入口](../../server/game/exploration_interaction.go#L17) · [采集和宝箱](../../server/game/exploration_collections.go#L104) · [机关](../../server/game/world_objects.go) · [任务](../../server/game/quest_http.go#L668) · [传送](../../server/game/exploration_rooms.go#L108) | 同空间附近可以交互，隔层、越界、隔墙及关闭的门按各点位配置拒绝。已有成功回执可重读。机关允许复位时，交互与过门依据当前机关修订。 |
-| 03 Boss 与秘境兑换 | 两边各自编排体力扣减、库存或货币扣费及奖励交付。共用兑换命令接收已授权的资产写入口和原事务，形成一次交付。Boss 的最后一人领取与刷新时刻由探索更新；秘境额度和领奖回执由秘境更新。商城的 `uint64` 扣款有独立入口。[Boss](../../server/game/exploration/boss_store.go#L139) · [秘境](../../server/game/dungeons/rewards.go#L122) · [商城扣款](../../server/platform/services/economy/assets/debit_currency.go#L7) | 覆盖免费、混合费用、体力或库存不足、溢出邮寄、重复及并发领取。任何一步失败时，费用、交付、领取次数和刷新时刻一起回滚。 |
+| 01 主世界归属与独处 | 统一解析主地图和附属地图的所属世界，供主线、突破、食物、续玩存档和交付落点复用。主线、等级突破和改档也共用无访客判定。主线与突破检查当前世界，改档检查本次涉及的所有主世界。席位查询涵盖当前访问范围内的附属地图、预留和仍可接回的席位。[主线](../../server/game/main_quest.go#L16) · [突破与改档](../../server/game/player_world_level.go#L47) · [地图归属](../../server/game/scene/landing.go#L121) · [食物](../../server/game/food.go#L125) · [存档](../../server/game/player_resume.go#L70) · [访客席位](../../server/platform/services/rooms/directory/authority_seats.go#L153) | 附属地图的有效访客席位能阻止相应操作，席位结束后可以重试。并发时先提交的野外来访席位阻止主线开始，先提交的主线开始阻止野外来访。食物适用的主世界仍允许战斗中使用，家园沿用自己的访问档位。 |
+| 02 地图点位交互 | 扩展 Boss 和秘境已用的点位检查，让采集、宝箱、机关、任务的主动交互、手动解锁信标及适用的传送入口共用存活、空间和范围判定，按点位规则检查视野和通路。调用方提供当前角色观测、地图和机关状态，各玩法负责权限、前置条件和奖励。过门使用最终位姿核对，区域到达目标按区域条件完成。[共用入口](../../server/game/exploration_interaction.go#L17) · [采集和宝箱](../../server/game/exploration_collections.go#L104) · [机关](../../server/game/world_objects.go) · [任务](../../server/game/quest_http.go#L668) · [信标](../../server/game/player_revival.go#L38) · [传送](../../server/game/exploration_rooms.go#L108) | 同空间附近可以交互，隔层、越界、隔墙及关闭的门按各点位配置拒绝。已有成功回执可重读。机关允许复位时，交互与过门依据当前机关修订。 |
+| 03 Boss 与秘境兑换 | 共用体力扣减、库存或货币扣费和整份交付，使用原事务中已获准的资产写入口。两边都在保存资格名单后确定领奖期限，沿用以奖励点实际开放时间起算的规则，分别使用各自时长和清场上界。Boss 的最后一人领取与刷新时刻由探索更新。秘境额度和领奖回执由秘境更新。[Boss 资格](../../server/game/exploration/boss_store.go#L35) · [秘境资格](../../server/game/dungeons/results.go#L95) · [Boss 兑换](../../server/game/exploration/boss_store.go#L139) · [秘境兑换](../../server/game/dungeons/rewards.go#L122) | 覆盖延迟开放、截止时点、免费、混合费用、体力或库存不足、溢出邮寄、重复及并发领取。任何一步失败时，费用、交付、领取次数和刷新时刻一起回滚。 |
 | 04 开放时段 | 成就、秘境和商城共用开始时刻有效、截止时刻起结束的判定，并统一配置时间段的基本校验。成就以行为发生时间为准，秘境以对应入场决策时间为准，商城以兑换时点为准。成就已达成的领取权、秘境已确认入场的加载与清场期限由各自玩法处理。[成就](../../server/game/objectives/catalog.go#L132) · [秘境](../../server/game/dungeons/rules.go#L38) · [商城](../../server/game/shop/shop.go#L98) | 同一组回归覆盖恰好开始、恰好结束和各入口允许的无时间边界配置。活动按发生时间补记迟到的有效成就事件，截止前确认的秘境按规定继续。 |
 | 05 限时答复 | 来访审批的 20 秒写在平台 SQL，秘境邀请的 20 秒写在游戏建表默认值。将期限设为一份玩法规则，创建时传给各自存储命令，以数据库时间确定截止。来访按房主占名额，秘境按受邀者占名额。入场许可和秘境准备各有自己的时钟。[来访建请求](../../server/platform/services/rooms/admission/visit_requests.go#L60) · [秘境建邀请](../../server/game/dungeons/parties.go#L194) · [邀请默认值](../../server/game/migrations/00001_initial.sql#L285) | 并发只占一份同类名额，已有请求的重试沿用原期限。接受、拒绝或到期后可建立下一条。同一账号可分别参与符合条件的来访审批、秘境待答复。 |
 | 06 升级结算 | 角色、光锥和圣物已经共用经验换算、逐级金币与找零算法。角色和装备入口仍分别决定能否至少升一级、如何拿到最终金币和找零。将这些结果收成一份升级计算，到账与写入沿用各领域的事务。角色成功升级回血，装备入口处理被消耗的实例、槽位和属性变化。[角色](../../server/game/growth.go#L544) · [装备](../../server/game/growth_equipment.go#L331) · [已有计算](../../server/game/leveling/levels.go#L78) | 无法升级时保留材料和金币。核对跨级收费、保留经验、突破上限、向下找零和退还失败回滚。验证角色回血及装备生命上限变化分别使用各自规则。 |
-| 07 编队生命与操作时机 | 入场恢复、平面房和三维房各自遍历队伍找下一个存活角色。共用按编队顺序寻找的规则和操作资格，由房间把候选结果应用到实际身体。脱战修改的几条入口可共用战斗状态和动作门槛，换人、编队调整、养成与食物各走自己的限制。当前操控、退场受击、试用角色和场景阵亡结果都由对应玩法裁决。[入场时换人](../../server/game/formation_admission.go#L56) · [平面换人](../../server/game/native/formation_expedition.go#L246) · [三维换人](../../server/game/native/spatial_formation.go#L150) · [养成门槛](../../server/game/native/character_growth.go#L12) | 核对跳过倒下成员、绕回队首、全队倒下与仍在退场的身体。用同一套动作场景检查战斗中切人、拒绝改队或养成，以及允许使用太阳煎蛋。 |
-| 08 已提交状态的房间补投 | 任务和角色各自扫描待应用状态、尝试送达、按目标修订和宿主确认。复用现有周期任务，收拢选取和补投确认流程。领域负责版本、应用和退场动作。过图复制生命值前应用相关待送达结果。当前改出战名单先向房间确认，再写存档，应一并核对这条入口的事务失败结果。[任务补投](../../server/game/quest_room_projection.go#L53) · [角色补投](../../server/game/formation_projection.go#L57) · [改出战名单](../../server/game/formation_http.go#L86) | 注入持久化成功、首次通知失败、修订继续前进和宿主替换。旧通知不能确认更新版本，补发不能多扣道具。过图带上已确认的角色生命。另模拟改配队时房间接受、持久化失败，检查房间与存档最终收敛。 |
+| 07 编队生命与操作时机 | 入场恢复、平面房和三维房共用按编队顺序寻找下一个存活角色的规则。平面和三维信标共用队员的恢复资格。已回后台者跟随操控角色，尚在退场的身体按自己所在位置。几何、身体写入及发布由各房间负责。改队、养成与食物共用战斗状态，各自应用操作限制。[入场时换人](../../server/game/formation_admission.go#L56) · [平面换人](../../server/game/native/formation_expedition.go#L246) · [三维换人](../../server/game/native/spatial_formation.go#L150) · [平面信标](../../server/game/native/formation_revival.go#L122) · [三维信标](../../server/game/native/spatial_revival.go#L36) · [养成门槛](../../server/game/native/character_growth.go#L12) | 核对跳过倒下成员、绕回队首、全队倒下、仍在退场的身体与跨楼层。用同一组用例检查战斗中切人、拒绝改队或养成，以及允许使用太阳煎蛋。 |
+| 08 已提交状态的房间补投 | 任务、角色养成和食物已将写入与房间补投关联到修订。改出战名单也应由已提交的结果驱动。收拢查询、送达、重试与确认流程，区分已应用、席位离开和暂时拒绝。领域负责版本、应用和退场动作。过图前先应用已提交的待送达角色状态。[任务补投](../../server/game/quest_room_projection.go#L53) · [角色补投](../../server/game/formation_projection.go#L57) · [改出战名单](../../server/game/formation_http.go#L86) | 注入持久化成功、首次通知失败、修订继续前进和宿主替换。旧通知不能确认更新版本，补发不能多扣道具。数据库拒绝提交时，GNS 所见的操控角色和名单应继续使用已提交的状态，后续存档也不能接纳这次失败的修改。 |
+| 09 未抵达的场景交接 | 将来访、秘境回程和自动跨图复活纳入同一套换设备及续办规则。平台已有席位接管和关联房间转移。场景需用当前会话接续进行中的交接，维护有效票据，并在权威入场后确认完成。各玩法决定回哪片世界、选哪个安全点或信标，以及目标失效时的处理。自动复活的待送达记录目前继续绑定旧会话。[设备接管](../../server/platform/backend/game_device_handoff.go#L49) · [场景接管和抵达](../../server/game/scene/arrival.go#L10) · [复活票](../../server/game/scene/revival_store.go#L27) · [继续游玩](../../server/game/player_save.go#L242) | 在离开源房前、目标已发票且未入场、目标入场已确认三个节点切换设备，检查按原规则续办、旧票失效和仅一份有效席位。释放源席后目标房不可用时，核对各玩法的回退落点。 |
+| 10 Boss 遭遇保留 | 平面和三维房分别决定是否仍有在线、存活、在范围内的有效参战者。平面看命中记录，三维还读取有效交战记录。收拢共同的参战资格和重置判断，各模拟提供事件证据和几何距离。遭遇重置与击杀后的奖点保留各用自己的时点。[玩家规则](EXPLORATION_REWARDS.md#大世界-boss-领奖) · [三维保留](../../server/game/native/world_boss.go#L24) · [平面保留](../../server/game/native/world_boss.go#L65) | 核对被锁定未还击、已有有效命中、在附近但未参战、断线和离开范围。最后一名有效参战者离开才重置未完成遭遇。击杀后的名单、期限和刷新计划继续有效。 |
 
 有请求键的写入沿用共用回执口径。调用方确认身份、作用域和参数。同键同参返回原结果，同键异参拒绝。进度、相关资产、领域结果和成功回执在原事务提交。发生失败时检查事务回滚，已提交后的通知失败检查补投。[玩法回执](../../server/game/action_receipts_postgres_test.go) · [食物回执](../../server/game/food_postgres_test.go) · [资产交付](../../server/platform/services/economy/assets/delivery.go)
 
@@ -86,11 +88,26 @@
 | 领域 | 已共用的规则及本轮发现 |
 | --- | --- |
 | 账号与会话、玩家资料卡、好友 | 运营开通复用玩家初始化钩子，公开和本人角色详情复用角色描述，好友和来访共用联网解锁等级及平台关系。来访收到申请的规则见 05，当前账号授权沿用平台写入口。[装配](../../server/cmd/astra/main.go) · [角色展示](../../server/game/player_profiles.go#L34) · [联网解锁](../../server/game/player_social.go#L23) |
-| 场景、续玩与来访 | 场景模块已有世界落点、过图抵达确认及换设备重绑。来访、秘境与复活按各自原因确定落点。独处门槛与待答复见 01、05。[落点](../../server/game/scene/landing.go) · [抵达与接管](../../server/game/scene/arrival.go) |
+| 场景、续玩与来访 | 场景模块已有世界落点和过图抵达确认，来访和秘境回程已接入换设备重绑。自动跨图复活交接见 09，独处门槛与待答复见 01、05。[落点](../../server/game/scene/landing.go) · [抵达与接管](../../server/game/scene/arrival.go) |
 | 玩家与世界等级、角色养成、角色装备 | 统一发玩家经验及处理满级溢出，角色和光锥共用突破门槛。配装展示与战斗入场共用角色属性计算。尚可收独处检查、升级结算与战斗内操作门槛，见 01、06、07。[等级](../../server/game/player_world_level.go) · [成长](../../server/game/growth.go) · [角色计算](../../server/game/growth_rules.go) |
 | 常用配队、实时战斗与角色生命 | 常用与秘境队伍加载自有角色使用同一个属性入口，食物与养成共用阵容修订及投递。可继续收存活次序、脱战门槛及房间补投，见 07、08。[入场与自有角色](../../server/game/formation_admission.go) · [角色投递](../../server/game/formation_projection.go) |
-| 世界、地图与探索 | 普通怪素材与 Boss 奖励使用同一次击杀的主世界名单，场景采集和地面拾取已共用整份库存入账，不同玩法各自保存成功状态。点位、兑换和独处见 01、02、03。[战果名单](../../server/game/exploration/guard_rewards.go) · [采集](../../server/game/exploration_collections.go) · [拾取](../../server/game/exploration/loot_store.go#L229) |
+| 世界、地图与探索 | 普通怪素材与 Boss 奖励使用同一次击杀的主世界名单，场景采集和地面拾取已共用整份库存入账，不同玩法各自保存成功状态。点位、兑换、独处与 Boss 遭遇见 01、02、03、10。[战果名单](../../server/game/exploration/guard_rewards.go) · [采集](../../server/game/exploration_collections.go) · [拾取](../../server/game/exploration/loot_store.go#L229) |
 | 任务、秘境 | 已共用限制活动名额、秘境入场核对、队伍解析和任务秘境的挑战结果。点位、兑换、排期、答复和房间补投见 02、03、04、05、08，主线与突破见 01。[活动名额](../../server/game/activity_admission.go) · [秘境准入](../../server/game/dungeon_access.go) · [秘境编队](../../server/game/dungeon_lineups.go) |
 | 成就与通行证目标 | 权威事件共用持久计数和去重，击杀结果已经交给任务、好感与成就按各自资格计算。已定的开放时段可收为 04，通行证赛季与奖励随活动定义。[击杀处理](../../server/game/quest_defeats.go) · [统计](../../server/game/objectives/statistics.go) |
 | 背包、邮件、领奖体力、商城 | 库存、流水、整份奖励、溢出邮件及附件领取已有共同资产实现，Boss 和秘境使用同一账号体力。重复集中在可组合的兑换结算和开放时间，见 03、04。[资产交付](../../server/platform/services/economy/assets/delivery.go) · [体力](../../server/game/stamina/stamina.go) · [商城](../../server/game/shop/shop.go) |
 | 家园 | 沿用场景来访、资产、好感经验和已解锁资料的接口。家具来源及来访结束时的转赠由家园维护。复用点位检查时用家园自己的交互条件，开放按已确认的版本计划。[家园](HOME.md) · [家具](../../server/game/home/furniture.go) |
+
+### 反向复核与收口条件
+
+- **从真实入口回查需求。** 在 26 个玩法源码中查到 84 处带明确 HTTP 方法的注册语句，含运营资料卡、家园和试验玩法。动态路由、账号、好友和房间入口沿 Astra 的装配核对。另从 GNS 动作、房间入席和检查点、战果消费、计时任务及账号导入和清理逆向核对，避免把恢复路径算成普通请求的测试覆盖。[玩法路由](../../server/game/http_routes.go#L32) · [生产装配](../../server/cmd/astra/main.go#L294) · [后台任务](../../server/cmd/astra/main.go#L462) · [战果消费](../../server/game/expedition_settlement.go)
+- **从数据反查写入边界。** 当前玩法 v1 有 56 张表，49 张已列入表级写入归属测试。另 7 张逐一定位写入者。其中 `player_saves` 由场景、配队、等级与任务维护各自字段，其余是 `character_growth_actions`、`farm_actions`、`player_character_buffs`、`player_food_actions`、`player_formation_room_projections` 和 `player_level_milestones`。随相关改动给新增或迁移的写入口补归属检查，账号清理及同一事务的领域协作照常覆盖。[玩法建表](../../server/game/migrations/00001_initial.sql) · [写入归属](../../server/platform/core/ownership_test.go#L19) · [存档职责](../server/GAMEPLAY_MODULES.md#跨模块用例)
+- **按玩家能观察到的改动验收。** 合并项记录引用的需求、涉及的入口、最终写入者和边界用例。同一条判定有平面和三维、单人和多人等入口时，验对应的同一条件。适用的操作在正常完成、并发、重复、提交失败、目标过期、换设备或换宿主时核对同一结果。只读查询沿用已授权的写入结果。以每个必过用例实际报告 `PASS` 为准。[集成验收入口](../../server/scripts/test_postgresql.py)
+
+在独立 PostgreSQL 上复跑 14 个玩法事务用例、10 个原生房间用例和写入归属用例，25 个顶层用例均实际报告 `PASS`。该批命令随后在 Windows 清理 Go 临时测试程序时退出 1。下表的两项复现与平面信标、三维信标和仇恨范围外命中三项回归一同复跑，五项实际 `PASS` 且命令正常退出。两项复现使用真实房间宿主和 GNS 观测。[跨图复活联测](../../server/game/native/world_revival_windows_test.go) · [三维配队联测](../../server/game/native/spatial_campaign_windows_test.go) · [Boss 联测](../../server/game/native/world_boss_windows_test.go)
+
+| 条目 | 故障步骤和实际结果 |
+| --- | --- |
+| 08 改出战编队 | 沿三维配队联测使用 `PUT /v1/rooms/{room}/formation`，以测试库的延迟约束触发器拒绝提交更高的编队修订。HTTP 返回 500，GNS 快照已有新操控角色，PostgreSQL 还保留旧编队。[房间确认与存档顺序](../../server/game/formation_http.go#L86) |
+| 09 跨图复活 | 沿跨图复活联测触发访客自动复活。目标图已经签票，玩家尚未入场时模拟第二台设备登录并确认接管。旧设备被拒，新会话查询 `/v1/player-save/revival` 得到 404，数据库仍把有效记录挂在旧会话。平台席位接管能找到同一目标房，并用 GNS 确认抵达原信标。[复活票查询](../../server/game/scene/revival_store.go#L27) · [设备席位接管](../../server/platform/backend/game_device_handoff.go#L49) |
+
+当前十项可作为已定服务端规则的实施清单。结项时重新从装配、原生入口和写入表核对实际调用路径，给未采用共用入口的同类路径标注仍然有效的玩法差异或补进清单。正式地图、角色及装备内容按其发布配置继续验收。[发行验收](../server/FIRST_RELEASE.md#发行验收)
