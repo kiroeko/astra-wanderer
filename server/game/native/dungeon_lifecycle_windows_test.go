@@ -47,6 +47,7 @@ func TestPostgresDungeonMatchRejectsIneligibleQueuedPlayerBeforeProposal(t *test
 	if state.State != "queued" || state.Confirmation != nil {
 		t.Fatalf("the ineligible player should leave valid opponents in the queue: %+v", state)
 	}
+	fixture.call(t, http.MethodDelete, "/v1/matchmaking/current", second.session.AccessToken, nil, nil, http.StatusNoContent)
 }
 
 func TestPostgresDungeonMatchCanWithdrawReady(t *testing.T) {
