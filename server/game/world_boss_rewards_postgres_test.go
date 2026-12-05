@@ -22,14 +22,15 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 	_, visitor, guestSave := progressionFixture(t, store)
 	_, late, _ := progressionFixture(t, store)
 	ctx := t.Context()
-	place := lootLocation{room: "boss-room-" + owner.ID, mapKey: save.WorldMode, worldID: save.WorldID, epoch: 42}
+	place := lootLocation{room: "boss-room-" + owner.ID, mapKey: save.WorldMode, worldID: save.WorldID, epoch: 42,
+		member: RoomObservation{Actor: netcode.ActorState{X: 5, Y: 123, Z: 10, Space: 2}}}
 	rules := exploration.Layout{Key: place.mapKey, BossRewards: []exploration.BossRewardRule{{
 		Guard: 1, Radius: 1000, StaminaCost: 40,
 		Cost: &exploration.BossRewardCost{Item: assets.ItemStack{Key: "boss-token", Quantity: 1},
 			Currencies: assets.WalletAmounts{"boss-credit": 4}},
 		Items: []exploration.Drop{{Item: "boss-material", Quantity: 2}, {Item: "boss-relic", Quantity: 1}},
 	}}}
-	kill := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
+	kill := time.Now().UTC().Add(-5 * time.Minute).Truncate(time.Microsecond)
 	batch := netcode.RoomEvents{Room: place.room, Epoch: place.epoch, Tick: 10, OccurredAt: kill,
 		Members: []netcode.RoomMember{
 			{Actor: 1, Principal: owner.ID, State: netcode.MemberConnected},
@@ -44,12 +45,32 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 	}
 	rewards.WorldID = place.worldID
 	id := rewards.DefeatKey(combat.FirstGuardActor)
-	for range 2 {
+	var beforeOpening, deadline time.Time
+	if err := store.DB().QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&beforeOpening); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
 		if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
 			return struct{}{}, exploration.RecordBossRewardsTx(ctx, tx, rewards)
 		}); err != nil {
 			t.Fatal(err)
 		}
+		var current time.Time
+		if err := store.DB().QueryRowContext(ctx, "SELECT expires_at FROM world_boss_rewards WHERE id=$1", id).Scan(&current); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			deadline = current
+		} else if !deadline.Equal(current) {
+			t.Fatal("replaying the defeat extended its reward window")
+		}
+	}
+	var afterOpening time.Time
+	if err := store.DB().QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&afterOpening); err != nil {
+		t.Fatal(err)
+	}
+	if deadline.Before(beforeOpening.Add(3*time.Minute)) || deadline.After(afterOpening.Add(3*time.Minute)) {
+		t.Fatalf("delayed settlement did not open a full reward window: %v", deadline)
 	}
 	claim := func(where lootLocation, account string) (exploration.BossRewardStation, error) {
 		return postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (exploration.BossRewardStation, error) {
@@ -87,6 +108,16 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 		t.Fatalf("insufficient stamina gave a reward: %v", err)
 	}
 	adjust(owner.AccountID, 300)
+	far := place
+	far.member.Actor.Y += 1_001
+	if _, err := claim(far, owner.AccountID); !errors.Is(err, exploration.ErrInteractionOutOfRange) {
+		t.Fatalf("claim from another height reached the reward point: %v", err)
+	}
+	wrongSpace := place
+	wrongSpace.member.Actor.Space = 3
+	if _, err := claim(wrongSpace, owner.AccountID); !errors.Is(err, exploration.ErrInteractionOutOfRange) {
+		t.Fatalf("claim crossed spaces: %v", err)
+	}
 	if _, err := claim(place, owner.AccountID); !errors.Is(err, exploration.ErrBossRewardCost) {
 		t.Fatalf("claim ignored the configured item and currency cost: %v", err)
 	}
@@ -108,9 +139,9 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 		}
 	}
 	first, err := claim(reopened, owner.AccountID)
-	second, retry := claim(reopened, owner.AccountID)
+	second, retry := claim(far, owner.AccountID)
 	if err != nil || retry != nil || first.ClaimedAt == nil || second.ClaimedAt == nil || !first.ClaimedAt.Equal(*second.ClaimedAt) ||
-		!first.ExpiresAt.Equal(kill.Add(3*time.Minute)) || first.Position.Y != 123 || first.Space != 2 ||
+		!first.ExpiresAt.Equal(deadline) || first.Position.Y != 123 || first.Space != 2 ||
 		first.Delivery == nil || second.Delivery == nil ||
 		!reflect.DeepEqual(first.Delivery, second.Delivery) || len(first.Delivery.Mail) != 1 ||
 		len(first.Delivery.Items) != 0 || len(first.Delivery.Mail[0].Attachments) != 2 ||

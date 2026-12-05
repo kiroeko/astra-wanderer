@@ -144,9 +144,6 @@ func (s *Service) traverse(ctx context.Context, from string, caller identity.Ide
 				return nil, err
 			}
 			profile.Spawn, profile.SpawnY = &portal.Arrival, portal.ArrivalHeight
-			if profile.WorldBossEntry == combat.ResetWorldBossesOnEntry {
-				profile.WorldBossEntry = combat.ResetWorldBossesWithoutWitness
-			}
 			profile.Passage = &vitals.PassageCombat
 			if vitals.Formation != nil {
 				if err := vitals.Formation.Validate(); err != nil || vitals.Formation.Active != combat.ReadView(actor).GetCharacterId() {

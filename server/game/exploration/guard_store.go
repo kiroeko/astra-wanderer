@@ -13,7 +13,6 @@ type GuardRefresh struct {
 	Spawn      string    `json:"spawn"`
 	DefeatedAt time.Time `json:"defeated_at"`
 	ReadyAt    time.Time `json:"ready_at,omitzero"`
-	Reset      bool      `json:"reset,omitempty"`
 }
 
 func ValidGuardRefreshes(refreshes []GuardRefresh, mode string, occurredAt time.Time) bool {
@@ -23,8 +22,7 @@ func ValidGuardRefreshes(refreshes []GuardRefresh, mode string, occurredAt time.
 		if !keys.Valid(refresh.Map, 64) || !keys.Valid(refresh.Spawn, 64) || seen[key] ||
 			mode != "" && refresh.Map != mode || refresh.DefeatedAt.IsZero() ||
 			!occurredAt.IsZero() && !occurredAt.Equal(refresh.DefeatedAt) ||
-			refresh.Reset && !refresh.ReadyAt.Equal(refresh.DefeatedAt) ||
-			(!refresh.Reset && !refresh.ReadyAt.IsZero() && (!refresh.ReadyAt.After(refresh.DefeatedAt) ||
+			(!refresh.ReadyAt.IsZero() && (!refresh.ReadyAt.After(refresh.DefeatedAt) ||
 				refresh.ReadyAt.Sub(refresh.DefeatedAt) > MaxGuardRefreshSeconds*time.Second)) {
 			return false
 		}

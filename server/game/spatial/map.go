@@ -67,9 +67,18 @@ type Attack struct {
 	Damage     int32               `json:"damage"`
 	CooldownMS uint32              `json:"cooldown_ms"`
 	Boxes      []Box               `json:"boxes"` // Local axes, positive Z is forward.
+	Sweep      []SweepPose         `json:"sweep,omitempty"`
 	Origin     *Point              `json:"origin,omitempty"`
 	Hold       *combat.ChargeRules `json:"hold,omitempty"`
 }
+
+// SweepPose translates the attack's local boxes at a time after release.
+type SweepPose struct {
+	AtMS   uint32 `json:"at_ms"`
+	Offset Point  `json:"offset"`
+}
+
+const maxAttackBoxOffset = 32_000
 
 const InspectVaultAction uint32 = 2
 
@@ -147,9 +156,39 @@ func (d Definition) Validate() error {
 			return fmt.Errorf("invalid strike origin for spatial attack %q", attack.Name)
 		}
 		for _, box := range attack.Boxes {
-			if !box.Valid() || box.Min.X < -32_000 || box.Min.Y < -32_000 || box.Min.Z < -32_000 ||
-				box.Max.X > 32_000 || box.Max.Y > 32_000 || box.Max.Z > 32_000 {
+			if !validLocalAttackBox(box) {
 				return fmt.Errorf("invalid hitbox for spatial attack %q", attack.Name)
+			}
+		}
+		if err := attack.validateSweep(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validLocalAttackBox(box Box) bool {
+	return box.Valid() && box.Min.X >= -maxAttackBoxOffset && box.Min.Y >= -maxAttackBoxOffset && box.Min.Z >= -maxAttackBoxOffset &&
+		box.Max.X <= maxAttackBoxOffset && box.Max.Y <= maxAttackBoxOffset && box.Max.Z <= maxAttackBoxOffset
+}
+
+func (a Attack) validateSweep() error {
+	if len(a.Sweep) == 0 {
+		return nil
+	}
+	if len(a.Sweep) < 2 || len(a.Sweep) > 64 {
+		return fmt.Errorf("spatial attack %q requires 2 to 64 sweep poses", a.Name)
+	}
+	for i, pose := range a.Sweep {
+		if pose.AtMS > 60_000 || i > 0 && pose.AtMS <= a.Sweep[i-1].AtMS ||
+			pose.Offset.X < -2*maxAttackBoxOffset || pose.Offset.X > 2*maxAttackBoxOffset ||
+			pose.Offset.Y < -2*maxAttackBoxOffset || pose.Offset.Y > 2*maxAttackBoxOffset ||
+			pose.Offset.Z < -2*maxAttackBoxOffset || pose.Offset.Z > 2*maxAttackBoxOffset {
+			return fmt.Errorf("invalid sweep pose %d for spatial attack %q", i, a.Name)
+		}
+		for _, box := range a.Boxes {
+			if !validLocalAttackBox(box.Translate(pose.Offset)) {
+				return fmt.Errorf("invalid hitbox at sweep pose %d for spatial attack %q", i, a.Name)
 			}
 		}
 	}

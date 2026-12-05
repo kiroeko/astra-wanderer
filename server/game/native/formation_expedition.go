@@ -154,13 +154,9 @@ func (w *formationExpedition) stageSeats(input netcode.TickInput, translated *ne
 		}
 		body := form.Fighters[form.Active]
 		body.Profile.Passage = profile.Passage
-		if profile.WorldBossEntry != combat.KeepWorldBosses {
-			body.Profile.WorldBossEntry, body.Profile.CampaignPrincipal = profile.WorldBossEntry, profile.CampaignPrincipal
-		}
 		if err := w.joinBody(translated, body, profile.Spawn, form.Activity); err != nil {
 			return err
 		}
-		body.Profile.WorldBossEntry, body.Profile.CampaignPrincipal = combat.KeepWorldBosses, ""
 		w.forms[change.Actor] = form
 	}
 	return nil

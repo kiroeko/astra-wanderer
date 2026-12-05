@@ -302,9 +302,6 @@ func (s *Service) reviveBetweenMaps(ctx context.Context, room string, user ident
 					}
 				}
 				profile.Formation, profile.Spawn, profile.SpawnY = state.Formation, &target.point.Position, target.point.Height
-				if profile.WorldBossEntry == combat.ResetWorldBossesOnEntry {
-					profile.WorldBossEntry = combat.ResetWorldBossesWithoutWitness
-				}
 				return json.Marshal(profile)
 			}}, nil
 		})

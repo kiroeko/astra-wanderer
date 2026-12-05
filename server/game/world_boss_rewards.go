@@ -55,5 +55,5 @@ func (s *Service) claimBossReward(ctx context.Context, room string, caller ident
 }
 
 func (s *Service) claimBossRewardTx(ctx context.Context, tx *sql.Tx, writer assets.Writer, place lootLocation, account, id string) (exploration.BossRewardStation, error) {
-	return exploration.ClaimBossRewardTx(ctx, tx, writer, place.dropScope(), s.stamina, account, id)
+	return exploration.ClaimBossRewardTx(ctx, tx, writer, place.dropScope(), s.stamina, account, id, place.member.Actor)
 }

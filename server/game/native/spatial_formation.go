@@ -51,14 +51,14 @@ func SpatialExpeditionEventBudget(seats, actors int, layout *exploration.Layout)
 	fighters := SpatialExpeditionBodies(seats, layout)
 	guards := max(0, min(actors-fighters, layout.Spatial.Simulation.GuardCount()))
 	groups := max(1, (guards+spatialHitsPerNotice-1)/spatialHitsPerNotice)
-	events := fighters*len(layout.Spatial.Attacks)*groups + guards +
-		layout.ProjectileCapacity(fighters)
+	events := guards + layout.ProjectileCapacity(fighters)
 	for _, skill := range layout.RangedSkills {
 		if skill.Hold != nil {
 			events += fighters // One possible cancellation per fighter and action.
 		}
 	}
 	for _, attack := range layout.Spatial.Attacks {
+		events += fighters * strikeConcurrency(attack) * groups
 		if attack.Hold != nil {
 			events += fighters
 		}

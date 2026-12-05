@@ -101,9 +101,14 @@ func (b Box) SegmentInterval(from, to Point) (entry, exit float64, hit bool) {
 // SegmentEntry resolves the first contact with a standing cylinder, including
 // its top and bottom. The broad phase can use Bounds before this narrow test.
 func (c Cylinder) SegmentEntry(feet, from, to Point) (float64, bool) {
+	entry, _, hit := c.segmentInterval(feet, from, to)
+	return entry, hit
+}
+
+func (c Cylinder) segmentInterval(feet, from, to Point) (float64, float64, bool) {
 	entry, exit, inside := c.Bounds(feet).SegmentInterval(from, to)
 	if !inside {
-		return 0, false
+		return 0, 0, false
 	}
 	x, z := int64(from.X)-int64(feet.X), int64(from.Z)-int64(feet.Z)
 	dx, dz := int64(to.X)-int64(from.X), int64(to.Z)-int64(from.Z)
@@ -111,18 +116,44 @@ func (c Cylinder) SegmentEntry(feet, from, to Point) (float64, bool) {
 	a := float64(dx*dx + dz*dz)
 	offset := float64(x*x + z*z - radius*radius)
 	if a == 0 {
-		return entry, offset <= 0
+		return entry, exit, offset <= 0
 	}
 	b := float64(x*dx + z*dz)
 	// Round each product before subtraction so FMA availability cannot
 	// change which side of a tangency a replay sees.
 	discriminant := float64(b*b) - float64(a*offset)
 	if discriminant < 0 {
-		return 0, false
+		return 0, 0, false
 	}
 	root := math.Sqrt(discriminant)
 	entry, exit = max(entry, (-b-root)/a), min(exit, (-b+root)/a)
-	return entry, entry <= exit
+	return entry, exit, entry <= exit
+}
+
+// SweepCylinder finds the contact interval as the box translates by delta.
+func (b Box) SweepCylinder(delta, feet Point, body Cylinder) (entry, exit float64, hit bool) {
+	// In the box's frame the target center moves along the opposite path.
+	// The vertical interval and rounded rectangle give its exact contact volume.
+	to := feet.Sub(delta)
+	b.Min.Y -= body.Height
+	if !b.Expand(body.Radius, 0, body.Radius).Crosses(feet, to) {
+		return 0, 0, false
+	}
+	add := func(first, last float64, inside bool) {
+		if inside {
+			entry, exit, hit = min(entry, first), max(exit, last), true
+		}
+	}
+	entry = 1
+	add(b.Expand(body.Radius, 0, 0).SegmentInterval(feet, to))
+	add(b.Expand(0, 0, body.Radius).SegmentInterval(feet, to))
+	corner := Cylinder{Radius: body.Radius, Height: b.Max.Y - b.Min.Y}
+	for _, x := range [2]int32{b.Min.X, b.Max.X} {
+		for _, z := range [2]int32{b.Min.Z, b.Max.Z} {
+			add(corner.segmentInterval(Point{X: x, Y: b.Min.Y, Z: z}, feet, to))
+		}
+	}
+	return entry, exit, hit
 }
 
 func Between(a, b Point) Box {
@@ -144,3 +175,5 @@ func (b Box) Expand(x, y, z int32) Box {
 	padding := Point{x, y, z}
 	return Box{Min: b.Min.Sub(padding), Max: b.Max.Add(padding)}
 }
+
+func (b Box) Translate(by Point) Box { return Box{Min: b.Min.Add(by), Max: b.Max.Add(by)} }

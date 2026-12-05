@@ -39,8 +39,8 @@
 | 角色养成 | 已有回归 · 继续定义 | 等级与突破、重复获取、技能升级、好感的已定部分有证据，角色内容继续设计。[养成回归](../../server/game/growth_postgres_test.go) · [好感回归](../../server/game/character_affinity_postgres_test.go) |
 | 角色装备 | 已有回归 · 继续定义 | 基本穿戴、装备共享、销毁及属性结算已有回归，实际装备和效果表继续设计。[装备回归](../../server/game/growth_equipment_postgres_test.go) |
 | 常用配队 | 可收口 | 八套、启用、存活换人、同一角色装备共享、旧快照写入保护均有回归。秘境并行准备属于秘境准入。[配队回归](../../server/game/formation_lineups_postgres_test.go) · [实战和过图](../../server/game/native/spatial_campaign_windows_test.go) |
-| 实时战斗与角色生命 | 已有回归 · 待食物效果接入 | 权威战斗和信标复活的现行入口有回归。食物的一次性效果和限时 Buff 待接权威战斗。正式技能、手感及目标公网时延继续设计及联调。[战斗规则](COMBAT.md) · [食物与 Buff](FOOD.md) · [信标复活 GNS 验收](../../server/game/native/world_revival_windows_test.go) |
-| 世界、地图与探索 | 拾取单位已确认 · 待谜题复位和 Boss 新规则 | 地图和机关持久化、采集竞争、宝箱、地面拾取及 Boss 资格有回归。谜题复位、Boss 状态与领奖新规则待实现，实际地图和跨区块热点待验收。[地图机关回归](../../server/game/world_object_store_postgres_test.go) · [采集](../../server/game/exploration_collections_postgres_test.go) · [掉落](../../server/game/exploration_loot_instance_postgres_test.go) · [Boss](../../server/game/world_boss_rewards_postgres_test.go) |
+| 实时战斗与角色生命 | 已验证两种近战命中 · 待食物效果接入 | 固定范围、武器扫掠、信标复活、换人后的出招归属和回放去重有回归。正式技能、手感及目标公网时延继续设计及联调。[战斗规则](COMBAT.md) · [扫掠验收](../../server/game/native/spatial_strike_test.go) · [食物与 Buff](FOOD.md) |
+| 世界、地图与探索 | 已验证 Boss 遭遇与领奖 · 待谜题复位 | 地图和机关持久化、采集竞争、宝箱、地面拾取、Boss 的参战保留和领奖有回归。实际地图和跨区块热点待验收。[地图机关回归](../../server/game/world_object_store_postgres_test.go) · [Boss 联测](../../server/game/native/world_boss_windows_test.go) · [Boss 兑换](../../server/game/world_boss_rewards_postgres_test.go) |
 | 任务 | 已验证主链路与活动互斥 | 接取与参与、主线续播、任务秘境、并发战果、进度补投和奖励有回归。主线、限制型支线和秘境落实先进入者优先。主动重开后的唯一道具交付有真实回归，首条正式剧情随内容验收。[活动名额回归](../../server/game/activity_admission_postgres_test.go) · [任务场景 GNS](../../server/game/native/spatial_dungeon_windows_test.go) |
 | 秘境 | 已验证邀请、活动互斥和三维双人回程 | 20 秒邀请与准备分别计时。现有单人、多人、公开匹配、晚入场和原席续接联测通过。正式地图、跨额度周期的组合场景随内容验收。[邀请回归](../../server/game/dungeon_invite_postgres_test.go) · [三维双人](../../server/game/native/spatial_dungeon_windows_test.go) · [公开匹配和回程](../../server/game/native/dungeon_lifecycle_windows_test.go) |
 | 成就与通行证目标 | 成就主链路通过 · 待开放门槛 | 授权事件去重、永久目标、三种达成状态、领取和回滚有回归。活动成就按时段和开放门槛统计待接，通行证赛季和奖励继续设计。[被动统计](../../server/game/player_objectives_postgres_test.go) · [成就领取](../../server/game/player_achievements_postgres_test.go) |
@@ -53,9 +53,9 @@
 ## 已确认的规则合并
 
 1. **最先成功进入的玩法保留活动名额。** 主线、限制活动的任务和普通秘境共用这个规则。被另一项占用时，玩家可以按其玩法规则退出或放弃后再进入。任务要求的专属秘境沿用任务的名额。并发准入和三维双人续接已通过。[阶段与权限](COMMON_RULES.md#一次只参加一项限制活动的玩法) · [活动回归](../../server/game/activity_admission_postgres_test.go)
-2. **分别在关键事件和领奖点开放时确定资格与期限。** Boss 以击杀确定名单，秘境以通关确定名单。两者从奖励点首次开放起计三分钟，发放按对应的领取和兑换规则结算。Boss 当前仍从击杀时计时。[资格和结算](COMMON_RULES.md#领奖资格与结算) · [Boss 时钟](../../server/game/exploration/boss_store.go#L44) · [秘境时钟](../../server/game/dungeons/results.go#L132)
+2. **分别在关键事件和领奖点开放时确定资格与期限。** Boss 以击杀确定名单，秘境以通关确定名单。两者从奖励点首次开放起计三分钟，发放按对应的领取和兑换规则结算。[资格和结算](COMMON_RULES.md#领奖资格与结算) · [Boss 时钟](../../server/game/exploration/boss_store.go#L34) · [秘境时钟](../../server/game/dungeons/results.go#L132)
 3. **用同一份回程和状态保留规则。** 先查原场能否续接，再决定目标世界和落点，最后应用已有的状态保留或复活规则。来访结束和秘境退场各自使用已保存的出发处或入场前安全点。服务端现有场景模块共用交接和回执。[回程与复活](COMMON_RULES.md#回程与复活) · [场景模块](../server/GAMEPLAY_MODULES.md#跨模块用例)
-4. **Boss 按实际参战者保留战斗。** 同一次遭遇仍有在线、存活玩家参战时保留血量和强度。房主和访客重进使用同一判定。已生成的个人奖励点各自保留资格和期限。服务端现有房主重进与传送路径须对齐。[Boss 规则](EXPLORATION_REWARDS.md#大世界-boss-领奖) · [当前实现](../server/PLAYER_WORLDS.md#关键遭遇和个人掉落)
-5. **Boss 和秘境的领奖点共用三维交互范围规则。** 确认兑换时检查一次当前位置。普通地面素材沿用现有交互和资格规则。Boss 还需接入服务端范围检查。[交互规则](COMMON_RULES.md#成功结算) · [Boss 兑换入口](../../server/game/world_boss_rewards.go#L31) · [秘境奖励入口](../../server/game/dungeon_rewards.go#L28)
+4. **Boss 按实际参战者保留战斗。** 同一次遭遇仍有在线、存活玩家参战时保留血量和强度。房主和访客重进使用同一判定。已生成的个人奖励点各自保留资格和期限。双人三维联测覆盖原席断线续接、传送和最后一名参战者离场。[Boss 规则](EXPLORATION_REWARDS.md#大世界-boss-领奖) · [双人联测](../../server/game/native/world_boss_windows_test.go)
+5. **Boss 和秘境的领奖点共用三维交互范围规则。** 确认兑换时核对角色所在空间和当前位置。普通地面素材沿用现有交互和资格规则。回归覆盖离得太远、隔层、世界重开和同一资格的成功回执。[交互规则](COMMON_RULES.md#成功结算) · [Boss 兑换入口](../../server/game/world_boss_rewards.go#L31) · [秘境奖励入口](../../server/game/dungeon_rewards.go#L28)
 
 待补的服务端实现和验收见[最新差异](../server/REQUIREMENTS_GAPS.md#规则确认后的实现差异)。

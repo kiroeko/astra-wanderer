@@ -21,12 +21,13 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/progression"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
 
-func TestPostgresWorldBossReentryUsesOwnerAndNearbyAllies(t *testing.T) {
+func TestPostgresWorldBossRetainsParticipantsAndDefeat(t *testing.T) {
 	dsn, dll := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
 	if dsn == "" || dll == "" {
 		t.Skip("requires PostgreSQL and production GNS")
@@ -40,6 +41,8 @@ func TestPostgresWorldBossReentryUsesOwnerAndNearbyAllies(t *testing.T) {
 	campXZ := exploration.Point{X: camp.X, Z: camp.Z}
 	root.Spatial.Camp = camp
 	root.BossRewards = []exploration.BossRewardRule{{Guard: 2, Radius: 1200, Items: []exploration.Drop{{Item: "ore", Quantity: 1}}}}
+	boss := &root.Spatial.Simulation.Regions[1].Guards[0]
+	boss.Aggro = &spatial.GuardAggro{Mode: spatial.AggroProximity, Radius: 1000, LeashRadius: 4500}
 	side := root
 	side.Key, side.Name, side.Parent = "boss-side", "Boss Side", root.Key
 	root.Portals = []exploration.Portal{{Key: "side", Name: "Side", Destination: side.Key, Position: campXZ,
@@ -106,11 +109,12 @@ func TestPostgresWorldBossReentryUsesOwnerAndNearbyAllies(t *testing.T) {
 		}
 		return combat.ReadView(netcode.ActorState{Data: snapshot.Actors[index].Data}), true
 	}
-	shot := func(sequence uint64) {
-		sendUDP(t, link, connection, &wire.Packet{Body: &wire.Packet_Move{Move: &wire.Move{
-			Epoch: opened.Baseline.Epoch, Sequence: sequence, Position: &wire.SpatialPosition{X: camp.X, Y: camp.Y, Z: camp.Z},
+	fire := func(endpoint *gns.Endpoint, id netcode.Connection, welcome *wire.Welcome, sequence uint64) {
+		t.Helper()
+		sendUDP(t, endpoint, id, &wire.Packet{Body: &wire.Packet_Move{Move: &wire.Move{
+			Epoch: welcome.Baseline.Epoch, Sequence: sequence, Position: &wire.SpatialPosition{X: camp.X, Y: camp.Y, Z: camp.Z},
 		}}})
-		snapshot := waitForUDP(t, ctx, link, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(p *wire.Packet) bool {
+		snapshot := waitForUDP(t, ctx, endpoint, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(p *wire.Packet) bool {
 			snapshot := p.GetSnapshot()
 			actor := controlledFixtureActor(snapshot)
 			return actor != nil && snapshot.GetLastMoveSequence() >= sequence &&
@@ -121,25 +125,42 @@ func TestPostgresWorldBossReentryUsesOwnerAndNearbyAllies(t *testing.T) {
 		}).GetSnapshot()
 		payload := binary.LittleEndian.AppendUint32(nil, 1000)
 		payload = binary.LittleEndian.AppendUint64(payload, 0)
-		sendUDP(t, link, connection, &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
+		sendUDP(t, endpoint, id, &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
 			Epoch: snapshot.Epoch, IssuedTick: snapshot.Tick, Sequence: sequence, Kind: exploration.OrdinaryArrowAction,
 			Payload: payload, ControlledActorId: snapshot.ControlledActorId,
 		}}})
-		result := waitForUDP(t, ctx, link, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(p *wire.Packet) bool {
+		result := waitForUDP(t, ctx, endpoint, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(p *wire.Packet) bool {
 			return p.GetResult().GetSequence() == sequence
 		}).GetResult()
 		if result.GetCode() != wire.ResultCode_RESULT_CODE_APPLIED {
 			t.Fatalf("GNS refused the Boss attack in %s: %v", current.Room.Mode, result)
 		}
+		impact := waitForUDP(t, ctx, endpoint, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(p *wire.Packet) bool {
+			return slices.ContainsFunc(p.GetEvents().GetItems(), func(event *wire.WorldEvent) bool {
+				return event.GetKind() == spatial.ProjectileImpactEvent && event.GetPredictionOrigin().GetSequence() == sequence
+			})
+		}).GetEvents().GetItems()
+		if !slices.ContainsFunc(impact, func(event *wire.WorldEvent) bool {
+			return event.GetKind() == spatial.ProjectileImpactEvent && len(event.GetPayload()) == 30 &&
+				binary.LittleEndian.Uint32(event.GetPayload()[24:]) == bossID && event.GetValue() > 0
+		}) {
+			t.Fatalf("the test shot did not hit the Boss: %v", impact)
+		}
 	}
-	damage := func() *combat.View {
-		snapshot := waitForUDP(t, ctx, link, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(p *wire.Packet) bool {
+	shot := func(sequence uint64) { fire(link, connection, opened, sequence) }
+	waitBoss := func(endpoint *gns.Endpoint, health func(*combat.View) bool) *combat.View {
+		t.Helper()
+		wait, stop := context.WithTimeout(ctx, 4*time.Second)
+		defer stop()
+		snapshot := waitForUDP(t, wait, endpoint, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(p *wire.Packet) bool {
 			view, present := bossView(p.GetSnapshot())
-			return present && view.GetHealth() < view.GetMaxHealth()
+			return present && health(view)
 		}).GetSnapshot()
 		view, _ := bossView(snapshot)
 		return view
 	}
+	woundedBoss := func(view *combat.View) bool { return view.GetHealth() > 0 && view.GetHealth() < view.GetMaxHealth() }
+	fullBoss := func(view *combat.View) bool { return view.GetHealth() == view.GetMaxHealth() }
 	check := func(welcome *wire.Welcome, want int32) {
 		t.Helper()
 		if view, present := bossView(welcome.Baseline); !present || view.GetHealth() != want {
@@ -158,10 +179,7 @@ func TestPostgresWorldBossReentryUsesOwnerAndNearbyAllies(t *testing.T) {
 	joinCampaignFixture(t, ctx, client, guestVisit, nil)
 	waitForEnteredVisitSeat(t, ctx, store.DB(), guest.character, guestVisit.Room.ID)
 	shot(1)
-	wounded := damage()
-	if wounded.Health == 0 {
-		t.Fatal("the first shot must leave a living, wounded Boss")
-	}
+	wounded := waitBoss(link, woundedBoss)
 	var returned admission.Grant
 	fixture.call(t, http.MethodPost, visits+"/current/return", guest.session.AccessToken, nil, &returned, http.StatusOK)
 	joinCampaignFixture(t, ctx, client, returned, nil)
@@ -170,7 +188,19 @@ func TestPostgresWorldBossReentryUsesOwnerAndNearbyAllies(t *testing.T) {
 	guestLink, guestConn, guestWelcome := joinCampaignFixture(t, ctx, client, guestVisit, nil)
 	waitForEnteredVisitSeat(t, ctx, store.DB(), guest.character, guestVisit.Room.ID)
 	check(guestWelcome, wounded.Health)
-	moveDungeonSpatial(t, ctx, guestLink, guestConn, guestWelcome, 1, spatial.Point{X: 1150, Y: 4000})
+	handoff("side")
+	waitBoss(guestLink, fullBoss)
+	handoff("back")
+	check(opened, boss.Health)
+	fire(guestLink, guestConn, guestWelcome, 1)
+	wounded = waitBoss(guestLink, woundedBoss)
+	beforeDisconnect := opened
+	link.Close()
+	link, connection, opened = joinCampaignFixture(t, ctx, client, current, beforeDisconnect.ResumeToken)
+	if opened.ActorId != beforeDisconnect.ActorId || opened.Baseline.GetEpoch() != beforeDisconnect.Baseline.GetEpoch() {
+		t.Fatal("owner did not resume the original seat")
+	}
+	check(opened, wounded.Health)
 	handoff("side")
 	handoff("back")
 	check(opened, wounded.Health)
@@ -179,10 +209,10 @@ func TestPostgresWorldBossReentryUsesOwnerAndNearbyAllies(t *testing.T) {
 	handoff("back")
 	view, present := bossView(opened.Baseline)
 	if !present || view.GetHealth() == 0 || view.GetHealth() != view.GetMaxHealth() {
-		t.Fatalf("the owner returned to a wounded Boss without nearby guests: %v", view)
+		t.Fatalf("the owner returned to a wounded Boss after the last participant left: %v", view)
 	}
 	shot(1)
-	damage()
+	waitBoss(link, woundedBoss)
 	shot(2)
 	shot(3)
 	awaitRecovery(t, ctx, func() bool {
@@ -204,22 +234,25 @@ func TestPostgresWorldBossReentryUsesOwnerAndNearbyAllies(t *testing.T) {
 		login()
 		current = enter(owner)
 		link, connection, opened = joinCampaignFixture(t, ctx, client, current, nil)
-		view, present := bossView(opened.Baseline)
-		if current.Room.Mode != mode || !present || view.GetHealth() == 0 || view.GetHealth() != view.GetMaxHealth() {
-			t.Fatalf("the owner logged back into %s with old Boss state: %v", current.Room.Mode, view)
+		if current.Room.Mode != mode {
+			t.Fatalf("the owner logged back into %s, expected %s", current.Room.Mode, mode)
 		}
 	}
 	reopen(root.Key)
+	if view, present := bossView(opened.Baseline); present && view.GetHealth() > 0 {
+		t.Fatalf("logging back in revived a defeated Boss: %v", view)
+	}
 	awaitRecovery(t, ctx, func() bool {
-		var reset bool
+		var defeated bool
 		err := store.DB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM exploration_guard_refreshes
-			WHERE world_id=$1 AND map_key=$2 AND spawn_key='boss-ordinal.2' AND ready_at=defeated_at) AND
-			(SELECT count(*)=1 FROM world_boss_rewards WHERE world_id=$1)`, save.WorldID, root.Key).Scan(&reset)
-		return err == nil && reset
+			WHERE world_id=$1 AND map_key=$2 AND spawn_key='boss-ordinal.2' AND ready_at IS NULL) AND
+			(SELECT count(*)=1 FROM world_boss_rewards WHERE world_id=$1)`, save.WorldID, root.Key).Scan(&defeated)
+		return err == nil && defeated
 	})
 	handoff("side")
 	waitForEnteredVisitSeat(t, ctx, store.DB(), save.ProtagonistID, current.Room.ID)
 	shot(1)
-	damage()
+	waitBoss(link, woundedBoss)
 	reopen(side.Key)
+	check(opened, boss.Health)
 }

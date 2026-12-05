@@ -3,99 +3,80 @@
 package native
 
 import (
-	"encoding/binary"
 	"fmt"
 	"slices"
 
-	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
-type worldBossEntry struct {
-	actor  netcode.ActorID
-	policy combat.WorldBossEntry
-}
-
-func bossResetEvents(events []netcode.WorldEvent, changed []byte) []netcode.WorldEvent {
-	if len(changed) == 0 {
-		return events
-	}
-	return append(events, netcode.WorldEvent{Kind: combat.WorldBossResetEvent, ServerData: changed,
-		Recipients: &netcode.EventRecipients{Only: []netcode.ActorID{}}})
-}
-
-func (w *spatialExpedition) applyBossEntry(entries []worldBossEntry, players []netcode.PlayerInput) []byte {
-	var changed []byte
-	for _, entry := range entries {
-		for _, boss := range w.layout.BossRewards {
-			id := uint32(boss.Guard - 1)
-			if entry.policy == combat.ResetWorldBossesWithoutWitness && w.hasSpatialBossWitness(id, entry.actor, players) {
-				continue
-			}
-			delete(w.state.GuardHealth, id)
-			delete(w.state.GuardCooldowns, id)
-			delete(w.state.GuardPositions, id)
-			w.resetSpatialGuard(id)
-			w.bumpGuardMotion(id)
-			if _, warm := w.warmActors[id]; warm {
-				w.warmActors[id] = w.guardState(id)
-			}
-			changed = binary.LittleEndian.AppendUint32(changed, uint32(boss.Guard))
+func (w *spatialExpedition) resetAbandonedBosses(players []netcode.PlayerInput) {
+	for _, boss := range w.layout.BossRewards {
+		id := uint32(boss.Guard - 1)
+		_, wounded := w.state.GuardHealth[id]
+		if w.health(id) == 0 || !wounded && w.state.GuardFocus[id].Seat == 0 || w.hasSpatialBossParticipant(id, players) {
+			continue
 		}
+		w.resetSpatialGuard(id)
 	}
-	return changed
 }
 
-func (w *spatialExpedition) hasSpatialBossWitness(id uint32, owner netcode.ActorID, players []netcode.PlayerInput) bool {
-	position := w.guardPosition(id)
+func (w *spatialExpedition) hasSpatialBossParticipant(id uint32, players []netcode.PlayerInput) bool {
 	radius := w.guardAggro[id].LeashRadius
 	for _, player := range players {
 		seat := w.state.Seats[player.Actor]
-		if player.Actor != owner && player.Observing && seat != nil && seat.fighter().Health > 0 &&
-			seat.Space == w.regionSpaces[w.guardRegion[id]] && position.Near(seat.Position, radius) {
+		if !player.Observing || seat == nil || seat.fighter().Health <= 0 || seat.Revival.Accident != "" ||
+			(!slices.Contains(w.state.GuardContributors[id], player.Actor) && !slices.Contains(w.state.GuardEngaged[id], player.Actor)) {
+			continue
+		}
+		if w.inGuardRange(id, seat.Position, seat.Space, radius) {
 			return true
 		}
 	}
 	return false
 }
 
-func (e *expedition) applyBossEntry(players []netcode.PlayerInput) ([]byte, error) {
-	var changed []byte
-	for _, entry := range e.bossEntries {
-		for _, boss := range e.layout.BossRewards {
-			id := uint32(boss.Guard)
-			actor, spawn := ArenaNPC+netcode.ActorID(id-1), e.layout.Guards[id-1]
-			code := expeditionGuardCode(id)
-			instance := e.guardInstances[actor]
-			found := slices.IndexFunc(e.npcs[:e.last.npcCount], func(npc expeditionNPC) bool { return npc.code == code })
-			point := spawn
-			if found >= 0 {
-				point = exploration.Point{X: e.npcs[found].fighter.x, Z: e.npcs[found].fighter.z}
-			} else if cell, displaced := e.residency.displaced[id]; displaced {
-				point = e.residency.parked[cell][id]
-			}
-			if entry.policy == combat.ResetWorldBossesWithoutWitness && e.hasPlanarBossWitness(entry.actor, point, players) {
-				continue
-			}
-			if err := e.resetPlanarBoss(id, actor, spawn, instance); err != nil {
-				return nil, err
-			}
-			changed = binary.LittleEndian.AppendUint32(changed, id)
-		}
-	}
-	return changed, nil
-}
-
-func (e *expedition) hasPlanarBossWitness(owner netcode.ActorID, boss exploration.Point, players []netcode.PlayerInput) bool {
-	radius := int64(e.layout.DetectionRange)
-	logical := e.rewardSeats[owner]
-	for _, player := range players {
-		slot := slices.Index(e.players, player.Actor)
-		if !player.Observing || player.Actor == owner || logical != 0 && e.rewardSeats[player.Actor] == logical ||
-			slot < 0 || e.fighters[slot].health <= 0 {
+func (e *expedition) resetAbandonedBosses(players []netcode.PlayerInput) error {
+	for _, boss := range e.layout.BossRewards {
+		id := uint32(boss.Guard)
+		actor, spawn := ArenaNPC+netcode.ActorID(id-1), e.layout.Guards[id-1]
+		instance := e.guardInstances[actor]
+		participants, active := e.hits[actor]
+		if !active || instance.Defeat != 0 || instance.RespawnAt != 0 {
 			continue
 		}
+		code := expeditionGuardCode(id)
+		found := slices.IndexFunc(e.npcs[:e.last.npcCount], func(npc expeditionNPC) bool { return npc.code == code })
+		point := spawn
+		if found >= 0 {
+			point = exploration.Point{X: e.npcs[found].fighter.x, Z: e.npcs[found].fighter.z}
+		} else if cell, displaced := e.residency.displaced[id]; displaced {
+			point = e.residency.parked[cell][id]
+		}
+		if !e.hasPlanarBossParticipant(participants, point, players) {
+			if err := e.resetPlanarBoss(id, actor, spawn, instance); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (e *expedition) hasPlanarBossParticipant(participants map[netcode.ActorID]struct{}, boss exploration.Point, players []netcode.PlayerInput) bool {
+	for _, player := range players {
+		if !player.Observing {
+			continue
+		}
+		slot := slices.Index(e.players, player.Actor)
+		principal := e.rewardSeats[player.Actor]
+		if principal == 0 {
+			principal = player.Actor
+		}
+		_, contributed := participants[principal]
+		if !contributed || slot < 0 || e.fighters[slot].health <= 0 {
+			continue
+		}
+		radius := int64(max(e.layout.DetectionRange, e.profiles[slot].reach))
 		dx, dz := int64(e.fighters[slot].x)-int64(boss.X), int64(e.fighters[slot].z)-int64(boss.Z)
 		if dx*dx+dz*dz <= radius*radius {
 			return true
@@ -117,9 +98,6 @@ func (e *expedition) resetPlanarBoss(id uint32, actor netcode.ActorID, spawn exp
 	e.residency.unparkGuard(id)
 	if flags&1 != 0 && status != 0 {
 		e.residency.pendingGuards[cell] |= e.guardKind(id)
-	}
-	if due := e.guardRespawns[instance.RespawnAt]; len(due) != 0 {
-		e.guardRespawns[instance.RespawnAt] = slices.DeleteFunc(due, func(candidate netcode.ActorID) bool { return candidate == actor })
 	}
 	delete(e.hits, actor)
 	e.guardInstances[actor] = guardInstance{Revision: instance.Revision + 1}

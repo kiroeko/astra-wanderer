@@ -185,9 +185,6 @@ func (s *Service) writeExpeditionOutcomes(ctx context.Context, tx *sql.Tx, saved
 	if err := exploration.DeliverDirectGuardLootTx(ctx, tx, ordinary); err != nil {
 		return nil, false, err
 	}
-	if err := exploration.RecordBossRewardsTx(ctx, tx, ordinary); err != nil {
-		return nil, false, err
-	}
 	if err := s.recordDefeatProgress(ctx, tx, ordinary); err != nil {
 		return nil, false, err
 	}
@@ -197,6 +194,9 @@ func (s *Service) writeExpeditionOutcomes(ctx context.Context, tx *sql.Tx, saved
 	var appliedDungeon bool
 	if result.Dungeon != nil {
 		appliedDungeon, err = s.applyQuestDungeonOutcome(ctx, tx, saved, ordinary, *result.Dungeon)
+	}
+	if err == nil {
+		err = exploration.RecordBossRewardsTx(ctx, tx, ordinary)
 	}
 	return declined, appliedDungeon || len(accepted) > 0 || len(ordinary.Defeats) > 0 || len(ordinary.Drops) > 0 || len(result.Refreshes) > 0, err
 }

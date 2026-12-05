@@ -116,14 +116,6 @@ func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.
 	}
 	if room.Personal && !home {
 		profile.CampaignPrincipal = anchor.ID
-		root := layout.Key
-		if layout.Parent != "" {
-			root = layout.Parent
-		}
-		policy := s.worldPolicies[root]
-		if room.Owner == anchor.AccountID && len(layout.BossRewards) != 0 && policy.Lifetime == WorldPermanent && policy.RecordChanges {
-			profile.WorldBossEntry = combat.ResetWorldBossesOnEntry
-		}
 	}
 	active := save.ResumeCharacterID
 	if !slices.Contains(selected.Characters, active) {

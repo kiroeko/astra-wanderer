@@ -497,8 +497,25 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 	siblingBody := fmt.Sprintf(`{"character_id":%q}`, siblingCharacter)
 	change(origin, http.MethodPut, "/v1/rooms/"+siblingMap.Room.ID+"/boss-rewards/"+station, siblingGuest.AccessToken, siblingBody, http.StatusNotFound)
 	siblingReturn := travel(siblingGuest, siblingCharacter, siblingMap.Room.ID, "to-forest", "ranked-cliffs-back")
-	join(siblingReturn)
+	siblingLink = join(siblingReturn)
 	call(origin, pickup(siblingDrop), siblingGuest.AccessToken, map[string]string{"character_id": siblingCharacter}, nil, http.StatusOK)
+	change(origin, http.MethodPut, rewardPath, siblingGuest.AccessToken, siblingBody, http.StatusConflict)
+	point := explorationView.BossRewards[0].Position
+	readSnapshot(siblingLink, func(snapshot *wire.Snapshot) bool {
+		actor := controlledFixtureActor(snapshot)
+		if actor == nil {
+			return false
+		}
+		var movement int32
+		if actor.X < point.X-800 {
+			movement = 1
+		}
+		siblingLink.move++
+		sendUDP(t, siblingLink.endpoint, siblingLink.conn, &wire.Packet{Body: &wire.Packet_Move{Move: &wire.Move{
+			Epoch: snapshot.Epoch, Sequence: siblingLink.move, X: movement,
+		}}})
+		return movement == 0
+	})
 	change(origin, http.MethodPut, rewardPath, siblingGuest.AccessToken, siblingBody, http.StatusOK)
 	launchGuest()
 	call(second, enter, visitor.AccessToken, struct{}{}, &guestGrant, http.StatusOK)

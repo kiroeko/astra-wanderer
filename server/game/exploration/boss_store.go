@@ -32,6 +32,7 @@ type BossRewardStation struct {
 }
 
 func RecordBossRewardsTx(ctx context.Context, tx *sql.Tx, rewards GuardRewards) error {
+	var opened []string
 	for _, boss := range rewards.Bosses {
 		if boss.Guard == 0 || !boss.Reward.Valid() || len(boss.Characters) == 0 {
 			return postgres.ErrInvalid
@@ -41,23 +42,32 @@ func RecordBossRewardsTx(ctx context.Context, tx *sql.Tx, rewards GuardRewards) 
 			return err
 		}
 		id := rewards.DefeatKey(boss.Guard)
-		_, err = tx.ExecContext(ctx, `WITH station AS (
-			INSERT INTO world_boss_rewards (id,world_id,map_key,room_id,room_epoch,x,y,z,space_id,expires_at,reward)
-			SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11 WHERE $10::timestamptz>clock_timestamp()
-			ON CONFLICT (id) DO NOTHING RETURNING id
-		)
-		INSERT INTO world_boss_reward_claims (reward_id,account_id)
-		SELECT DISTINCT station.id,s.account_id FROM station CROSS JOIN characters c
-		JOIN player_saves s ON s.account_id=c.account_id JOIN accounts a ON a.id=s.account_id
-		WHERE c.id=ANY($12::varchar[]) AND a.deletion_requested_at IS NULL`,
+		var station string
+		err = tx.QueryRowContext(ctx, `INSERT INTO world_boss_rewards (id,world_id,map_key,room_id,room_epoch,x,y,z,space_id,expires_at,reward)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,clock_timestamp(),$10) ON CONFLICT (id) DO NOTHING RETURNING id`,
 			id, rewards.WorldID, rewards.MapKey, rewards.Room, fmt.Sprintf("%016x", rewards.Epoch),
-			boss.Position.X, boss.Position.Y, boss.Position.Z, boss.Space,
-			rewards.OccurredAt.Add(BossRewardLifetime).Truncate(time.Microsecond), rule, boss.Characters)
+			boss.Position.X, boss.Position.Y, boss.Position.Z, boss.Space, rule).Scan(&station)
+		if postgres.IsMissing(err) {
+			continue
+		}
 		if err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO world_boss_reward_claims (reward_id,account_id)
+			SELECT DISTINCT $1,s.account_id FROM characters c JOIN player_saves s ON s.account_id=c.account_id
+			JOIN accounts a ON a.id=s.account_id WHERE c.id=ANY($2::varchar[]) AND a.deletion_requested_at IS NULL`, station, boss.Characters); err != nil {
+			return err
+		}
+		opened = append(opened, station)
 	}
-	return nil
+	if len(opened) == 0 {
+		return nil
+	}
+	// Publish the deadline with the finished roster. A duplicate outcome keeps
+	// its original deadline, while a delayed outcome gets its full claim window.
+	_, err := tx.ExecContext(ctx, `UPDATE world_boss_rewards SET expires_at=clock_timestamp()+$2::integer*INTERVAL '1 second'
+		WHERE id=ANY($1::varchar[])`, opened, int(BossRewardLifetime/time.Second))
+	return err
 }
 
 func scanBossStation(scanner interface{ Scan(...any) error }) (BossRewardStation, error) {
@@ -110,7 +120,8 @@ func VisibleBossRewards(ctx context.Context, db lootReader, scope LootScope, lay
 	return stations, rows.Err()
 }
 
-func ClaimBossRewardTx(ctx context.Context, tx *sql.Tx, writer assets.Writer, scope LootScope, staminaRules stamina.Rules, account, id string) (BossRewardStation, error) {
+func ClaimBossRewardTx(ctx context.Context, tx *sql.Tx, writer assets.Writer, scope LootScope, staminaRules stamina.Rules,
+	account, id string, actor netcode.ActorState) (BossRewardStation, error) {
 	// Hold the parent before the claim so pruning cannot remove a receipt
 	// that commits concurrently with expiry.
 	var locked string
@@ -136,6 +147,9 @@ func ClaimBossRewardTx(ctx context.Context, tx *sql.Tx, writer assets.Writer, sc
 	}
 	if !now.Before(station.ExpiresAt) {
 		return BossRewardStation{}, ErrBossRewardExpired
+	}
+	if actor.Space != station.Space || !spatial.Point(station.Position).Near(spatial.Point{X: actor.X, Y: actor.Y, Z: actor.Z}, station.Reward.Radius) {
+		return BossRewardStation{}, ErrInteractionOutOfRange
 	}
 	if err := staminaRules.SpendTx(ctx, tx, account, station.Reward.StaminaCost); err != nil {
 		return BossRewardStation{}, err

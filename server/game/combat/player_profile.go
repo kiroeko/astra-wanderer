@@ -25,7 +25,6 @@ type PlayerProfile struct {
 	Health            *int32            `json:"health,omitempty"`
 	Campaign          bool              `json:"campaign,omitempty"`
 	CampaignPrincipal string            `json:"campaign_principal,omitempty"`
-	WorldBossEntry    WorldBossEntry    `json:"world_boss_entry,omitempty"`
 	Element           AttackElement     `json:"attack_element,omitempty"`
 	// ProjectileActions comes from the admitted character's authored template.
 	ProjectileActions     []uint32            `json:"projectile_actions,omitempty"`
@@ -144,9 +143,6 @@ func (p PlayerProfile) Validate() error {
 	}
 	if p.CampaignPrincipal != "" && (!p.Campaign || !keys.Valid(p.CampaignPrincipal, 64)) {
 		return errors.New("invalid beacon visit principal")
-	}
-	if p.WorldBossEntry > ResetWorldBossesWithoutWitness || p.WorldBossEntry != KeepWorldBosses && p.CampaignPrincipal == "" {
-		return errors.New("invalid world Boss entry policy")
 	}
 	if p.Formation != nil {
 		if err := p.Formation.Validate(); err != nil {

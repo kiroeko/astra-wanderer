@@ -518,7 +518,7 @@ CREATE TABLE exploration_guard_refreshes (
     map_key VARCHAR(64) COLLATE "C" NOT NULL,
     spawn_key VARCHAR(64) COLLATE "C" NOT NULL,
     defeated_at TIMESTAMPTZ(6) NOT NULL,
-    ready_at TIMESTAMPTZ(6) CHECK (ready_at >= defeated_at),
+    ready_at TIMESTAMPTZ(6) CHECK (ready_at > defeated_at),
     PRIMARY KEY (world_id,map_key,spawn_key)
 );
 

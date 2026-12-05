@@ -83,8 +83,8 @@ func (w *spatialExpedition) castSpatialProjectile(command netcode.Command, seat 
 	return true
 }
 
-func (w *spatialExpedition) keepsProjectileWork() bool {
-	return w.state.Dungeon == nil && len(w.state.Flights) != 0
+func (w *spatialExpedition) keepsCombatWork() bool {
+	return w.state.Dungeon == nil && (len(w.state.Flights) != 0 || len(w.state.Strikes) != 0)
 }
 
 func (w *spatialExpedition) spatialFlightBudget() int {

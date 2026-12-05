@@ -42,7 +42,6 @@ type spatialSeat struct {
 	CampaignPrincipal    string       `json:",omitempty"`
 	LastBeacon           string       `json:",omitempty"`
 	Revival              revivalClock `json:",omitzero"`
-	bossEntry            combat.WorldBossEntry
 }
 
 type protectionDenial struct {
@@ -80,6 +79,7 @@ type spatialState struct {
 	Resident          map[uint32]spatialResident
 	NextShot          uint64                    `json:",omitempty"`
 	Flights           []spatialFlight           `json:",omitempty"`
+	Strikes           []spatialStrike           `json:",omitempty"`
 	Mechanisms        *expeditionMechanismImage `json:",omitempty"`
 	MechanismCells    []netcode.ChunkID         `json:",omitempty"`
 	BeaconUnlocks     map[string]time.Time      `json:",omitempty"`
@@ -292,7 +292,7 @@ func (w *spatialExpedition) InitialFrame() (netcode.Frame, error) {
 	for _, flight := range w.state.Flights {
 		changes = append(changes, flight.region())
 	}
-	return netcode.Frame{Actors: w.actors(), RegionChanges: changes, PendingWorldWork: w.keepsProjectileWork()}, nil
+	return netcode.Frame{Actors: w.actors(), RegionChanges: changes, PendingWorldWork: w.keepsCombatWork()}, nil
 }
 
 func (w *spatialExpedition) join(change netcode.SeatChange) error {
@@ -312,8 +312,7 @@ func (w *spatialExpedition) join(change netcode.SeatChange) error {
 	if !w.validSpatialActivity(profile.Activity) {
 		return netcode.ErrInvalidAdmission
 	}
-	seat := &spatialSeat{Position: w.mapDef.Camp, Activity: profile.Activity, CampaignPrincipal: profile.CampaignPrincipal,
-		bossEntry: profile.WorldBossEntry}
+	seat := &spatialSeat{Position: w.mapDef.Camp, Activity: profile.Activity, CampaignPrincipal: profile.CampaignPrincipal}
 	if w.layout.UsesSpatialFormation() {
 		if profile.Formation == nil || w.state.NextFighter >= spatialGuardBase {
 			return errors.New("spatial campaign admission requires a formation and an available body identity")
@@ -396,15 +395,10 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 	}
 	dungeon := w.state.Dungeon
 	wasReturning := dungeon != nil && dungeon.Phase == combat.DungeonReturning
-	var bossEntries []worldBossEntry
 	for _, change := range input.Seats {
 		if change.Join {
 			if err := w.join(change); err != nil {
 				return netcode.Frame{}, err
-			}
-			if seat := w.state.Seats[change.Actor]; seat.bossEntry != combat.KeepWorldBosses {
-				bossEntries = append(bossEntries, worldBossEntry{change.Actor, seat.bossEntry})
-				seat.bossEntry = combat.KeepWorldBosses
 			}
 		} else {
 			delete(w.state.Seats, change.Actor)
@@ -417,7 +411,6 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 		}
 	}
 	results := w.applySpatialSignals(input)
-	bossResets := w.applyBossEntry(bossEntries, input.Players)
 	w.state.GuardActivations.advance(input.Tick, nil)
 	started := dungeon.prepare(w.layout.Dungeon, input, w.config.MaxPlayers, w.config.TicksPerSecond,
 		func(id netcode.ActorID) bool { return w.state.Seats[id] != nil })
@@ -462,12 +455,13 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 	} else if started {
 		w.activateWholeDungeon()
 	}
+	w.resetAbandonedBosses(input.Players)
 	frame := netcode.Frame{CommandApplied: make([]bool, len(input.Commands)), SignalResults: results}
-	frame.Events = bossResetEvents(frame.Events, bossResets)
 	if fighting && (w.layout.SpatialCampaign || dungeon != nil) {
 		w.advanceSpatialGuardFocus()
 	}
 	w.advanceSpatialProjectiles(input.Tick, &frame, fighting)
+	w.advanceSpatialStrikes(&frame.Events, fighting)
 	for i, command := range input.Commands {
 		seat := w.state.Seats[command.Actor]
 		if seat == nil || seat.fighter().Health <= 0 || seat.Revival.Accident != "" || dungeon.frozen() ||
@@ -539,7 +533,7 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 		w.state.Seats[deniedActor].NextProtectionSample = input.Tick + netcode.Tick(w.config.TicksPerSecond)
 	}
 	frame.Actors = w.actors()
-	frame.PendingWorldWork = w.keepsProjectileWork()
+	frame.PendingWorldWork = w.keepsCombatWork()
 	return frame, nil
 }
 
@@ -576,80 +570,6 @@ func (w *spatialExpedition) actionReady(command netcode.Command, seat *spatialSe
 		deferCombatCommand(&frame.CommandDeferredUntil, len(frame.CommandApplied), index, ready)
 	}
 	return false
-}
-
-func (w *spatialExpedition) attack(command netcode.Command, seat *spatialSeat, attack spatial.Attack, tier int, events *[]netcode.WorldEvent) {
-	fighter := seat.fighter()
-	base := (combat.FighterAttributes{}).Effective()
-	stats := seat.profile().Attributes.Effective()
-	damage := int32(min(1_000_000, (int64(attack.Damage)*int64(*stats.Damage)+int64(*base.Damage)/2)/int64(*base.Damage)+
-		int64(seat.profile().ActionDamageBonus(command.Kind))))
-	wait, damage := chargedTiming(attack.Hold, tier, attack.CooldownMS, damage)
-	fighter.setReady(command.Kind, w.state.Tick+w.residencyTicks(wait))
-	event := netcode.WorldEvent{Kind: 3, Source: fighter.Actor}
-	origin := attack.WorldOrigin(seat.Position, command.Payload[0], w.mapDef.Body)
-	var additional []*combat.HitTarget
-	if command.Sequence != 0 {
-		event.Origin = command.PredictionOrigin(0)
-	}
-	// Preserve the action event before any resulting defeat notifications.
-	actionEvent := len(*events)
-	*events = append(*events, netcode.WorldEvent{})
-	var effect uint32
-	publish := func() {
-		if event.Kind == ArenaHitEvent {
-			event.Payload = combat.EncodeHit(seat.profile().Element, command.Kind, additional...)
-		}
-		event.Recipients = &netcode.EventRecipients{Only: []netcode.ActorID{command.Actor}}
-		(*events)[actionEvent] = event
-	}
-	var hit map[uint32]struct{}
-	if len(attack.Boxes) > 1 {
-		hit = make(map[uint32]struct{})
-	}
-	scale := func(length int32) int32 {
-		return int32(max(-int64(spatial.CoordinateLimit), min(int64(spatial.CoordinateLimit),
-			int64(length)*int64(*stats.Range)/int64(*base.Range))))
-	}
-	for _, shape := range attack.Boxes {
-		if damage == 0 || *stats.Range == 0 {
-			break
-		}
-		shape.Min.Z, shape.Max.Z = scale(shape.Min.Z), scale(shape.Max.Z)
-		box := attack.WorldBox(shape, seat.Position, command.Payload[0])
-		w.scratch = w.targets.query(box, w.scratch)
-		slices.Sort(w.scratch)
-		for _, target := range w.scratch {
-			_, alreadyHit := hit[target]
-			if _, active := w.active[target]; !active || w.regionSpaces[w.guardRegion[target]] != seat.Space || alreadyHit || w.health(target) == 0 ||
-				!w.lib.cylinderOverlaps(w.guardPosition(target), w.mapDef.Body, box) ||
-				!w.strikeReachesCylinder(seat, origin, box, w.guardPosition(target)) {
-				continue
-			}
-			if len(additional) == spatialHitsPerNotice-1 {
-				publish()
-				effect++
-				event = netcode.WorldEvent{Kind: 3, Source: fighter.Actor}
-				if command.Sequence != 0 {
-					event.Origin = command.PredictionOrigin(effect)
-				}
-				additional = additional[:0]
-				actionEvent = len(*events)
-				*events = append(*events, netcode.WorldEvent{})
-			}
-			dealt := w.hitSpatialGuard(target, command.Actor, fighter.Actor, damage, events)
-			// A cast applies once to each guard even if several authored boxes overlap.
-			if event.Kind == 3 {
-				event.Kind, event.Target, event.Value = ArenaHitEvent, spatialGuardBase+netcode.ActorID(target), dealt
-			} else {
-				additional = append(additional, &combat.HitTarget{Actor: uint32(spatialGuardBase) + target, Damage: dealt})
-			}
-			if hit != nil {
-				hit[target] = struct{}{}
-			}
-		}
-	}
-	publish()
 }
 
 func (w *spatialExpedition) hitSpatialGuard(target uint32, seat, fighter netcode.ActorID, damage int32, events *[]netcode.WorldEvent) int32 {
@@ -971,6 +891,9 @@ func (w *spatialExpedition) RestoreReplayState(data []byte) error {
 		return err
 	}
 	if err := w.validateSpatialChargeState(state); err != nil {
+		return err
+	}
+	if err := w.validateSpatialStrikes(state); err != nil {
 		return err
 	}
 	if (state.Dungeon != nil || w.layout.SpatialCampaign) && state.GuardReady == nil {

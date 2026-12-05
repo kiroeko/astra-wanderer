@@ -146,11 +146,15 @@ func (w *spatialExpedition) acquireFocus(id uint32, targets []spatialGuardTarget
 }
 
 func (w *spatialExpedition) guardCanFocus(id uint32, target spatialGuardTarget, radius int32, mustSee bool) bool {
-	if target.space != w.regionSpaces[w.guardRegion[id]] || w.layout.MonsterExcluded(target.position, target.space, w.state.BeaconUnlocks) ||
-		!w.guards[id].Position.Near(target.position, w.guardAggro[id].LeashRadius) || !w.guardPosition(id).Near(target.position, radius) {
+	if !w.inGuardRange(id, target.position, target.space, radius) || w.layout.MonsterExcluded(target.position, target.space, w.state.BeaconUnlocks) {
 		return false
 	}
 	return !mustSee || w.guardLineClear(w.guardPosition(id), target.position)
+}
+
+func (w *spatialExpedition) inGuardRange(id uint32, position spatial.Point, space uint32, radius int32) bool {
+	return space == w.regionSpaces[w.guardRegion[id]] && w.guards[id].Position.Near(position, w.guardAggro[id].LeashRadius) &&
+		w.guardPosition(id).Near(position, radius)
 }
 
 func (w *spatialExpedition) guardLineClear(from, to spatial.Point) bool {
