@@ -63,3 +63,34 @@
 7. **重开恢复可重试状态，已提交结果继续生效。** 主线已认可一次性道具交付，Boss 重开保留领取资格、期限、回执和下一次刷新时刻。已确认的谜题复位沿用同一规则，机关允许重新关闭时，交互和过门需要核对当前机关状态。[共用保留规则](COMMON_RULES.md#数据归属与保留) · [谜题复位](WORLDS.md#谜题与复位)
 
 待补的服务端实现和验收见[最新差异](../server/REQUIREMENTS_GAPS.md#规则确认后的实现差异)。
+
+## 待合并的服务端规则
+
+以 `0e8acb5` 的现行需求、玩家入口和负责判定或写入的源码为准。有两条以上现有路径重复承担同一条已确认的规则，且收拢后可用现有玩法场景验收的，列为实施项。本节的证据来自静态核对，验收条件用于后续实现。首发的服务端差异和待定内容见[核对清单](../server/REQUIREMENTS_GAPS.md#规则确认后的实现差异)。
+
+| 条目 | 共用判定或用例 | 验收条件 |
+| --- | --- | --- |
+| 01 主世界归属与独处 | 主线、等级突破及改档共用主世界归属和无访客检查。主线与突破检查当前世界，改档检查这次涉及的所有主世界。既有席位查询已涵盖当前访问范围内的附属地图、预留和仍可接回的席位。进入主线后暂停野外来访，由主线负责。[主线](../../server/game/main_quest.go#L16) · [突破与改档](../../server/game/player_world_level.go#L47) · [地图归属](../../server/game/scene/landing.go#L121) · [访客席位](../../server/platform/services/rooms/directory/authority_seats.go#L153) | 附属地图的有效访客席位能阻止相应操作，席位结束后可以重试。并发时先提交的野外来访席位阻止主线开始，先提交的主线开始阻止野外来访。家园按自己的访问档位开放。 |
+| 02 地图点位交互 | 扩展 Boss 和秘境已用的点位检查，让采集、宝箱、机关、任务的主动交互及适用的传送入口共用存活、空间、范围和通路判定。调用方提供当前角色观测、地图和机关状态，各玩法仍负责角色权限、前置条件和奖励。过门使用最终位姿核对，区域到达目标按区域条件完成。[共用入口](../../server/game/exploration_interaction.go#L17) · [采集和宝箱](../../server/game/exploration_collections.go#L104) · [机关](../../server/game/world_objects.go) · [任务](../../server/game/quest_http.go#L668) · [传送](../../server/game/exploration_rooms.go#L108) | 同空间附近可以交互，隔层、越界、隔墙及关闭的门按各点位配置拒绝。已有成功回执可重读。机关允许复位时，交互与过门依据当前机关修订。 |
+| 03 Boss 与秘境兑换 | 两边各自编排体力扣减、库存或货币扣费及奖励交付。共用兑换命令接收已授权的资产写入口和原事务，形成一次交付。Boss 的最后一人领取与刷新时刻由探索更新；秘境额度和领奖回执由秘境更新。商城的 `uint64` 扣款有独立入口。[Boss](../../server/game/exploration/boss_store.go#L139) · [秘境](../../server/game/dungeons/rewards.go#L122) · [商城扣款](../../server/platform/services/economy/assets/debit_currency.go#L7) | 覆盖免费、混合费用、体力或库存不足、溢出邮寄、重复及并发领取。任何一步失败时，费用、交付、领取次数和刷新时刻一起回滚。 |
+| 04 开放时段 | 成就、秘境和商城共用开始时刻有效、截止时刻起结束的判定，并统一配置时间段的基本校验。成就以行为发生时间为准，秘境以对应入场决策时间为准，商城以兑换时点为准。成就已达成的领取权、秘境已确认入场的加载与清场期限由各自玩法处理。[成就](../../server/game/objectives/catalog.go#L132) · [秘境](../../server/game/dungeons/rules.go#L38) · [商城](../../server/game/shop/shop.go#L98) | 同一组回归覆盖恰好开始、恰好结束和各入口允许的无时间边界配置。活动按发生时间补记迟到的有效成就事件，截止前确认的秘境按规定继续。 |
+| 05 限时答复 | 来访审批的 20 秒写在平台 SQL，秘境邀请的 20 秒写在游戏建表默认值。将期限设为一份玩法规则，创建时传给各自存储命令，以数据库时间确定截止。来访按房主占名额，秘境按受邀者占名额。入场许可和秘境准备各有自己的时钟。[来访建请求](../../server/platform/services/rooms/admission/visit_requests.go#L60) · [秘境建邀请](../../server/game/dungeons/parties.go#L194) · [邀请默认值](../../server/game/migrations/00001_initial.sql#L285) | 并发只占一份同类名额，已有请求的重试沿用原期限。接受、拒绝或到期后可建立下一条。同一账号可分别参与符合条件的来访审批、秘境待答复。 |
+| 06 升级结算 | 角色、光锥和圣物已经共用经验换算、逐级金币与找零算法。角色和装备入口仍分别决定能否至少升一级、如何拿到最终金币和找零。将这些结果收成一份升级计算，到账与写入沿用各领域的事务。角色成功升级回血，装备入口处理被消耗的实例、槽位和属性变化。[角色](../../server/game/growth.go#L544) · [装备](../../server/game/growth_equipment.go#L331) · [已有计算](../../server/game/leveling/levels.go#L78) | 无法升级时保留材料和金币。核对跨级收费、保留经验、突破上限、向下找零和退还失败回滚。验证角色回血及装备生命上限变化分别使用各自规则。 |
+| 07 编队生命与操作时机 | 入场恢复、平面房和三维房各自遍历队伍找下一个存活角色。共用按编队顺序寻找的规则和操作资格，由房间把候选结果应用到实际身体。脱战修改的几条入口可共用战斗状态和动作门槛，换人、编队调整、养成与食物各走自己的限制。当前操控、退场受击、试用角色和场景阵亡结果都由对应玩法裁决。[入场时换人](../../server/game/formation_admission.go#L56) · [平面换人](../../server/game/native/formation_expedition.go#L246) · [三维换人](../../server/game/native/spatial_formation.go#L150) · [养成门槛](../../server/game/native/character_growth.go#L12) | 核对跳过倒下成员、绕回队首、全队倒下与仍在退场的身体。用同一套动作场景检查战斗中切人、拒绝改队或养成，以及允许使用太阳煎蛋。 |
+| 08 已提交状态的房间补投 | 任务和角色各自扫描待应用状态、尝试送达、按目标修订和宿主确认。复用现有周期任务，收拢选取和补投确认流程。领域负责版本、应用和退场动作。过图复制生命值前应用相关待送达结果。当前改出战名单先向房间确认，再写存档，应一并核对这条入口的事务失败结果。[任务补投](../../server/game/quest_room_projection.go#L53) · [角色补投](../../server/game/formation_projection.go#L57) · [改出战名单](../../server/game/formation_http.go#L86) | 注入持久化成功、首次通知失败、修订继续前进和宿主替换。旧通知不能确认更新版本，补发不能多扣道具。过图带上已确认的角色生命。另模拟改配队时房间接受、持久化失败，检查房间与存档最终收敛。 |
+
+有请求键的写入沿用共用回执口径。调用方确认身份、作用域和参数。同键同参返回原结果，同键异参拒绝。进度、相关资产、领域结果和成功回执在原事务提交。发生失败时检查事务回滚，已提交后的通知失败检查补投。[玩法回执](../../server/game/action_receipts_postgres_test.go) · [食物回执](../../server/game/food_postgres_test.go) · [资产交付](../../server/platform/services/economy/assets/delivery.go)
+
+### 逐模块核对
+
+| 领域 | 已共用的规则及本轮发现 |
+| --- | --- |
+| 账号与会话、玩家资料卡、好友 | 运营开通复用玩家初始化钩子，公开和本人角色详情复用角色描述，好友和来访共用联网解锁等级及平台关系。来访收到申请的规则见 05，当前账号授权沿用平台写入口。[装配](../../server/cmd/astra/main.go) · [角色展示](../../server/game/player_profiles.go#L34) · [联网解锁](../../server/game/player_social.go#L23) |
+| 场景、续玩与来访 | 场景模块已有世界落点、过图抵达确认及换设备重绑。来访、秘境与复活按各自原因确定落点。独处门槛与待答复见 01、05。[落点](../../server/game/scene/landing.go) · [抵达与接管](../../server/game/scene/arrival.go) |
+| 玩家与世界等级、角色养成、角色装备 | 统一发玩家经验及处理满级溢出，角色和光锥共用突破门槛。配装展示与战斗入场共用角色属性计算。尚可收独处检查、升级结算与战斗内操作门槛，见 01、06、07。[等级](../../server/game/player_world_level.go) · [成长](../../server/game/growth.go) · [角色计算](../../server/game/growth_rules.go) |
+| 常用配队、实时战斗与角色生命 | 常用与秘境队伍加载自有角色使用同一个属性入口，食物与养成共用阵容修订及投递。可继续收存活次序、脱战门槛及房间补投，见 07、08。[入场与自有角色](../../server/game/formation_admission.go) · [角色投递](../../server/game/formation_projection.go) |
+| 世界、地图与探索 | 普通怪素材与 Boss 奖励使用同一次击杀的主世界名单，场景采集和地面拾取已共用整份库存入账，不同玩法各自保存成功状态。点位、兑换和独处见 01、02、03。[战果名单](../../server/game/exploration/guard_rewards.go) · [采集](../../server/game/exploration_collections.go) · [拾取](../../server/game/exploration/loot_store.go#L229) |
+| 任务、秘境 | 已共用限制活动名额、秘境入场核对、队伍解析和任务秘境的挑战结果。点位、兑换、排期、答复和房间补投见 02、03、04、05、08，主线与突破见 01。[活动名额](../../server/game/activity_admission.go) · [秘境准入](../../server/game/dungeon_access.go) · [秘境编队](../../server/game/dungeon_lineups.go) |
+| 成就与通行证目标 | 权威事件共用持久计数和去重，击杀结果已经交给任务、好感与成就按各自资格计算。已定的开放时段可收为 04，通行证赛季与奖励随活动定义。[击杀处理](../../server/game/quest_defeats.go) · [统计](../../server/game/objectives/statistics.go) |
+| 背包、邮件、领奖体力、商城 | 库存、流水、整份奖励、溢出邮件及附件领取已有共同资产实现，Boss 和秘境使用同一账号体力。重复集中在可组合的兑换结算和开放时间，见 03、04。[资产交付](../../server/platform/services/economy/assets/delivery.go) · [体力](../../server/game/stamina/stamina.go) · [商城](../../server/game/shop/shop.go) |
+| 家园 | 沿用场景来访、资产、好感经验和已解锁资料的接口。家具来源及来访结束时的转赠由家园维护。复用点位检查时用家园自己的交互条件，开放按已确认的版本计划。[家园](HOME.md) · [家具](../../server/game/home/furniture.go) |
