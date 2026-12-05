@@ -47,7 +47,7 @@ func (s *Service) recordQuestOrigin(ctx context.Context, tx *sql.Tx, account str
 	}
 	cursor.Origin = &QuestLanding{Mode: save.ResumeMap, Position: point}
 	if !cursor.Origin.valid(s.layouts) {
-		cursor.Origin = &QuestLanding{Mode: save.WorldMode, Position: save.SafePosition}
+		cursor.Origin = &QuestLanding{Mode: save.SafeMap, Position: save.SafePosition}
 	}
 	raw, err := json.Marshal(cursor.Origin)
 	if err != nil {
@@ -78,8 +78,16 @@ func (s *Service) stageQuestLanding(ctx context.Context, tx *sql.Tx, account str
 	if err != nil {
 		return err
 	}
-	if !landing.valid(s.layouts) {
-		landing = &QuestLanding{Mode: world.Mode, Position: world.SafePosition}
+	clear, err := s.worldLandingClear(ctx, tx, world.ID, landing.Mode, landing.Position)
+	if err != nil {
+		return err
+	}
+	if !clear {
+		fallback, err := s.safeWorldLanding(ctx, tx, world)
+		if err != nil {
+			return err
+		}
+		landing = &fallback
 	}
 	receipt := questLandingReceipt{QuestLanding: *landing, SourceRoom: member.ID, SourceRevision: member.Actor.MotionRevision}
 	raw, err := json.Marshal(receipt)

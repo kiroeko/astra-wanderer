@@ -18,9 +18,9 @@
 | 子单元 | 验收状态与证据 |
 | --- | --- |
 | [开始游戏的入口名称](../requirements/REVIEW.md#开始游戏的入口名称) | 客户端。游戏开始按钮文案。 |
-| [大世界 Boss 战退出后的落点](../requirements/REVIEW.md#大世界-boss-战退出后的落点) | 待核对。 |
-| [安全点的记录条件](../requirements/REVIEW.md#安全点的记录条件) | 待核对。 |
-| [重新入场的安全落点](../requirements/REVIEW.md#重新入场的安全落点) | 待核对。 |
+| [大世界 Boss 战退出后的落点](../requirements/REVIEW.md#大世界-boss-战退出后的落点) | 已修正。真实 PostgreSQL `TestPostgresWorldSafetyFollowsEachVisitorAndBossExit` 验证 Boss 战的权威退场快照选择上次安全的副地图坐标。随 Boss 刷新联测复核完整退场。 |
+| [安全点的记录条件](../requirements/REVIEW.md#安全点的记录条件) | 已修正。`TestPostgresWorldSafetyFollowsEachVisitorAndBossExit` 核对受威胁的位置不会覆盖记录；双宿主 `TestPostgresDungeonPartyAdmissionAndReturn` 核对过图入场时房主及访客各自写入入口。 |
+| [重新入场的安全落点](../requirements/REVIEW.md#重新入场的安全落点) | 已修正。从安全点、可用信标到世界起点逐级验证。真实 PostgreSQL `TestPostgresPlayerSafeReturnPersistsDefeatedFormation` 核对保存位置及安全点优先；`TestPostgresPersistentWorldScopesRoundTrip` 核对安全点与地图键归档。 |
 | [从他人世界返回自己主世界的位置](../requirements/REVIEW.md#从他人世界返回自己主世界的位置) | 待核对。 |
 | [主线进入秘境前的存档进度](../requirements/REVIEW.md#主线进入秘境前的存档进度) | 原已有入场前节点和权威结算边界。真实 PostgreSQL＋GNS `TestPostgresSpatialDungeonEntryAndClear/quest_clear_reward` 从主线交互进入，超时后从同一节点开启新场，凭据和奖励在权威通关时才结算。 |
 | [主线和支线的任务场景续玩](../requirements/REVIEW.md#主线和支线的任务场景续玩) | 已修正支线退出游戏时被结束参与的路径。真实 PostgreSQL＋GNS `TestPostgresSpatialDungeonEntryAndClear/side_dialogue_resume_and_exit` 验证原席短时重连和原席释放后正常续玩都保留同一个任务场景；主线节点另由 `quest_clear_reward`、`TestPostgresQuestMainExplicitRestart` 验证。 |

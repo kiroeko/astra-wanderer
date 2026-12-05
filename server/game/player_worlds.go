@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -17,18 +18,21 @@ import (
 type MainWorld struct {
 	ID           string                  `json:"world_id"`
 	Mode         string                  `json:"mode"`
+	SafeMap      string                  `json:"safe_map"`
 	SafePosition worlds.PersonalPosition `json:"safe_position"`
 	RevivalMap   string                  `json:"revival_map,omitempty"`
 	RevivalPoint string                  `json:"revival_point,omitempty"`
 }
 
-const mainWorlds = `SELECT w.id,w.mode_key,home.safe_x,home.safe_y,home.safe_z,
+const ownerSafePointJoin = ` JOIN player_world_safe_points safe ON safe.world_id=w.id AND safe.account_id=w.owner_id`
+
+const mainWorlds = `SELECT w.id,w.mode_key,safe.map_key,safe.x,safe.y,safe.z,
 	COALESCE(beacon.map_key,''),COALESCE(beacon.point_key,'')
-	FROM player_main_worlds home JOIN world_states w ON w.id=home.world_id` + latestBeaconJoin + ` WHERE w.owner_id=$1`
+	FROM player_main_worlds home JOIN world_states w ON w.id=home.world_id` + ownerSafePointJoin + latestBeaconJoin + ` WHERE w.owner_id=$1`
 
 func scanMainWorld(row interface{ Scan(...any) error }) (MainWorld, error) {
 	var world MainWorld
-	err := row.Scan(&world.ID, &world.Mode, &world.SafePosition.X, &world.SafePosition.Y, &world.SafePosition.Z, &world.RevivalMap, &world.RevivalPoint)
+	err := row.Scan(&world.ID, &world.Mode, &world.SafeMap, &world.SafePosition.X, &world.SafePosition.Y, &world.SafePosition.Z, &world.RevivalMap, &world.RevivalPoint)
 	return world, err
 }
 
@@ -46,9 +50,78 @@ func unlockMainWorld(ctx context.Context, tx *sql.Tx, account, mode string, spaw
 	if err != nil {
 		return worlds.Snapshot{}, worlds.StateError(err)
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO player_main_worlds (world_id,safe_x,safe_y,safe_z)
-		VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, world.ID, spawn.X, spawn.Y, spawn.Z)
+	_, err = tx.ExecContext(ctx, `INSERT INTO player_main_worlds (world_id) VALUES ($1) ON CONFLICT DO NOTHING`, world.ID)
+	if err == nil {
+		_, err = tx.ExecContext(ctx, `INSERT INTO player_world_safe_points (world_id,account_id,map_key,x,y,z)
+			VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, world.ID, account, mode, spawn.X, spawn.Y, spawn.Z)
+	}
 	return world, err
+}
+
+func writeWorldSafePoint(ctx context.Context, tx *sql.Tx, world, account, mode string, point worlds.PersonalPosition) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO player_world_safe_points (world_id,account_id,map_key,x,y,z)
+		VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (world_id,account_id) DO UPDATE SET
+		map_key=EXCLUDED.map_key,x=EXCLUDED.x,y=EXCLUDED.y,z=EXCLUDED.z
+		WHERE (player_world_safe_points.map_key,player_world_safe_points.x,player_world_safe_points.y,player_world_safe_points.z)
+		IS DISTINCT FROM (EXCLUDED.map_key,EXCLUDED.x,EXCLUDED.y,EXCLUDED.z)`, world, account, mode, point.X, point.Y, point.Z)
+	return err
+}
+
+func (s *Service) worldLandingClear(ctx context.Context, db worldStateReader, world, mode string, point worlds.PersonalPosition) (bool, error) {
+	layout := s.layouts[mode]
+	if layout == nil || layout.Home || layout.Dungeon != nil {
+		return false, nil
+	}
+	if layout.Spatial != nil {
+		var opened map[string]bool
+		if layout.HasSpatialDoors() {
+			var err error
+			opened, err = readOpenMechanisms(ctx, db, world, mode)
+			if err != nil {
+				return false, err
+			}
+		}
+		return layout.SpatialLandingClear(spatial.Point(point), opened), nil
+	}
+	catalog, err := layout.CollisionCatalog()
+	if err != nil {
+		return false, err
+	}
+	var opened map[string]bool
+	if catalog.HasPuzzleDoors() {
+		opened, err = readOpenMechanisms(ctx, db, world, mode)
+		if err != nil {
+			return false, err
+		}
+	}
+	return point.Y == 0 && catalog.WalkableWithDoors(0, exploration.Point{X: point.X, Z: point.Z}, opened), nil
+}
+
+func (s *Service) inMainWorldMap(root, mode string) bool {
+	layout := s.layouts[mode]
+	return layout != nil && !layout.Home && layout.Dungeon == nil && (mode == root || layout.Parent == root)
+}
+
+func (s *Service) safeWorldLanding(ctx context.Context, db worldStateReader, world MainWorld) (QuestLanding, error) {
+	if s.inMainWorldMap(world.Mode, world.SafeMap) {
+		clear, err := s.worldLandingClear(ctx, db, world.ID, world.SafeMap, world.SafePosition)
+		if err != nil || clear {
+			return QuestLanding{Mode: world.SafeMap, Position: world.SafePosition}, err
+		}
+	}
+	if s.inMainWorldMap(world.Mode, world.RevivalMap) {
+		if point, found := s.layouts[world.RevivalMap].Revival(world.RevivalPoint); found {
+			position := worlds.PersonalPosition(point.SpatialPoint())
+			clear, err := s.worldLandingClear(ctx, db, world.ID, world.RevivalMap, position)
+			if err != nil || clear {
+				return QuestLanding{Mode: world.RevivalMap, Position: position}, err
+			}
+		}
+	}
+	if layout := s.layouts[world.Mode]; layout != nil {
+		return QuestLanding{Mode: world.Mode, Position: mapStart(layout)}, nil
+	}
+	return QuestLanding{}, postgres.ErrNotFound
 }
 
 func mapStart(layout *exploration.Layout) worlds.PersonalPosition {

@@ -182,8 +182,11 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 				return worlds.Snapshot{}, err
 			}
 			spawn := sourceLayout.Spatial.Camp
-			_, err = tx.ExecContext(ctx, "INSERT INTO player_main_worlds (world_id,safe_x,safe_y,safe_z) VALUES ($1,$2,$3,$4)",
-				world.ID, spawn.X, spawn.Y, spawn.Z)
+			_, err = tx.ExecContext(ctx, "INSERT INTO player_main_worlds (world_id) VALUES ($1)", world.ID)
+			if err == nil {
+				_, err = tx.ExecContext(ctx, `INSERT INTO player_world_safe_points (world_id,account_id,map_key,x,y,z)
+					VALUES ($1,$2,$3,$4,$5,$6)`, world.ID, owner.session.ID, sourceLayout.Key, spawn.X, spawn.Y, spawn.Z)
+			}
 			return world, err
 		})
 		if err != nil {

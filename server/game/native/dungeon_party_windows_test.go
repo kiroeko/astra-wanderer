@@ -167,6 +167,15 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 	request(http.MethodPost, portal, guest.AccessToken, "to-hall-guest", guestInput, &guestHall, http.StatusOK)
 	joinCampaignFixture(t, ctx, client, hall, nil)
 	joinCampaignFixture(t, ctx, client, guestHall, nil)
+	if !lateEntry && !ownerLeaves {
+		awaitRecovery(t, ctx, func() bool {
+			var count int
+			err := store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM player_world_safe_points
+				WHERE world_id=$1 AND map_key='entry-hall' AND x=0 AND account_id=ANY($2::varchar[])`,
+				ownerSave.WorldID, []string{owner.ID, guest.ID}).Scan(&count)
+			return err == nil && count == 2
+		})
+	}
 
 	var badge string
 	equipment := "/v1/characters/" + guestSave.ProtagonistID + "/growth/equipment"

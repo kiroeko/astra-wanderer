@@ -179,7 +179,7 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 		if err := worlds.WritePersonalPosition(ctx, tx, unlocked.ID, profile.ID, island, safe); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE player_main_worlds SET safe_x=$2,safe_z=$3 WHERE world_id=$1`, unlocked.ID, safe.X, safe.Z); err != nil {
+		if err := writeWorldSafePoint(ctx, tx, unlocked.ID, account, island, safe); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO exploration_collection_states (world_id,map_key,node_key,generation,available_at)

@@ -1,11 +1,19 @@
 -- +goose Up
 
 CREATE TABLE player_main_worlds (
-    world_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES world_states(id) ON DELETE CASCADE,
-    safe_x INTEGER NOT NULL,
-    safe_y INTEGER NOT NULL,
-    safe_z INTEGER NOT NULL
+    world_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES world_states(id) ON DELETE CASCADE
 );
+
+CREATE TABLE player_world_safe_points (
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_main_worlds(world_id) ON DELETE CASCADE,
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    map_key VARCHAR(64) COLLATE "C" NOT NULL,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    z INTEGER NOT NULL,
+    PRIMARY KEY (world_id,account_id)
+);
+CREATE INDEX player_world_safe_points_account ON player_world_safe_points (account_id);
 
 CREATE TABLE player_saves (
     account_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,

@@ -26,7 +26,7 @@ func (s *Service) hasCampaignVitals(room directory.RoomView) bool {
 // SavePlayerActor records only authority-approved actor data. A separate safe
 // point survives progress in child maps, private tasks and visitor worlds.
 func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room directory.RoomView,
-	profile characters.Profile, actor netcode.ActorState, _ bool) error {
+	profile characters.Profile, actor netcode.ActorState, departing bool) error {
 	save, err := readPlayerSave(ctx, tx, profile.AccountID)
 	if postgres.IsMissing(err) {
 		return nil
@@ -43,16 +43,17 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 	if err != nil {
 		return err
 	}
-	home, err := readMainWorld(ctx, tx, profile.AccountID, room.WorldID)
+	home, err := readMainWorld(ctx, tx, room.Owner, room.WorldID)
 	if err != nil && !postgres.IsMissing(err) {
 		return err
 	}
-	if home.ID != "" {
+	if home.ID != "" && room.Owner == profile.AccountID {
 		save.WorldID, save.WorldMode, save.SafePosition = home.ID, home.Mode, home.SafePosition
+		save.SafeMap = home.SafeMap
 	}
 	layout := s.layouts[room.Mode]
-	ownPermanent := room.Personal && layout != nil && home.ID != "" && (room.Mode == home.Mode || layout.Parent == home.Mode)
-	ownMain := ownPermanent && room.Mode == home.Mode
+	permanent := room.Personal && layout != nil && !layout.Home && home.ID != "" && (room.Mode == home.Mode || layout.Parent == home.Mode)
+	ownPermanent := permanent && room.Owner == profile.AccountID
 	resumeMap := save.WorldMode
 	if ownPermanent {
 		resumeMap = room.Mode
@@ -60,10 +61,10 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 	point := exploration.Point{X: actor.X, Z: actor.Z}
 	fighter := combat.ReadView(actor)
 	active := save.ResumeCharacterID
+	var formation combat.FormationProgress
 	if s.hasCampaignVitals(room) && fighter.GetMaxHealth() > 0 {
 		active = profile.ID
 		if len(actor.SeatData) != 0 {
-			var formation combat.FormationProgress
 			if err := json.Unmarshal(actor.SeatData, &formation); err != nil {
 				return err
 			}
@@ -95,11 +96,20 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 		} else if err := saveCharacterHealth(ctx, tx, profile.AccountID, active, fighter.GetHealth()); err != nil {
 			return err
 		}
-		if ownMain && save.questLanding == nil && fighter.GetHealth() > 0 && (layout.Spatial == nil && layout.SafeToReturn(point) ||
-			layout.Spatial != nil && layout.SafeToReturnSpatial(spatial.Point{X: actor.X, Y: actor.Y, Z: actor.Z})) {
-			if _, err := tx.ExecContext(ctx, `UPDATE player_main_worlds SET safe_x=$2,safe_y=$3,safe_z=$4
-				WHERE world_id=$1 AND (safe_x,safe_y,safe_z) IS DISTINCT FROM ($2,$3,$4)`, home.ID, actor.X, actor.Y, actor.Z); err != nil {
-				return err
+		if permanent && save.questLanding == nil && fighter.GetHealth() > 0 && !formation.Threatened {
+			position := worlds.PersonalPosition{X: point.X, Y: actor.Y, Z: point.Z}
+			knownSafe := formation.ID != "" || layout.Spatial == nil && layout.SafeToReturn(point) ||
+				layout.Spatial != nil && layout.SafeToReturnSpatial(spatial.Point(position))
+			if knownSafe {
+				clear, err := s.worldLandingClear(ctx, tx, home.ID, room.Mode, position)
+				if err != nil {
+					return err
+				}
+				if clear {
+					if err := writeWorldSafePoint(ctx, tx, home.ID, profile.AccountID, room.Mode, position); err != nil {
+						return err
+					}
+				}
 			}
 		}
 	}
@@ -118,10 +128,11 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 			}
 		}
 	}
+	away := !ownPermanent || departing && formation.BossEncounter
 	_, err = tx.ExecContext(ctx, `UPDATE player_saves SET resume_character_id=$2::varchar,away=$3,world_id=$4::varchar,resume_map_key=$5::varchar
 		WHERE account_id=$1 AND (resume_character_id,away,world_id,resume_map_key)
 			IS DISTINCT FROM ($2::varchar,$3,$4::varchar,$5::varchar)`,
-		profile.AccountID, active, !ownPermanent, save.WorldID, resumeMap)
+		profile.AccountID, active, away, save.WorldID, resumeMap)
 	return err
 }
 
@@ -186,49 +197,28 @@ func (s *Service) restorePlayerActor(ctx context.Context, room directory.RoomVie
 			restore.Spawn = &combat.SpawnPosition{X: landing.Position.X, Z: landing.Position.Z}
 			restore.SpawnY = landing.Position.Y
 		}
-		returning := home.ID == save.WorldID && save.Away
-		if layout.Spatial != nil {
-			var opened map[string]bool
-			if layout.HasSpatialDoors() {
-				opened, err = readOpenMechanisms(ctx, s.Store.DB(), room.WorldID, room.Mode)
-				if err != nil {
-					return nil, err
-				}
-			}
-			var point spatial.Point
-			if restore.Spawn != nil {
-				point = spatial.Point{X: restore.Spawn.X, Y: restore.SpawnY, Z: restore.Spawn.Z}
-			}
-			if home.Mode == room.Mode && returning || restore.Spawn == nil || !layout.SpatialLandingClear(point, opened) {
-				point = layout.Spatial.Camp
-				if candidate := spatial.Point(home.SafePosition); home.Mode == room.Mode && layout.SafeToReturnSpatial(candidate) {
-					point = candidate
-				}
-				restore.Spawn, restore.SpawnY = &combat.SpawnPosition{X: point.X, Z: point.Z}, point.Y
-			}
-			return json.Marshal(restore)
-		}
-		catalog, err := layout.CollisionCatalog()
-		if err != nil {
-			return nil, err
-		}
-		var opened map[string]bool
-		if catalog.HasPuzzleDoors() {
-			opened, err = readOpenMechanisms(ctx, s.Store.DB(), room.WorldID, room.Mode)
+		clear := false
+		if restore.Spawn != nil {
+			position := worlds.PersonalPosition{X: restore.Spawn.X, Y: restore.SpawnY, Z: restore.Spawn.Z}
+			clear, err = s.worldLandingClear(ctx, s.Store.DB(), room.WorldID, room.Mode, position)
 			if err != nil {
 				return nil, err
 			}
 		}
-		validSpawn := restore.Spawn != nil && catalog.WalkableWithDoors(0, *restore.Spawn, opened)
-		if home.Mode == room.Mode && returning || !validSpawn {
-			fallback := layout.Camp
-			if home.Mode == room.Mode {
-				candidate := exploration.Point{X: home.SafePosition.X, Z: home.SafePosition.Z}
-				if catalog.WalkableWithDoors(0, candidate, opened) {
-					fallback = candidate
-				}
+		returning := home.ID == save.WorldID && (save.Away || save.ResumeMap != room.Mode) && save.questLanding == nil
+		if !clear || returning {
+			landing, err := s.safeWorldLanding(ctx, s.Store.DB(), home)
+			if err != nil {
+				return nil, err
 			}
-			restore.Spawn, restore.SpawnY = &fallback, 0
+			if landing.Mode == room.Mode {
+				restore.Spawn = &combat.SpawnPosition{X: landing.Position.X, Z: landing.Position.Z}
+				restore.SpawnY = landing.Position.Y
+			} else if !clear {
+				start := mapStart(layout)
+				restore.Spawn = &combat.SpawnPosition{X: start.X, Z: start.Z}
+				restore.SpawnY = start.Y
+			}
 		}
 	}
 	return json.Marshal(restore)

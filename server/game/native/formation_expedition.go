@@ -432,6 +432,7 @@ func (w *formationExpedition) projectFormation(frame *netcode.Frame) {
 		}
 		if index, found := indices[form.Fighters[form.Active].Actor]; found {
 			actor := &frame.Actors[index]
+			progress.Threatened, progress.BossEncounter = w.explorationThreat(seat, *actor)
 			if progress.Health[form.Active] == 0 && !progress.AllDefeated() {
 				view := combat.ReadView(*actor)
 				view.AwaitingFormationSwitch = true
@@ -463,6 +464,29 @@ func (w *formationExpedition) projectFormation(frame *netcode.Frame) {
 			}
 		}
 	}
+}
+
+func (w *formationExpedition) explorationThreat(seat netcode.ActorID, actor netcode.ActorState) (threatened, boss bool) {
+	if w.dungeon != nil || w.layout.Home {
+		return false, false
+	}
+	point := exploration.Point{X: actor.X, Z: actor.Z}
+	_, protected := w.layout.RevivalAt(point)
+	reach := int64(w.layout.DetectionRange)
+	for _, npc := range w.npcs[:w.last.npcCount] {
+		if npc.fighter.health <= 0 {
+			continue
+		}
+		x, z := int64(npc.fighter.x)-int64(actor.X), int64(npc.fighter.z)-int64(actor.Z)
+		near := !protected && x*x+z*z <= reach*reach
+		threatened = threatened || near
+		guard := w.actorID(npc.code)
+		if w.layout.IsWorldBoss(guard) {
+			_, contributed := w.hits[guard][seat]
+			boss = boss || near || contributed
+		}
+	}
+	return threatened || boss, boss
 }
 
 func (w *formationExpedition) addressSeat(actor netcode.ActorID) netcode.ActorID {

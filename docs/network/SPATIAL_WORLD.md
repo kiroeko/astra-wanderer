@@ -42,7 +42,7 @@
 
 `world_objects` 的 `height` 给出交互点高度，`opens_volume` 用 `min` 和 `max` 的 XYZ 配置共享机关关闭时的阻挡体积。激活的修订与机关回执在同一事务写入个人世界。宿主在下一个收到该修订的 tick 同时更新共享判定和可见状态。地图描述的 `mechanism_locations` 提供按机关键索引的 XYZ 放置位置，已有 `world_objects.graph` 同步活跃状态。机关规则、收集点前置条件和任务解锁都使用同一个世界存档。
 
-`revival_points[].height` 设置三维信标高度。范围内无法受到驻守怪物的攻击，房主的最近信标由解锁或到访记录确定。团灭后按该世界的最近可用信标确认复活，必要时通过此世界的附属地图交接。`spatial_safe_returns` 用三个轴的 `min` 和 `max` 声明可记为安全落点的体积。房主在主地图存活时，服务端可把落在这些体积内的权威位置写为最近安全点。从临时场景续玩时重查该点，仍满足配置才使用，营地是最后的兜底。[世界存档与接口](../server/PLAYER_WORLDS.md) · [真实 PostgreSQL 和 GNS 用例](../../server/game/native/spatial_campaign_windows_test.go)
+`revival_points[].height` 设置三维信标高度。安全点按玩家、主世界保存地图键与 XYZ。房主与访客都用房间提交的角色位置记录安全点，条件包括存活、当前地图落点可用、附近怪物无法攻击该角色。普通过图后，宿主在目标角色的首个检查点写入到达的位置。续玩要使用安全落点时，先重验记录的地图与坐标，再尝试信标和世界起点。[世界存档与接口](../server/PLAYER_WORLDS.md) · [同世界过图联测](../../server/game/native/dungeon_party_windows_test.go)
 
 ## 地形细节与距离雾
 

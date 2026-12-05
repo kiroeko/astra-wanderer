@@ -186,6 +186,7 @@ func (w *spatialExpedition) appendSeatActors(actors []netcode.ActorState, id net
 	progress := combat.FormationProgress{ID: f.ID, Revision: f.Revision, Active: f.Bodies[f.Active].ID,
 		Slots: make([]string, 0, len(f.Bodies)), Health: make(map[string]int32, len(f.Bodies)+len(f.Benched)),
 		Dungeon: w.state.Dungeon.view(w.layout.Dungeon, !seat.alive())}
+	progress.Threatened, progress.BossEncounter = w.spatialExplorationThreat(id, seat)
 	addProgress := func(body *spatialFormationBody) {
 		progress.Health[body.ID] = body.Health
 	}

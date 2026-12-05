@@ -52,7 +52,8 @@ func CheckSchema(ctx context.Context, store GameplayPersistence) error {
 		return fmt.Errorf("game schema version %v, expected 1", version)
 	}
 	for _, table := range []struct{ name, columns string }{
-		{"player_main_worlds", "world_id, safe_x, safe_y, safe_z"},
+		{"player_main_worlds", "world_id"},
+		{"player_world_safe_points", "world_id, account_id, map_key, x, y, z"},
 		{"player_saves", "account_id, protagonist_id, world_id, world_level, world_level_revision, unlocked_world_level, player_experience, overflow_experience, world_change_after, resume_character_id, resume_map_key, away, quest_revision, quest_landing"},
 		{"player_profiles", "account_id, avatar, background, frame, title, signature, birth_month, birth_day"},
 		{"player_profile_unlocks", "account_id, kind, item_key"},

@@ -75,6 +75,8 @@ type ActorCheckpoint struct {
 	state atomic.Pointer[ActorState]
 }
 
+func (c *ActorCheckpoint) Ready() bool { return c.state.Load() != nil }
+
 func (c *ActorCheckpoint) Latest() (ActorState, bool) {
 	state := c.state.Load()
 	if state == nil {

@@ -415,7 +415,7 @@ func (r *Rooms) beginPassage(ctx context.Context, source placement, destination 
 	if mode.Checkpoint != nil || mode.SaveActor != nil {
 		targetAdmission.Checkpoint = new(netcode.ActorCheckpoint)
 		progress = &characterProgress{character: profile, actor: targetAdmission.Checkpoint, capture: mode.Checkpoint,
-			save: mode.SaveActor, view: destination, nextSave: time.Now().Add(checkpointInterval)}
+			save: mode.SaveActor, view: destination}
 		if destination.Personal {
 			progress.worldID, progress.modeKey = destination.WorldID, mode.Key
 		}

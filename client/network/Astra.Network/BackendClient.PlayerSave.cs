@@ -7,7 +7,7 @@ public sealed record BackendPlayerSave(string ProtagonistId, string WorldId, str
     bool Away, int? Health, string? RevivalPoint, BackendQuest? RequiredQuest,
     BackendQuest[]? ActiveQuests, BackendQuestDialogue? Dialogue, BackendQuest? MainQuest = null,
     long PlayerExperience = 0, int PlayerLevel = 1, int UnlockedWorldLevel = 1, DateTimeOffset? WorldChangeAfter = null,
-    string? RevivalMap = null);
+    string? RevivalMap = null, string SafeMap = "");
 
 public sealed record BackendWorldProgress(long PlayerExperience, int PlayerLevel, int WorldLevel,
     int UnlockedWorldLevel, DateTimeOffset? WorldChangeAfter);
@@ -15,7 +15,7 @@ public sealed record BackendWorldProgress(long PlayerExperience, int PlayerLevel
 public sealed record BackendQuestDialogue(string Quest, string Step, string Mode, string Scene, string Node);
 public sealed record BackendSaveEntry(BackendGrant Grant, BackendQuestDialogue? Dialogue);
 public sealed record BackendMainWorld(string WorldId, string Mode, BackendPlayerPosition SafePosition, string? RevivalPoint,
-    string? RevivalMap = null);
+    string? RevivalMap = null, string SafeMap = "");
 
 public sealed record BackendQuest(string Key, string Name, string Kind, string Status, BackendQuestStep? Current,
     bool Playing, bool Required, bool Abandonable, string? RoomVariant, string? Appearance,

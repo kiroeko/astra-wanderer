@@ -129,6 +129,27 @@ type spatialGuardTarget struct {
 	space    uint32
 }
 
+func (w *spatialExpedition) spatialExplorationThreat(id netcode.ActorID, seat *spatialSeat) (threatened, boss bool) {
+	if w.state.Dungeon != nil || w.layout.Home {
+		return false, false
+	}
+	targets := []spatialGuardTarget{{body: seat.fighter(), seat: seat, position: seat.Position, space: seat.Space}}
+	for guard := range w.active {
+		tuning := w.guardCombat[guard]
+		if w.health(guard) <= 0 {
+			continue
+		}
+		point := w.guards[guard].Position
+		volume := spatial.Between(point, point.Add(spatial.Point{Y: w.mapDef.Body.Height})).Expand(tuning.Range, 0, tuning.Range)
+		near := tuning.Damage != 0 && tuning.Range != 0 && closestSpatialGuardTarget(w, targets, point, volume, w.regionSpaces[w.guardRegion[guard]]) != nil
+		threatened = threatened || near
+		if w.layout.IsWorldBoss(spatialGuardBase + netcode.ActorID(guard)) {
+			boss = boss || near || slices.Contains(w.state.GuardContributors[guard], id)
+		}
+	}
+	return threatened || boss, boss
+}
+
 func (w *spatialExpedition) strikeSpatialGuards(frame *netcode.Frame) {
 	if len(w.active) == 0 {
 		return

@@ -332,3 +332,60 @@ func TestPostgresPlayerSafeReturnPersistsDefeatedFormation(t *testing.T) {
 		t.Fatalf("a defeated player must keep the original map and beacon until confirming: %+v", save)
 	}
 }
+
+func TestPostgresWorldSafetyFollowsEachVisitorAndBossExit(t *testing.T) {
+	store := testStore(t)
+	s, host, save := progressionFixture(t, store)
+	_, guest, own := progressionFixture(t, store)
+	ctx := t.Context()
+	room := directory.RoomView{ID: "child", WorldID: save.WorldID, Owner: host.AccountID,
+		CreateRoom: directory.CreateRoom{Mode: "forest-chamber", Personal: true}}
+	checkpoint := func(profile characters.Profile, point worlds.PersonalPosition, threatened, boss, leaving bool) {
+		t.Helper()
+		state := combat.FormationProgress{ID: "formation", Active: profile.ID, Slots: []string{profile.ID},
+			Health: map[string]int32{profile.ID: 80}, Threatened: threatened, BossEncounter: boss}
+		actual, err := readFormation(ctx, store.DB(), profile.AccountID, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		state.ID = actual.ID
+		raw, _ := json.Marshal(state)
+		actor := combat.WithView(netcode.ActorState{ID: 1, X: point.X, Z: point.Z, SeatData: raw},
+			&combat.View{CharacterId: profile.ID, Health: 80, MaxHealth: 200})
+		_, err = postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
+			if err := worlds.WritePersonalPosition(ctx, tx, room.WorldID, profile.ID, room.Mode, point); err != nil {
+				return struct{}{}, err
+			}
+			return struct{}{}, s.SavePlayerActor(ctx, tx, room, profile, actor, leaving)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	hostPoint := worlds.PersonalPosition{X: 800, Z: 700}
+	guestPoint := worlds.PersonalPosition{X: 650, Z: 650}
+	checkpoint(host, hostPoint, false, false, false)
+	checkpoint(guest, guestPoint, false, false, false)
+	checkpoint(guest, worlds.PersonalPosition{X: 700, Z: 600}, true, false, false)
+	checkpoint(host, worlds.PersonalPosition{X: 700, Z: 630}, true, true, true)
+	for _, want := range []struct {
+		account string
+		point   worlds.PersonalPosition
+	}{{host.AccountID, hostPoint}, {guest.AccountID, guestPoint}} {
+		var mapKey string
+		var point worlds.PersonalPosition
+		err := store.DB().QueryRowContext(ctx, `SELECT map_key,x,y,z FROM player_world_safe_points WHERE world_id=$1 AND account_id=$2`,
+			save.WorldID, want.account).Scan(&mapKey, &point.X, &point.Y, &point.Z)
+		if err != nil || mapKey != room.Mode || point != want.point {
+			t.Fatalf("unsafe location displaced the safe point for %s: %s %+v (%v)", want.account, mapKey, point, err)
+		}
+	}
+	hostSave, err := readPlayerSave(ctx, store.DB(), host.AccountID)
+	if err != nil || !hostSave.Away || hostSave.Position != hostPoint || hostSave.SafeMap != room.Mode {
+		t.Fatalf("boss exit did not choose the last safe map location: %+v (%v)", hostSave, err)
+	}
+	guestSave, err := readPlayerSave(ctx, store.DB(), guest.AccountID)
+	if err != nil || guestSave.WorldID != own.WorldID || guestSave.SafePosition != own.SafePosition {
+		t.Fatalf("a visit overwrote the visitor's own safe position: %+v (%v)", guestSave, err)
+	}
+}

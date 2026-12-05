@@ -122,6 +122,11 @@ func (m Layout) bossReward(actor netcode.ActorID) (BossRewardRule, bool) {
 	return m.BossRewards[index], true
 }
 
+func (m Layout) IsWorldBoss(actor netcode.ActorID) bool {
+	_, found := m.bossReward(actor)
+	return found
+}
+
 func (m Layout) guardLoot(actor netcode.ActorID) WorldLootTable {
 	ordinal := m.guardOrdinal(actor)
 	for _, entry := range m.GuardLoot {

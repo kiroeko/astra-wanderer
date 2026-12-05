@@ -925,7 +925,7 @@ func (r *Rooms) admission(ctx context.Context, view roomdirectory.RoomView, mode
 				return netcode.Admission{}, err
 			}
 			placed.progress = &characterProgress{character: latest, actor: new(netcode.ActorCheckpoint),
-				capture: mode.Checkpoint, save: mode.SaveActor, view: view, nextSave: time.Now().Add(checkpointInterval)}
+				capture: mode.Checkpoint, save: mode.SaveActor, view: view}
 			if personal != nil {
 				placed.progress.worldID, placed.progress.modeKey = personal.WorldID, mode.Key
 			}
@@ -1378,7 +1378,7 @@ func (r *Rooms) reapCharacter(ctx context.Context, id string, now time.Time) err
 	if passage != nil && !passage.committed {
 		return r.finishPassage(ctx, id, passage)
 	}
-	if placed.progress == nil || !r.LeaseActive() || now.Before(placed.progress.nextSave) {
+	if placed.progress == nil || !r.LeaseActive() || now.Before(placed.progress.nextSave) || !placed.progress.actor.Ready() {
 		return nil
 	}
 	if err := r.checkpoint(ctx, placed, false); err != nil {

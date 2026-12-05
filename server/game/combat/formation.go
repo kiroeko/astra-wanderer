@@ -59,12 +59,14 @@ type FormationPassage struct {
 }
 
 type FormationProgress struct {
-	ID       string           `json:"id"`
-	Active   string           `json:"active"`
-	Slots    []string         `json:"slots"`
-	Revision uint64           `json:"revision,omitempty"`
-	Health   map[string]int32 `json:"health"`
-	Dungeon  *DungeonProgress `json:"dungeon,omitempty"`
+	ID            string           `json:"id"`
+	Active        string           `json:"active"`
+	Slots         []string         `json:"slots"`
+	Revision      uint64           `json:"revision,omitempty"`
+	Health        map[string]int32 `json:"health"`
+	Dungeon       *DungeonProgress `json:"dungeon,omitempty"`
+	Threatened    bool             `json:"threatened,omitempty"`
+	BossEncounter bool             `json:"boss_encounter,omitempty"`
 }
 
 func (p FormationProgress) AllDefeated() bool {
