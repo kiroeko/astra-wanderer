@@ -507,6 +507,7 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 				if applied {
 					command.Payload = aim
 					w.attack(command, seat, attack, tier, &frame.Events)
+					w.applySpatialSkillEffect(seat.fighter(), command.Kind)
 				}
 			}
 			frame.CommandApplied[i] = applied

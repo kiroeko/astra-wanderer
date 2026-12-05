@@ -165,6 +165,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 		return nil, fmt.Errorf("gameplay.world_combat: %w", err)
 	}
 	inventoryRules := start.Definition().Inventory
+	characterEffects := start.Definition().Food.Effects
 	for i := range declarations {
 		declaration := &declarations[i]
 		if layout := declaration.layout; layout != nil && layout.Parent == "" && !layout.Home {
@@ -214,6 +215,11 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			}
 			declaration.layout = &compiled
 			questLayouts[declaration.key] = &compiled
+		}
+		if layout := declaration.layout; layout != nil {
+			if err := layout.ResolveSkillEffects(characterEffects); err != nil {
+				return nil, err
+			}
 		}
 	}
 	configs, err := settings.roomConfigs(declarations, defaults, overrides, properties, stringProperties, confirmationSeconds, waitStages)

@@ -2,9 +2,12 @@ package game
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/kiroeko/astra-wanderer/server/game/scene"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
@@ -15,6 +18,23 @@ func (s *Service) SetEnabledHomeModes(modes []string) {
 			s.enabledHomes[mode] = true
 		}
 	}
+}
+
+func (s *Service) resumeOwnedHome(ctx context.Context, user identity.Identity, save PlayerSave) (admission.Grant, error) {
+	var mode string
+	db := s.Store.DB()
+	err := db.QueryRowContext(ctx, `SELECT mode_key FROM world_states WHERE id=$1 AND owner_id=$2`, save.resumeHomeWorldID, user.ID).Scan(&mode)
+	if err != nil {
+		return admission.Grant{}, err
+	}
+	if !s.enabledHomes[mode] {
+		return admission.Grant{}, sql.ErrNoRows
+	}
+	landing, err := s.homeLandingAt(ctx, db, save.resumeHomeWorldID, user.ID, mode, save.ProtagonistID)
+	if err != nil {
+		return admission.Grant{}, err
+	}
+	return s.VisitSavedWorldAt(ctx, user, save.ProtagonistID, save.resumeHomeWorldID, landing.Mode, landing.Position)
 }
 
 func (s *Service) homeLandingAt(ctx context.Context, db worldStateReader, world, owner, mode string, character string) (scene.Landing, error) {

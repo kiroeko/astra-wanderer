@@ -141,6 +141,9 @@ func (w *formationExpedition) recoverAtBeacons(players []netcode.PlayerInput, fr
 		}
 		for _, id := range form.Slots {
 			body := form.Fighters[id]
+			if form.EffectHold.Holds(id, w.tick) {
+				continue
+			}
 			if body.Actor == 0 {
 				if close {
 					recoverParkedFighter(&body.Profile)

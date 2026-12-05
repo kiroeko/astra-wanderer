@@ -53,12 +53,6 @@ type RowReader interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-func PauseOtherDialoguesTx(ctx context.Context, tx *sql.Tx, account, quest string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE player_quests SET playing=FALSE
-		WHERE account_id=$1 AND quest_key<>$2 AND playing`, account, quest)
-	return err
-}
-
 func CloseActiveMainRunTx(ctx context.Context, tx *sql.Tx, account string) error {
 	var quest string
 	err := tx.QueryRowContext(ctx, `SELECT quest_key FROM player_main_quest_runs

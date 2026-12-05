@@ -27,6 +27,7 @@ type expeditionCommand struct {
 	target                               uint32
 	playerViewX, playerViewZ, npcX, npcZ int32
 	movePercent                          uint32
+	attackBonus, defenseBonus            int32
 }
 
 type expeditionFrame struct {
@@ -60,12 +61,15 @@ type expedition struct {
 	applied                   []uint32
 	commands                  []expeditionCommand
 	firstCommands             [][2]int
+	meleeSequences            []uint64
 	last                      expeditionFrame
 	npcs                      []expeditionNPC
 	events                    []arenaEvent
 	hits                      map[netcode.ActorID]map[netcode.ActorID]struct{}
-	bossEngaged               map[netcode.ActorID]map[netcode.ActorID]struct{}
+	guardEngaged              map[netcode.ActorID]map[netcode.ActorID]struct{}
 	rewardSeats               map[netcode.ActorID]netcode.ActorID
+	defeatRoster              func(netcode.ActorID) ([]string, bool)
+	modifiers                 func(netcode.ActorID, netcode.Tick) combat.CombatModifiers
 	projectilePrincipals      map[netcode.ActorID]string
 	criticalGuards            map[uint32]struct{}
 	guardInstances            map[netcode.ActorID]guardInstance
@@ -188,6 +192,7 @@ func (e *expedition) configureRuntime(seats, npcCapacity, eventCapacity int, rat
 	e.applied = make([]uint32, seats)
 	e.commands = make([]expeditionCommand, seats)
 	e.firstCommands = make([][2]int, seats)
+	e.meleeSequences = make([]uint64, seats)
 	e.npcs = make([]expeditionNPC, npcCapacity)
 	e.events = make([]arenaEvent, eventCapacity)
 	e.last = expeditionFrame{}
@@ -195,7 +200,7 @@ func (e *expedition) configureRuntime(seats, npcCapacity, eventCapacity int, rat
 	e.projectiles = newExpeditionProjectiles(seats, e.layout.ProjectileSkills())
 	e.worldObjects = expeditionWorldObjects{}
 	e.hits = make(map[netcode.ActorID]map[netcode.ActorID]struct{})
-	e.bossEngaged = make(map[netcode.ActorID]map[netcode.ActorID]struct{})
+	e.guardEngaged = make(map[netcode.ActorID]map[netcode.ActorID]struct{})
 	e.criticalGuards = make(map[uint32]struct{}, len(e.layout.CriticalEncounters))
 	e.guardInstances = make(map[netcode.ActorID]guardInstance)
 	e.guardActivations = newGuardActivations(e.layout)
@@ -269,11 +274,12 @@ func (e *expedition) changeSeat(change netcode.SeatChange) error {
 		e.rangedDamageBonus[seat] = 0
 		e.projectileDamageBonuses[seat] = nil
 		e.elements[seat] = 0
+		e.meleeSequences[seat] = 0
 		e.projectiles.clearSeat(seat)
 		for _, hits := range e.hits {
 			delete(hits, change.Actor)
 		}
-		for _, engaged := range e.bossEngaged {
+		for _, engaged := range e.guardEngaged {
 			delete(engaged, change.Actor)
 		}
 		return nil
@@ -373,6 +379,14 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 	}
 	commands := e.commands
 	clear(commands)
+	if e.modifiers != nil {
+		for i, body := range e.players {
+			if body != 0 {
+				mods := e.modifiers(body, input.Tick)
+				commands[i].attackBonus, commands[i].defenseBonus = mods.Attack, mods.Defense
+			}
+		}
+	}
 	for _, player := range input.Players {
 		seat := slices.Index(e.players, player.Actor)
 		if seat < 0 || player.Actor == 0 {
@@ -425,6 +439,9 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 				applied[index-1] = e.applied[seat]&(1<<flag) != 0
 			}
 		}
+		if melee := indices[0]; melee != 0 && applied[melee-1] {
+			e.meleeSequences[seat] = input.Commands[melee-1].Sequence
+		}
 	}
 	var deferred []netcode.Tick
 	var canceled []netcode.WorldEvent
@@ -456,8 +473,19 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 	if damaged && e.lib.readExpedition(e.handle, &e.last, e.fighters, e.applied, e.npcs, e.events) != 0 {
 		return netcode.Frame{}, fmt.Errorf("cannot read expedition damage at tick %d", input.Tick)
 	}
+	for _, guard := range e.npcs[:e.last.npcCount] {
+		e.recordGuardEngagement(guard)
+	}
 	frame, err := e.frame(applied)
 	if err != nil {
+		return netcode.Frame{}, err
+	}
+	for seat, fighter := range e.fighters {
+		if fighter.impactTick == 0 {
+			e.meleeSequences[seat] = 0
+		}
+	}
+	if err := e.resetIdlePlanarGuards(&frame); err != nil {
 		return netcode.Frame{}, err
 	}
 	frame.CommandDeferredUntil = deferred
@@ -467,7 +495,6 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 	frame.Events = append(frame.Events, canceled...)
 	frame.Events = append(frame.Events, e.canceledCharges...)
 	e.canceledCharges = e.canceledCharges[:0]
-	tagPlayerWindups(&frame, input.Commands)
 	return frame, nil
 }
 
@@ -557,17 +584,26 @@ func (e *expedition) frame(applied []bool) (netcode.Frame, error) {
 			if !e.projectileOwnerPresent(shot) {
 				finisher, detached = 0, shot.principal
 			}
-		} else if world.Kind == ArenaHitEvent && world.Source != 0 && world.Source < ArenaNPC {
+		} else if world.Source != 0 && world.Source < ArenaNPC {
 			if seat := slices.Index(e.players, world.Source); seat >= 0 {
-				world.Payload = combat.EncodeHit(e.elements[seat], 0)
+				if world.Kind == ArenaHitEvent {
+					world.Payload = combat.EncodeHit(e.elements[seat], 0)
+				}
+				if seq := e.meleeSequences[seat]; seq != 0 {
+					origin := netcode.Command{Actor: world.Source, Sequence: seq}
+					switch world.Kind {
+					case ArenaWindupEvent:
+						world.Origin = origin.PredictionOrigin(0)
+					case ArenaHitEvent, ArenaMissedEvent:
+						world.Origin = origin.PredictionOrigin(1)
+					case ArenaDefeatedEvent:
+						world.Origin = origin.PredictionOrigin(2)
+					}
+				}
 			}
 		}
 		if world.Kind == ArenaDefeatedEvent && world.Target >= ArenaNPC {
 			e.markGuardDefeat(world.Target)
-			delete(e.bossEngaged, world.Target)
-		}
-		if world.Source >= ArenaNPC {
-			e.recordBossEngagement(world)
 		}
 		if world.Source != 0 && world.Source < ArenaNPC && world.Target >= ArenaNPC {
 			e.trackDefeat(&world, finisher)
@@ -630,9 +666,18 @@ func (e *expedition) trackDefeat(event *netcode.WorldEvent, finisher netcode.Act
 				participants := slices.Sorted(maps.Keys(e.hits[event.Target]))
 				*event = exploration.GuardDefeatEvent(*event, exploration.Point{X: npc.fighter.x, Z: npc.fighter.z}, finisher, participants,
 					e.guardWorldLevel(npc))
+				if e.defeatRoster != nil {
+					exploration.CaptureGuardRosters(event, func(actor netcode.ActorID) ([]string, bool) {
+						if _, engaged := e.guardEngaged[event.Target][actor]; e.layout.Dungeon == nil && !engaged {
+							return nil, true
+						}
+						return e.defeatRoster(actor)
+					})
+				}
 				break
 			}
 		}
 		delete(e.hits, event.Target)
+		delete(e.guardEngaged, event.Target)
 	}
 }

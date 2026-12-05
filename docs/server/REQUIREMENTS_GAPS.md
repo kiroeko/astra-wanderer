@@ -2,7 +2,27 @@
 
 本轮复审以 `32e014cd` 为基线，按照现行玩法需求检查服务端请求、权威房间、数据库和结果回执。首发和后续开放条件沿用各模块需求。前两轮记录分别对应 `0a922a6` 和 `2c23947`。[玩法需求索引](../requirements/README.md) · [共用玩法规则](../requirements/COMMON_RULES.md) · [原清单验收记录](REVIEW_ACCEPTANCE.md)
 
-## 当前验收总表
+## 第 20–30 项修正与验收
+
+下文保留了修复前的复现条件和观察结果。按本表跟踪当前实现和具名验收入口。测试使用当前 v1 空库及同一版 Go、原生桥和客户端代码。
+
+| 条目 | 当前行为与对应验收 |
+| --- | --- |
+| 20 信标与食物 | 食物确认与信标按同一权威次序处理目标。测试用 PostgreSQL 锁暂停回执写入，在该窗口进入信标并尝试切换到目标。分别核对信标先恢复、食物先确认和回滚重试。比对库存、生命和限制到期时间。[联测](../../server/game/native/character_effects_windows_test.go) · [事务回归](../../server/game/food_postgres_test.go) |
+| 21 秘境加载 | 同一份入场名单在原期限内逐连接确认实际加载。两名玩家都已收快照时，心跳仍无法开场。重连后旧基线的确认失效。新确认生效后验证挑战继续。[就绪联测](../../server/game/native/dungeon_readiness_windows_test.go) · [超时回归](../../server/game/native/dungeon_combat_test.go) |
+| 22 共用效果和 Buff | 配置按场景、战斗状态和目标使用食物。食物和现有技能引用同一个回复效果，核对回血、叠层刷新、优先级互斥、到期恢复，以及跨场景和重登保留时限。[食物及技能联测](../../server/game/native/character_effects_windows_test.go) · [三维跨图](../../server/game/native/food_windows_test.go) |
+| 23 主世界谜题 | 复位沿用组内物件的交互权限。两名玩家收到同一结果，组外机关保留。测试覆盖远离原机关时复位、同键异参、重复提交、失败回滚和重新操作。[双客户端联测](../../server/game/native/puzzle_reset_windows_test.go) · [事务](../../server/game/action_receipts_postgres_test.go) |
+| 24 家园续玩 | 开放家园后，房主退出再登录回到自己的家园和原位置。离开家园仍回到主世界。访客继续使用自己保存的出发点。[生产宿主家园用例](../../server/game/native/world_lifecycle_windows_test.go) |
+| 25 首次出战前换装 | 首次装备改变生命上限前保存旧生命。测试核对增益、减去上限、倒下换装和重试，首次入场读取对应生命存档。[换装回归](../../server/game/growth_equipment_postgres_test.go) |
+| 26 来访撤权 | 目标票签发后、抵达前被撤销时拒绝旧票。当前来访与继续游玩返回同一回程票，回到原坐标。有席位的已入场访客按普通档位规则保留。[双宿主 GNS](../../server/game/native/world_visit_moves_windows_test.go) |
+| 27 平面仇恨和好感 | 战斗许可由守卫实际锁定的席位决定。远距离命中后仍可养成，击杀结算后没有好感。锁定并击杀的队伍按原成员结算，最后一个锁定解除立即退出战斗。[正常养成与击杀联测](../../server/game/native/planar_aggro_windows_test.go) · [正向仇恨及好感](../../server/game/native/planar_melee_origin_test.go) |
+| 28 平面命中归因 | 前摇和命中沿用原输入编号 29，命中有自己的去重序号。切人后、检查点恢复的原角色命中保留来源。三维扫掠继续按原输入和各次命中反馈去重。[切人和回放](../../server/game/native/planar_melee_origin_test.go) · [三维扫掠](../../server/game/native/spatial_strike_test.go) |
+| 29 主线暂停支线对话 | 主线期间视图只提供可继续的主线对话，原支线节点保留。主线完成后重新登录恢复支线原对话。[真实席位和续玩联测](../../server/game/native/quest_dialogue_windows_test.go) |
+| 30 迟到击杀 | 用事件发生时的参与区间、世界、尝试、节点和主线暂停状态判定资格。离场后迟到和重进后迟到都按原规则记入，同一战果一次。退出期间、接取前和旧尝试的事件被拒绝。[结算回归](../../server/game/quest_participation_postgres_test.go) |
+
+活动清场同时验收持续读取时收到 GNS 离场事件，以及停止读取后通过继续游玩取回持久票。Godot 的确认退场和十秒到期退场沿用源场保存的生命值，在目标图开始正常复活流程。配队写入顺序、场景就绪及食物配置按当前入口更新了设计文档。[限时秘境](../../server/game/native/dungeon_rewards_windows_test.go) · [Godot 回程](../../server/game/native/testdata/godot-dungeon-failure.gd) · [当前服务端设计](GAMEPLAY_DESIGN.md)
+
+## 修复前验收总表
 
 现行需求索引的 22 个专题均已核对至服务端入口或启动校验。当前玩法代码与 `32e014cd` 相同。这次复核后，已确认且仍待修复的实现差异仍为第 20—30 项，共 11 项。其中第 24 项随家园开放，第 27、28 项影响当前发布模板中的平面场景，其余八项涉及首发玩法。配队的旧写入顺序属于设计说明滞后，已有提交失败的故障注入回归。[现行需求索引](../requirements/README.md) · [第四轮复审](#第四轮复审) · [第三轮补查](#第三轮补查) · [第三轮复审](#第三轮复审)
 
@@ -33,7 +53,7 @@
 
 共用规则按调用链核对。任务与秘境争用活动名额、来访席位与开始主线互斥均有并发回归。任务、宝箱、成就、秘境与 Boss 都通过实际事务复核奖励、回执及容量。取消、撤权、晚到战果及效果竞争的差异见第 20、21、26、29、30 项。例如 `TestPostgresDungeonWaitsForAllocatedTeammate` 验证第二席未入场时继续等待。第二席已收到网络快照且仍未完成场景加载时，目前会提前开打，见第 21 项。[共用规则](../requirements/COMMON_RULES.md) · [活动竞争](../../server/game/activity_admission_postgres_test.go) · [来访与主线并发](../../server/game/world_admission_postgres_test.go) · [既有加载测试](../../server/game/native/dungeon_readiness_windows_test.go) · [第 21 项复现](#21-秘境收到快照心跳就开打)
 
-### 本次实际验收
+### 修复前的全量验收
 
 Windows amd64 上用隔离 PostgreSQL 17 容器、现有 Release 原生库和 GNS 执行基础验收。一次全量运行中，144 项必过用例通过了 143 项。`TestPostgresDungeonActivityCutoffKeepsIssuedEntry` 在等待 UDP 退场事件时超时，命令退出码为 1。用同版代码单跑该用例三次均通过，独立空库装配的九个验收场景也实际通过。[验收脚本](../../server/scripts/test_postgresql.py) · [限时秘境回归](../../server/game/native/dungeon_rewards_windows_test.go#L200)
 

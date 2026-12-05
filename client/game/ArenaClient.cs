@@ -125,6 +125,8 @@ public partial class ArenaClient : Node2D
         }
 
         UpdateFighters(movement);
+        if (InDungeon && _client.TryAuthoritativeActor(_client.ActorId, out _))
+            _client.TryReportSceneReady();
         UpdateWorldArrival(delta);
         ApplyNotices();
         UpdateExpeditionBow(_client, movement, delta);
@@ -532,6 +534,11 @@ public partial class ArenaClient : Node2D
             case ClientState.Disconnected:
                 if (_traversing)
                     break;
+                if (InDungeon && client.AuthorityClosedLink && _managedGrant is { } finishedDungeon)
+                {
+                    _ = ReturnFromDungeonAsync(finishedDungeon);
+                    break;
+                }
                 if (MayRecoverAfterLoss(client) && TryRecoverPersonalWorld(automatic: true))
                     break;
                 if (_personalWorldRecovery is not null)

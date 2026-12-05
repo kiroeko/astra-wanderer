@@ -528,7 +528,15 @@ func joinCampaignFixture(t *testing.T, ctx context.Context, lib *gns.Library, gr
 	}
 	acknowledgeProductionWelcome(t, endpoint, connection, welcome)
 	reportObservedSnapshot(t, endpoint, connection, welcome.Baseline)
+	reportSceneReady(t, endpoint, connection, welcome)
 	return endpoint, connection, welcome
+}
+
+func reportSceneReady(t *testing.T, endpoint *gns.Endpoint, connection netcode.Connection, welcome *wire.Welcome) {
+	t.Helper()
+	sendUDP(t, endpoint, connection, &wire.Packet{Body: &wire.Packet_SceneReady{SceneReady: &wire.SceneReady{
+		Epoch: welcome.Baseline.Epoch, BaselineTick: welcome.Baseline.Tick,
+	}}})
 }
 
 func connectCampaignFixture(t *testing.T, ctx context.Context, lib *gns.Library, grant admission.Grant, resume []byte) (*gns.Endpoint, netcode.Connection, *wire.Packet) {

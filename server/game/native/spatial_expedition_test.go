@@ -408,6 +408,7 @@ func TestSpatialDungeonOutgoingFighterStillTakesItsHit(t *testing.T) {
 	player := netcode.PlayerInput{Actor: 1, Observing: true}
 	step(netcode.TickInput{Tick: 1, Seats: []netcode.SeatChange{{Actor: 1, Join: true, Initial: raw}}, Players: []netcode.PlayerInput{player}})
 	player.ObservedSnapshot = 1
+	player.SceneReady = true
 	step(netcode.TickInput{Tick: 2, Players: []netcode.PlayerInput{player}})
 	old := w.state.Seats[1].fighter().Actor
 	player.Position = &netcode.SpatialPosition{X: 1_200, Y: 4_000}

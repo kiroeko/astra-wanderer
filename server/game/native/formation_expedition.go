@@ -20,6 +20,7 @@ type formationFighter struct {
 	Actor     netcode.ActorID
 	ExitAfter netcode.Tick
 	ParkedAt  netcode.Tick
+	Buffs     []combat.LiveBuff `json:",omitempty"`
 }
 
 type formationSeat struct {
@@ -28,12 +29,12 @@ type formationSeat struct {
 	Active            string
 	Slots             []string
 	Fighters          map[string]*formationFighter
-	LastCombat        netcode.Tick
 	Activity          *combat.ActivityPolicy
-	LastBeacon        string                `json:",omitempty"`
-	Revival           revivalClock          `json:",omitzero"`
-	Hold              *combat.FormationHold `json:",omitempty"`
-	CampaignPrincipal string                `json:",omitempty"`
+	LastBeacon        string                      `json:",omitempty"`
+	Revival           revivalClock                `json:",omitzero"`
+	Hold              *combat.FormationHold       `json:",omitempty"`
+	EffectHold        *combat.CharacterEffectHold `json:",omitempty"`
+	CampaignPrincipal string                      `json:",omitempty"`
 }
 
 type formationExpedition struct {
@@ -126,7 +127,7 @@ func (w *formationExpedition) stageSeats(input netcode.TickInput, translated *ne
 				for _, participants := range w.hits {
 					delete(participants, change.Actor)
 				}
-				for _, participants := range w.bossEngaged {
+				for _, participants := range w.guardEngaged {
 					delete(participants, change.Actor)
 				}
 				delete(w.forms, change.Actor)
@@ -153,7 +154,8 @@ func (w *formationExpedition) stageSeats(input netcode.TickInput, translated *ne
 			Fighters: make(map[string]*formationFighter, len(f.Members))}
 		for _, character := range f.Members {
 			form.Slots = append(form.Slots, character.ID)
-			form.Fighters[character.ID] = &formationFighter{FormationMember: character}
+			form.Fighters[character.ID] = &formationFighter{FormationMember: character,
+				Buffs: combat.StartLiveBuffs(character.Profile.TimedBuffs, input.Tick, w.rate)}
 		}
 		body := form.Fighters[form.Active]
 		body.Profile.Passage = profile.Passage
@@ -354,6 +356,11 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 	if err != nil {
 		return netcode.Frame{}, err
 	}
+	if len(w.layout.ResolvedSkillEffects) != 0 {
+		if err := w.applyPlanarSkillEffects(translated, &frame); err != nil {
+			return netcode.Frame{}, err
+		}
+	}
 	for i, index := range commandIndices {
 		applied[index] = frame.CommandApplied[i]
 	}
@@ -374,24 +381,6 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 	if err := w.recoverAtBeacons(input.Players, &frame); err != nil {
 		return netcode.Frame{}, err
 	}
-	for i := range frame.Events {
-		event := &frame.Events[i]
-		if event.Kind == ArenaDefeatedEvent {
-			exploration.CaptureGuardRosters(event, func(actor netcode.ActorID) ([]string, bool) {
-				form := w.forms[actor]
-				if form == nil {
-					return nil, false
-				}
-				var roster []string
-				for _, id := range form.Slots {
-					if body := form.Fighters[id]; body != nil && !body.Trial {
-						roster = append(roster, id)
-					}
-				}
-				return roster, true
-			})
-		}
-	}
 	if err := w.progressDungeon(input.Tick, &frame); err != nil {
 		return netcode.Frame{}, err
 	}
@@ -406,6 +395,8 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 func (w *formationExpedition) indexRewardSeats() {
 	w.rewardSeats = make(map[netcode.ActorID]netcode.ActorID)
 	w.projectilePrincipals = make(map[netcode.ActorID]string, len(w.forms))
+	w.defeatRoster = w.defeatFormationRoster
+	w.modifiers = w.planarModifiers
 	for seat, form := range w.forms {
 		w.projectilePrincipals[seat] = form.CampaignPrincipal
 		for _, fighter := range form.Fighters {
@@ -414,6 +405,31 @@ func (w *formationExpedition) indexRewardSeats() {
 			}
 		}
 	}
+}
+
+func (w *formationExpedition) planarModifiers(body netcode.ActorID, tick netcode.Tick) combat.CombatModifiers {
+	if form := w.forms[w.rewardSeats[body]]; form != nil {
+		for _, fighter := range form.Fighters {
+			if fighter.Actor == body {
+				return combat.EffectiveModifiers(fighter.Buffs, tick)
+			}
+		}
+	}
+	return combat.CombatModifiers{}
+}
+
+func (w *formationExpedition) defeatFormationRoster(seat netcode.ActorID) ([]string, bool) {
+	form := w.forms[seat]
+	if form == nil {
+		return nil, false
+	}
+	var roster []string
+	for _, id := range form.Slots {
+		if body := form.Fighters[id]; body != nil && !body.Trial {
+			roster = append(roster, id)
+		}
+	}
+	return roster, true
 }
 
 func (w *formationExpedition) projectFormation(frame *netcode.Frame) {
@@ -445,7 +461,7 @@ func (w *formationExpedition) projectFormation(frame *netcode.Frame) {
 		}
 		if index, found := indices[form.Fighters[form.Active].Actor]; found {
 			actor := &frame.Actors[index]
-			progress.Threatened, progress.BossEncounter = w.explorationThreat(seat, *actor)
+			progress.Threatened, progress.BossEncounter = w.explorationThreat(seat)
 			progress.ReviveReady = form.Revival.ready(w.tick)
 			progress.Accident = form.Revival.Accident
 			if health, known := progress.Health[form.Active]; known && health == 0 && !progress.AllDefeated() {
@@ -462,11 +478,6 @@ func (w *formationExpedition) projectFormation(frame *netcode.Frame) {
 	}
 	for i := range frame.Events {
 		event := &frame.Events[i]
-		for _, actor := range []netcode.ActorID{event.Source, event.Target} {
-			if form := w.forms[w.rewardSeats[actor]]; form != nil && event.Kind <= ArenaDefeatedEvent && event.Kind != 0 {
-				form.LastCombat = w.tick
-			}
-		}
 		if event.Origin != nil {
 			event.Origin.Actor = w.addressSeat(event.Origin.Actor)
 		}
@@ -481,24 +492,20 @@ func (w *formationExpedition) projectFormation(frame *netcode.Frame) {
 	}
 }
 
-func (w *formationExpedition) explorationThreat(seat netcode.ActorID, actor netcode.ActorState) (threatened, boss bool) {
+func (w *formationExpedition) explorationThreat(seat netcode.ActorID) (threatened, boss bool) {
 	if w.dungeon != nil || w.layout.Home {
 		return false, false
 	}
-	point := exploration.Point{X: actor.X, Z: actor.Z}
-	protected := w.layout.MonsterExcludedPlanar(point, w.beaconUnlocks)
-	reach := int64(w.layout.DetectionRange)
 	for _, npc := range w.npcs[:w.last.npcCount] {
 		if npc.fighter.health <= 0 {
 			continue
 		}
-		x, z := int64(npc.fighter.x)-int64(actor.X), int64(npc.fighter.z)-int64(actor.Z)
-		near := !protected && x*x+z*z <= reach*reach
-		threatened = threatened || near
+		focused := w.guardFocusSeat(npc) == seat
+		threatened = threatened || focused
 		guard := w.actorID(npc.code)
 		if w.layout.IsWorldBoss(guard) {
 			_, contributed := w.hits[guard][seat]
-			boss = boss || near || contributed
+			boss = boss || focused || contributed
 		}
 	}
 	return threatened || boss, boss

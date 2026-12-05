@@ -38,26 +38,29 @@ func TestPlanarFoodEffectAppliesOnlyToItsFighter(t *testing.T) {
 	}
 	step(netcode.TickInput{Seats: []netcode.SeatChange{entry}})
 	form := w.forms[1]
-	form.LastCombat = w.tick
-	effect := func(cmd combat.RevivalEffectCommand) netcode.RoomSignalResult {
+	w.last.npcCount = 1
+	w.npcs[0] = expeditionNPC{code: 1, fighter: fighterView{health: 1, focusTargetPlusOne: 1}}
+	effect := func(cmd combat.CharacterEffectCommand) netcode.RoomSignalResult {
 		t.Helper()
 		body, err := json.Marshal(cmd)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return step(netcode.TickInput{Signals: []netcode.RoomSignal{{Name: combat.CharacterRevivalEffectSignal, Payload: body}}}).SignalResults[0]
+		return step(netcode.TickInput{Signals: []netcode.RoomSignal{{Name: combat.CharacterEffectSignal, Payload: body}}}).SignalResults[0]
 	}
-	command := combat.RevivalEffectCommand{Seat: 1, Character: "down"}
+	command := combat.CharacterEffectCommand{Seat: 1, Character: "down", Phase: combat.FormationPrepare, Token: "test-food",
+		Target: combat.EffectDowned}
 	if !effect(command).Rejected {
 		t.Fatal("used an out-of-combat effect during a fight")
 	}
 	command.InCombat = true
 	observed := effect(command)
-	var target combat.RevivalEffectTarget
-	if observed.Rejected || json.Unmarshal(observed.Payload, &target) != nil || !target.ValidFor("down") {
+	var target combat.CharacterEffectTarget
+	if observed.Rejected || json.Unmarshal(observed.Payload, &target) != nil || !target.ValidFor("down", combat.EffectDowned) {
 		t.Fatalf("downed fighter was not eligible in combat: %+v", observed)
 	}
 	command.Formation, command.Revision, command.Health = target.ID, target.Revision+1, 100
+	command.Phase = combat.FormationApply
 	if applied := effect(command); applied.Rejected {
 		t.Fatalf("committed revival failed: %+v", applied)
 	}

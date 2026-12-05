@@ -31,6 +31,7 @@ CREATE TABLE player_saves (
     world_change_after TIMESTAMPTZ(6),
     resume_character_id VARCHAR(64) COLLATE "C" REFERENCES characters(id) ON DELETE SET NULL,
     resume_map_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (resume_map_key <> ''),
+    resume_home_world_id VARCHAR(64) COLLATE "C" REFERENCES player_home_worlds(world_id) ON DELETE SET NULL,
     away BOOLEAN NOT NULL DEFAULT FALSE,
     dungeon_room VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
     quest_landing JSONB CHECK (quest_landing IS NULL OR jsonb_typeof(quest_landing)='object'),
@@ -43,6 +44,7 @@ CREATE TABLE player_saves (
 CREATE INDEX player_saves_protagonist_fk ON player_saves (protagonist_id);
 CREATE INDEX player_saves_world_fk ON player_saves (world_id);
 CREATE INDEX player_saves_resume_character_fk ON player_saves (resume_character_id);
+CREATE INDEX player_saves_resume_home_fk ON player_saves (resume_home_world_id);
 
 CREATE TABLE player_level_milestones (
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,
@@ -156,11 +158,13 @@ CREATE TABLE player_character_vitals (
 );
 
 CREATE TABLE player_character_buffs (
+    layer BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
     buff_key VARCHAR(64) COLLATE "C" NOT NULL,
     expires_at TIMESTAMPTZ NOT NULL,
-    PRIMARY KEY (character_id,buff_key)
+    rule JSONB NOT NULL CHECK (jsonb_typeof(rule)='object')
 );
+CREATE INDEX player_character_buffs_character_key ON player_character_buffs(character_id,buff_key,layer);
 
 CREATE TABLE player_food_actions (
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -186,7 +190,7 @@ CREATE TABLE player_formation_room_projections (
     room_id VARCHAR(64) COLLATE "C" NOT NULL,
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     revision BIGINT NOT NULL CHECK (revision > 0),
-    signal VARCHAR(64) COLLATE "C" NOT NULL CHECK (signal IN ('character-growth', 'character-revival-effect', 'formation-edit')),
+    signal VARCHAR(64) COLLATE "C" NOT NULL CHECK (signal IN ('character-growth', 'character-effect', 'formation-edit')),
     payload JSONB NOT NULL CHECK (jsonb_typeof(payload)='object'),
     applied_host VARCHAR(64) COLLATE "C",
     updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
@@ -369,6 +373,16 @@ CREATE TABLE player_quests (
     CHECK (NOT (completed AND entered)),
     CHECK (NOT playing OR entered)
 );
+CREATE TABLE player_quest_participation (
+    attempt BIGINT NOT NULL REFERENCES player_quests(attempt) ON DELETE CASCADE,
+    world_id VARCHAR(64) COLLATE "C",
+    started_at TIMESTAMPTZ(6) NOT NULL,
+    ended_at TIMESTAMPTZ(6),
+    PRIMARY KEY (attempt, started_at),
+    CHECK (ended_at IS NULL OR ended_at >= started_at)
+);
+CREATE UNIQUE INDEX player_quest_participation_active ON player_quest_participation (attempt) WHERE ended_at IS NULL;
+
 CREATE TABLE player_quest_room_projections (
     room_id VARCHAR(64) COLLATE "C" NOT NULL,
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,
@@ -604,6 +618,7 @@ CREATE TABLE expedition_object_states (
     object_key VARCHAR(64) COLLATE "C" NOT NULL,
     revision NUMERIC(20,0) NOT NULL CHECK (revision > 0 AND revision <= 18446744073709551615),
     activated_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    active BOOLEAN NOT NULL DEFAULT TRUE,
     PRIMARY KEY (world_id,map_key,object_key)
 );
 
@@ -614,10 +629,10 @@ CREATE TABLE expedition_object_actions (
     request_id VARCHAR(96) COLLATE "C" NOT NULL,
     map_key VARCHAR(64) COLLATE "C" NOT NULL,
     object_key VARCHAR(64) COLLATE "C" NOT NULL,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
     revision NUMERIC(20, 0) NOT NULL CHECK (revision BETWEEN 1 AND 18446744073709551615),
     activated_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
-    CONSTRAINT expedition_object_request UNIQUE (world_id, character_id, request_id),
-    CONSTRAINT expedition_object_activation UNIQUE (world_id, map_key, object_key)
+    CONSTRAINT expedition_object_request UNIQUE (world_id, character_id, request_id)
 );
 CREATE INDEX expedition_object_actions_character_id_fk_idx ON expedition_object_actions (character_id);
 

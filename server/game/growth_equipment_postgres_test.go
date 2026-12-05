@@ -70,6 +70,72 @@ func TestPostgresLightConeUsesPathAndIgnoresAttackElement(t *testing.T) {
 	}
 }
 
+func TestPostgresFirstEquipmentPreservesCharacterHealth(t *testing.T) {
+	store := testStore(t)
+	s, player, _ := progressionFixture(t, store)
+	ctx := t.Context()
+	bag, err := assets.NewRepository(store.DB(), assets.GoldCurrency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bag.CreditReward(ctx, player.ID, "test", "relic-material", nil,
+		assets.ItemStack{Key: "ruins-token", Quantity: 1}); err != nil {
+		t.Fatal(err)
+	}
+	mutate := func(key string, request growthRequest) json.RawMessage {
+		t.Helper()
+		request.Character = player.ID
+		result, err := s.mutateGrowth(ctx, player.AccountID, key, request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	var gear growthGear
+	if err := json.Unmarshal(mutate("craft", growthRequest{Operation: "equipment-craft", Item: "ruin-charm"}), &gear); err != nil {
+		t.Fatal(err)
+	}
+	preset, err := formations.Read(ctx, store.DB(), player.AccountID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fighter := func() combat.PlayerProfile {
+		t.Helper()
+		prepared, err := s.formationAdmission(ctx, store.DB(), player.AccountID, preset, player.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return prepared.Members[0].Profile
+	}
+	baseline := fighter()
+	if baseline.Health != nil {
+		t.Fatal("expected a character who has never entered combat")
+	}
+	baseMaximum := *baseline.Attributes.MaxHealth
+	apply := func(key, instance string, wantHealth, wantMaximum int32) {
+		t.Helper()
+		mutate(key, growthRequest{Operation: "equipment", Slot: gear.Slot, Item: instance})
+		result := fighter()
+		if result.Health == nil || *result.Health != wantHealth || *result.Attributes.MaxHealth != wantMaximum {
+			t.Fatalf("%s: wrong admitted health, got %+v, want %d/%d", key, result, wantHealth, wantMaximum)
+		}
+	}
+	setHealth := func(health int32) {
+		t.Helper()
+		if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
+			return struct{}{}, combat.WriteHealthTx(ctx, tx, player.AccountID, player.ID, health)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply("first-equip", gear.InstanceID, baseMaximum, baseMaximum+20)
+	apply("first-equip", gear.InstanceID, baseMaximum, baseMaximum+20)
+	setHealth(baseMaximum + 15)
+	apply("remove", "", baseMaximum, baseMaximum)
+	setHealth(0)
+	apply("downed-equip", gear.InstanceID, 0, baseMaximum+20)
+}
+
 func TestPostgresCharacterEquipmentIsSharedByFormations(t *testing.T) {
 	store := testStore(t)
 	s, owner, save := progressionFixture(t, store)

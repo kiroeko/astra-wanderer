@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -179,6 +180,45 @@ func TestPostgresWorldVisitApprovalMovesAcrossHostsAndPreservesOrigin(t *testing
 		t.Fatalf("destination closure left %d seats, want one (%v)", seats, err)
 	}
 	removeClosure()
+	front.call(t, http.MethodPut, "/v1/personal-worlds/"+otherRoot.Room.WorldID+"/visit-policy", other.session.AccessToken,
+		map[string]string{"policy": "friends_open"}, nil, http.StatusOK)
+	var withdrawn admission.Grant
+	second.call(t, http.MethodPost, entryPath, guest.session.AccessToken, nil, &withdrawn, http.StatusOK)
+	front.call(t, http.MethodPut, "/v1/personal-worlds/"+otherRoot.Room.WorldID+"/visit-policy", other.session.AccessToken,
+		map[string]string{"policy": "closed"}, nil, http.StatusOK)
+	staleLink, staleConn, err := client.Dial(withdrawn.Room.Node.UDP, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer staleLink.Close()
+	ticket, err := base64.RawURLEncoding.DecodeString(withdrawn.Ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	denied := waitForUDP(t, ctx, staleLink, func(event netcode.TransportEvent) bool {
+		if event.Kind == netcode.Connected {
+			sendUDP(t, staleLink, staleConn, &wire.Packet{Body: &wire.Packet_Join{Join: &wire.Join{
+				Version: netcode.ProtocolVersion, Room: withdrawn.Room.ID, Ticket: ticket,
+			}}})
+		}
+		return event.Kind == netcode.Message
+	}, func(p *wire.Packet) bool { return p.GetFailure() != nil || p.GetWelcome() != nil })
+	if denied.GetFailure() == nil {
+		t.Fatalf("the withdrawn destination accepted its old ticket: %v", denied)
+	}
+	awaitRecovery(t, ctx, func() bool {
+		status, err := second.request(http.MethodGet, visits+"/current", guest.session.AccessToken, nil, &safeReturn)
+		return err == nil && status == http.StatusOK
+	})
+	continued := enter(guest)
+	if safeReturn.Ticket == withdrawn.Ticket || safeReturn.Room.WorldID != first.Room.WorldID || continued.Ticket != safeReturn.Ticket {
+		t.Fatalf("current visit and continue did not replay the same return: %+v / %+v", safeReturn.Room, continued.Room)
+	}
+	_, _, safeWelcome = joinCampaignFixture(t, ctx, client, safeReturn, nil)
+	if actor := controlledFixtureActor(safeWelcome.Baseline); actor.GetX() != origin.GetX() || actor.GetZ() != origin.GetZ() {
+		t.Fatalf("withdrawal after issue lost the original position: %+v", actor)
+	}
+	waitForEnteredVisitSeat(t, ctx, store.DB(), guest.character, safeReturn.Room.ID)
 	front.call(t, http.MethodPut, "/v1/personal-worlds/"+otherRoot.Room.WorldID+"/visit-policy", other.session.AccessToken,
 		map[string]string{"policy": "friends_open"}, nil, http.StatusOK)
 	front.call(t, http.MethodPut, world+"/visit-policy", owner.session.AccessToken, map[string]string{"policy": "friends_open"}, nil, http.StatusOK)

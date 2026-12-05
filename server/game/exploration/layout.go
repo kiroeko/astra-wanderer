@@ -59,48 +59,50 @@ type Drop struct {
 }
 
 type Layout struct {
-	ForbidCharacterSwitch       bool                      `json:"forbid_character_switch,omitempty"`
-	Key                         string                    `json:"key"`
-	Name                        string                    `json:"name"`
-	Parent                      string                    `json:"parent,omitempty"`
-	Home                        bool                      `json:"home,omitempty"`
-	Furnishing                  *Furnishing               `json:"furnishing,omitempty"`
-	AffinityDevices             []AffinityDevice          `json:"affinity_devices,omitempty"`
-	Capacity                    int                       `json:"capacity"` // Authored default, or the effective value in room initial data.
-	Bounds                      Rect                      `json:"bounds"`
-	Camp                        Point                     `json:"camp"`
-	PlayerStart                 *Point                    `json:"player_start,omitempty"`
-	SafeReturns                 []Rect                    `json:"safe_returns,omitempty"`
-	SpatialSafeReturns          []spatial.Box             `json:"spatial_safe_returns,omitempty"`
-	RevivalPoints               []RevivalPoint            `json:"revival_points,omitempty"`
-	MonsterExclusionZones       []MonsterExclusionZone    `json:"monster_exclusion_zones,omitempty"`
-	RecoveryHazards             []RecoveryHazard          `json:"recovery_hazards,omitempty"`
-	Blockers                    []Rect                    `json:"blockers"`
-	Guards                      []Point                   `json:"guards"`
-	GuardSpawnKeys              []string                  `json:"guard_spawn_keys,omitempty"`
-	GuardAffinityExperience     map[string]int64          `json:"guard_affinity_experience,omitempty"`
-	Dungeon                     *DungeonScenario          `json:"dungeon,omitempty"` // compiled from the activity definition
-	CriticalEncounters          []CriticalEncounter       `json:"critical_encounters,omitempty"`
-	OrdinaryGuardRespawnSeconds uint32                    `json:"ordinary_guard_respawn_seconds,omitempty"`
-	GuardSpawns                 map[string]GuardSpawnRule `json:"guard_spawns,omitempty"`
-	EncounterScaling            *EncounterScaling         `json:"encounter_scaling,omitempty"`
-	DetectionRange              int32                     `json:"detection_range"`
-	Portals                     []Portal                  `json:"portals"`
-	WorldObjects                []WorldObject             `json:"world_objects,omitempty"`
-	CollectionNodes             []CollectionNode          `json:"collection_nodes,omitempty"`
-	RecordGrid                  *netcode.RecordGrid       `json:"record_grid,omitempty"`
-	CollisionIdleGrace          *uint32                   `json:"collision_idle_grace_ticks,omitempty"`
-	Drop                        *Drop                     `json:"drop,omitempty"`
-	DropAudience                string                    `json:"drop_audience,omitempty"`
-	WorldLoot                   WorldLootTable            `json:"world_loot,omitempty"`
-	GuardLoot                   []GuardLootRule           `json:"guard_loot,omitempty"`
-	BossRewards                 []BossRewardRule          `json:"boss_rewards,omitempty"`
-	RangedSkills                RangedSkills              `json:"ranged_skills,omitzero"`
-	ProjectileFlightLimit       int                       `json:"compiled_projectile_flight_limit,omitempty"`
-	CollisionLayers             []CollisionLayer          `json:"collision_layers,omitempty"`
-	CollisionTransitions        []CollisionTransition     `json:"collision_transitions,omitempty"`
-	Spatial                     *spatial.Definition       `json:"spatial,omitempty"`
-	SpatialCampaign             bool                      `json:"spatial_campaign,omitempty"` // compiled for a saved campaign map
+	ForbidCharacterSwitch       bool                              `json:"forbid_character_switch,omitempty"`
+	Key                         string                            `json:"key"`
+	Name                        string                            `json:"name"`
+	Parent                      string                            `json:"parent,omitempty"`
+	Home                        bool                              `json:"home,omitempty"`
+	Furnishing                  *Furnishing                       `json:"furnishing,omitempty"`
+	AffinityDevices             []AffinityDevice                  `json:"affinity_devices,omitempty"`
+	Capacity                    int                               `json:"capacity"` // Authored default, or the effective value in room initial data.
+	Bounds                      Rect                              `json:"bounds"`
+	Camp                        Point                             `json:"camp"`
+	PlayerStart                 *Point                            `json:"player_start,omitempty"`
+	SafeReturns                 []Rect                            `json:"safe_returns,omitempty"`
+	SpatialSafeReturns          []spatial.Box                     `json:"spatial_safe_returns,omitempty"`
+	RevivalPoints               []RevivalPoint                    `json:"revival_points,omitempty"`
+	MonsterExclusionZones       []MonsterExclusionZone            `json:"monster_exclusion_zones,omitempty"`
+	RecoveryHazards             []RecoveryHazard                  `json:"recovery_hazards,omitempty"`
+	Blockers                    []Rect                            `json:"blockers"`
+	Guards                      []Point                           `json:"guards"`
+	GuardSpawnKeys              []string                          `json:"guard_spawn_keys,omitempty"`
+	GuardAffinityExperience     map[string]int64                  `json:"guard_affinity_experience,omitempty"`
+	Dungeon                     *DungeonScenario                  `json:"dungeon,omitempty"` // compiled from the activity definition
+	CriticalEncounters          []CriticalEncounter               `json:"critical_encounters,omitempty"`
+	OrdinaryGuardRespawnSeconds uint32                            `json:"ordinary_guard_respawn_seconds,omitempty"`
+	GuardSpawns                 map[string]GuardSpawnRule         `json:"guard_spawns,omitempty"`
+	EncounterScaling            *EncounterScaling                 `json:"encounter_scaling,omitempty"`
+	DetectionRange              int32                             `json:"detection_range"`
+	Portals                     []Portal                          `json:"portals"`
+	WorldObjects                []WorldObject                     `json:"world_objects,omitempty"`
+	CollectionNodes             []CollectionNode                  `json:"collection_nodes,omitempty"`
+	RecordGrid                  *netcode.RecordGrid               `json:"record_grid,omitempty"`
+	CollisionIdleGrace          *uint32                           `json:"collision_idle_grace_ticks,omitempty"`
+	Drop                        *Drop                             `json:"drop,omitempty"`
+	DropAudience                string                            `json:"drop_audience,omitempty"`
+	WorldLoot                   WorldLootTable                    `json:"world_loot,omitempty"`
+	GuardLoot                   []GuardLootRule                   `json:"guard_loot,omitempty"`
+	BossRewards                 []BossRewardRule                  `json:"boss_rewards,omitempty"`
+	RangedSkills                RangedSkills                      `json:"ranged_skills,omitzero"`
+	SkillEffects                map[uint32]string                 `json:"skill_effects,omitempty"`
+	ResolvedSkillEffects        map[uint32]combat.CharacterEffect `json:"compiled_skill_effects,omitempty"`
+	ProjectileFlightLimit       int                               `json:"compiled_projectile_flight_limit,omitempty"`
+	CollisionLayers             []CollisionLayer                  `json:"collision_layers,omitempty"`
+	CollisionTransitions        []CollisionTransition             `json:"collision_transitions,omitempty"`
+	Spatial                     *spatial.Definition               `json:"spatial,omitempty"`
+	SpatialCampaign             bool                              `json:"spatial_campaign,omitempty"` // compiled for a saved campaign map
 	spatialCollections          collectionIndex
 	spatialObjects              worldObjectIndex
 	portalIndex                 map[string]int
@@ -126,6 +128,7 @@ type MapView struct {
 	RangedSkills          RangedSkills        `json:"ranged_skills"`
 	Spatial               *spatial.View       `json:"spatial,omitempty"`
 	MechanismLocations    []MechanismLocation `json:"mechanism_locations,omitempty"`
+	PuzzleResets          []string            `json:"puzzle_resets,omitempty"`
 	ForbidCharacterSwitch bool                `json:"forbid_character_switch,omitempty"`
 }
 
@@ -179,7 +182,7 @@ func (m *Layout) View() (MapView, error) {
 		return MapView{Key: m.Key, Name: m.Name, Bounds: m.Bounds, Camp: m.Camp, CellSize: m.InterestGrid().CellSize,
 			Revision: m.spatialRevision, Spatial: &view, RangedSkills: m.ProjectileSkills(),
 			ForbidCharacterSwitch: m.ForbidCharacterSwitch, RevivalPoints: m.publicRevivalPoints(),
-			Indoor: m.Parent != "", PuzzleDoors: m.HasSpatialDoors(), MechanismLocations: m.mechanismLocations()}, nil
+			Indoor: m.Parent != "", PuzzleDoors: m.HasSpatialDoors(), MechanismLocations: m.mechanismLocations(), PuzzleResets: m.puzzleResets()}, nil
 	}
 	catalog, err := m.CollisionCatalog()
 	if err != nil {
@@ -187,7 +190,7 @@ func (m *Layout) View() (MapView, error) {
 	}
 	view := MapView{Key: m.Key, Revision: catalog.groundRevision, Name: m.Name, Bounds: m.Bounds,
 		Camp: m.Camp, Indoor: m.Parent != "", Home: m.Home, CellSize: m.InterestGrid().CellSize, PuzzleDoors: catalog.HasPuzzleDoors(),
-		RangedSkills: m.ProjectileSkills(), ForbidCharacterSwitch: m.ForbidCharacterSwitch, RevivalPoints: m.publicRevivalPoints()}
+		RangedSkills: m.ProjectileSkills(), ForbidCharacterSwitch: m.ForbidCharacterSwitch, RevivalPoints: m.publicRevivalPoints(), PuzzleResets: m.puzzleResets()}
 	if m.Furnishing != nil {
 		view.FurnitureItems = slices.Clone(m.Furnishing.Items)
 	}

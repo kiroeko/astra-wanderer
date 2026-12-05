@@ -210,7 +210,7 @@ func (e *expedition) resetDefeatedGuard(guard netcode.ActorID) error {
 		rest.pendingGuards[home] |= e.guardKind(id)
 	}
 	delete(e.hits, guard)
-	delete(e.bossEngaged, guard)
+	delete(e.guardEngaged, guard)
 	e.guardInstances[guard] = guardInstance{Revision: instance.Revision + 1}
 	return nil
 }

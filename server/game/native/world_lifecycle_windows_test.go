@@ -191,6 +191,9 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 				Epoch: welcome.Baseline.Epoch, BaselineTick: welcome.Baseline.Tick,
 			}}})
 		}
+		if welcome := reply.GetWelcome(); welcome != nil {
+			reportSceneReady(t, endpoint, connection, welcome)
+		}
 		return endpoint, connection, reply
 	}
 	awaitDisposed := func(room string) {
@@ -590,6 +593,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	if bJoined.GetWelcome() == nil {
 		t.Fatalf("could not enter the story's permanent world: %v", bJoined)
 	}
+	waitForPlayingPresence(t, ctx, store.DB(), b.ID)
 	bWorld := "/v1/personal-worlds/" + bSave.WorldID
 	bVisits := "/v1/player-save/world-visits/" + b.ID
 	joinC := map[string]string{"character_id": cSave.ProtagonistID}
@@ -848,7 +852,22 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	t.Run("home visits", func(t *testing.T) {
 		owner, ownerSave := player()
 		guest, guestSave := player()
-		home, _ := ownHome(t, owner, ownerSave.ProtagonistID)
+		mountMain(t, owner, ownerSave.ProtagonistID)
+		var home admission.Grant
+		call("/v1/player-save/world-visits/"+owner.ID+"/maps/"+homeMap+"/enter", owner.AccessToken, struct{}{}, &home, http.StatusOK)
+		homeLink, homeConn, homeJoined := joinCampaignFixture(t, ctx, sockets, home, nil)
+		waitForEnteredVisitSeat(t, ctx, store.DB(), ownerSave.ProtagonistID, home.Room.ID)
+		sendUDP(t, homeLink, homeConn, &wire.Packet{Body: &wire.Packet_Move{Move: &wire.Move{
+			Epoch: homeJoined.Baseline.Epoch, Sequence: 1, X: 1,
+		}}})
+		waitForUDP(t, ctx, homeLink, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(p *wire.Packet) bool {
+			return controlledFixtureActor(p.GetSnapshot()).GetX() >= 300
+		})
+		sendUDP(t, homeLink, homeConn, &wire.Packet{Body: &wire.Packet_Move{Move: &wire.Move{Epoch: homeJoined.Baseline.Epoch, Sequence: 2}}})
+		stopped := waitForUDP(t, ctx, homeLink, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(p *wire.Packet) bool {
+			return p.GetSnapshot().GetLastMoveSequence() == 2
+		}).GetSnapshot()
+		savedHomeX, savedHomeZ := controlledFixtureActor(stopped).GetX(), controlledFixtureActor(stopped).GetZ()
 		mountMain(t, guest, guestSave.ProtagonistID)
 		worldPath := "/v1/personal-worlds/" + home.Room.WorldID
 		mapPath := worldPath + "/maps/" + homeMap
@@ -919,11 +938,20 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 			t.Fatalf("the visit did not retain its original seat while the owner was offline: %v", rejoined)
 		}
 		call("/v1/sessions", "", logins[owner.ID], &owner, http.StatusCreated)
+		var continuing struct{ Grant admission.Grant }
+		call("/v1/player-save/continue", owner.AccessToken, struct{}{}, &continuing, http.StatusOK)
+		_, _, welcome := joinCampaignFixture(t, ctx, sockets, continuing.Grant, nil)
+		position := controlledFixtureActor(welcome.Baseline)
+		if continuing.Grant.Room.WorldID != home.Room.WorldID || continuing.Grant.Room.Mode != homeMap ||
+			position.GetX() != savedHomeX || position.GetZ() != savedHomeZ {
+			t.Fatalf("continue lost the owner's last home position: room=%+v position=%+v", continuing.Grant.Room, position)
+		}
+		waitForEnteredVisitSeat(t, ctx, store.DB(), ownerSave.ProtagonistID, continuing.Grant.Room.ID)
 		var main struct{ Grant admission.Grant }
-		call("/v1/player-save/continue", owner.AccessToken, struct{}{}, &main, http.StatusOK)
+		call("/v1/player-save/world-visits/current/return", owner.AccessToken, struct{}{}, &main.Grant, http.StatusOK)
 		mainLink, _, mainWelcome := connect(main.Grant, nil)
 		defer mainLink.Close()
-		if mainWelcome.GetWelcome() == nil {
+		if mainWelcome.GetWelcome() == nil || main.Grant.Room.WorldID != ownerSave.WorldID {
 			t.Fatalf("the owner could not continue the outdoor map: %v", mainWelcome)
 		}
 		if _, err := store.DB().ExecContext(ctx, `UPDATE player_saves SET player_experience=19,world_level=2,unlocked_world_level=2,

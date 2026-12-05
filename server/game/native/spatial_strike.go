@@ -31,7 +31,7 @@ func (w *spatialExpedition) attack(command netcode.Command, seat *spatialSeat, a
 	base := (combat.FighterAttributes{}).Effective()
 	stats := profile.Attributes.Effective()
 	damage := int32(min(1_000_000, (int64(attack.Damage)*int64(*stats.Damage)+int64(*base.Damage)/2)/int64(*base.Damage)+
-		int64(profile.ActionDamageBonus(command.Kind))))
+		int64(profile.ActionDamageBonus(command.Kind))+int64(combat.EffectiveModifiers(fighter.Buffs, w.state.Tick).Attack)))
 	wait, damage := chargedTiming(attack.Hold, tier, attack.CooldownMS, damage)
 	fighter.setReady(command.Kind, w.state.Tick+w.residencyTicks(wait))
 	strike := spatialStrike{Owner: command.Actor, Source: fighter.Actor, Action: command.Kind, Sequence: command.Sequence,

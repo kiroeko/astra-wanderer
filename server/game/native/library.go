@@ -67,9 +67,9 @@ func Load(path string) (*Library, error) {
 	if err != nil {
 		return nil, err
 	}
-	if version := nativeabi.ReadUint32(abi); version != 8 {
+	if version := nativeabi.ReadUint32(abi); version != 9 {
 		release()
-		return nil, fmt.Errorf("Astra simulation ABI %d, expected 8", version)
+		return nil, fmt.Errorf("Astra simulation ABI %d, expected 9", version)
 	}
 	if statusID := nativeabi.ReadUint32(attackBuffType); statusID != ArenaAttackBuffStatus {
 		release()

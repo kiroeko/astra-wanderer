@@ -16,12 +16,13 @@ import (
 const (
 	ArenaRuleset                 = "arena/v1"
 	ArenaMelee                   = combat.MeleeAction
-	ArenaAttackBuff              = 2
+	ArenaAttackBuff              = combat.AttackBuffAction
 	ArenaRestart                 = 3
 	ArenaNPC                     = combat.FirstGuardActor
 	ArenaPlayerCapacity          = 2
 	ArenaWindupEvent             = 1
 	ArenaHitEvent                = 2
+	ArenaMissedEvent             = 3
 	ArenaDefeatedEvent           = 4
 	ArenaAttackBuffStatus uint32 = 1 // Public status ID from the simulation's attack buff definition.
 )
@@ -32,6 +33,7 @@ type fighterView struct {
 	impactTick, readyTick          netcode.Tick
 	attackDamage, attackRange      int32
 	attackWindupTicks              uint32
+	focusTargetPlusOne             uint32
 }
 
 type arenaEvent struct {

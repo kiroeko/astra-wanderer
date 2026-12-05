@@ -79,6 +79,23 @@ func ReadEnteredVisitSeatTx(ctx context.Context, tx *sql.Tx, account, character,
 	return seat, err
 }
 
+// VisitReservationAuthorizedTx checks the exact personal membership used to
+// issue a ticket. Approval rows can be consumed before the player arrives.
+func VisitReservationAuthorizedTx(ctx context.Context, tx *sql.Tx, userAccount, world, room, character, session string) (bool, error) {
+	var authorized bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM authorized_personal_world_memberships a
+		WHERE a.character_id=m.character_id) FROM personal_world_memberships m JOIN characters c ON c.id=m.character_id
+		WHERE c.account_id=$1 AND m.world_id=$2 AND m.room_id=$3 AND m.character_id=$4 AND m.session_id=$5
+		AND (m.host_incarnation='' OR EXISTS (SELECT 1 FROM hosted_seats s JOIN hosted_rooms r ON r.id=s.room_id
+			JOIN room_hosts h ON h.id=r.host_id WHERE s.character_id=m.character_id AND s.room_id=m.room_id
+			AND s.access_session_id=m.session_id AND h.incarnation=m.host_incarnation AND h.lease_until>statement_timestamp())) FOR SHARE OF m`,
+		userAccount, world, room, character, session).Scan(&authorized)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return authorized, err
+}
+
 // ReadEnteredCharacterVisitTx is for a trusted group coordinator checking an
 // accepted member's current seat from another room host.
 func ReadEnteredCharacterVisitTx(ctx context.Context, tx *sql.Tx, account, character string) (WorldSeat, error) {

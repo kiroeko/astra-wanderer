@@ -21,6 +21,7 @@ message Packet {
     RecordProjection record_projection = 13;
     SnapshotPart snapshot_part = 14;
     WelcomeAck welcome_ack = 15;
+    SceneReady scene_ready = 16;
   }
 }
 
@@ -58,6 +59,12 @@ message Welcome {
 }
 
 message WelcomeAck {
+  uint64 epoch = 1;
+  uint64 baseline_tick = 2;
+}
+
+// The application has loaded the entry scene for this connection.
+message SceneReady {
   uint64 epoch = 1;
   uint64 baseline_tick = 2;
 }

@@ -46,6 +46,7 @@ typedef struct AstraFighterView {
     uint64_t impact_tick, ready_tick;
     int32_t attack_damage, attack_range;
     uint32_t attack_windup_ticks;
+    uint32_t focus_target_plus_one;
 } AstraFighterView;
 
 typedef struct AstraCombatEvent {
@@ -125,6 +126,7 @@ typedef struct AstraExpeditionCommand {
     uint32_t target; // Nonzero native NPC code carries a server-validated historical aim.
     int32_t player_view_x, player_view_z, target_view_x, target_view_z;
     uint32_t move_percent;
+    int32_t attack_bonus, defense_bonus;
 } AstraExpeditionCommand;
 
 typedef struct AstraExpeditionFrame {

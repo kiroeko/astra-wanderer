@@ -150,6 +150,7 @@ func TestDomainWriteOwnership(t *testing.T) {
 		"player_quest_room_projections":     quests,
 		"player_formation_room_projections": formations,
 		"player_quest_defeats":              quests,
+		"player_quest_participation":        quests,
 		"player_quest_item_deliveries":      quests,
 		"player_main_quest_runs":            quests,
 		"player_character_affinity":         roles,

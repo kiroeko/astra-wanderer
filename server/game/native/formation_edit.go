@@ -15,8 +15,8 @@ func (w *formationExpedition) stageFormationSignals(input netcode.TickInput, tra
 	results := make([]netcode.RoomSignalResult, len(input.Signals))
 	for index, signal := range input.Signals {
 		switch signal.Name {
-		case combat.CharacterRevivalEffectSignal:
-			result, err := w.planarRevivalEffect(signal.Payload, input.Tick)
+		case combat.CharacterEffectSignal:
+			result, err := w.planarCharacterEffect(signal.Payload, input.Tick)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -190,7 +190,7 @@ func (w *formationExpedition) editFormation(input *netcode.TickInput, raw []byte
 		if !same {
 			index := slices.Index(w.players, form.Fighters[active].Actor)
 			if index < 0 || w.fighters[index].health <= 0 || w.formationWithdrawing(form) ||
-				!form.Hold.Allows(input.Tick, form.Revival.Accident != "", w.formationInCombat(form, input.Tick), false) {
+				!form.Hold.Allows(input.Tick, form.Revival.Accident != "", w.formationInCombat(edit.Seat), false) {
 				return rejected, nil
 			}
 			active = next.PreferredLivingMember(active, func(member combat.FormationMember) bool {
@@ -226,7 +226,8 @@ func (w *formationExpedition) editFormation(input *netcode.TickInput, raw []byte
 		for _, member := range next.Members {
 			body := form.Fighters[member.ID]
 			if body == nil {
-				form.Fighters[member.ID] = &formationFighter{FormationMember: member}
+				form.Fighters[member.ID] = &formationFighter{FormationMember: member,
+					Buffs: combat.StartLiveBuffs(member.Profile.TimedBuffs, input.Tick, w.rate)}
 			} else if !slices.Contains(form.Slots, member.ID) && body.Actor == 0 {
 				member.Profile.Health, member.Profile.Passage = body.Profile.Health, body.Profile.Passage
 				body.FormationMember = member
@@ -259,6 +260,11 @@ func (w *formationExpedition) formationWithdrawing(form *formationSeat) bool {
 	return false
 }
 
-func (w *formationExpedition) formationInCombat(form *formationSeat, tick netcode.Tick) bool {
-	return form.LastCombat != 0 && tick-form.LastCombat <= 5*netcode.Tick(w.rate)
+func (w *formationExpedition) formationInCombat(seat netcode.ActorID) bool {
+	for _, npc := range w.npcs[:w.last.npcCount] {
+		if npc.fighter.health > 0 && w.guardFocusSeat(npc) == seat {
+			return true
+		}
+	}
+	return false
 }

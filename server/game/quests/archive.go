@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"slices"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -87,10 +88,17 @@ func ImportTx(ctx context.Context, tx *sql.Tx, catalog Catalog, account, activeW
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO player_quests (account_id,quest_key,step_key,entered,completed,playing,objective_count,world_id,entry_authorized,reward_receipt,origin)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,$10::jsonb,$11::jsonb)`, account, cursor.Key, cursor.Step, cursor.Entered,
-			cursor.Completed, cursor.Playing, cursor.Count, worlds[cursor.Key], cursor.EntryAuthorized, receipt, origin); err != nil {
+		var attempt int64
+		var since time.Time
+		if err := tx.QueryRowContext(ctx, `INSERT INTO player_quests (account_id,quest_key,step_key,entered,completed,playing,objective_count,world_id,entry_authorized,reward_receipt,origin)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,$10::jsonb,$11::jsonb) RETURNING attempt,step_since`, account, cursor.Key, cursor.Step, cursor.Entered,
+			cursor.Completed, cursor.Playing, cursor.Count, worlds[cursor.Key], cursor.EntryAuthorized, receipt, origin).Scan(&attempt, &since); err != nil {
 			return err
+		}
+		if cursor.Entered {
+			if err := openParticipation(ctx, tx, attempt, worlds[cursor.Key], since); err != nil {
+				return err
+			}
 		}
 		if quest, _ := catalog.Find(cursor.Key); cursor.Entered && quest.Kind == "main" {
 			if err := OpenMainRunTx(ctx, tx, account, quest.Key, activeWorld); err != nil {

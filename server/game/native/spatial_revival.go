@@ -53,6 +53,9 @@ func (w *spatialExpedition) recoverSpatialBeacons(players []netcode.PlayerInput,
 		}
 		for i := range seat.Formation.Bodies {
 			body := &seat.Formation.Bodies[i]
+			if seat.Formation.EffectHold.Holds(body.ID, w.state.Tick) {
+				continue
+			}
 			if combat.BeaconProtection(protected, body.WithdrawUntil != 0, func() bool {
 				_, heal := w.layout.RevivalAtSpatial(body.LastPosition, body.LastSpace, w.worldObjects.active, w.state.BeaconUnlocks)
 				return heal

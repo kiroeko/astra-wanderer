@@ -52,9 +52,11 @@ func (catalog Catalog) RecordDefeatsTx(ctx context.Context, tx *sql.Tx, rewards 
 				}
 				_, err := tx.ExecContext(ctx, `WITH eligible AS (
 					SELECT q.account_id,q.quest_key,q.step_key FROM player_quests q JOIN accounts a ON a.id=q.account_id
-					WHERE q.quest_key=$2 AND q.step_key=$3 AND q.entered AND q.step_since <= $4
+					WHERE q.quest_key=$2 AND q.step_key=$3 AND NOT q.completed AND q.step_since <= $4
 					AND q.objective_count < $5 AND a.deletion_requested_at IS NULL
-					AND (NOT $8::boolean OR COALESCE(q.world_id,'')=$9)
+					AND EXISTS (SELECT 1 FROM player_quest_participation p WHERE p.attempt=q.attempt
+						AND p.started_at <= $4 AND (p.ended_at IS NULL OR $4 < p.ended_at)
+						AND (NOT $8::boolean OR COALESCE(p.world_id,'')=$9))
 					AND (NOT $7::boolean OR $8::boolean OR EXISTS (SELECT 1 FROM player_main_quest_runs m
 						WHERE m.account_id=q.account_id AND m.quest_key=q.quest_key AND m.world_id=$9
 						AND m.started_at<=$4 AND m.ended_at IS NULL))

@@ -66,6 +66,7 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/game", "TestPostgresSpatialSafeReturnUsesAuthorityXYZ"),
     (f"{SERVER_MODULE}/game", "TestPostgresFormationCheckpointFencesAnOlderLineup"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestNodesAndDefeatsSurviveReentry"),
+    (f"{SERVER_MODULE}/game", "TestPostgresQuestCreditsLateDefeatDuringOriginalParticipation"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestGuardStageFollowsPersistedNodeAndFiltersDefeats"),
     (f"{SERVER_MODULE}/game", "TestPostgresQuestRoomProjectionRecoversAfterInterruptedDelivery"),
     (f"{SERVER_MODULE}/game", "TestPostgresStableDefeatAndPassiveObjectives"),
@@ -79,6 +80,7 @@ REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/game", "TestPostgresCharacterCopiesGrantMaterialsThenOverflow"),
     (f"{SERVER_MODULE}/game", "TestPostgresCharacterReachesEightyThroughSevenBreakthroughs"),
     (f"{SERVER_MODULE}/game", "TestPostgresCharacterEquipmentIsSharedByFormations"),
+    (f"{SERVER_MODULE}/game", "TestPostgresFirstEquipmentPreservesCharacterHealth"),
     (f"{SERVER_MODULE}/game", "TestPostgresCharacterEquipmentConsumesUnlockedGearAndPreservesRankValue"),
     (f"{SERVER_MODULE}/game", "TestPostgresCharacterGrowthReplaysCommittedRoomProjection"),
     (f"{SERVER_MODULE}/game", "TestPostgresPublicPlayerProfileAndRenamePolicy"),
@@ -133,6 +135,12 @@ if os.name == "nt":
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresWorldCombatLocksRankAndPartyPerEncounter"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresWorldBossRetainsParticipantsAndDefeat"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresSpatialFoodRevivalSurvivesPassageAndLogin"))
+    for scenario in ("beacon_first", "food_first", "food_and_skill"):
+        REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", f"TestPostgresCharacterEffectsUseAuthorityAndSharedBuffRules/{scenario}"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresWorldPuzzleResetsForBothPlayers"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestExpeditionPuzzleDoorOpensMovementAndSurvivesReload"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresPlanarOutsideAggroAllowsGrowthWithoutAffinity"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPlanarMeleeOriginSurvivesSwitchAndCheckpoint"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresDungeonPartyReadyFromIndependentHome"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestSpatialQuestGuardCreditsBothPlayersAcrossCheckpoint"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresBeaconRecoversWholeFormation"))
@@ -149,6 +157,7 @@ if os.name == "nt":
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresSpatialDungeonEntryAndClear/linked_combat"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresSpatialDungeonEntryAndClear/mechanism_state"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresSpatialDungeonEntryAndClear/quest_clear_reward"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresPausedSideDialogueResumesAfterMainQuest"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresSpatialCampaignTravelFormationAndBeacon"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresSpatialCampaignTravelFormationAndBeacon/RejectedFormationCommitKeepsLiveRoster"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPlanarBossTargetingKeepsEncounterWithoutAwardingKillCredit"))

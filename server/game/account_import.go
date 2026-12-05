@@ -136,6 +136,12 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 		return err
 	}
 	save.WorldID = active
+	if archive.ResumeHomeMap != "" {
+		if err := tx.QueryRowContext(ctx, `SELECT h.world_id FROM player_home_worlds h JOIN world_states w ON w.id=h.world_id
+			WHERE w.owner_id=$1 AND w.mode_key=$2`, account, archive.ResumeHomeMap).Scan(&save.resumeHomeWorldID); err != nil {
+			return err
+		}
+	}
 	if err := writePlayerSave(ctx, tx, account, save); err != nil {
 		return err
 	}

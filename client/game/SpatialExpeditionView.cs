@@ -28,6 +28,8 @@ public partial class SpatialExpeditionView : Node3D
     private string? _lastError;
     private string? _cameraArea;
 
+    internal bool EntrySceneReady => _spawned && _terrain?.ReadyFor(_pawn.Position, _pawn.Position) == true;
+
     internal void Setup(BackendSpatialMap map, Func<CancellationToken, Task<BackendSceneIndex>> fetch)
     {
         _map = map;
@@ -85,7 +87,7 @@ public partial class SpatialExpeditionView : Node3D
             _lastNotice = error;
             notice(error);
         }
-        if (_spawned && _terrain?.ReadyFor(_pawn.Position, _pawn.Position) == true)
+        if (EntrySceneReady)
             client.UpdatePose(ToPosition(_pawn.Position));
         else
             client.Update();

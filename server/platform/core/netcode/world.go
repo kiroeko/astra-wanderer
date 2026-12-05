@@ -143,6 +143,8 @@ type PlayerInput struct {
 	Link uint64 `json:",omitempty"`
 	// ObservedSnapshot is the latest authority snapshot reported by this link.
 	ObservedSnapshot Tick `json:",omitempty"`
+	// SceneReady is the application confirmation for the current attachment.
+	SceneReady bool `json:",omitempty"`
 }
 
 // StepInput is one ordered, mode-defined sample consumed during this world tick.

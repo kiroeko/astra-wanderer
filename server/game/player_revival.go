@@ -325,6 +325,11 @@ func (s *Service) resumeDefeatedWorld(ctx context.Context, account string, save 
 
 func (s *Service) restoreDefeatedAdmission(ctx context.Context, tx *sql.Tx, room directory.RoomView, account string,
 	save PlayerSave, profile *combat.PlayerProfile, formation *combat.FormationAdmission) error {
+	if save.dungeonRoom != "" && room.Personal {
+		// This arrival is the first homeward passage after the challenge.
+		// Keep its saved vitals and let the destination run its revival clock.
+		return nil
+	}
 	if layout := s.layouts[room.Mode]; layout == nil || layout.Home ||
 		layout.Dungeon != nil && !layout.Dungeon.Quest {
 		return nil

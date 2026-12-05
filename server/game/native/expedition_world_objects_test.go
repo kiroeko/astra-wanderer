@@ -237,4 +237,14 @@ func TestExpeditionPuzzleDoorOpensMovementAndSurvivesReload(t *testing.T) {
 	if frame := residencyStep(t, fresh, input); residencyActor(t, frame, player).X <= 1_010 {
 		t.Fatal("reopening the personal world forgot its previously unlocked door")
 	}
+	input.WorldState = &netcode.WorldStateInput{Revision: 3, Data: []byte(`{}`)}
+	reset := residencyWorld(t, lib, layout)
+	if frame := residencyStep(t, reset, input); residencyActor(t, frame, player).X >= 1_000 {
+		t.Fatal("reopening a reset puzzle allowed walking through the closed door")
+	}
+	input.WorldState = &netcode.WorldStateInput{Revision: 4, Data: projectedMechanism(t, layout, "switch")}
+	input.Seats = nil
+	if frame := residencyStep(t, reset, input); residencyActor(t, frame, player).X <= 1_010 {
+		t.Fatal("the reopened puzzle could not be solved again")
+	}
 }

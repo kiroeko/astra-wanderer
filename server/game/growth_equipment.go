@@ -213,6 +213,21 @@ func (s *Service) equipGrowth(ctx context.Context, tx *sql.Tx, character charact
 	if err != nil {
 		return growthView{}, err
 	}
+	// A character that has never fought implicitly has their old maximum
+	// health. Save it before equipment can change that maximum.
+	health, err := combat.ReadHealth(ctx, tx, character.AccountID, character.ID)
+	if err != nil {
+		return growthView{}, err
+	}
+	if health == nil {
+		before, err := s.ownedFormationProfile(ctx, tx, character.AccountID, character.ID)
+		if err != nil {
+			return growthView{}, err
+		}
+		if err := combat.WriteHealthTx(ctx, tx, character.AccountID, character.ID, *before.Profile.Attributes.MaxHealth); err != nil {
+			return growthView{}, err
+		}
+	}
 	if request.Item == "" {
 		delete(saved.Growth.Equipment, request.Slot)
 	} else {

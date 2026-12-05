@@ -9,6 +9,7 @@ import (
 
 const (
 	MeleeAction            = 1
+	AttackBuffAction       = 2
 	MinProjectileAction    = 8 // Lower action IDs belong to other combat commands.
 	MaxProjectileActions   = 8
 	MaxSpatialMeleeActions = 32
@@ -32,6 +33,7 @@ type PlayerProfile struct {
 	RangedDamageBonus     int32               `json:"ranged_damage_bonus,omitempty"`
 	ProjectileDamageBonus map[uint32]int32    `json:"projectile_damage_bonus,omitempty"`
 	Formation             *FormationAdmission `json:"formation,omitempty"`
+	TimedBuffs            []TimedBuff         `json:"timed_buffs,omitempty"`
 }
 
 func (p *PlayerProfile) AddActionDamage(action uint32, damage int32) {
@@ -138,6 +140,9 @@ func (a FighterAttributes) Effective() FighterAttributes {
 }
 
 func (p PlayerProfile) Validate() error {
+	if !ValidTimedBuffs(p.TimedBuffs) {
+		return errors.New("invalid character buffs")
+	}
 	if !p.Element.Valid() {
 		return errors.New("invalid attack element")
 	}

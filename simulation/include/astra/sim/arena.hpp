@@ -137,6 +137,8 @@ struct PlayerInput {
     bool activate_attack_buff{};
     std::optional<MeleeAim> historical_aim{};
     std::uint32_t move_percent{100};
+    std::int32_t attack_bonus{};
+    std::int32_t defense_bonus{};
 };
 
 enum class CombatEventKind : std::uint8_t {
@@ -166,6 +168,7 @@ struct FighterSnapshot {
     std::optional<Tick> attack_impact_tick;
     Tick attack_ready_tick;
     std::uint32_t attack_windup_ticks;
+    std::optional<Combatant> focus_target;
 
     bool operator==(const FighterSnapshot&) const = default;
 };

@@ -54,7 +54,7 @@ func (e *expedition) resetAbandonedBosses(players []netcode.PlayerInput) error {
 		id := uint32(boss.Guard)
 		actor, spawn := ArenaNPC+netcode.ActorID(id-1), e.layout.Guards[id-1]
 		instance := e.guardInstances[actor]
-		participants, engaged := e.hits[actor], e.bossEngaged[actor]
+		participants, engaged := e.hits[actor], e.guardEngaged[actor]
 		if len(participants) == 0 && len(engaged) == 0 || instance.Defeat != 0 || instance.RespawnAt != 0 {
 			continue
 		}
@@ -67,7 +67,7 @@ func (e *expedition) resetAbandonedBosses(players []netcode.PlayerInput) error {
 			point = e.residency.parked[cell][id]
 		}
 		if !e.hasPlanarBossParticipant(participants, engaged, point, players) {
-			if err := e.resetPlanarBoss(id, actor, spawn, instance); err != nil {
+			if err := e.resetPlanarEncounter(id, actor, spawn, instance); err != nil {
 				return err
 			}
 		}
@@ -93,42 +93,22 @@ func (e *expedition) hasPlanarBossParticipant(participants, engaged map[netcode.
 	})
 }
 
-// The planar simulator reports target selection when the guard starts an
-// attack. Keep that evidence separate from damage and kill credit.
-func (e *expedition) recordBossEngagement(event netcode.WorldEvent) {
-	if event.Target == 0 || event.Target >= ArenaNPC || !e.layout.IsWorldBoss(event.Source) ||
-		event.Kind != ArenaWindupEvent && event.Kind != ArenaHitEvent {
-		return
-	}
-	actor := e.rewardSeats[event.Target]
-	if actor == 0 {
-		actor = event.Target
-	}
-	if e.bossEngaged == nil {
-		e.bossEngaged = make(map[netcode.ActorID]map[netcode.ActorID]struct{})
-	}
-	if e.bossEngaged[event.Source] == nil {
-		e.bossEngaged[event.Source] = make(map[netcode.ActorID]struct{})
-	}
-	e.bossEngaged[event.Source][actor] = struct{}{}
-}
-
-func (e *expedition) resetPlanarBoss(id uint32, actor netcode.ActorID, spawn exploration.Point, instance guardInstance) error {
+func (e *expedition) resetPlanarEncounter(id uint32, actor netcode.ActorID, spawn exploration.Point, instance guardInstance) error {
 	cell := e.RecordGrid().ChunkAt(0, spawn.X, spawn.Z)
-	flags := uint32(2) // Rebuild an active or dormant Boss, including a living one.
+	flags := uint32(2) // Rebuild an active or dormant guard, including a living one.
 	if _, active := e.residency.simulated[cell]; active && e.allowsGuard(id) {
 		flags |= 1
 	}
 	status := e.lib.resetExpeditionNPC(e.handle, expeditionGuardCode(id), spawn, flags)
 	if status < 0 {
-		return fmt.Errorf("cannot reset expedition Boss %d", id)
+		return fmt.Errorf("cannot reset expedition guard %d", id)
 	}
 	e.residency.unparkGuard(id)
 	if flags&1 != 0 && status != 0 {
 		e.residency.pendingGuards[cell] |= e.guardKind(id)
 	}
 	delete(e.hits, actor)
-	delete(e.bossEngaged, actor)
+	delete(e.guardEngaged, actor)
 	e.guardInstances[actor] = guardInstance{Revision: instance.Revision + 1}
 	return nil
 }

@@ -194,6 +194,11 @@ func (s *Service) prepareDungeonFormation(ctx context.Context, db dungeonReader,
 		member.Profile.Health = health
 	}
 	chooseLivingFighter(&formation)
+	var err error
+	formation.Revision, err = formations.Revision(ctx, db, account)
+	if err != nil {
+		return nil, err
+	}
 	camp := s.layouts[activity.Key].DungeonSpawn()
 	profile.Spawn, profile.SpawnY = &combat.SpawnPosition{X: camp.X, Z: camp.Z}, camp.Y
 	profile.Passage, profile.Activity = nil, nil

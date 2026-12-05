@@ -11,7 +11,7 @@ public sealed record BackendMap(string Key, string Name, BackendMapRect Bounds, 
     int CellSize, string Revision, BackendItem? PreviewGuardDrop = null, bool PuzzleDoors = false,
     Dictionary<uint, BackendProjectileSkill>? RangedSkills = null, BackendSpatialMap? Spatial = null,
     bool ForbidCharacterSwitch = false, uint[]? NoGuardLootPreview = null, bool Home = false,
-    BackendFurnitureType[]? FurnitureItems = null, BackendRevivalPoint[]? RevivalPoints = null);
+    BackendFurnitureType[]? FurnitureItems = null, BackendRevivalPoint[]? RevivalPoints = null, string[]? PuzzleResets = null);
 public readonly record struct BackendMapCell(int X, int Z);
 public sealed record BackendMapBlocker(uint Id, BackendMapRect Bounds, string? Mechanism = null);
 internal sealed record BackendCollisionPage(string Map, string Revision, int X, int Z, int Offset, int NextOffset,
@@ -116,5 +116,11 @@ public sealed partial class BackendClient
         string requestId, CancellationToken stop = default) =>
         AuthorizedAsync<BackendWorldObjectReceipt>(HttpMethod.Post,
             $"v1/rooms/{Uri.EscapeDataString(room)}/world-objects/{Uri.EscapeDataString(objectKey)}",
+            new { CharacterId = character }, stop, requestId);
+
+    public Task<BackendWorldObjectReceipt> ResetPuzzleAsync(string room, string character, string puzzle,
+        string requestId, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendWorldObjectReceipt>(HttpMethod.Post,
+            $"v1/rooms/{Uri.EscapeDataString(room)}/puzzles/{Uri.EscapeDataString(puzzle)}/reset",
             new { CharacterId = character }, stop, requestId);
 }

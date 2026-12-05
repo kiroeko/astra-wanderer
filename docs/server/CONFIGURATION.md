@@ -249,6 +249,8 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 地图的 `world_objects` 可以通过 `interaction` 允许 `owner`、`editors` 或当前来访成员 `members` 操作，省略时允许 `editors`。配置 `player_xp` 时，`reward_to` 选择经验归实际操作者 `actor` 或房主 `owner`。省略时经验归操作者。[机关规则](../../server/game/exploration/world_objects.go)
 
+给一组可重复操作的机关填写相同的 `reset_group`。复位作用于当前地图的这组物件，发起者需要满足组内各物件的交互权限。场景描述为客户端提供 `puzzle_resets`。`quest_only` 机关用于任务永久解锁，配置时留空 `reset_group`。机关奖励和已打开宝箱分别按第一次有效操作和领取回执保存。[谜题复位](GAMEPLAY_DESIGN.md#世界收集的所有权)
+
 `initial` 是创角时写入的实例初始存档。启动校验和入房读取使用同一份等级、经验、成长、位置和战斗属性定义，自定义字段随实例保留。省略的战斗属性使用大厅、成长计算和模拟共用的玩法默认值，显式填写的 `0` 按该属性允许的取值处理。投射物授权始终按实例的模板键从服务器模板读取。[角色模板](../../server/game/roles/templates.go)
 
 角色模板的 `element` 是战斗攻击附加属性，支持 `ice`、`fire`、`lightning` 和 `wind`。`path` 是策划定义的命途键。穿戴光锥要求光锥配置的 `path` 与角色一致。
@@ -461,7 +463,9 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 地图的 `boss_rewards` 各项配置 `guard`、交互 `radius` 和奖励 `items`，每项奖励由 `item`、`quantity` 组成。交互半径取 1 至 5000 个地图单位。免费兑换省略全部费用。`stamina_cost`、`cost.item`、`cost.currencies` 可以组合，兑换事务按同一份配置扣费并发奖。Boss 的刷新由奖励点决定，配置 Boss 的出生点时省略 `guard_spawns.*.respawn_seconds`。奖励点开放 60 秒，全员领完或到期后 10 秒刷新 Boss。[大世界 Boss 领奖资格](../requirements/EXPLORATION_REWARDS.md#大世界-boss-领奖)
 
-`gameplay.food.items` 绑定食物的 `item`、效果 `effect` 和是否可在战斗中使用的 `allow_in_combat`。`gameplay.food.revival_effects` 设置效果 `key`、复活后的 `health`，以及限制 Buff 的 `restriction.key` 和 `restriction.duration_seconds`。省略 `food` 时使用太阳煎蛋定义。已声明的食物在背包中使用 `food` 类别。[食物与战斗效果](GAMEPLAY_DESIGN.md#食物与战斗效果)
+`gameplay.food.items` 绑定背包物品 `item` 和效果 `effect`。用 `scenes` 选择 `world`、`dungeon` 或 `home`，用 `target` 选择当前操控的存活角色 `active`、出战队内存活角色 `living` 或倒下角色 `downed`。用 `allow_in_combat` 决定战斗中能否使用。家园内允许按配置使用只提供 Buff 的食物，冒险生命状态沿用存档。省略 `food` 时使用太阳煎蛋定义。已声明的食物在背包中使用 `food` 类别。
+
+`gameplay.food.effects` 是食物和技能共用的效果目录。用 `health` 配置回复点数，或同时用 `revive: true` 配置倒下角色的复活生命。`buff` 定义 `key`、`duration_seconds`、`attack` 或 `defense`，其中减伤按固定点数扣除。可选的 `max_stacks`、`exclusive_group` 和 `priority` 设定叠层与互斥。`block_reapply` 用于太阳煎蛋这类限制，生效期间保持原到期时间。地图的 `skill_effects` 可用动作编号引用同目录的效果，例如 `{"8":"herbal-recovery"}`。配置的效果在该动作正式释放后作用于施放者，复活效果由可选择倒下角色的入口调用。[食物与战斗效果](GAMEPLAY_DESIGN.md#食物与战斗效果)
 
 `collection_nodes` 用 `kind: "chest"` 配置房主一次性宝箱，用 `kind: "gather"` 配置共享冷却的采集点。采集点填写 `respawn_seconds`，每次成功固定发放 `reward.item` 的 1 件。宝箱用 `reward.item` 和 `reward.quantity` 指定固定奖励。3D 节点用 `height` 提供高度，平面地图为零。
 

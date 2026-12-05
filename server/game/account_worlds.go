@@ -61,7 +61,7 @@ func exportAccountWorlds(ctx context.Context, tx *sql.Tx, account string, rows, 
 		COALESCE((SELECT json_agg(json_build_object('map',k.map_key,'node',k.node_key,'generation',k.generation,
 			'available_at',k.available_at) ORDER BY k.map_key,k.node_key)
 			FROM exploration_collection_states k WHERE k.world_id=w.id),'[]') AS collections,
-		COALESCE((SELECT json_agg(json_build_object('map',m.map_key,'object',m.object_key,'activated_at',m.activated_at)
+		COALESCE((SELECT json_agg(json_build_object('map',m.map_key,'object',m.object_key,'activated_at',m.activated_at,'reset',NOT m.active)
 			ORDER BY m.map_key,m.object_key) FROM expedition_object_states m WHERE m.world_id=w.id),'[]') AS mechanisms,
 		COALESCE((SELECT json_agg(json_build_object('map',g.map_key,'spawn',g.spawn_key,
 			'defeated_at',g.defeated_at,'ready_at',g.ready_at) ORDER BY g.map_key,g.spawn_key)
@@ -88,6 +88,7 @@ func validImportedWorlds(start PlayerStart, archive accountPlayerSaveExport, cha
 		cursors[quest.Key] = quest
 	}
 	active, firstWorld := false, start.mode == ""
+	resumeHome := archive.ResumeHomeMap == ""
 	for _, world := range archive.Worlds {
 		state := bytes.TrimSpace(world.State)
 		if !keys.Valid(world.ID, 64) || !keys.Valid(world.Mode, 64) || ids[world.ID] || modes[world.Mode] || !world.VisitPolicy.Valid() ||
@@ -96,6 +97,7 @@ func validImportedWorlds(start PlayerStart, archive accountPlayerSaveExport, cha
 		}
 		ids[world.ID], modes[world.Mode] = true, true
 		if world.Home {
+			resumeHome = resumeHome || world.Mode == archive.ResumeHomeMap
 			if !start.homes[world.Mode] || world.Quest != "" || world.SafeMap != "" || len(world.RevivalVisits) != 0 ||
 				len(world.GuardRefreshes) != 0 || world.ID == archive.WorldID {
 				return false
@@ -131,7 +133,7 @@ func validImportedWorlds(start PlayerStart, archive accountPlayerSaveExport, cha
 			return false
 		}
 	}
-	return active && firstWorld
+	return active && firstWorld && resumeHome
 }
 
 func validArchivedWorldProgress(world accountWorldExport, characters []string) bool {

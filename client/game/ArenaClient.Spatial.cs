@@ -33,6 +33,8 @@ public partial class ArenaClient
         HandleConnectionState();
         if (ReferenceEquals(client, _client) && client.TryAuthoritativeActor(client.ActorId, out var local))
         {
+            if (InDungeon && spatial.EntrySceneReady)
+                client.TryReportSceneReady();
             _hud.UpdatePlayer(local);
             _hud.SetMeleeEnabled(local.AttackReadyTick <= client.LatestTick);
             var players = 0;

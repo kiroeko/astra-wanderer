@@ -25,9 +25,6 @@ func (s *Service) startMainQuest(ctx context.Context, tx *sql.Tx, account string
 	if err := s.requireWorldsWithoutGuests(ctx, tx, account, []string{world.ID}, errMainQuestGuests); err != nil {
 		return err
 	}
-	if err := quests.PauseOtherDialoguesTx(ctx, tx, account, quest.Key); err != nil {
-		return err
-	}
 	return quests.OpenMainRunTx(ctx, tx, account, quest.Key, world.ID)
 }
 

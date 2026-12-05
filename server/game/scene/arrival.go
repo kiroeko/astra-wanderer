@@ -49,11 +49,15 @@ func ConfirmVisitArrivalTx(ctx context.Context, tx *sql.Tx, account, world, room
 	return err
 }
 
-func ConfirmHomeArrivalTx(ctx context.Context, tx *sql.Tx, account, world, room string) error {
+func ConfirmHomeArrivalTx(ctx context.Context, tx *sql.Tx, account, world, room string, owned bool) error {
 	if err := ConfirmVisitArrivalTx(ctx, tx, account, world, room); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE player_saves SET home_landing=NULL WHERE account_id=$1
-		AND home_landing->>'world'=$2`, account, world)
+	if !owned {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE player_saves SET resume_home_world_id=$2::varchar,
+		home_landing=CASE WHEN home_landing->>'world'=$2 THEN NULL ELSE home_landing END
+		WHERE account_id=$1 AND (resume_home_world_id IS DISTINCT FROM $2 OR home_landing->>'world'=$2)`, account, world)
 	return err
 }

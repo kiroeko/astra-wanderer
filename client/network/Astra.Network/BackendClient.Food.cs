@@ -1,7 +1,7 @@
 namespace Astra.Network;
 
-public sealed record BackendCharacterBuff(string CharacterId, string Key, DateTimeOffset ExpiresAt);
-public sealed record BackendFoodReceipt(string Item, string Effect, int Health, BackendCharacterBuff Buff);
+public sealed record BackendCharacterBuff(string CharacterId, string Key, DateTimeOffset ExpiresAt, ulong Layer);
+public sealed record BackendFoodReceipt(string Item, string Effect, int Health, BackendCharacterBuff? Buff = null);
 
 public sealed partial class BackendClient
 {

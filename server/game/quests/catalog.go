@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
@@ -254,13 +253,6 @@ func AcceptTx(ctx context.Context, tx *sql.Tx, account string, quest Definition)
 	_, err := tx.ExecContext(ctx, `INSERT INTO player_quests (account_id, quest_key, step_key)
 		VALUES ($1,$2,$3) ON CONFLICT (account_id, quest_key) DO NOTHING`, account, quest.Key, quest.Steps[0].Key)
 	return err
-}
-
-func ParticipateTx(ctx context.Context, tx *sql.Tx, account, quest string, entered bool) error {
-	result, err := tx.ExecContext(ctx, `UPDATE player_quests SET entered=$3,entry_authorized=$3,playing=playing AND $3,
-		step_since=CASE WHEN $3 AND NOT entered THEN $4::timestamptz ELSE step_since END
-		WHERE account_id=$1 AND quest_key=$2 AND NOT completed`, account, quest, entered, time.Now().UTC())
-	return postgres.ChangedRevision(result, err)
 }
 
 func validQuestBounds(layout *exploration.Layout, bounds combat.ActivityBounds) bool {

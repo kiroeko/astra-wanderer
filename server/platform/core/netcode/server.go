@@ -420,8 +420,11 @@ func (s *Server) receive(p *peer, data []byte, unreliable bool) {
 	if p.splitLanes && !p.welcomeAcked {
 		return
 	}
+	if packet.GetSceneReady() != nil && unreliable {
+		return
+	}
 	switch packet.Body.(type) {
-	case *wire.Packet_Action, *wire.Packet_Move, *wire.Packet_Ping, *wire.Packet_Inputs:
+	case *wire.Packet_Action, *wire.Packet_Move, *wire.Packet_Ping, *wire.Packet_Inputs, *wire.Packet_SceneReady:
 		if p.room.actionTrace != nil {
 			if action := packet.GetAction(); action != nil && action.Epoch == p.room.epoch {
 				p.room.traceAction("received", ActorID(p.traceActor.Load()), action.Sequence, 0, action.Kind, 0, p.room.actionTrace.now())
@@ -432,7 +435,7 @@ func (s *Server) receive(p *peer, data []byte, unreliable bool) {
 		}
 		if p.room.Closed() {
 			p.fail(p.room.closedFailure())
-		} else if packet.GetAction() != nil || packet.GetInputs() != nil {
+		} else if packet.GetAction() != nil || packet.GetInputs() != nil || packet.GetSceneReady() != nil {
 			p.fail(wire.FailureCode_FAILURE_CODE_OVERLOADED)
 		}
 	default:

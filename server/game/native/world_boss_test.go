@@ -14,7 +14,8 @@ func TestPlanarBossTargetingKeepsEncounterWithoutAwardingKillCredit(t *testing.T
 	arena := expedition{
 		layout:  &exploration.Layout{DetectionRange: 1200, BossRewards: []exploration.BossRewardRule{{Guard: 1}}},
 		players: []netcode.ActorID{fighter}, fighters: []fighterView{{x: 500, health: 100}}, profiles: []nativePlayerProfile{{}},
-		rewardSeats: map[netcode.ActorID]netcode.ActorID{fighter: seat},
+		rewardSeats:  map[netcode.ActorID]netcode.ActorID{fighter: seat},
+		guardEngaged: make(map[netcode.ActorID]map[netcode.ActorID]struct{}),
 	}
 	online := []netcode.PlayerInput{{Actor: fighter, Observing: true}}
 	inRange := exploration.Point{}
@@ -22,8 +23,8 @@ func TestPlanarBossTargetingKeepsEncounterWithoutAwardingKillCredit(t *testing.T
 	if arena.hasPlanarBossParticipant(contributed, nil, inRange, online) {
 		t.Fatal("a nearby player with no engagement kept the encounter")
 	}
-	arena.recordBossEngagement(netcode.WorldEvent{Kind: ArenaWindupEvent, Source: ArenaNPC, Target: fighter})
-	engaged := arena.bossEngaged[ArenaNPC]
+	arena.recordGuardEngagement(expeditionNPC{code: 1, fighter: fighterView{focusTargetPlusOne: 1}})
+	engaged := arena.guardEngaged[ArenaNPC]
 	if !arena.hasPlanarBossParticipant(contributed, engaged, inRange, online) || len(arena.hits) != 0 {
 		t.Fatal("an attack target did not retain the encounter independently of kill credit")
 	}

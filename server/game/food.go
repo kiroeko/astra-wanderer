@@ -2,10 +2,12 @@ package game
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/backpack"
@@ -23,9 +25,9 @@ import (
 
 var (
 	errFoodContext = &httpapi.HTTPError{Status: http.StatusConflict, Code: "food_unavailable_here",
-		Message: "this food can be used in a permanent exploration world"}
+		Message: "this food cannot be used in the current scene"}
 	errFoodTarget = &httpapi.HTTPError{Status: http.StatusConflict, Code: "food_target_unavailable",
-		Message: "a living fighter must select an eligible downed character in the active formation"}
+		Message: "this effect has no eligible target in the active formation"}
 	errFoodMissing = &httpapi.HTTPError{Status: http.StatusConflict, Code: "food_item_missing",
 		Message: "the backpack lacks this food"}
 	errFoodProjection = &httpapi.HTTPError{Status: http.StatusServiceUnavailable, Code: "food_effect_pending",
@@ -39,10 +41,11 @@ type foodRequest struct {
 }
 
 type foodReceipt struct {
-	Item   string           `json:"item"`
-	Effect string           `json:"effect"`
-	Health int32            `json:"health"`
-	Buff   combat.TimedBuff `json:"buff"`
+	Item   string            `json:"item"`
+	Effect string            `json:"effect"`
+	Health int32             `json:"health"`
+	Buff   *combat.TimedBuff `json:"buff,omitempty"`
+	before int32
 }
 
 func (s *Service) registerFood(routes GameplayRoutes) {
@@ -71,6 +74,9 @@ func (s *Service) useFood(ctx context.Context, room string, caller identity.Iden
 	var response json.RawMessage
 	err := s.Exploration.WithMemberTransition(ctx, room, caller, input.Seat, func(seat ExplorationSeat) error {
 		var projection formations.RoomProjection
+		member := seat.Observation()
+		command := combat.CharacterEffectCommand{Phase: combat.FormationPrepare, Token: rand.Text(), Seat: member.Actor.ControlledBy,
+			Character: input.Character}
 		result, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (json.RawMessage, error) {
 			if _, err := seat.LockCharacter(ctx, tx); err != nil {
 				return nil, err
@@ -92,7 +98,7 @@ func (s *Service) useFood(ctx context.Context, room string, caller identity.Iden
 				return saved, err
 			}
 			var receipt foodReceipt
-			receipt, projection, err = s.commitFoodEffect(ctx, tx, seat.Observation(), caller.ID, input, key)
+			receipt, projection, err = s.commitFoodEffect(ctx, tx, member, caller.ID, input, key, &command)
 			if err != nil {
 				return nil, err
 			}
@@ -102,9 +108,27 @@ func (s *Service) useFood(ctx context.Context, room string, caller identity.Iden
 			}
 			_, err = tx.ExecContext(ctx, `INSERT INTO player_food_actions (account_id,request_id,item_key,character_id,response)
 				VALUES ($1,$2,$3,$4,$5::jsonb)`, caller.ID, key, input.Item, input.Character, saved)
+			if err == nil && command.Target != combat.EffectDowned && command.Health > 0 {
+				// A live target can take damage while the transaction is writing.
+				// Recheck its sample before committing a heal and its receipt.
+				check := combat.CharacterEffectCommand{Phase: combat.FormationPrepare, Token: command.Token,
+					Seat: command.Seat, Character: command.Character, Target: command.Target, InCombat: command.InCombat}
+				target, checkErr := s.readFoodEffectTarget(ctx, member.ID, check)
+				if checkErr != nil {
+					return nil, checkErr
+				}
+				if target.Health[command.Character] != receipt.before {
+					return nil, errFoodTarget
+				}
+			}
 			return saved, err
 		})
 		if err != nil {
+			release, stop := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+			defer stop()
+			command.Phase = combat.FormationRelease
+			payload, _ := json.Marshal(command)
+			_, _ = s.SignalRoom(release, room, combat.CharacterEffectSignal, payload)
 			return err
 		}
 		apply, stop := context.WithTimeout(context.WithoutCancel(ctx), 1500*time.Millisecond)
@@ -118,34 +142,26 @@ func (s *Service) useFood(ctx context.Context, room string, caller identity.Iden
 	return response, err
 }
 
-func (s *Service) commitFoodEffect(ctx context.Context, tx *sql.Tx, member RoomObservation, account string, input foodRequest, key string) (foodReceipt, formations.RoomProjection, error) {
+func (s *Service) commitFoodEffect(ctx context.Context, tx *sql.Tx, member RoomObservation, account string, input foodRequest, key string,
+	command *combat.CharacterEffectCommand,
+) (foodReceipt, formations.RoomProjection, error) {
 	rule, effect, exists := s.food.lookup(input.Item)
 	if !exists {
 		return foodReceipt{}, formations.RoomProjection{}, postgres.ErrInvalid
 	}
-	root := s.landings().MainWorldRoot(member.Mode)
-	if root == "" || s.worldPolicies[root].Lifetime != WorldPermanent || !member.Personal || member.WorldID == "" ||
+	scene := s.foodScene(member)
+	if !slices.Contains(rule.Scenes, scene) || scene == "home" && effect.Health != 0 ||
 		!member.HasActor || member.Actor.ControlledBy == 0 {
 		return foodReceipt{}, formations.RoomProjection{}, errFoodContext
 	}
 	if err := s.syncFormationProjection(ctx, tx, member.ID, account); err != nil {
 		return foodReceipt{}, formations.RoomProjection{}, err
 	}
-	command := combat.RevivalEffectCommand{Seat: member.Actor.ControlledBy, Character: input.Character, InCombat: rule.InCombat}
-	observed, err := json.Marshal(command)
+	command.InCombat = rule.InCombat
+	command.Target = rule.Target
+	target, err := s.readFoodEffectTarget(ctx, member.ID, *command)
 	if err != nil {
 		return foodReceipt{}, formations.RoomProjection{}, err
-	}
-	observed, err = s.SignalRoom(ctx, member.ID, combat.CharacterRevivalEffectSignal, observed)
-	if errors.Is(err, netcode.ErrSignalRejected) {
-		return foodReceipt{}, formations.RoomProjection{}, errFoodTarget
-	}
-	if err != nil {
-		return foodReceipt{}, formations.RoomProjection{}, err
-	}
-	var target combat.RevivalEffectTarget
-	if json.Unmarshal(observed, &target) != nil || !target.ValidFor(input.Character) {
-		return foodReceipt{}, formations.RoomProjection{}, errFoodTarget
 	}
 	current, err := formations.Revision(ctx, tx, account)
 	if err != nil {
@@ -168,18 +184,24 @@ func (s *Service) commitFoodEffect(ctx context.Context, tx *sql.Tx, member RoomO
 	if !spent {
 		return foodReceipt{}, formations.RoomProjection{}, errFoodMissing
 	}
-	buff, err := combat.ApplyTimedBuffTx(ctx, tx, input.Character, effect.Restriction)
+	var buff *combat.TimedBuff
+	if effect.Restriction.Key != "" {
+		layer, err := combat.ApplyTimedBuffTx(ctx, tx, input.Character, effect.Restriction)
+		if err != nil {
+			return foodReceipt{}, formations.RoomProjection{}, err
+		}
+		buff = &layer
+	}
+	command.Buffs, err = combat.ReadCharacterBuffs(ctx, tx, input.Character)
 	if err != nil {
 		return foodReceipt{}, formations.RoomProjection{}, err
 	}
 	command.Health = min(effect.Health, target.MaxHealth)
+	command.Phase = combat.FormationApply
 	command.Formation = target.ID
-	for _, character := range target.Slots {
-		health := target.Health[character]
-		if character == input.Character {
-			health = command.Health
-		}
-		if err := combat.WriteHealthTx(ctx, tx, account, character, health); err != nil {
+	health := effect.HealthAfter(target.Health[input.Character], target.MaxHealth)
+	if command.Health != 0 {
+		if err := combat.WriteHealthTx(ctx, tx, account, input.Character, health); err != nil {
 			return foodReceipt{}, formations.RoomProjection{}, err
 		}
 	}
@@ -187,6 +209,46 @@ func (s *Service) commitFoodEffect(ctx context.Context, tx *sql.Tx, member RoomO
 	if err != nil {
 		return foodReceipt{}, formations.RoomProjection{}, err
 	}
-	projection, err := storeFormationProjection(ctx, tx, member.ID, account, command.Revision, combat.CharacterRevivalEffectSignal, command)
-	return foodReceipt{Item: input.Item, Effect: effect.Key, Health: command.Health, Buff: buff}, projection, err
+	projection, err := storeFormationProjection(ctx, tx, member.ID, account, command.Revision, combat.CharacterEffectSignal, command)
+	return foodReceipt{Item: input.Item, Effect: effect.Key, Health: health, Buff: buff, before: target.Health[input.Character]}, projection, err
+}
+
+func (s *Service) readFoodEffectTarget(ctx context.Context, room string, command combat.CharacterEffectCommand) (combat.CharacterEffectTarget, error) {
+	payload, err := json.Marshal(command)
+	if err != nil {
+		return combat.CharacterEffectTarget{}, err
+	}
+	payload, err = s.SignalRoom(ctx, room, combat.CharacterEffectSignal, payload)
+	if errors.Is(err, netcode.ErrSignalRejected) {
+		return combat.CharacterEffectTarget{}, errFoodTarget
+	}
+	if err != nil {
+		return combat.CharacterEffectTarget{}, err
+	}
+	var target combat.CharacterEffectTarget
+	if json.Unmarshal(payload, &target) != nil || !target.ValidFor(command.Character, command.Target) {
+		return combat.CharacterEffectTarget{}, errFoodTarget
+	}
+	return target, nil
+}
+
+func (s *Service) foodScene(member RoomObservation) string {
+	layout := s.layouts[member.Mode]
+	if layout == nil {
+		return ""
+	}
+	if layout.Dungeon != nil {
+		return "dungeon"
+	}
+	if !member.Personal || member.WorldID == "" {
+		return ""
+	}
+	if layout.Home {
+		return "home"
+	}
+	root := s.landings().MainWorldRoot(member.Mode)
+	if root != "" && s.worldPolicies[root].Lifetime == WorldPermanent {
+		return "world"
+	}
+	return ""
 }

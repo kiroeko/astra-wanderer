@@ -99,7 +99,7 @@ func (w *formationExpedition) updatePlanarGrowth(raw []byte, input *netcode.Tick
 	}
 	switch command.Phase {
 	case "prepare":
-		if !form.Hold.Allows(input.Tick, form.Revival.Accident != "", w.formationInCombat(form, input.Tick), false) || w.formationWithdrawing(form) {
+		if !form.Hold.Allows(input.Tick, form.Revival.Accident != "", w.formationInCombat(command.Seat), false) || w.formationWithdrawing(form) {
 			return rejected, nil
 		}
 		snapshot := combat.GrowthSnapshot{ID: form.ID, Active: form.Active, Slots: slices.Clone(form.Slots), Health: make(map[string]int32)}

@@ -412,9 +412,9 @@ func TestExpeditionMeleeUsesAuthoritativeHistoricalPosition(t *testing.T) {
 	player.X = history[ArenaNPC].X - 350
 	history[actor] = player
 	input.Tick++
-	attack.Sequence = 12
+	attack.Sequence = 29
 	duplicate := attack
-	duplicate.Sequence = 13
+	duplicate.Sequence = 30
 	input.Commands = []netcode.Command{attack, duplicate}
 	frame, err = world.Step(input, history)
 	if err != nil || !slices.Equal(frame.CommandApplied, []bool{true, false}) {
@@ -427,6 +427,13 @@ func TestExpeditionMeleeUsesAuthoritativeHistoricalPosition(t *testing.T) {
 	}) {
 		t.Fatalf("expedition windup does not identify the accepted command: %+v", frame.Events)
 	}
+	windup, err := world.(*expedition).SaveReplayState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := world.(*expedition).RestoreReplayState(windup); err != nil {
+		t.Fatal(err)
+	}
 	input.Commands = nil
 	for range 6 {
 		input.Tick++
@@ -436,7 +443,8 @@ func TestExpeditionMeleeUsesAuthoritativeHistoricalPosition(t *testing.T) {
 		}
 	}
 	if !slices.ContainsFunc(frame.Events, func(event netcode.WorldEvent) bool {
-		return event.Source == actor && event.Target == ArenaNPC && event.Kind == 2 && event.Value == 10 && event.Origin == nil
+		return event.Source == actor && event.Target == ArenaNPC && event.Kind == ArenaHitEvent && event.Value == 10 &&
+			event.Origin != nil && *event.Origin == *attack.PredictionOrigin(1)
 	}) {
 		t.Fatalf("the accepted historical attack did not apply damage on its impact tick: %+v", frame.Events)
 	}

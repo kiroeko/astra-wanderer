@@ -8,50 +8,101 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
-const CharacterRevivalEffectSignal = "character-revival-effect"
+const CharacterEffectSignal = "character-effect"
 
-// RevivalEffect joins the one-time life change and its reapplication rule.
-type RevivalEffect struct {
+const FoodEffectHoldSeconds = 8
+
+type CharacterEffectHold struct {
+	Token     string
+	Character string
+	Until     netcode.Tick
+}
+
+func (hold *CharacterEffectHold) Holds(character string, tick netcode.Tick) bool {
+	return hold != nil && tick < hold.Until && hold.Character == character
+}
+
+func (hold *CharacterEffectHold) Matches(token string) bool {
+	return hold != nil && hold.Token == token
+}
+
+// CharacterEffect is a reusable character effect. Revive changes a downed
+// character's life. Other health changes heal a living character.
+type CharacterEffect struct {
 	Key         string        `json:"key"`
-	Health      int32         `json:"health"`
-	Restriction TimedBuffRule `json:"restriction"`
+	Health      int32         `json:"health,omitempty"`
+	Revive      bool          `json:"revive,omitempty"`
+	Restriction TimedBuffRule `json:"buff,omitzero"`
 }
 
-func (effect RevivalEffect) Valid() bool {
-	return keys.Valid(effect.Key, 64) && effect.Health > 0 && effect.Health <= 1_000_000 && effect.Restriction.Valid()
+func (effect CharacterEffect) Valid() bool {
+	return keys.Valid(effect.Key, 64) && effect.Health >= 0 && effect.Health <= 1_000_000 &&
+		(!effect.Revive || effect.Health > 0) && (effect.Health > 0 || effect.Restriction.Key != "") &&
+		(effect.Restriction == (TimedBuffRule{}) || effect.Restriction.Valid())
 }
 
-type RevivalEffectCommand struct {
+func (effect CharacterEffect) HealthAfter(current, maximum int32) int32 {
+	if (current == 0) != effect.Revive {
+		return current
+	}
+	return min(maximum, current+effect.Health)
+}
+
+type EffectTarget string
+
+const (
+	EffectDowned EffectTarget = "downed"
+	EffectLiving EffectTarget = "living"
+	EffectActive EffectTarget = "active"
+)
+
+type CharacterEffectCommand struct {
+	Phase     string          `json:"phase"`
+	Token     string          `json:"token"`
 	Seat      netcode.ActorID `json:"seat"`
 	Character string          `json:"character_id"`
 	InCombat  bool            `json:"allow_in_combat,omitempty"`
 	Formation string          `json:"formation_id,omitempty"`
 	Revision  uint64          `json:"revision,omitempty"`
 	Health    int32           `json:"health,omitempty"`
+	Target    EffectTarget    `json:"target,omitempty"`
+	Buffs     []TimedBuff     `json:"buffs,omitempty"`
 }
 
-func DecodeRevivalEffectCommand(raw []byte) (RevivalEffectCommand, bool) {
-	var cmd RevivalEffectCommand
-	if json.Unmarshal(raw, &cmd) != nil || cmd.Seat == 0 || !keys.Valid(cmd.Character, 64) {
-		return RevivalEffectCommand{}, false
+func DecodeCharacterEffectCommand(raw []byte) (CharacterEffectCommand, bool) {
+	var cmd CharacterEffectCommand
+	if json.Unmarshal(raw, &cmd) != nil || cmd.Seat == 0 || !keys.Valid(cmd.Token, 64) {
+		return CharacterEffectCommand{}, false
 	}
-	if cmd.Revision == 0 {
-		return cmd, cmd.Formation == "" && cmd.Health == 0
+	if cmd.Phase == FormationRelease {
+		return cmd, true
 	}
-	return cmd, keys.Valid(cmd.Formation, 64) && cmd.Health > 0 && cmd.Health <= 1_000_000
+	if !keys.Valid(cmd.Character, 64) {
+		return CharacterEffectCommand{}, false
+	}
+	if cmd.Target != EffectDowned && cmd.Target != EffectLiving && cmd.Target != EffectActive {
+		return CharacterEffectCommand{}, false
+	}
+	if cmd.Phase == FormationPrepare {
+		return cmd, cmd.Revision == 0 && cmd.Formation == "" && cmd.Health == 0
+	}
+	return cmd, cmd.Phase == FormationApply && cmd.Revision != 0 && keys.Valid(cmd.Formation, 64) && cmd.Health >= 0 && cmd.Health <= 1_000_000 && ValidTimedBuffs(cmd.Buffs)
 }
 
-// RevivalEffectTarget reports the eligible target and the live party vitals
+// CharacterEffectTarget reports the eligible target and the live party vitals
 // at authorization time, before the effect and cost are committed.
-type RevivalEffectTarget struct {
+type CharacterEffectTarget struct {
 	FormationProgress
 	MaxHealth int32 `json:"max_health"`
 }
 
-func (target RevivalEffectTarget) ValidFor(character string) bool {
+func (target CharacterEffectTarget) ValidFor(character string, policy EffectTarget) bool {
 	if !keys.Valid(target.ID, 64) || target.MaxHealth < 1 || target.MaxHealth > 1_000_000 || len(target.Slots) > FormationSize ||
-		character == target.Active || target.Health[target.Active] <= 0 || !slices.Contains(target.Slots, target.Active) ||
-		!slices.Contains(target.Slots, character) || target.Health[character] != 0 {
+		target.Health[target.Active] <= 0 || !slices.Contains(target.Slots, target.Active) || !slices.Contains(target.Slots, character) {
+		return false
+	}
+	if policy == EffectDowned && target.Health[character] != 0 || policy != EffectDowned && target.Health[character] <= 0 ||
+		policy == EffectActive && character != target.Active {
 		return false
 	}
 	for _, id := range target.Slots {
@@ -63,8 +114,8 @@ func (target RevivalEffectTarget) ValidFor(character string) bool {
 	return true
 }
 
-func RevivalEffectResult(command RevivalEffectCommand, target RevivalEffectTarget) netcode.RoomSignalResult {
-	if !target.ValidFor(command.Character) {
+func CharacterEffectResult(command CharacterEffectCommand, target CharacterEffectTarget) netcode.RoomSignalResult {
+	if !target.ValidFor(command.Character, command.Target) {
 		return netcode.RoomSignalResult{Rejected: true}
 	}
 	raw, err := json.Marshal(target)

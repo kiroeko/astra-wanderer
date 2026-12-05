@@ -169,7 +169,7 @@ func (state *dungeonCombatState) prepare(rule *exploration.DungeonScenario, inpu
 		if state.PreparedAt == 0 {
 			state.PreparedAt = input.Tick
 		}
-		if player.ObservedSnapshot >= state.PreparedAt {
+		if player.SceneReady {
 			ready++
 		}
 	}

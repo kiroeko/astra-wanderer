@@ -21,9 +21,10 @@ import (
 const formatVersion = 1
 
 var (
-	ErrInvalid  = errors.New("invalid world document")
-	ErrConflict = errors.New("world revision cannot be advanced")
-	ErrCorrupt  = errors.New("invalid stored world document")
+	ErrInvalid              = errors.New("invalid world document")
+	ErrConflict             = errors.New("world revision cannot be advanced")
+	ErrProjectionSuperseded = errors.New("a newer world revision is available for projection")
+	ErrCorrupt              = errors.New("invalid stored world document")
 )
 
 // StateError maps world lookup and revision errors to the request contract.

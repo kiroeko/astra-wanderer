@@ -74,7 +74,7 @@ func (p *expeditionProjectiles) canUse(action uint32, grants []uint32) bool {
 }
 
 func (e *expedition) projectileDamage(seat int, action uint32) int32 {
-	return min(1_000_000, e.projectiles.skills[action].Damage+e.rangedDamageBonus[seat]+e.projectileDamageBonuses[seat][action])
+	return min(1_000_000, e.projectiles.skills[action].Damage+e.rangedDamageBonus[seat]+e.projectileDamageBonuses[seat][action]+e.commands[seat].attackBonus)
 }
 
 // step uses positions after the native movement tick. An accepted launch starts

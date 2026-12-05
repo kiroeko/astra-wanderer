@@ -17,8 +17,8 @@ const (
 	WorldObjectBytesPerTick   = 32 << 10
 )
 
-// WorldObject is an authored mechanism that can be permanently activated
-// through an authorized interaction in a personal expedition world.
+// WorldObject is an authored personal world mechanism. A named reset group
+// makes its activation reversible while preserving its first use.
 type WorldObject struct {
 	Key         string                `json:"key"`
 	Name        string                `json:"name"`
@@ -31,6 +31,7 @@ type WorldObject struct {
 	PlayerXP    int64                 `json:"player_xp,omitempty"`
 	Interaction ObjectInteraction     `json:"interaction,omitempty"`
 	RewardTo    ObjectRewardRecipient `json:"reward_to,omitempty"`
+	ResetGroup  string                `json:"reset_group,omitempty"`
 }
 
 type ObjectInteraction string
@@ -93,6 +94,27 @@ func (m Layout) CanActivate(object WorldObject, actor netcode.ActorState) bool {
 		(m.Spatial != nil || m.InterestGrid().InView(actor, 0, object.Position.X, object.Position.Z))
 }
 
+func (m Layout) PuzzleObjects(group string) []WorldObject {
+	var objects []WorldObject
+	for _, object := range m.WorldObjects {
+		if object.ResetGroup == group {
+			objects = append(objects, object)
+		}
+	}
+	return objects
+}
+
+func (m Layout) puzzleResets() []string {
+	var groups []string
+	for _, object := range m.WorldObjects {
+		if object.ResetGroup != "" {
+			groups = append(groups, object.ResetGroup)
+		}
+	}
+	slices.Sort(groups)
+	return slices.Compact(groups)
+}
+
 func (o WorldObject) MechanismView(id string, active bool) *WorldObjectsGraphMechanism {
 	return &WorldObjectsGraphMechanism{ID: id, Key: o.Key, Name: o.Name, X: int64(o.Position.X), Z: int64(o.Position.Z),
 		Radius: int64(o.Radius), Active: active}
@@ -101,6 +123,7 @@ func (o WorldObject) MechanismView(id string, active bool) *WorldObjectsGraphMec
 func validWorldObject(object WorldObject) bool {
 	return validKey(object.Key) && validLabel(object.Name) && object.Radius >= 1 && object.Radius <= 3_000 &&
 		object.PlayerXP >= 0 && object.PlayerXP <= MaxPlayerXPAward && (!object.QuestOnly || object.PlayerXP == 0) &&
+		(object.ResetGroup == "" || validKey(object.ResetGroup) && !object.QuestOnly) &&
 		(object.Interaction == "" || object.Interaction == ObjectEditors || object.Interaction == ObjectOwner || object.Interaction == ObjectMembers) &&
 		(object.RewardTo == "" || object.RewardTo == ObjectRewardActor || object.RewardTo == ObjectRewardOwner)
 }

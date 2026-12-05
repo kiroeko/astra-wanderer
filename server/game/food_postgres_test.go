@@ -55,12 +55,18 @@ func TestPostgresFoodEffectCommitsAndRecoversAcrossMaps(t *testing.T) {
 		Health: map[string]int32{owner.ID: 137, ally.ID: 0}}
 	applyFails, applications := true, 0
 	s.SignalRoom = func(_ context.Context, room, signal string, payload []byte) ([]byte, error) {
-		command, valid := combat.DecodeRevivalEffectCommand(payload)
-		if !valid || room != seat.member.ID || signal != combat.CharacterRevivalEffectSignal || !command.InCombat {
+		command, valid := combat.DecodeCharacterEffectCommand(payload)
+		if !valid || room != seat.member.ID || signal != combat.CharacterEffectSignal {
 			t.Fatalf("wrong food signal: %s %s %s", room, signal, payload)
 		}
+		if command.Phase == combat.FormationRelease {
+			return nil, nil
+		}
+		if !command.InCombat {
+			t.Fatal("the egg lost its in-combat permission")
+		}
 		if command.Revision == 0 {
-			result := combat.RevivalEffectResult(command, combat.RevivalEffectTarget{FormationProgress: progress, MaxHealth: 64})
+			result := combat.CharacterEffectResult(command, combat.CharacterEffectTarget{FormationProgress: progress, MaxHealth: 64})
 			if result.Rejected {
 				return nil, netcode.ErrSignalRejected
 			}
@@ -83,6 +89,21 @@ func TestPostgresFoodEffectCommitsAndRecoversAcrossMaps(t *testing.T) {
 	if err := bag.CreditReward(ctx, owner.ID, "test", "food-stock", nil, assets.ItemStack{Key: "sun-egg", Quantity: 2}); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		quantity, err := assets.ReadItemQuantity(cleanup, db, owner.ID, "sun-egg")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if quantity > 0 {
+			if removed, err := bag.Spend(cleanup, owner.ID, "fixture-cleanup", "food-stock", nil,
+				assets.ItemStack{Key: "sun-egg", Quantity: quantity}); err != nil || !removed {
+				t.Errorf("clear fixture food: %t (%v)", removed, err)
+			}
+		}
+	})
 	quantity := func(want int64) {
 		t.Helper()
 		if amount, err := assets.ReadItemQuantity(ctx, db, owner.ID, "sun-egg"); err != nil || amount != want {

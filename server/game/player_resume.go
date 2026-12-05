@@ -35,13 +35,12 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 		if !room.Personal {
 			return nil
 		}
-		if departing {
-			return scene.ConfirmVisitArrivalTx(ctx, tx, profile.AccountID, room.WorldID, room.ID)
+		if !departing {
+			if err := admission.MarkVisitEnteredTx(ctx, tx, room.WorldID, room.ID, profile.ID, room.Mode); err != nil {
+				return err
+			}
 		}
-		if err := admission.MarkVisitEnteredTx(ctx, tx, room.WorldID, room.ID, profile.ID, room.Mode); err != nil {
-			return err
-		}
-		return scene.ConfirmHomeArrivalTx(ctx, tx, profile.AccountID, room.WorldID, room.ID)
+		return scene.ConfirmHomeArrivalTx(ctx, tx, profile.AccountID, room.WorldID, room.ID, room.Owner == profile.AccountID)
 	}
 	save, err := readPlayerSave(ctx, tx, profile.AccountID)
 	if postgres.IsMissing(err) {
@@ -154,7 +153,7 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 	if !ownPermanent {
 		for _, quest := range s.quests {
 			if quest.RoomVariant == room.Mode {
-				return nil
+				return scene.ClearHomeBookmarkTx(ctx, tx, profile.AccountID)
 			}
 		}
 	}

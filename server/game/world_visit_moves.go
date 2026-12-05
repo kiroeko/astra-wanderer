@@ -175,10 +175,11 @@ func (s *Service) currentWorldVisit(w http.ResponseWriter, r *http.Request, user
 	if postgres.IsMissing(err) {
 		return postgres.ErrNotFound
 	}
-	if err == nil && move.Grant == nil {
-		return errVisitMoving
+	if err != nil {
+		return err
 	}
-	return httpjson.OK(w, move.Grant, err)
+	grant, err := s.runVisitMove(r.Context(), move.ID, user.SessionID)
+	return httpjson.OK(w, grant, err)
 }
 
 func (s *Service) continueWorldPassage(ctx context.Context, user identity.Identity, save PlayerSave) (admission.Grant, error) {
@@ -206,7 +207,7 @@ func (s *Service) runVisitMove(ctx context.Context, id, session string) (admissi
 			err = errVisitMoving
 		}
 		if err == nil {
-			return *move.Grant, nil
+			return s.replayVisitGrant(ctx, move)
 		}
 	}
 	if err != nil {
@@ -244,8 +245,46 @@ func (s *Service) runVisitMove(ctx context.Context, id, session string) (admissi
 	if err != nil {
 		return admission.Grant{}, err
 	}
-	err = scene.PublishVisitTicket(ctx, s.Store.DB(), move, grant)
-	return grant, err
+	if err := scene.PublishVisitTicket(ctx, s.Store.DB(), move, grant); err != nil {
+		return admission.Grant{}, err
+	}
+	move.Grant = &grant
+	return s.replayVisitGrant(ctx, move)
+}
+
+func (s *Service) replayVisitGrant(ctx context.Context, move scene.VisitMove) (admission.Grant, error) {
+	if move.Arrived || move.Returning {
+		return *move.Grant, nil
+	}
+	user := identity.Identity{Account: identity.Account{ID: move.Account}, SessionID: move.Session, Scope: "game"}
+	current, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (scene.VisitMove, error) {
+		if err := identity.LockGameSession(ctx, tx, user); err != nil {
+			return scene.VisitMove{}, err
+		}
+		current, err := scene.CurrentVisit(ctx, tx, user)
+		if err != nil || current.ID != move.ID || current.Grant == nil || current.Arrived || current.Returning {
+			return current, err
+		}
+		allowed, err := admission.VisitReservationAuthorizedTx(ctx, tx, current.Account, current.World,
+			current.Grant.Room.ID, current.Character, current.Session)
+		if err != nil || allowed {
+			return current, err
+		}
+		return s.redirectReleasedVisitTx(ctx, tx, user, current)
+	})
+	if err != nil {
+		return admission.Grant{}, err
+	}
+	if current.ID != move.ID {
+		return admission.Grant{}, errVisitMoving
+	}
+	if current.Grant != nil {
+		return *current.Grant, nil
+	}
+	if current.Returning {
+		return s.runVisitMove(ctx, current.ID, current.Session)
+	}
+	return admission.Grant{}, errVisitMoving
 }
 
 func visitDenied(err error) bool {
@@ -266,20 +305,24 @@ func (s *Service) redirectReleasedVisit(ctx context.Context, user identity.Ident
 		if err := identity.LockGameSession(ctx, tx, user); err != nil {
 			return scene.VisitMove{}, err
 		}
-		save, err := readPlayerSave(ctx, tx, user.ID)
-		if err != nil {
-			return scene.VisitMove{}, err
-		}
-		world, landing, err := s.visitReturnLanding(ctx, tx, user, save)
-		if err != nil {
-			return scene.VisitMove{}, err
-		}
-		redirected, err := scene.RedirectReleasedVisitTx(ctx, tx, move, user.SessionID, world, landing)
-		if err != nil {
-			return scene.VisitMove{}, err
-		}
-		return redirected, s.writeVisitReturn(ctx, tx, user.ID, world, landing)
+		return s.redirectReleasedVisitTx(ctx, tx, user, move)
 	})
+}
+
+func (s *Service) redirectReleasedVisitTx(ctx context.Context, tx *sql.Tx, user identity.Identity, move scene.VisitMove) (scene.VisitMove, error) {
+	save, err := readPlayerSave(ctx, tx, user.ID)
+	if err != nil {
+		return scene.VisitMove{}, err
+	}
+	world, landing, err := s.visitReturnLanding(ctx, tx, user, save)
+	if err != nil {
+		return scene.VisitMove{}, err
+	}
+	redirected, err := scene.RedirectReleasedVisitTx(ctx, tx, move, user.SessionID, world, landing)
+	if err != nil {
+		return scene.VisitMove{}, err
+	}
+	return redirected, s.writeVisitReturn(ctx, tx, user.ID, world, landing)
 }
 
 func (s *Service) recordVisitDeparture(ctx context.Context, move scene.VisitMove) error {

@@ -141,6 +141,7 @@ type seat struct {
 	welcomed          bool
 	baselineTick      Tick
 	observedSnapshot  Tick
+	sceneReady        bool
 	move              Direction
 	proposedPosition  *SpatialPosition
 	moveTick          Tick
@@ -683,6 +684,7 @@ func (r *Room) disconnectSeat(s *seat, tick Tick, departure RoomPluginDeparture)
 	r.membershipDirty = r.membershipDirty || s.membershipAdmitted
 	s.welcomed = false
 	s.observedSnapshot = 0
+	s.sceneReady = false
 	s.resetRecords()
 	// A restored link can drop again while parked for its cohort. It has
 	// yet to receive a baseline and still owes the original wall deadline.
@@ -807,6 +809,7 @@ func (r *Room) join(ctx context.Context, in roomInput, join *wire.Join, input *T
 	s.lastPing = 0
 	s.welcomed = false
 	s.observedSnapshot = 0
+	s.sceneReady = false
 	r.byPeer[p] = s
 	if r.actionTrace != nil {
 		p.traceActor.Store(uint32(s.id))
@@ -907,7 +910,7 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 			s.proposedPosition = nil
 		}
 		input.Players = append(input.Players, PlayerInput{Actor: id, Move: s.move, Position: s.proposedPosition,
-			Observing: observing, Link: s.linkVersion, ObservedSnapshot: s.observedSnapshot})
+			Observing: observing, Link: s.linkVersion, ObservedSnapshot: s.observedSnapshot, SceneReady: observing && s.sceneReady})
 		s.proposedPosition = nil
 		if observing && s.welcomed {
 			input.Inputs = s.stepInputs.consume(input.Inputs, r.config.InputsPerTick)
@@ -1119,6 +1122,11 @@ func (r *Room) accept(s *seat, packet *wire.Packet, input *TickInput, hooks *roo
 			}}})
 			s.peer.pong.Store(&datagram{data: data})
 			r.pongReplies.Add(1)
+		}
+	case *wire.Packet_SceneReady:
+		ready := body.SceneReady
+		if s.welcomed && ready.Epoch == r.epoch && Tick(ready.BaselineTick) == s.baselineTick {
+			s.sceneReady = true
 		}
 	}
 }

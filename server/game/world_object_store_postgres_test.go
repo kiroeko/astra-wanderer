@@ -2,6 +2,7 @@ package game
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -59,7 +60,9 @@ func TestPostgresWorldMechanismsScaleAndProjectByMap(t *testing.T) {
 		}
 		return active
 	}
-	check(before, main, 0)
+	if _, err := exploration.ProjectWorldMechanisms(ctx, store.DB(), before, &main); !errors.Is(err, worlds.ErrProjectionSuperseded) {
+		t.Fatalf("attempt to project an obsolete world revision returned %v", err)
+	}
 	check(after, main, count)
 	if active := check(after, other, 1); !active[states[1].Object] {
 		t.Fatalf("annex received a different map's state: %+v", active)

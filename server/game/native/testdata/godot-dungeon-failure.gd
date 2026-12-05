@@ -40,6 +40,8 @@ func run():
         restart.pressed.emit()
     if not await wait_for(func(): return not lobby.visible and restart.is_visible_in_tree() and restart.text != "确定" and health.value == 0,
             "return to the world while defeated"):
+        print("Dungeon exit HUD: lobby=", lobby.visible, " confirmation=", restart.is_visible_in_tree(),
+            " button=", restart.text, " health=", health.value, " outcome=", outcome.text)
         return
     print("DUNGEON_FAILURE_GODOT_PASS")
     quit(0)

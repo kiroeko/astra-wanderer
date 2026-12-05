@@ -12,7 +12,7 @@ static_assert(sizeof(AstraFighterView) == 56);
 static_assert(sizeof(AstraPlayerCommand) == 12);
 static_assert(sizeof(AstraPlayerProfile) == 28);
 static_assert(sizeof(AstraArenaFrame) == 376);
-static_assert(sizeof(AstraExpeditionCommand) == 36);
+static_assert(sizeof(AstraExpeditionCommand) == 44);
 static_assert(sizeof(AstraExpeditionFrame) == 12);
 static_assert(sizeof(AstraExpeditionNPC) == 64);
 static_assert(sizeof(AstraSafeZone) == 12);
@@ -94,6 +94,7 @@ AstraFighterView view(const Arena& arena, Combatant target) {
         .attack_damage = fighter->attack_damage,
         .attack_range = fighter->attack_range,
         .attack_windup_ticks = fighter->attack_windup_ticks,
+        .focus_target_plus_one = fighter->focus_target ? static_cast<uint32_t>(*fighter->focus_target) + 1 : 0,
     };
 }
 
@@ -147,7 +148,7 @@ int32_t copy_frame(const Arena& arena, AstraExpeditionFrame& frame, std::span<As
 } // namespace
 
 uint32_t astra_sim_abi_version() {
-    return 8;
+    return 9;
 }
 
 uint32_t astra_arena_attack_buff_type() {
@@ -534,6 +535,8 @@ int32_t astra_expedition_step_frame(void* handle, const AstraExpeditionCommand* 
             auto& input = inputs[i];
             input = {{command.input.x, command.input.z}, (command.input.actions & 1U) != 0, buff};
             input.move_percent = command.move_percent == 0 ? 100 : std::min(command.move_percent, 100U);
+            input.attack_bonus = std::clamp(command.attack_bonus, 0, 1000000);
+            input.defense_bonus = std::clamp(command.defense_bonus, 0, 1000000);
             if (command.target != 0) {
                 input.historical_aim = MeleeAim{static_cast<Combatant>(command.target),
                     {command.player_view_x, command.player_view_z}, {command.target_view_x, command.target_view_z}};

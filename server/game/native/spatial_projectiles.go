@@ -40,8 +40,9 @@ func (w *spatialExpedition) canUseSpatialProjectile(action uint32, profile comba
 	return w.layout.RangedSkills.Allows(action, profile.ProjectileActions)
 }
 
-func (w *spatialExpedition) spatialProjectileDamage(action uint32, profile combat.PlayerProfile) int32 {
-	return min(1_000_000, w.layout.RangedSkills[action].Damage+profile.RangedDamageBonus+profile.ActionDamageBonus(action))
+func (w *spatialExpedition) spatialProjectileDamage(action uint32, profile combat.PlayerProfile, body *spatialFighter) int32 {
+	return min(1_000_000, w.layout.RangedSkills[action].Damage+profile.RangedDamageBonus+profile.ActionDamageBonus(action)+
+		combat.EffectiveModifiers(body.Buffs, w.state.Tick).Attack)
 }
 
 func (w *spatialExpedition) spatialSkillViews(body *spatialFighter, profile combat.PlayerProfile) []*combat.ProjectileSkillView {
@@ -51,7 +52,7 @@ func (w *spatialExpedition) spatialSkillViews(body *spatialFighter, profile comb
 			continue
 		}
 		views = append(views, &combat.ProjectileSkillView{Action: action, ReadyTick: uint64(body.Ready[action]),
-			Damage: w.spatialProjectileDamage(action, profile)})
+			Damage: w.spatialProjectileDamage(action, profile, body)})
 	}
 	return views
 }
@@ -75,11 +76,12 @@ func (w *spatialExpedition) castSpatialProjectile(command netcode.Command, seat 
 		return false
 	}
 	velocity, _ := spatialProjectileVelocity(skill.Speed, rate, aim)
-	wait, damage := chargedTiming(skill.Hold, tier, skill.CooldownMS, w.spatialProjectileDamage(command.Kind, profile))
+	wait, damage := chargedTiming(skill.Hold, tier, skill.CooldownMS, w.spatialProjectileDamage(command.Kind, profile, body))
 	shot := spatialShot{Owner: command.Actor, Source: body.Actor, Action: command.Kind, Sequence: command.Sequence,
 		Velocity: velocity, Damage: damage, Element: profile.Element, Principal: seat.CampaignPrincipal}
 	body.setReady(command.Kind, w.state.Tick+combat.ChargeTicks(wait, rate))
 	w.launchSpatialProjectile(shot, seat.Position, seat.Space, skill.LifetimeTicks(rate, tier > 0), frame)
+	w.applySpatialSkillEffect(body, command.Kind)
 	return true
 }
 

@@ -154,7 +154,7 @@ func TestPostgresGameplayReceiptsRollBackAndReplay(t *testing.T) {
 		layout := &exploration.Layout{Key: "receipt-map", Name: "Receipt map", Capacity: 2,
 			Bounds: exploration.Rect{Min: exploration.Point{X: -4000, Z: -4000}, Max: exploration.Point{X: 4000, Z: 4000}},
 			Guards: []exploration.Point{{X: 1000, Z: 1000}}, DetectionRange: 500,
-			WorldObjects: []exploration.WorldObject{{Key: "lever-a", Name: "Lever A", Radius: 100}, {Key: "lever-b", Name: "Lever B", Radius: 100}},
+			WorldObjects: []exploration.WorldObject{{Key: "lever-a", Name: "Lever A", Radius: 100, ResetGroup: "joint-levers"}, {Key: "lever-b", Name: "Lever B", Radius: 100}},
 		}
 		world := newWorld(t, layout.Key, true, []byte(`{}`))
 		room := &receiptWorld{store: store, id: world.ID, failSave: true, member: RoomObservation{
@@ -187,5 +187,29 @@ func TestPostgresGameplayReceiptsRollBackAndReplay(t *testing.T) {
 			t.Fatalf("same key accepted a different mechanism: %v", err)
 		}
 		assertWorld(t, world, world.Revision+1)
+		reset := func() (exploration.MechanismReceipt, error) {
+			return service.resetWorldPuzzle(ctx, "expedition-room", caller, character.ID, "joint-levers", "receipt-reset")
+		}
+		room.failSave = true
+		if _, err := reset(); !errors.Is(err, backend.ErrConflict) {
+			t.Fatalf("a failed puzzle revision returned %v", err)
+		}
+		opened, err := exploration.ReadOpenMechanisms(ctx, store.DB(), world.ID, layout.Key)
+		if err != nil || !opened["lever-a"] {
+			t.Fatalf("failed reset touched the puzzle: %+v (%v)", opened, err)
+		}
+		room.failSave = false
+		cleared, err := reset()
+		if err != nil || cleared.Active || cleared.Revision != world.Revision+2 {
+			t.Fatalf("retry could not reset the puzzle: %+v (%v)", cleared, err)
+		}
+		if again, err := reset(); err != nil || again != cleared {
+			t.Fatalf("same request reset again: %+v (%v)", again, err)
+		}
+		key = rand.Text()
+		reattempt, err := activate("lever-a")
+		if err != nil || !reattempt.Active || reattempt.Revision != world.Revision+3 {
+			t.Fatalf("reset mechanism could not be used again: %+v (%v)", reattempt, err)
+		}
 	})
 }

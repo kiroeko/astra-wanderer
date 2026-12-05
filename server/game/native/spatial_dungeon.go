@@ -46,8 +46,8 @@ func (w *spatialExpedition) applySpatialSignals(input netcode.TickInput) []netco
 		switch signal.Name {
 		case combat.GrowthSignal:
 			results[i] = w.updateSpatialGrowth(signal.Payload)
-		case combat.CharacterRevivalEffectSignal:
-			results[i] = w.spatialRevivalEffect(signal.Payload)
+		case combat.CharacterEffectSignal:
+			results[i] = w.spatialCharacterEffect(signal.Payload)
 		case combat.ChargeResistanceSignal:
 			results[i].Rejected = !w.updateChargeResistance(signal.Payload)
 		case combat.ActivitySignal:
@@ -197,11 +197,13 @@ func (w *spatialExpedition) strikeSpatialGuards(frame *netcode.Frame) {
 		if encounter, locked := w.state.GuardEncounters[id]; locked {
 			power = encounter.Damage
 		}
-		damage := min(target.body.Health, power)
+		damage := min(target.body.Health, max(0, power-combat.EffectiveModifiers(target.body.Buffs, w.state.Tick).Defense))
 		target.body.Health -= damage
 		w.state.GuardReady[id] = w.state.Tick + w.residencyTicks(tuning.CooldownMS)
 		frame.Events = append(frame.Events, netcode.WorldEvent{Kind: ArenaHitEvent, Source: spatialGuardBase + netcode.ActorID(id),
 			Target: target.body.Actor, Value: damage})
-		w.interruptSpatialCharges(target.accountSeat, target.body, false, frame)
+		if damage > 0 {
+			w.interruptSpatialCharges(target.accountSeat, target.body, false, frame)
+		}
 	}
 }

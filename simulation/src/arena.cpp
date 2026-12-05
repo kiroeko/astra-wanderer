@@ -49,6 +49,8 @@ struct Intent {
     std::optional<Combatant> target;
     std::optional<MeleeAim> historical_aim;
     std::uint32_t move_percent{100};
+    std::int32_t attack_bonus{};
+    std::int32_t defense_bonus{};
 };
 
 struct ActiveNpc {
@@ -796,6 +798,10 @@ struct Arena::State {
                     if (attack.impact && attack.impact->target == seat) {
                         attack.impact.reset();
                     }
+                    auto& intent = registry.get<Intent>(remaining);
+                    if (intent.target == seat) {
+                        intent.target.reset();
+                    }
                 }
             }
         }
@@ -890,7 +896,8 @@ struct Arena::State {
             clamp_health(entity);
             const auto& input = i < inputs.size() ? inputs[i] : idle;
             auto& intent = registry.get<Intent>(entity);
-            intent = {.move = input.move, .attack = input.attack, .move_percent = input.move_percent};
+            intent = {.move = input.move, .attack = input.attack, .move_percent = input.move_percent,
+                .attack_bonus = input.attack_bonus, .defense_bonus = input.defense_bonus};
             if (input.attack) {
                 if (input.historical_aim) {
                     if (active_npcs.contains(input.historical_aim->target)) {
@@ -912,11 +919,11 @@ struct Arena::State {
             const auto npc = active.entity;
             clamp_health(npc);
             const bool can_fight = registry.get<Health>(npc).current > 0;
-            if (stream_npcs && !can_fight) {
+            if (!can_fight) {
                 registry.get<Intent>(npc) = {};
-                continue;
+                if (stream_npcs) continue;
             }
-            const auto target = nearest_target(id, players, npc_detection_range);
+            const auto target = can_fight ? nearest_target(id, players, npc_detection_range) : std::nullopt;
             const auto position = registry.get<Position>(npc);
             auto& intent = registry.get<Intent>(npc);
             intent = {.target = target};
@@ -1037,7 +1044,7 @@ struct Arena::State {
         }
         auto& health = registry.get<Health>(victim);
         const bool was_alive = health.current > 0;
-        damage = std::min(damage, health.current);
+        damage = std::min(std::max(0, damage - registry.get<Intent>(victim).defense_bonus), health.current);
         health.current -= damage;
         events.push_back({CombatEventKind::attack_hit, tick, source, target, damage});
         if (was_alive && health.current == 0) {
@@ -1064,17 +1071,20 @@ struct Arena::State {
             registry.get<Position>(entity), health.current, fighter_attribute(entity, &FighterAttributes::max_health),
             fighter_attribute(entity, &FighterAttributes::damage), fighter_attribute(entity, &FighterAttributes::range),
             attack.impact ? std::optional{attack.impact->tick} : std::nullopt, attack.ready_tick, attack.windup_ticks,
+            is_npc(who) ? registry.get<Intent>(entity).target : std::nullopt,
         };
     }
 
     [[nodiscard]] std::int32_t fighter_attribute(entt::entity entity, AttributeId FighterAttributes::* field) const {
         const auto attribute = registry.get<FighterAttributes>(entity).*field;
         const auto value = registry.get<BuffSet>(entity).effective(attribute).value();
-        if (const auto* decimal = std::get_if<FixedPoint>(&value)) {
-            // The arena spends whole health points per hit.
-            return decimal->raw / FixedPoint::scale;
+        const auto* decimal = std::get_if<FixedPoint>(&value);
+        // The arena spends whole health points per hit.
+        const auto base = decimal ? decimal->raw / FixedPoint::scale : std::get<std::int32_t>(value);
+        if (field == &FighterAttributes::damage && registry.all_of<Intent>(entity)) {
+            return std::min(1000000, base + registry.get<Intent>(entity).attack_bonus);
         }
-        return std::get<std::int32_t>(value);
+        return base;
     }
 
     [[nodiscard]] bool melee_reachable(Position from, Position to, std::int32_t range) {
@@ -1190,6 +1200,15 @@ std::vector<std::uint8_t> Arena::save_checkpoint() const {
             writer.number(attack.impact->tick);
             writer.number(static_cast<std::uint32_t>(attack.impact->target));
             writer.flag(attack.impact->confirmed_in_history);
+        }
+        if (is_npc(who)) {
+            const auto& focus = state_->registry.get<Intent>(entity).target;
+            writer.flag(focus.has_value());
+            if (focus) writer.number(static_cast<std::uint32_t>(*focus));
+        } else {
+            const auto& intent = state_->registry.get<Intent>(entity);
+            writer.integer(intent.attack_bonus);
+            writer.integer(intent.defense_bonus);
         }
         buffs.write_checkpoint(writer);
     }
@@ -1319,6 +1338,18 @@ void Arena::restore_checkpoint(std::span<const std::uint8_t> bytes) {
             const auto target = read_id();
             require(is_npc(who) != is_npc(target));
             attack.impact = AttackImpact{impact, target, reader.flag()};
+        }
+        if (is_npc(who)) {
+            if (reader.flag()) {
+                const auto target = read_id();
+                require(!is_npc(target) && next->entity_for(target) != entt::null);
+                next->registry.get<Intent>(entity).target = target;
+            }
+        } else {
+            auto& intent = next->registry.get<Intent>(entity);
+            intent.attack_bonus = reader.integer();
+            intent.defense_bonus = reader.integer();
+            require(intent.attack_bonus >= 0 && intent.attack_bonus <= 1000000 && intent.defense_bonus >= 0 && intent.defense_bonus <= 1000000);
         }
         buffs.read_checkpoint(reader, next->tick);
         require(health.current >= 0 && health.current <= next->fighter_attribute(entity, &FighterAttributes::max_health));

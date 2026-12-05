@@ -10,45 +10,54 @@ import (
 )
 
 type FoodUseRule struct {
-	Item     string `json:"item"`
-	Effect   string `json:"effect"`
-	InCombat bool   `json:"allow_in_combat"`
+	Item     string              `json:"item"`
+	Effect   string              `json:"effect"`
+	InCombat bool                `json:"allow_in_combat"`
+	Scenes   []string            `json:"scenes"`
+	Target   combat.EffectTarget `json:"target"`
 }
 
 type FoodRules struct {
-	Items   []FoodUseRule          `json:"items"`
-	Effects []combat.RevivalEffect `json:"revival_effects"`
+	Items   []FoodUseRule            `json:"items"`
+	Effects []combat.CharacterEffect `json:"effects"`
 }
 
 func (start PlayerStart) foodRules() FoodRules {
 	if start.food != nil {
-		return FoodRules{Items: slices.Clone(start.food.Items), Effects: slices.Clone(start.food.Effects)}
+		rules := FoodRules{Items: slices.Clone(start.food.Items), Effects: slices.Clone(start.food.Effects)}
+		for i := range rules.Items {
+			rules.Items[i].Scenes = slices.Clone(rules.Items[i].Scenes)
+		}
+		return rules
 	}
 	return FoodRules{
-		Items: []FoodUseRule{{Item: "sun-egg", Effect: "sun-egg-revive", InCombat: true}},
-		Effects: []combat.RevivalEffect{{Key: "sun-egg-revive", Health: 100,
-			Restriction: combat.TimedBuffRule{Key: "food-revival", DurationSeconds: 180}}},
+		Items: []FoodUseRule{{Item: "sun-egg", Effect: "sun-egg-revive", InCombat: true, Scenes: []string{"world"}, Target: combat.EffectDowned}},
+		Effects: []combat.CharacterEffect{{Key: "sun-egg-revive", Health: 100, Revive: true,
+			Restriction: combat.TimedBuffRule{Key: "food-revival", DurationSeconds: 180, BlockReapply: true}}},
 	}
 }
 
 func (start PlayerStart) WithFood(input *FoodRules) (PlayerStart, error) {
 	start.food = input
 	rules := start.foodRules()
-	effects := make(map[string]bool, len(rules.Effects))
-	restrictions := make(map[string]int32, len(rules.Effects))
+	effects := make(map[string]combat.CharacterEffect, len(rules.Effects))
+	restrictions := make(map[string]combat.TimedBuffRule, len(rules.Effects))
 	for _, effect := range rules.Effects {
-		if !effect.Valid() || effects[effect.Key] {
-			return PlayerStart{}, fmt.Errorf("invalid or duplicate revival effect %q", effect.Key)
+		if !effect.Valid() || effects[effect.Key].Key != "" {
+			return PlayerStart{}, fmt.Errorf("invalid or duplicate character effect %q", effect.Key)
 		}
-		effects[effect.Key] = true
-		if seconds, exists := restrictions[effect.Restriction.Key]; exists && seconds != effect.Restriction.DurationSeconds {
-			return PlayerStart{}, fmt.Errorf("conflicting durations for buff %q", effect.Restriction.Key)
+		effects[effect.Key] = effect
+		if existing, exists := restrictions[effect.Restriction.Key]; exists && existing != effect.Restriction {
+			return PlayerStart{}, fmt.Errorf("conflicting rules for buff %q", effect.Restriction.Key)
 		}
-		restrictions[effect.Restriction.Key] = effect.Restriction.DurationSeconds
+		restrictions[effect.Restriction.Key] = effect.Restriction
 	}
 	items := make(map[string]bool, len(rules.Items))
 	for _, rule := range rules.Items {
-		if !keys.Valid(rule.Item, 64) || items[rule.Item] || !effects[rule.Effect] {
+		effect := effects[rule.Effect]
+		if !keys.Valid(rule.Item, 64) || items[rule.Item] || effect.Key == "" || len(rule.Scenes) == 0 ||
+			slices.ContainsFunc(rule.Scenes, func(scene string) bool { return scene != "world" && scene != "dungeon" && scene != "home" }) ||
+			effect.Revive && rule.Target != combat.EffectDowned || !effect.Revive && rule.Target != combat.EffectLiving && rule.Target != combat.EffectActive {
 			return PlayerStart{}, fmt.Errorf("invalid food item %q or effect %q", rule.Item, rule.Effect)
 		}
 		if item, exists := start.inventory.Items[rule.Item]; exists && (item.Category != assets.Food || item.GrantDisabled) {
@@ -60,7 +69,7 @@ func (start PlayerStart) WithFood(input *FoodRules) (PlayerStart, error) {
 	return start, nil
 }
 
-func (rules FoodRules) lookup(item string) (FoodUseRule, combat.RevivalEffect, bool) {
+func (rules FoodRules) lookup(item string) (FoodUseRule, combat.CharacterEffect, bool) {
 	for _, rule := range rules.Items {
 		if rule.Item != item {
 			continue
@@ -71,5 +80,5 @@ func (rules FoodRules) lookup(item string) (FoodUseRule, combat.RevivalEffect, b
 			}
 		}
 	}
-	return FoodUseRule{}, combat.RevivalEffect{}, false
+	return FoodUseRule{}, combat.CharacterEffect{}, false
 }

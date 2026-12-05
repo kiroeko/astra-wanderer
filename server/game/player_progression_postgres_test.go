@@ -98,6 +98,9 @@ func finishFixtureTutorial(t *testing.T, store *backend.Store, account string) {
 func TestPostgresQuestNodesAndDefeatsSurviveReentry(t *testing.T) {
 	store := testStore(t)
 	s, profile, save := progressionFixture(t, store)
+	dialogue := quests.Definition{Key: "side-conversation", Name: "Conversation", Kind: "side",
+		Steps: []quests.Step{{Key: "memory", Text: "Memory", Mode: save.WorldMode, Scene: "guide", Dialogue: "continue-line"}}}
+	s.quests = append(s.quests, dialogue)
 	ctx := t.Context()
 	actor := combat.WithView(netcode.ActorState{ID: 1, X: save.Position.X, Z: save.Position.Z}, &combat.View{Health: 100, MaxHealth: 200})
 	observation := RoomObservation{ID: "home", WorldID: save.WorldID, Mode: save.WorldMode, Personal: true, Actor: actor, HasActor: true}
@@ -160,6 +163,12 @@ func TestPostgresQuestNodesAndDefeatsSurviveReentry(t *testing.T) {
 		t.Fatalf("accepting tasks entered them: %+v", fresh.ActiveQuests)
 	}
 	action("local-patrol", "", enterQuest, nil)
+	accept(dialogue.Key)
+	action(dialogue.Key, "", enterQuest, nil)
+	action(dialogue.Key, "memory", startQuestDialogue, nil)
+	if before := read().Dialogue; before == nil || before.Quest != dialogue.Key {
+		t.Fatalf("missing side dialogue before starting the main quest: %+v", before)
+	}
 	countDefeat := func(tick netcode.Tick, occurredAt time.Time) {
 		t.Helper()
 		_, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
@@ -199,6 +208,10 @@ func TestPostgresQuestNodesAndDefeatsSurviveReentry(t *testing.T) {
 		t.Fatalf("the paused side quest changed or lost its progress: %+v %v", view, err)
 	}
 	action("npc-test", "second", completeQuestStep, nil)
+	if resumed := read().Dialogue; resumed == nil || resumed.Quest != dialogue.Key || resumed.Node != "continue-line" {
+		t.Fatalf("resuming the side quest lost its paused dialogue: %+v", resumed)
+	}
+	action(dialogue.Key, "memory", completeQuestStep, nil)
 	countDefeat(21, duringMain) // Delivered after the story, but occurred during its pause.
 	for tick := netcode.Tick(8); tick <= 10; tick++ {
 		countDefeat(tick, time.Now())

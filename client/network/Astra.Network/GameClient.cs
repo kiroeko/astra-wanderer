@@ -37,6 +37,8 @@ public sealed partial class GameClient : IDisposable
     private double _joinDeadline;
     private ulong _epoch;
     private ulong _baselineTick;
+    private byte[]? _sceneReadyPacket;
+    private bool _sceneReadyQueued;
     private uint _rate;
     private uint _moveInterval;
     private uint _predictionLead;
@@ -80,6 +82,7 @@ public sealed partial class GameClient : IDisposable
     /// <summary>The registered gameplay reason for a denied join, when supplied.</summary>
     public string? ServerFailureReason { get; private set; }
     public int TransportReason { get; private set; }
+    public bool AuthorityClosedLink => ReconnectSchedule.IsApplicationClose(TransportReason);
     public string? Error { get; private set; }
     public uint ActorId { get; private set; }
     private uint _seatId;
@@ -119,6 +122,22 @@ public sealed partial class GameClient : IDisposable
     public IReadOnlyDictionary<RoomRecordKey, ReadOnlyMemory<byte>> Records => _records.Records;
     /// <summary>True once this connection has received its full authoritative record baseline.</summary>
     public bool RecordsReady => _records.Ready;
+
+    /// <summary>Confirms the application's entry scene is loaded for the current connection.</summary>
+    public bool TryReportSceneReady()
+    {
+        if (State != ClientState.Active || !RecordsReady)
+            return false;
+        if (!_sceneReadyQueued)
+        {
+            if (MapCollision is { } collision && (!TryAuthoritativeActor(ActorId, out var actor) ||
+                !collision.TryReadSegment(actor.Position, actor.Position, out _)))
+                return false;
+            _sceneReadyPacket = new Packet { SceneReady = new SceneReady { Epoch = _epoch, BaselineTick = _baselineTick } }.ToByteArray();
+            _sceneReadyQueued = true;
+        }
+        return true;
+    }
     public ulong RecordsTick => _records.Tick;
     public ulong RecordsInputAcknowledged => _records.InputAcknowledged;
     /// <summary>Read a live field's latest presentation sample or its reliable initial value.</summary>
@@ -602,6 +621,8 @@ public sealed partial class GameClient : IDisposable
         ActorId = actorId;
         _epoch = baseline.Epoch;
         _baselineTick = frame.Tick;
+        _sceneReadyPacket = null;
+        _sceneReadyQueued = false;
         _welcomeAck = welcome.StateLaneRequiresAck
             ? new Packet { WelcomeAck = new WelcomeAck { Epoch = _epoch, BaselineTick = _baselineTick } }.ToByteArray()
             : null;
@@ -683,6 +704,8 @@ public sealed partial class GameClient : IDisposable
                 return;
             _welcomeAck = null;
         }
+        if (_sceneReadyPacket is { } ready && transport.Send(ready, reliable: true))
+            _sceneReadyPacket = null;
         var clock = _clock!;
         var estimate = clock.Estimate(now);
         var targetTick = (ulong)Math.Floor(estimate) + _predictionLead;

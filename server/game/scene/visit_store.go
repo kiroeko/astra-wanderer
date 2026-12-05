@@ -92,7 +92,11 @@ func PublishVisitTicket(ctx context.Context, db *sql.DB, move VisitMove, grant a
 		if err := postgres.ChangedRevision(result, err); err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, inbox.NotifyTx(ctx, tx, move.Account, "world-visit/"+move.ID, "world_visit_ready",
+		key := "world-visit/" + move.ID
+		if move.RedirectedFrom != "" {
+			key += "/return"
+		}
+		return struct{}{}, inbox.NotifyTx(ctx, tx, move.Account, key, "world_visit_ready",
 			map[string]string{"world_id": move.World, "room_id": grant.Room.ID})
 	})
 	return err
@@ -107,9 +111,11 @@ func DiscardUnreleasedVisit(ctx context.Context, db *sql.DB, move VisitMove) err
 func RedirectReleasedVisitTx(ctx context.Context, tx *sql.Tx, move VisitMove, session, world string, landing Landing) (VisitMove, error) {
 	raw, _ := json.Marshal(landing)
 	return scanWorldVisitMove(tx.QueryRowContext(ctx, `UPDATE player_world_visit_moves
-			SET redirected_from=target_world,target_world=$3,target_room='',target=$4::jsonb,own_return=TRUE
-			WHERE id=$1 AND session_id=$2 AND released AND grant_data IS NULL
-			RETURNING `+worldVisitMoveFields, move.ID, session, world, raw))
+			SET redirected_from=target_world,target_world=$3,target_room='',target=$4::jsonb,own_return=TRUE,grant_data=NULL,
+				next_attempt=CASE WHEN grant_data IS NOT NULL THEN clock_timestamp() ELSE next_attempt END,
+				expires_at=clock_timestamp()+interval '90 seconds'
+			WHERE id=$1 AND session_id=$2 AND released AND NOT arrived AND NOT own_return AND target_world=$5
+			RETURNING `+worldVisitMoveFields, move.ID, session, world, raw, move.World))
 }
 
 func MarkVisitReleasedTx(ctx context.Context, tx *sql.Tx, move VisitMove) error {

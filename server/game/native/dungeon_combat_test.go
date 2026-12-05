@@ -156,7 +156,7 @@ func beginDungeon(t *testing.T, world *formationExpedition, players []netcode.Pl
 	t.Helper()
 	dungeonTick(t, world, netcode.TickInput{Players: players, Seats: seats})
 	for i := range players {
-		players[i].ObservedSnapshot = world.tick
+		players[i].SceneReady = true
 	}
 	return dungeonTick(t, world, netcode.TickInput{Players: players})
 }

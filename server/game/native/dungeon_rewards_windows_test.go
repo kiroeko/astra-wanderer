@@ -206,10 +206,15 @@ func TestPostgresDungeonActivityCutoffKeepsIssuedEntry(t *testing.T) {
 	defer cancel()
 	var schedule dungeons.Schedule
 	fixture := startDungeonRewardFixture(t, ctx, dsn, dll, dungeonRewardSetup{schedule: &schedule})
-	pilot, queued := fixture.createPilot(t), fixture.createPilot(t)
+	pilot, queued, paused := fixture.createPilot(t), fixture.createPilot(t), fixture.createPilot(t)
 	entry := "/v1/activities/trial-free/enter"
 	var opening struct{ Grant admission.Grant }
 	fixture.call(t, http.MethodPost, entry, pilot.session.AccessToken, map[string]string{"play": "solo"}, &opening, http.StatusOK)
+	var pausedOpening struct{ Grant admission.Grant }
+	fixture.call(t, http.MethodPost, entry, paused.session.AccessToken, map[string]string{"play": "solo"}, &pausedOpening, http.StatusOK)
+	sockets := testSockets(t)
+	pausedLink, _, _ := joinCampaignFixture(t, ctx, sockets, pausedOpening.Grant, nil)
+	defer pausedLink.Close()
 	fixture.call(t, http.MethodPost, entry, queued.session.AccessToken, map[string]string{"play": "multiplayer"}, nil, http.StatusOK)
 	select {
 	case <-time.After(time.Until(schedule.EndsAt) + 50*time.Millisecond):
@@ -217,12 +222,7 @@ func TestPostgresDungeonActivityCutoffKeepsIssuedEntry(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	fixture.call(t, http.MethodPost, entry, queued.session.AccessToken, map[string]string{"play": "solo"}, nil, http.StatusConflict)
-	link, _, _ := joinCampaignFixture(t, ctx, testSockets(t), opening.Grant, nil)
-	var match matchmaking.Status
-	awaitRecovery(t, ctx, func() bool {
-		fixture.call(t, http.MethodGet, "/v1/matchmaking/current", queued.session.AccessToken, nil, &match, http.StatusOK)
-		return match.State == "failed"
-	})
+	link, _, _ := joinCampaignFixture(t, ctx, sockets, opening.Grant, nil)
 	waitForUDP(t, ctx, link, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message }, func(packet *wire.Packet) bool {
 		for _, notice := range packet.GetEvents().GetItems() {
 			if notice.Kind == combat.DungeonReturningEvent {
@@ -231,9 +231,15 @@ func TestPostgresDungeonActivityCutoffKeepsIssuedEntry(t *testing.T) {
 		}
 		return false
 	})
+	var match matchmaking.Status
+	awaitRecovery(t, ctx, func() bool {
+		fixture.call(t, http.MethodGet, "/v1/matchmaking/current", queued.session.AccessToken, nil, &match, http.StatusOK)
+		return match.State == "failed"
+	})
 	awaitRecovery(t, ctx, func() bool {
 		var exists bool
-		err := fixture.store.DB().QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM hosted_rooms WHERE id=$1)", opening.Grant.Room.ID).Scan(&exists)
+		err := fixture.store.DB().QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM hosted_rooms WHERE id IN ($1,$2))",
+			opening.Grant.Room.ID, pausedOpening.Grant.Room.ID).Scan(&exists)
 		return err == nil && !exists
 	})
 	var returned admission.Grant
@@ -242,6 +248,12 @@ func TestPostgresDungeonActivityCutoffKeepsIssuedEntry(t *testing.T) {
 	if !returned.Room.Personal || returned.Room.Owner != pilot.session.ID {
 		t.Fatalf("the expired activity did not return its player to their world: %+v", returned.Room)
 	}
+	var durable gameEntry
+	fixture.call(t, http.MethodPost, "/v1/player-save/continue", paused.session.AccessToken, struct{}{}, &durable, http.StatusOK)
+	if !durable.Grant.Room.Personal || durable.Grant.Room.Owner != paused.session.ID {
+		t.Fatalf("continued play lost the durable return when the client stopped reading UDP: %+v", durable.Grant.Room)
+	}
+	joinCampaignFixture(t, ctx, sockets, durable.Grant, nil)
 }
 
 func TestPostgresDungeonStoryUnlockTrialAndQuota(t *testing.T) {

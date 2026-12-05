@@ -45,18 +45,26 @@ func prepareRoomPublication(ctx context.Context, tx *sql.Tx, room *netcode.Room,
 }
 
 func offerWorldState(ctx context.Context, db worlds.StateReader, room *netcode.Room, mode Mode, saved worlds.Snapshot) error {
-	if saved.Revision != 0 && room.OfferedWorldRevision() >= saved.Revision {
-		return nil
-	}
-	data := []byte(saved.Data)
-	if mode.ProjectWorldState != nil {
-		var err error
-		data, err = mode.ProjectWorldState(ctx, db, saved)
+	for range 3 {
+		if saved.Revision != 0 && room.OfferedWorldRevision() >= saved.Revision {
+			return nil
+		}
+		if mode.ProjectWorldState == nil {
+			return room.OfferWorldState(saved.Revision, saved.Data)
+		}
+		data, err := mode.ProjectWorldState(ctx, db, saved)
+		if !errors.Is(err, worlds.ErrProjectionSuperseded) {
+			if err != nil {
+				return err
+			}
+			return room.OfferWorldState(saved.Revision, data)
+		}
+		saved, err = worlds.Read(ctx, db, saved.ID)
 		if err != nil {
-			return err
+			return WorldStateError(err)
 		}
 	}
-	return room.OfferWorldState(saved.Revision, data)
+	return nil // The next maintenance pass will observe the latest committed revision.
 }
 
 // Reconcile a committed revision after an interrupted request or failed reply.

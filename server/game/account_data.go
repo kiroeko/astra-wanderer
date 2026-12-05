@@ -33,6 +33,7 @@ type accountGameExport struct {
 
 type accountPlayerSaveExport struct {
 	PlayerSave
+	ResumeHomeMap       string                       `json:"resume_home_map,omitempty"`
 	Profile             profile.Snapshot             `json:"profile"`
 	OverflowExperience  int64                        `json:"overflow_experience,omitempty"`
 	LevelMilestones     []progression.LevelMilestone `json:"level_milestones,omitempty"`
@@ -85,6 +86,12 @@ func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.Ra
 		}
 		player.Health = nil // The archive preserves vitals for the entire roster below.
 		archive.PlayerSave = &accountPlayerSaveExport{PlayerSave: player, Worlds: savedWorlds, Quests: questCursors, QuestItemDeliveries: deliveries}
+		for _, world := range savedWorlds {
+			if world.Home && world.ID == player.resumeHomeWorldID {
+				archive.PlayerSave.ResumeHomeMap = world.Mode
+				break
+			}
+		}
 		archive.PlayerSave.Backpack, err = assets.ExportBackpack(ctx, tx, player.ProtagonistID)
 		if err != nil {
 			return nil, fmt.Errorf("export backpack: %w", err)

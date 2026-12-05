@@ -36,7 +36,7 @@ type expeditionCheckpoint struct {
 	GuardStageRevision uint64             `json:",omitempty"`
 	WorldRank          exploration.WorldRank
 	Hits               []expeditionCheckpointHits  `json:",omitempty"`
-	BossEngaged        []expeditionCheckpointHits  `json:",omitempty"`
+	GuardEngaged       []expeditionCheckpointHits  `json:",omitempty"`
 	Guards             []expeditionCheckpointGuard `json:",omitempty"`
 	GuardActivations   guardActivations            `json:",omitzero"`
 	Residency          *expeditionResidencyImage   `json:",omitempty"`
@@ -55,6 +55,7 @@ type expeditionCheckpointSeat struct {
 	Element               combat.AttackElement  `json:",omitempty"`
 	Activity              combat.ActivityPolicy `json:",omitzero"`
 	Campaign              bool                  `json:",omitempty"`
+	MeleeSequence         uint64                `json:",omitempty"`
 }
 
 type expeditionCheckpointHits struct {
@@ -83,11 +84,11 @@ func (e *expedition) SaveReplayState() ([]byte, error) {
 			Revision: e.revisions[index], ProjectileGrants: e.projectileGrants[index], RangedDamageBonus: e.rangedDamageBonus[index], Activity: e.activities[index],
 			ProjectileDamageBonus: e.projectileDamageBonuses[index],
 			Element:               e.elements[index],
-			Campaign:              e.campaign[index]}
+			Campaign:              e.campaign[index], MeleeSequence: e.meleeSequences[index]}
 	}
 	saved.Completed = slices.Sorted(maps.Keys(e.completedGuards))
 	saved.Hits = checkpointParticipants(e.hits)
-	saved.BossEngaged = checkpointParticipants(e.bossEngaged)
+	saved.GuardEngaged = checkpointParticipants(e.guardEngaged)
 	for _, guard := range slices.Sorted(maps.Keys(e.guardInstances)) {
 		saved.Guards = append(saved.Guards, expeditionCheckpointGuard{guard, e.guardInstances[guard]})
 	}
@@ -158,7 +159,7 @@ func (e *expedition) RestoreReplayState(data []byte) error {
 		return errors.New("expedition checkpoint belongs to a different map or runtime")
 	}
 	next := expedition{lib: e.lib, layout: e.layout, catalog: e.catalog, rewardSeats: e.rewardSeats,
-		projectilePrincipals: e.projectilePrincipals}
+		projectilePrincipals: e.projectilePrincipals, defeatRoster: e.defeatRoster, modifiers: e.modifiers}
 	if err := next.configureRuntime(len(e.players), len(e.npcs), len(e.events), e.rate); err != nil {
 		return err
 	}
@@ -200,6 +201,9 @@ func (e *expedition) RestoreReplayState(data []byte) error {
 	for index, actor := range next.players {
 		if (next.fighters[index].maxHealth > 0) != (actor != 0) {
 			return errors.New("restored native state does not match expedition seats")
+		}
+		if next.meleeSequences[index] != 0 && next.fighters[index].impactTick <= saved.Tick {
+			return errors.New("restored expedition attack has no pending impact")
 		}
 	}
 	for _, npc := range next.npcs[:next.last.npcCount] {
@@ -249,7 +253,7 @@ func (e *expedition) restoreExpeditionActors(saved expeditionCheckpoint) error {
 		p := seat.Profile
 		if seat.Actor >= ArenaNPC || seat.Actor != 0 && players[seat.Actor] || p[0] < 0 || p[0] > 31 ||
 			seat.Actor == 0 && (p != [7]int32{} || len(seat.ProjectileGrants) != 0 || seat.RangedDamageBonus != 0 || seat.Element != 0 ||
-				len(seat.ProjectileDamageBonus) != 0 || seat.Activity != (combat.ActivityPolicy{}) || seat.Campaign) {
+				len(seat.ProjectileDamageBonus) != 0 || seat.Activity != (combat.ActivityPolicy{}) || seat.Campaign || seat.MeleeSequence != 0) {
 			return errors.New("invalid seat in expedition checkpoint")
 		}
 		profile := combat.PlayerProfile{RangedDamageBonus: seat.RangedDamageBonus, ProjectileActions: seat.ProjectileGrants,
@@ -274,6 +278,7 @@ func (e *expedition) restoreExpeditionActors(saved expeditionCheckpoint) error {
 		e.profiles[index] = nativePlayerProfile{uint32(p[0]), p[1], p[2], p[3], p[4], p[5], p[6]}
 		e.activities[index] = seat.Activity
 		e.campaign[index] = seat.Campaign
+		e.meleeSequences[index] = seat.MeleeSequence
 		e.projectileGrants[index] = seat.ProjectileGrants
 		e.rangedDamageBonus[index] = seat.RangedDamageBonus
 		e.projectileDamageBonuses[index] = seat.ProjectileDamageBonus
@@ -294,7 +299,7 @@ func (e *expedition) restoreExpeditionActors(saved expeditionCheckpoint) error {
 	if err := restoreParticipants(e.hits, saved.Hits, players, e.checkpointGuard); err != nil {
 		return err
 	}
-	if err := restoreParticipants(e.bossEngaged, saved.BossEngaged, players, e.layout.IsWorldBoss); err != nil {
+	if err := restoreParticipants(e.guardEngaged, saved.GuardEngaged, players, e.checkpointGuard); err != nil {
 		return err
 	}
 	e.guardActivations = saved.GuardActivations

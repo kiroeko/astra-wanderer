@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
@@ -79,7 +80,43 @@ func TestPostgresDungeonWaitsForAllocatedTeammate(t *testing.T) {
 		}
 		return frame.Tick >= until
 	})
-	guest, connection, _ := joinCampaignFixture(t, ctx, client, second, nil)
+	guest, connection, secondPacket := connectCampaignFixture(t, ctx, client, second, nil)
+	loading := secondPacket.GetWelcome()
+	if loading == nil {
+		t.Fatalf("the second seat could not attach: %v", secondPacket)
+	}
+	stillLoading := func(link *gns.Endpoint, connection netcode.Connection, welcome *wire.Welcome) {
+		t.Helper()
+		reportObservedSnapshot(t, link, connection, welcome.Baseline)
+		waitForUDP(t, ctx, link, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(packet *wire.Packet) bool {
+			frame := packet.GetSnapshot()
+			if frame == nil {
+				return false
+			}
+			reportObservedSnapshot(t, link, connection, frame)
+			if controlledFixtureActor(frame).GetMoveUnitsPerTick() != 0 {
+				t.Fatal("network acknowledgement opened the dungeon without scene readiness")
+			}
+			for _, actor := range frame.Actors {
+				if actor.Id >= uint32(ArenaNPC) {
+					t.Fatal("an enemy spawned before the scene was ready")
+				}
+			}
+			return frame.Tick >= welcome.Baseline.Tick+uint64(welcome.TicksPerSecond)
+		})
+	}
+	acknowledgeProductionWelcome(t, guest, connection, loading)
+	stillLoading(guest, connection, loading)
+	guest.Close()
+	guest, connection, secondPacket = connectCampaignFixture(t, ctx, client, second, loading.ResumeToken)
+	rejoined := secondPacket.GetWelcome()
+	if rejoined.GetActorId() != loading.ActorId || rejoined.GetBaseline().GetTick() <= loading.Baseline.Tick {
+		t.Fatalf("the loading seat did not reattach to its original actor: %v", secondPacket)
+	}
+	acknowledgeProductionWelcome(t, guest, connection, rejoined)
+	reportSceneReady(t, guest, connection, loading)
+	stillLoading(guest, connection, rejoined)
+	reportSceneReady(t, guest, connection, rejoined)
 	defeatDungeonWarden(t, ctx, guest, connection)
 }
 

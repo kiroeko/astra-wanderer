@@ -234,16 +234,13 @@ func describeExpedition(c *Catalog, _ Settings, declaration modeDeclaration, con
 	if layout.Home {
 		actions = slices.DeleteFunc(actions, func(action netcode.ActionRegistration) bool { return action.Kind != combat.SwitchFighterAction })
 	}
-	signals := []string{combat.ActivitySignal, combat.ReviveInPlaceSignal, combat.EditFormationSignal}
+	signals := []string{combat.ActivitySignal, combat.ReviveInPlaceSignal, combat.EditFormationSignal, combat.CharacterEffectSignal}
 	if layout.Dungeon != nil {
 		actions = slices.DeleteFunc(actions, func(action netcode.ActionRegistration) bool { return action.Kind == native.ArenaRestart })
 		signals = append(signals, combat.DungeonInteractSignal, combat.DungeonReturnSignal)
 		checkpoint = nil
 	} else {
 		signals = append(signals, combat.GrowthSignal, combat.RelocatePlayerSignal)
-		if !layout.Home {
-			signals = append(signals, combat.CharacterRevivalEffectSignal)
-		}
 	}
 	return backend.Mode{Name: layout.Name, Parent: layout.Parent, PublicMap: public,
 		AdmissionData: admit, Checkpoint: checkpoint,
@@ -331,6 +328,7 @@ func describeSpatialExpedition(c *Catalog, _ Settings, declaration modeDeclarati
 	signals := []string{combat.ActivitySignal}
 	if layout.UsesSpatialFormation() {
 		actions = append(actions, netcode.ActionRegistration{Kind: combat.SwitchFighterAction, Name: "switch-character", PayloadBytes: []int{1}})
+		signals = append(signals, combat.CharacterEffectSignal)
 	}
 	if layout.Dungeon != nil {
 		signals = append(signals, combat.DungeonInteractSignal, combat.DungeonReturnSignal)
@@ -340,7 +338,7 @@ func describeSpatialExpedition(c *Catalog, _ Settings, declaration modeDeclarati
 		}
 	} else if layout.SpatialCampaign {
 		signals = append(signals, combat.ReviveInPlaceSignal, combat.EditFormationSignal, combat.GrowthSignal,
-			combat.RelocatePlayerSignal, combat.CharacterRevivalEffectSignal)
+			combat.RelocatePlayerSignal)
 	}
 	return backend.Mode{Name: layout.Name, Parent: layout.Parent, PublicMap: public, AdmissionData: admit, Checkpoint: checkpoint,
 		PersonalWorld: layout.SpatialCampaign,

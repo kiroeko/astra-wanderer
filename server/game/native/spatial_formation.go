@@ -20,6 +20,7 @@ type spatialFighter struct {
 	Ready             map[uint32]netcode.Tick       `json:",omitempty"`
 	Holds             map[uint32]combat.ChargeState `json:",omitempty"`
 	ResistChargeUntil netcode.Tick                  `json:",omitempty"`
+	Buffs             []combat.LiveBuff             `json:",omitempty"`
 }
 
 type spatialFormationBody struct {
@@ -32,12 +33,13 @@ type spatialFormationBody struct {
 }
 
 type spatialFormation struct {
-	ID       string
-	Revision uint64
-	Active   int
-	Bodies   []spatialFormationBody
-	Benched  map[string]spatialFormationBody `json:",omitempty"`
-	Hold     *combat.FormationHold           `json:",omitempty"`
+	ID         string
+	Revision   uint64
+	Active     int
+	Bodies     []spatialFormationBody
+	Benched    map[string]spatialFormationBody `json:",omitempty"`
+	Hold       *combat.FormationHold           `json:",omitempty"`
+	EffectHold *combat.CharacterEffectHold     `json:",omitempty"`
 }
 
 func SpatialExpeditionBodies(seats int, layout *exploration.Layout) int {
@@ -81,7 +83,8 @@ func (w *spatialExpedition) newSpatialFighter(profile combat.PlayerProfile, acto
 	if profile.Health != nil {
 		health = min(health, *profile.Health)
 	}
-	fighter := spatialFighter{Actor: actor, Health: health, MaxHealth: *stats.MaxHealth, Speed: *stats.MoveSpeed}
+	fighter := spatialFighter{Actor: actor, Health: health, MaxHealth: *stats.MaxHealth, Speed: *stats.MoveSpeed,
+		Buffs: combat.StartLiveBuffs(profile.TimedBuffs, w.state.Tick, w.config.TicksPerSecond)}
 	if p := profile.Passage; p != nil {
 		for action, wait := range p.ActionWait {
 			if _, melee := w.attacks[action]; melee || w.canUseSpatialProjectile(action, profile) {

@@ -10,9 +10,12 @@ import (
 )
 
 func WriteProgressTx(ctx context.Context, tx *sql.Tx, account, quest string, cursor Cursor) error {
-	_, err := tx.ExecContext(ctx, `UPDATE player_quests SET step_key=$3::varchar, entered=$4, completed=$5, playing=$6, objective_count=$7, entry_authorized=$9,
+	_, err := tx.ExecContext(ctx, `WITH updated AS (
+		UPDATE player_quests SET step_key=$3::varchar, entered=$4, completed=$5, playing=$6, objective_count=$7, entry_authorized=$9,
 		step_since=CASE WHEN step_key <> $3::varchar THEN $8::timestamptz ELSE step_since END
-		WHERE account_id=$1 AND quest_key=$2`, account, quest, cursor.Step, cursor.Entered, cursor.Completed,
+		WHERE account_id=$1 AND quest_key=$2 RETURNING attempt
+	) DELETE FROM player_quest_participation WHERE attempt IN (SELECT attempt FROM updated) AND $5`,
+		account, quest, cursor.Step, cursor.Entered, cursor.Completed,
 		cursor.Playing, cursor.Count, time.Now().UTC(), cursor.EntryAuthorized)
 	return err
 }
@@ -26,6 +29,10 @@ func LockObjectiveCountTx(ctx context.Context, tx *sql.Tx, account, quest string
 }
 
 func RestartTx(ctx context.Context, tx *sql.Tx, account, quest, initial string) (Cursor, error) {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM player_quest_participation WHERE attempt=(
+		SELECT attempt FROM player_quests WHERE account_id=$1 AND quest_key=$2)`, account, quest); err != nil {
+		return Cursor{}, err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM player_quest_defeats WHERE account_id=$1 AND quest_key=$2`, account, quest); err != nil {
 		return Cursor{}, err
 	}
@@ -60,7 +67,10 @@ func SetOriginTx(ctx context.Context, tx *sql.Tx, account, quest string, landing
 }
 
 func BindWorldTx(ctx context.Context, tx *sql.Tx, account, quest, world string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE player_quests SET world_id=NULLIF($3,'') WHERE account_id=$1 AND quest_key=$2`, account, quest, world)
+	_, err := tx.ExecContext(ctx, `WITH bound AS (
+		UPDATE player_quests SET world_id=NULLIF($3,'') WHERE account_id=$1 AND quest_key=$2 RETURNING attempt,world_id
+	) UPDATE player_quest_participation p SET world_id=bound.world_id FROM bound
+		WHERE p.attempt=bound.attempt AND p.ended_at IS NULL AND bound.world_id IS NOT NULL`, account, quest, world)
 	return err
 }
 
