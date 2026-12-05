@@ -45,7 +45,7 @@
 
 永久世界的开放地图可设为所有人可申请、好友可申请、好友可直接加入或禁止来访。房主和访客均须达到玩家等级 5，房主解锁时默认允许好友申请。同一个房主最多同时审批一条申请，提交时固定 20 秒期限。批准在同一事务下登记持久过图任务，宿主释放原席、保存首次离开自己世界的位置，再使用房主有效安全点签发目标票。`world_visit_ready` 通知到达后，原会话可用 `GET /v1/player-save/world-visits/current` 取得票据。主动回程用 `POST /v1/player-save/world-visits/current/return`。档位变更保留已入场访客，主线暂停来访或明确撤销权限时继续使用主动清退规则。[审批期限回归](../../server/game/world_visit_rules_postgres_test.go) · [双宿主来访联测](../../server/game/native/world_visit_moves_windows_test.go)
 
-新来访要求房主已入场在线，已有来访允许在房主原席的恢复期限内继续。宿主终止来访时，在同一事务写入结束原因并发布席位变更。访客收到 GNS 离场原因后取得自己的回程席位，使用最初记录的出发坐标，位置不可用时重新选择安全点。当前在线校验的偏差已记录。[来访规则](../requirements/WORLD_VISITS.md) · [回程联测](../../server/game/native/world_visit_moves_windows_test.go) · [房主在线判定核对](REQUIREMENTS_CONFORMANCE.md#仍有差异)
+新来访要求房主已入场在线，已有来访允许在房主原席的恢复期限内继续。宿主终止来访时，在同一事务写入结束原因并发布席位变更。访客收到 GNS 离场原因后取得自己的回程席位，使用最初记录的出发坐标，位置不可用时重新选择安全点。当前在线校验的偏差已记录。[来访规则](../requirements/WORLD_VISITS.md) · [回程联测](../../server/game/native/world_visit_moves_windows_test.go) · [房主在线判定差异](REQUIREMENTS_GAPS.md#01-房主停在大厅时仍能接待新访客)
 
 家园使用独立的持久世界和席位。房主可以禁止来访、开放好友直接进入或只接受好友申请。主线进入和野外客席取消只检查主世界，家园继续按自己的策略运行。编辑写入与家园席位、当前会话及房主的编辑授权在同一事务复核。[家园准入](PLAYER_WORLDS.md#家园准入)
 

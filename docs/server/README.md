@@ -31,7 +31,7 @@ flowchart LR
 | [docs/server/](./) | [启动和运行配置](CONFIGURATION.md)、[后端部署与运营](BACKEND.md)、[持久数据格式](DATA.md)、[回放工具](REPLAY.md)、[能力对照与验收](CAPABILITIES.md)。 |
 | `deps/` · `out/` | 本机初始化下载的第三方依赖，以及构建、测试、打包产生的文件。 |
 
-游戏规则由玩法需求维护。首版服务端设计说明存档、房间和接口的职责，服务端实现核对记录按当前规则反查的证据与差异。[玩法需求](../requirements/README.md) · [首版玩法服务端设计](GAMEPLAY_DESIGN.md) · [服务端实现核对](REQUIREMENTS_CONFORMANCE.md)
+游戏规则由玩法需求维护。首版服务端设计说明存档、房间和接口的职责。当前实现与规则的差异、复现证据和验收条件都在服务端实现差异清单中。[玩法需求](../requirements/README.md) · [首版玩法服务端设计](GAMEPLAY_DESIGN.md) · [服务端实现差异清单](REQUIREMENTS_GAPS.md)
 
 ## 服务端和登录接口
 

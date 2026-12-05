@@ -1,6 +1,6 @@
 # 玩法需求核对记录
 
-下文保留第一轮发现的文档表述与设计预期差异，包括当时引用的旧说法和归属。已确定的行为以各模块需求与共用规则为准。该清单的落实情况和按现行需求反查服务端的结果见对应验收文档。[玩法需求索引](README.md) · [共用玩法规则](COMMON_RULES.md) · [原清单验收](../server/REVIEW_ACCEPTANCE.md) · [服务端实现核对](../server/REQUIREMENTS_CONFORMANCE.md)
+下文保留第一轮发现的文档表述与设计预期差异，包括当时引用的旧说法和归属。已确定的行为以各模块需求与共用规则为准。原条目的验收见验收记录。现行需求与服务端实现的差异统一见实现差异清单。[玩法需求索引](README.md) · [共用玩法规则](COMMON_RULES.md) · [原清单验收](../server/REVIEW_ACCEPTANCE.md) · [服务端实现差异清单](../server/REQUIREMENTS_GAPS.md)
 
 ## 文档与设计预期的差异
 
