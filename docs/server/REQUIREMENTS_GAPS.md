@@ -2,6 +2,38 @@
 
 本轮复审以 `32e014cd` 为基线，按照现行玩法需求检查服务端请求、权威房间、数据库和结果回执。首发和后续开放条件沿用各模块需求。前两轮记录分别对应 `0a922a6` 和 `2c23947`。[玩法需求索引](../requirements/README.md) · [共用玩法规则](../requirements/COMMON_RULES.md) · [原清单验收记录](REVIEW_ACCEPTANCE.md)
 
+## 第三轮补查
+
+### 26 来访权限已撤销，未抵达的交接仍返回旧票
+
+**已用真实 PostgreSQL、双宿主 GNS 和正式 HTTP 接口复现。** 访客从自己世界的 `x=480` 出发，房主批准申请，服务端释放来源席位并签发目标票。访客尚未入场时，房主关闭来访，数据库已删除对应的目标席位。票面仍有约 20 秒有效期时，查询当前来访和「开始游戏」都返回 HTTP 200 及同一张旧票。目标宿主实际拒绝入场，且继续游玩没有使用已记录的原出发位置。[来访规则](../requirements/WORLD_VISITS.md#离场与续接) · [交接和回退](../requirements/COMMON_RULES.md#目标世界和落点) · [撤销未入场席位](../../server/platform/services/rooms/admission/visit_requests.go#L262) · [返回缓存票](../../server/game/world_visit_moves.go#L173) · [继续交接](../../server/game/world_visit_moves.go#L201) · [重读票据](../../server/game/scene/visit_store.go#L82)
+
+验收覆盖目标票签发前、签发后到抵达前，以及已经入场三个时间点。未抵达的票被撤销后，查询应报告真实交接状态，继续游玩应使用该次来访记录的回退位置。同一交接在重试时只保留一个有效席位。房主改档时，已入场的访客按原规则继续来访。[签发前拒绝回归](../../server/game/world_visit_rules_postgres_test.go#L137) · [生产双宿主回归](../../server/game/native/world_visit_moves_windows_test.go)
+
+### 27 平面地图的远距离命中错误触发战斗限制和好感
+
+**已用真实 PostgreSQL、GNS 和正式角色养成接口复现。** 在平面探索地图上，角色与守卫距离 1,600 地图单位，守卫侦测范围为 200。玩家全程站在原地，普通箭命中后养成接口返回 `409 character_growth_in_combat`。击杀后角色获得 10 点好感经验。同键、同参数的养成请求在战斗计时结束后成功。规则允许远距离命中定档，战斗状态及击杀好感分别以怪物锁定和参战编队为条件。现有平面房间按战斗事件给来源及目标刷新五秒计时，并为击杀的贡献者快照编队。当前发布模板开放的三个模式使用平面场景。[战斗状态与好感](../requirements/COMBAT.md#实时战斗) · [配置](../../server/configs/config.launch.json#L12) · [养成拒绝](../../server/game/growth_room.go#L27) · [好感编队](../../server/game/native/formation_expedition.go#L380) · [战斗计时](../../server/game/native/formation_edit.go#L262)
+
+验收覆盖怪物始终未锁定、主动锁定和解除最后一个锁定。远距离命中可定档，未被锁定的角色可继续养成，也不会得到该次击杀的好感。现有三维「仇恨范围外命中仍可养成且无好感」用例在本次补查中通过。[三维对照回归](../../server/game/native/spatial_guard_ai_test.go#L114)
+
+### 28 平面近战命中事件缺少原输入编号
+
+**已用真实 C++ 原生桥和探索房间模拟复现。** 命令编号 `29` 的近战被接受，前摇事件携带该编号。第 8 tick 命中守卫并造成 10 点伤害，命中事件缺少 `Origin`。房间直接从 `Origin` 填充网络消息的预测来源，因此该命中无法按原输入编号关联客户端已播的反馈。三维武器扫掠的定时命中与回放用例在本次补查中通过。[命中同步规则](../requirements/COMBAT.md#实时战斗) · [平面命中事件](../../server/game/native/expedition.go#L560) · [平面前摇标记](../../server/game/native/arena.go#L270) · [网络写入](../../server/platform/core/netcode/record_events.go#L101) · [三维对照回归](../../server/game/native/spatial_strike_test.go#L14)
+
+验收在平面与三维场景分别核对输入、前摇、命中及回放的动作编号。同一招命中多个目标时，每次命中属于原动作且各反馈可去重。切人后，仍在场的原出招角色保留该次攻击的因果及动作编号。[战斗与切人](../requirements/FORMATIONS.md)
+
+### 补查通过的路径
+
+Windows amd64 上，真实 PostgreSQL 定向验收通过了以下路径。房间联测使用当前原生桥和 GNS。三项新增复现使用独立的临时 `go test -overlay` 用例，记录的是当前实际行为。[PostgreSQL 验收入口](../../server/scripts/test_postgresql.py)
+
+| 流程 | 实际通过的边界 |
+| --- | --- |
+| 任务与角色养成 | 主线主动重开后仍保留已提交的唯一物品交付，支线对话重进续接，取消请求后房间补投，角色升级写入失败后整笔回滚。 |
+| 秘境与世界交接 | 单人、公共匹配秘境回到实际出发的世界，房间重开后续办回程，生产过图宿主退出后重新入场，目标在签票前关闭时回到原出发位置。 |
+| 奖励与账号 | 秘境领奖幂等、Boss 名单和兑换的事务、背包和邮件交付、商城事务、按事件发生时判定成就等级门槛、运营开通可登录的试玩账号。 |
+
+以上是列出的入口与交错路径的验收记录。正式三维首发内容、打包客户端和目标公网八人同房仍待发行验收。[发行验收](FIRST_RELEASE.md#发行验收)
+
 ## 第三轮复审
 
 ### 20 信标先复活，煎蛋仍被消耗并进入冷却
