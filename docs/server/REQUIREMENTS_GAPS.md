@@ -1,6 +1,59 @@
 # 玩法需求与服务端实现差异
 
-复审以 `0a922a6` 为基线，从现行的玩法需求核对服务端入口、房间权限、持久化和结算。最新复审和规则归纳列在前面，随后保留 `2c23947` 基线的 15 项差异及其修复证据。首发和后续开放条件沿用各模块的需求。[玩法需求索引](../requirements/README.md) · [共用玩法规则](../requirements/COMMON_RULES.md) · [原清单验收记录](REVIEW_ACCEPTANCE.md)
+本轮复审以 `32e014cd` 为基线，按照现行玩法需求检查服务端请求、权威房间、数据库和结果回执。首发和后续开放条件沿用各模块需求。前两轮记录分别对应 `0a922a6` 和 `2c23947`。[玩法需求索引](../requirements/README.md) · [共用玩法规则](../requirements/COMMON_RULES.md) · [原清单验收记录](REVIEW_ACCEPTANCE.md)
+
+## 第三轮复审
+
+### 20 信标先复活，煎蛋仍被消耗并进入冷却
+
+**已用真实 PostgreSQL、GNS 和正式食物接口复现。** 在角色倒下、本队仍能行动时使用煎蛋，以数据库锁暂缓最终回执写入。同时让操控角色走进信标，目标已经被信标回到 **200 HP**。释放事务后，食物接口仍返回成功并声称目标复活至 **100 HP**，实际房间仍为 **200 HP**，背包却少了一枚煎蛋，目标也获得了三分钟食物复活限制。[食物规则](../requirements/FOOD.md) · [信标规则](../requirements/REVIVAL.md#重生信标) · [食物资格、扣减和补投](../../server/game/food.go#L121) · [房间应用效果](../../server/game/native/character_effect.go#L13)
+
+食物写入前读取一次房间的倒地状态。提交前同一目标仍可被信标改变。房间收到已提交的效果时，看到目标存活便跳过回血，同时确认了新配队修订。验收应让信标和食物以两种顺序发生，核对权威生命、道具、限制和回执。信标先复活时，食物操作须保留库存和原限制。食物先复活时，同键重试只消耗一次。提交失败仍须可重试。[既有事务回归](../../server/game/food_postgres_test.go) · [既有跨图联测](../../server/game/native/food_windows_test.go)
+
+### 21 秘境收到快照心跳就开打
+
+**已用真实 PostgreSQL 和双席 GNS 匹配复现。** 第二名玩家用有效票入场并确认网络基线，房间继续等待。随后该连接只上报一条已收到快照的普通心跳，三 tick 后已经解锁移动并出现敌人。心跳表达的是网络客户端收到权威快照，服务端据此计入已加载人数。协议缺少本趟场景实际加载就绪的确认。[秘境加载规则](../requirements/DUNGEONS.md#组队准备与开场) · [秘境开场判定](../../server/game/native/dungeon_combat.go#L159) · [心跳处理](../../server/platform/core/netcode/room.go#L1105) · [SDK 普通心跳](../../client/network/Astra.Network/GameClient.cs#L731)
+
+验收需要让第二席保持场景加载中，同时继续接收快照和发送心跳。挑战计时和敌人应等名单上的所有席位加载完成后再开始。缺少加载完成确认时，按本场原有期限取消并送回已入场玩家。加载中重连须沿用当次入场期限。[现有等待第二席回归](../../server/game/native/dungeon_readiness_windows_test.go)
+
+### 22 首发食物只能引用复活效果
+
+**源码确认。** 配置可以填写物品、复活效果键和是否允许战斗中使用。效果目录固定为 `revival_effects`，运行入口固定检查永久主世界和倒下的自有出战角色。服务端可配置太阳煎蛋式复活及复活限制。首发规则还要求食物和技能可引用共用效果，食物能配置场景和目标，并支持给存活角色一次性回血或施加可叠层、互斥的限时属性 Buff。[食物和共用 Buff 需求](../requirements/FOOD.md) · [食物配置类型](../../server/game/food_rules.go#L12) · [运行时目标判定](../../server/game/food.go#L121)
+
+验收可用存活角色的回复食物和一个带期限的属性 Buff，核对场景、目标、战斗状态、叠加、互斥和到期。食物和技能引用同一个已声明效果时，应按该效果的同一套规则生效。扣减与回执继续通过原有事务、失败重试和过图验证。
+
+### 23 可卡住的主世界谜题仍缺复位入口
+
+**继续追踪已知差异，源码复核。** 主世界机关提供激活写入和房间投影。遇到需要还原机关或道具才能继续的谜题，服务端缺少按谜题范围提交的复位操作。首发是否能触发该差异取决于所配谜题。[确认的复位规则](../requirements/WORLDS.md#谜题与复位) · [当前机关入口](../../server/game/world_objects.go#L17) · [机关存储](../../server/game/exploration/mechanism_store.go#L34)
+
+验收从一套确实卡住的机关布置开始，由有交互权的玩家重置。多人对同一次复位看到一致的状态，重开地图后仍能继续解题。复位和重试保留永久解锁、已开宝箱、已交付唯一道具及领奖结果。
+
+### 24 家园的续玩入口落在主世界
+
+**已用启用家园的生产宿主、PostgreSQL 和 GNS 复现。** 房主在自己的 `forest-home` 移动，数据库已经保存 `x=400`。注销并确认旧席释放后，重新登录点「开始游戏」取得 `expedition` 的票。再次明确进入家园时回到 `x=400`。家园保存了位置，普通家园离席和重新入场之间缺少「上次在家园」的持久选择。现有 `home_landing` 用于待完成的家园回程，抵达后会清除。[家园的续玩规则](../requirements/WORLDS.md#持久与临时世界) · [家园开放范围](../requirements/HOME.md) · [存档写入](../../server/game/player_resume.go#L31) · [回程抵达](../../server/game/scene/arrival.go#L52) · [继续游玩](../../server/game/player_save.go#L269)
+
+家园属于首发后的版本。验收在家园开启时分别从房主家园、主世界和他人家园退出，确认第一站及坐标遵循各自规则。保留访客回到原出发点和家园期间保留冒险角色状态的回归。[世界来访回程](../requirements/WORLD_VISITS.md#离场与续接)
+
+### 25 新角色首次出战前换装，会按新上限初始化生命
+
+**已用真实 PostgreSQL、GNS 及获得角色、换装、调整出战队的正式接口复现。** 获得一级远射手后，换装前生命上限为 **200**。在该角色首次出战前穿上提供 20 点生命的圣物，背包和配装已提交，但该角色仍无生命存档。在信标之外首次编入当前战斗队伍时，权威快照显示 **220/220**。按换装的保留规则，此时应是 **200/220**。[装备的生命值规则](../requirements/EQUIPMENT.md#穿戴与锁定) · [换装后的生命处理](../../server/game/growth.go#L466) · [已存生命检查](../../server/game/growth_equipment.go#L502) · [出战初始化](../../server/game/native/spatial_formation.go#L78)
+
+现行换装只调整已有生命记录的角色。首次出战时，缺省生命值用当前装备后的上限填充。验收覆盖角色首次出战前增减生命上限、已有生命记录时换装、倒下后换装，以及在信标内真正回满的路径。
+
+### 本轮验证范围
+
+Windows amd64 上在 `server/` 运行 `go test ./game/...`。真实 PostgreSQL 空库运行 `./game` 全包，84 个顶层用例通过。全包默认跳过的掉落突发用例以 `ASTRA_TEST_DROP_BURST_ROUNDS=1` 单跑，1、8、16、32、64 房间的五组全部通过。生产 GNS 联测与四个临时 `go test -overlay` 复现使用同一版源码和原生桥。复现断言当前行为，步骤和观测结果保存在各条差异中。[验收入口](../../server/scripts/test_postgresql.py) · [掉落突发用例](../../server/game/guard_burst_postgres_test.go)
+
+| 模块 | 本轮通过的代表性服务端回归 |
+| --- | --- |
+| 账号、存档、资料卡与好友 | `TestPostgresTrialAccountAccess`、`TestPostgresOperatorPasswordPolicyAcrossHosts`、`TestPostgresSelfDeletionCooldownAndCancellation`、`TestPostgresPublicPlayerProfileAndRenamePolicy`、`TestPostgresFriendAccessAndPlayPresence` |
+| 玩家等级、角色成长、装备与编队 | `TestPostgresWorldLevelUnlockAndAdjustment`、`TestPostgresCharacterReachesEightyThroughSevenBreakthroughs`、`TestPostgresCharacterAffinityUsesKillRosterAndSurvivesArchive`、`TestPostgresCharacterEquipmentIsSharedByFormations`、`TestPostgresSavedFormationLimit` |
+| 主世界、来访、探险、Boss 与复活 | `TestPostgresWorldVisitApprovalMovesAcrossHostsAndPreservesOrigin`、`TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps` 及 `AutomaticRevivalSurvivesDeviceTakeover`、`TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration`、`TestPostgresGroundDropsReopenWithWorldAndMap`、`TestPostgresWorldBossRetainsParticipantsAndDefeat` |
+| 任务、成就与活动准入 | `TestPostgresQuestRoomProjectionRecoversAfterInterruptedDelivery`、`TestPostgresQuestItemChecksConsumptionAndRetry`、`TestPostgresAchievementLevelGateUsesEventOccurrence`、`TestPostgresAchievementClaimsAreAtomicAndReplayable`、`TestPostgresQuestAndDungeonCompeteForOneActivitySlot` |
+| 秘境的组队、通关与回程 | `TestPostgresDungeonPartyAdmissionAndReturn`、`TestPostgresDungeonActivityCutoffKeepsIssuedEntry`、`TestPostgresDungeonRewardsUseCompletionRoster`、`TestPostgresDungeonStoryUnlockTrialAndQuota`、`TestPostgresDungeonReturnResumesWhenWorldReopens`、`TestPostgresSpatialDungeonEntryAndClear` |
+| 战斗、食物、背包、邮件、体力与兑换 | `TestSpatialWeaponSweepUsesTimedContactAndSurvivesReplay`、`TestSpatialChargeInterruptionAndResistance`、`TestPostgresSpatialFoodRevivalSurvivesPassageAndLogin`、`TestPostgresSharedBackpackAndMail`、`TestPostgresStaminaRestorationOnlyConsumesOnce`、`TestPostgresShopUsesExactBalanceAndAtomicReceipt` |
+
+首发配置启动联测仍使用 `expedition`、`forest-chamber` 和 `forest-trial` 三张平面地图。正式三维地图、打包客户端和目标公网八人同房属于发行验收。上述证据覆盖列出的流程与边界。[发布模板](../../server/configs/config.launch.json#L10) · [启动联测](../../server/game/native/launch_config_windows_test.go) · [发行验收](FIRST_RELEASE.md#发行验收)
 
 ## 第二轮复审
 
@@ -205,7 +258,7 @@
 
 | 模块 | 当前差异 | 应验证的场景 |
 | --- | --- | --- |
-| 谜题复位 | 现有主世界机关提供激活、保存和房间投影。可能卡死的谜题需要恢复到可解状态的复位操作。[谜题与复位](../requirements/WORLDS.md#谜题与复位) · [机关写入](../../server/game/exploration/mechanism_store.go#L34) | 从不可继续的机关布置复位后可以解开。共享场景中的玩家看到同一次变化。复位、重复提交或重进后，已交付道具和已领取的奖励均保留原结果。 |
+| 谜题复位 | 现有主世界机关提供激活、保存和房间投影。复位差异继续记录在[第三轮复审第 23 项](#23-可卡住的主世界谜题仍缺复位入口)。 | 从不可继续的机关布置复位后可以解开。共享场景中的玩家看到同一次变化。复位、重复提交或重进后，已交付道具和已领取的奖励均保留原结果。 |
 
 房内配队的提交失败和自动跨图复活的换设备回执已修复。真实 PostgreSQL 和 GNS 覆盖提交失败后保留原操控角色、目标已发票时换设备、旧票失效及抵达确认。[规则合并第 08、09 项](../requirements/RULES_AUDIT.md#服务端合并验收)
 
@@ -215,7 +268,7 @@
 
 | 场景 | 当前行为与需要确定的边界 |
 | --- | --- |
-| 后续开放家园后，房主从家园退出再登入时的第一站 | 已用 PostgreSQL 和 GNS 核对。家园移动后退出，重新登入点「开始游戏」取得主世界的票，随后明确进入家园才恢复上次保存的家园坐标。需在家园开放前明确是直接续进家园，还是先进入主地图、再恢复家园落点。家园访问、存储与回程仍按其各自规则验收。 [世界与地图](../requirements/WORLDS.md#持久与临时世界) · [家园规则](../requirements/HOME.md) · [家园落点](../../server/game/home_world.go) · [开始游戏](../../server/game/player_save.go) |
+| 后续开放家园后，房主从家园退出再登入时的第一站 | 现行世界需求指定在家园原图和位置续玩。当前差异与实测结果见[第三轮复审第 24 项](#24-家园的续玩入口落在主世界)。[世界与地图](../requirements/WORLDS.md#持久与临时世界) |
 
 ## 核对范围与回归证据
 
