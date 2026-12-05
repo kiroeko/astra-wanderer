@@ -89,16 +89,15 @@ func withinExplorationHeightView(layout *exploration.Layout, actor netcode.Actor
 
 func (s *Service) collect(ctx context.Context, room string, caller identity.Identity, character, drop string) (PickupReceipt, error) {
 	var place lootLocation
-	var grid netcode.RecordGrid
 	err := s.Exploration.WithMember(room, caller, character, func(member ExplorationSeat) error {
 		var err error
-		place, grid, err = s.lootInteraction(member)
+		place, _, err = s.lootInteraction(member)
 		return err
 	})
 	if err != nil {
 		return PickupReceipt{}, err
 	}
-	return s.pickUp(ctx, place, drop, place.member.Actor, grid)
+	return s.pickUp(ctx, place, drop)
 }
 
 func (s *Service) traverse(ctx context.Context, from string, caller identity.Identity, character, key, request string) (admission.Grant, error) {

@@ -84,14 +84,14 @@ func scanBossStation(scanner interface{ Scan(...any) error }) (BossRewardStation
 
 const bossStationQuery = `SELECT b.id,b.x,b.y,b.z,b.space_id,b.expires_at,b.reward,c.claimed_at,c.delivery
 	FROM world_boss_rewards b JOIN world_boss_reward_claims c ON c.reward_id=b.id
-	WHERE b.room_id=$1 AND b.world_id=$2 AND b.map_key=$3 AND b.room_epoch=$4 AND c.account_id=$5`
+	WHERE b.world_id=$1 AND b.map_key=$2 AND c.account_id=$3`
 
 func (s *Service) nearbyBossRewards(ctx context.Context, place lootLocation, account string, grid netcode.RecordGrid) ([]BossRewardStation, error) {
 	actor := place.member.Actor
 	minX, minZ, maxX, maxZ := grid.ViewBounds(actor)
-	rows, err := s.Store.DB().QueryContext(ctx, bossStationQuery+` AND b.space_id=$6 AND b.expires_at>clock_timestamp()
-		AND b.x BETWEEN $7 AND $8 AND b.z BETWEEN $9 AND $10 ORDER BY b.expires_at,b.id`,
-		place.room, place.worldID, place.mapKey, epochKey(place.epoch), account, actor.Space, minX, maxX, minZ, maxZ)
+	rows, err := s.Store.DB().QueryContext(ctx, bossStationQuery+` AND b.space_id=$4 AND b.expires_at>clock_timestamp()
+		AND b.x BETWEEN $5 AND $6 AND b.z BETWEEN $7 AND $8 ORDER BY b.expires_at,b.id`,
+		place.worldID, place.mapKey, account, actor.Space, minX, maxX, minZ, maxZ)
 	if err != nil {
 		return nil, err
 	}
@@ -136,10 +136,6 @@ func (s *Service) claimBossReward(ctx context.Context, room string, caller ident
 		if place.worldID == "" {
 			return postgres.ErrNotFound
 		}
-		reachable, err := s.dungeonPointReach(ctx, s.layouts[place.mapKey], place.member)
-		if err != nil {
-			return err
-		}
 		result, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (BossRewardStation, error) {
 			if _, err := seat.LockCharacter(ctx, tx); err != nil {
 				return BossRewardStation{}, err
@@ -148,31 +144,27 @@ func (s *Service) claimBossReward(ctx context.Context, room string, caller ident
 			if err != nil {
 				return BossRewardStation{}, err
 			}
-			return s.claimBossRewardTx(ctx, tx, writer, place, caller.ID, reward, func(station BossRewardStation) bool {
-				actor := place.member.Actor
-				return actor.Space == station.Space && reachable(actor,
-					spatial.Point{X: station.Position.X, Y: station.Position.Y, Z: station.Position.Z}, station.Reward.Radius)
-			})
+			return s.claimBossRewardTx(ctx, tx, writer, place, caller.ID, reward)
 		})
 		return err
 	})
 	return result, err
 }
 
-func (s *Service) claimBossRewardTx(ctx context.Context, tx *sql.Tx, writer assets.Writer, place lootLocation, account, id string,
-	reachable func(BossRewardStation) bool) (BossRewardStation, error) {
+func (s *Service) claimBossRewardTx(ctx context.Context, tx *sql.Tx, writer assets.Writer, place lootLocation, account, id string) (BossRewardStation, error) {
 	// Hold the parent before the claim so pruning cannot remove a receipt
 	// that commits concurrently with expiry.
 	var locked string
-	err := tx.QueryRowContext(ctx, "SELECT id FROM world_boss_rewards WHERE id=$1 AND room_id=$2 FOR SHARE", id, place.room).Scan(&locked)
+	err := tx.QueryRowContext(ctx, "SELECT id FROM world_boss_rewards WHERE id=$1 AND world_id=$2 AND map_key=$3 FOR SHARE",
+		id, place.worldID, place.mapKey).Scan(&locked)
 	if postgres.IsMissing(err) {
 		return BossRewardStation{}, postgres.ErrNotFound
 	}
 	if err != nil {
 		return BossRewardStation{}, err
 	}
-	station, err := scanBossStation(tx.QueryRowContext(ctx, bossStationQuery+" AND b.id=$6 FOR UPDATE OF c",
-		place.room, place.worldID, place.mapKey, epochKey(place.epoch), account, id))
+	station, err := scanBossStation(tx.QueryRowContext(ctx, bossStationQuery+" AND b.id=$4 FOR UPDATE OF c",
+		place.worldID, place.mapKey, account, id))
 	if postgres.IsMissing(err) {
 		return BossRewardStation{}, postgres.ErrNotFound
 	}
@@ -185,9 +177,6 @@ func (s *Service) claimBossRewardTx(ctx context.Context, tx *sql.Tx, writer asse
 	}
 	if !now.Before(station.ExpiresAt) {
 		return BossRewardStation{}, errBossRewardExpired
-	}
-	if !reachable(station) {
-		return BossRewardStation{}, errInteractionOutOfRange
 	}
 	if err := s.stamina.spend(ctx, tx, account, station.Reward.StaminaCost); err != nil {
 		return BossRewardStation{}, err

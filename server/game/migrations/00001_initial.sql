@@ -379,7 +379,8 @@ CREATE TABLE exploration_drops (
     FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
 );
 CREATE INDEX exploration_room_drops ON exploration_drops (room_id, character_id, claimed_at, expires_at);
-CREATE INDEX exploration_world_drops ON exploration_drops (world_id) WHERE world_id IS NOT NULL;
+CREATE INDEX exploration_world_drops ON exploration_drops (world_id, map_key, character_id, claimed_at, expires_at)
+    WHERE world_id IS NOT NULL;
 CREATE INDEX exploration_unclaimed_expiry ON exploration_drops (expires_at,id) WHERE claimed_at IS NULL;
 
 CREATE TABLE world_boss_rewards (
@@ -395,8 +396,7 @@ CREATE TABLE world_boss_rewards (
     expires_at TIMESTAMPTZ(6) NOT NULL,
     reward JSONB NOT NULL CHECK (jsonb_typeof(reward)='object')
 );
-CREATE INDEX world_boss_rewards_room ON world_boss_rewards(room_id,room_epoch,expires_at);
-CREATE INDEX world_boss_rewards_world ON world_boss_rewards(world_id);
+CREATE INDEX world_boss_rewards_world ON world_boss_rewards(world_id,map_key,expires_at);
 CREATE INDEX world_boss_rewards_expiry ON world_boss_rewards(expires_at,id);
 
 CREATE TABLE world_boss_reward_claims (

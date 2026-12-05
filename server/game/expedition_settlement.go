@@ -54,8 +54,14 @@ func (result personalExpeditionResult) ordered() bool {
 
 func stagePersonalResult(ctx context.Context, submit func(context.Context, outbox.Message) error, source directory.PersonalResultSource,
 	layout *exploration.Layout, kind uint32, batch netcode.RoomEvents, critical []encounterResult, refreshes []guardRefresh,
-	beacon *combat.BeaconVisit, dungeon *questDungeonOutcome) error {
-	rewards, err := layout.ResolveGuardRewards(batch, kind)
+	beacon *combat.BeaconVisit, dungeon *questDungeonOutcome, participants func() []string) error {
+	var rewards exploration.GuardRewards
+	var err error
+	if participants != nil && slices.ContainsFunc(batch.Events, func(event netcode.WorldEvent) bool { return event.Kind == kind }) {
+		rewards, err = layout.ResolveWorldGuardRewards(batch, kind, participants())
+	} else {
+		rewards, err = layout.ResolveGuardRewards(batch, kind)
+	}
 	if errors.Is(err, exploration.ErrDropConflict) {
 		return postgres.ErrConflict
 	}

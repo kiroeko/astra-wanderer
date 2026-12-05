@@ -180,6 +180,9 @@ type Rooms struct {
 	analyticsFailures atomic.Uint64
 	directoryMetrics  roomDirectoryMetrics
 
+	personalMapMu sync.RWMutex
+	personalMaps  map[string]map[*netcode.Room]struct{}
+
 	mu             sync.RWMutex
 	items          map[string]roomInstance
 	draining       bool
@@ -218,7 +221,8 @@ func NewRooms(network *netcode.Server, node roomdirectory.Node, modes []Mode) (*
 	}
 	rooms := &Rooms{
 		network: network, node: node, modes: make(map[string]Mode, len(modes)),
-		items: make(map[string]roomInstance), placements: make(map[string]placement), bans: make(map[string]time.Time),
+		personalMaps: make(map[string]map[*netcode.Room]struct{}),
+		items:        make(map[string]roomInstance), placements: make(map[string]placement), bans: make(map[string]time.Time),
 	}
 	for _, mode := range modes {
 		if _, duplicate := rooms.modes[mode.Key]; duplicate || !ValidKey(mode.Key, 64) || hosting && mode.Options.NewWorld == nil {
@@ -1200,6 +1204,7 @@ func (r *Rooms) close(ctx context.Context, id string, item roomInstance) error {
 		r.recordLocalRoomAnalytics(ctx, item, roomRemovedAnalytics)
 	}
 	delete(r.items, id)
+	r.unindexPersonalMap(item)
 	return err
 }
 

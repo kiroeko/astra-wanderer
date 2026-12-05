@@ -16,10 +16,10 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
-func TestPostgresGroundDropsStayInOriginalInstance(t *testing.T) {
+func TestPostgresGroundDropsReopenWithWorldAndMap(t *testing.T) {
 	store := testStore(t)
 	s, owner, save := progressionFixture(t, store)
-	_, guest, _ := progressionFixture(t, store)
+	_, guest, guestSave := progressionFixture(t, store)
 	_, late, _ := progressionFixture(t, store)
 	ctx := t.Context()
 	layout := *s.layouts[save.WorldMode]
@@ -68,7 +68,7 @@ func TestPostgresGroundDropsStayInOriginalInstance(t *testing.T) {
 	claim := func(location lootLocation, profile characters.Profile, id string, expected error) PickupReceipt {
 		t.Helper()
 		receipt, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (PickupReceipt, error) {
-			return claimNearbyLoot(ctx, tx, location, profile, id, actor, layout.InterestGrid(), nil)
+			return claimLoot(ctx, tx, location, profile, id)
 		})
 		if !errors.Is(err, expected) {
 			t.Fatalf("claim returned %v, wanted %v", err, expected)
@@ -76,16 +76,18 @@ func TestPostgresGroundDropsStayInOriginalInstance(t *testing.T) {
 		return receipt
 	}
 	claim(place, guest, ownerDrop.ID, postgres.ErrNotFound)
-	freshRoom := place
-	freshRoom.room = "replacement-instance"
-	visible(freshRoom, guest, 0)
-	claim(freshRoom, guest, guestDrop.ID, postgres.ErrNotFound)
-	freshEpoch := place
-	freshEpoch.epoch++
-	visible(freshEpoch, guest, 0)
-	claim(freshEpoch, guest, guestDrop.ID, postgres.ErrNotFound)
-	actor.X += pickupRange + 1
-	claim(place, guest, guestDrop.ID, errInteractionOutOfRange)
+	reopened := place
+	reopened.room, reopened.epoch = "replacement-instance", 16
+	if restored := visible(reopened, guest, 1)[0]; restored != guestDrop {
+		t.Fatalf("reopening the map changed the personal drop: %+v", restored)
+	}
+	wrong := reopened
+	wrong.mapKey = "side-map"
+	visible(wrong, guest, 0)
+	claim(wrong, guest, guestDrop.ID, postgres.ErrNotFound)
+	wrong.mapKey, wrong.worldID = reopened.mapKey, guestSave.WorldID
+	visible(wrong, guest, 0)
+	claim(wrong, guest, guestDrop.ID, postgres.ErrNotFound)
 	empty, err := store.Inventory(ctx, guest.AccountID, guest.ID)
 	if err != nil || len(empty.Items) != 0 {
 		t.Fatalf("a rejected pickup changed the inventory: %+v (%v)", empty, err)
@@ -107,8 +109,7 @@ func TestPostgresGroundDropsStayInOriginalInstance(t *testing.T) {
 	if spent, err := stock.Spend(ctx, guest.ID, "fixture", "clear-pickup", nil, full); err != nil || !spent {
 		t.Fatalf("could not free ground pickup space: %t (%v)", spent, err)
 	}
-	// While the first instance is still open, each recipient may rejoin it.
-	first := claim(place, guest, guestDrop.ID, nil)
+	first := claim(reopened, guest, guestDrop.ID, nil)
 	if repeat := claim(place, guest, guestDrop.ID, nil); repeat != first {
 		t.Fatalf("retry returned a different receipt: %+v, %+v", first, repeat)
 	}
@@ -117,7 +118,7 @@ func TestPostgresGroundDropsStayInOriginalInstance(t *testing.T) {
 		t.Fatal(err)
 	}
 	visible(place, owner, 0)
-	claim(place, owner, ownerDrop.ID, errInteractionOutOfRange)
+	claim(reopened, owner, ownerDrop.ID, errLootExpired)
 	if err := s.PruneExpiredLoot(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -130,6 +131,6 @@ func TestPostgresGroundDropsStayInOriginalInstance(t *testing.T) {
 	visible(place, late, 0)
 	bag, err := store.Inventory(ctx, guest.AccountID, guest.ID)
 	if err != nil || len(bag.Items) != 1 || bag.Items[0] != guestDrop.Item {
-		t.Fatalf("picking up from the original instance did not credit exactly once: %+v %v", bag, err)
+		t.Fatalf("picking up after reopening did not credit exactly once: %+v %v", bag, err)
 	}
 }

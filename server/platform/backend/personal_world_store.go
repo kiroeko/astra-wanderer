@@ -46,6 +46,54 @@ type PersonalRoom struct {
 	rooms                 *Rooms
 }
 
+// OtherMapParticipants reads the published seats of sibling maps. A permanent
+// world's linked maps run on its host. Seat snapshots do not require their
+// room loops, directory I/O or the room registry's lifecycle lock.
+func (p PersonalRoom) OtherMapParticipants() []string {
+	r := p.rooms
+	r.personalMapMu.RLock()
+	defer r.personalMapMu.RUnlock()
+	var participants []string
+	for room := range r.personalMaps[p.WorldID] {
+		if room.Name() == p.RoomID {
+			continue
+		}
+		for _, member := range room.Members() {
+			if member.Actor != 0 && member.State != netcode.MemberReserved {
+				participants = append(participants, member.Principal)
+			}
+		}
+	}
+	return participants
+}
+
+func (r *Rooms) indexPersonalMap(item roomInstance) {
+	if !item.definition.Personal || item.worldID == "" || r.modes[item.definition.Mode].IndependentVisitPolicy {
+		return
+	}
+	r.personalMapMu.Lock()
+	defer r.personalMapMu.Unlock()
+	rooms := r.personalMaps[item.worldID]
+	if rooms == nil {
+		rooms = make(map[*netcode.Room]struct{})
+		r.personalMaps[item.worldID] = rooms
+	}
+	rooms[item.room] = struct{}{}
+}
+
+func (r *Rooms) unindexPersonalMap(item roomInstance) {
+	if !item.definition.Personal || item.worldID == "" {
+		return
+	}
+	r.personalMapMu.Lock()
+	defer r.personalMapMu.Unlock()
+	rooms := r.personalMaps[item.worldID]
+	delete(rooms, item.room)
+	if len(rooms) == 0 {
+		delete(r.personalMaps, item.worldID)
+	}
+}
+
 func (r *Rooms) preparePersonalWorldOptions(ctx context.Context, mode Mode, options netcode.RoomOptions, world, room string) (netcode.RoomOptions, error) {
 	if mode.PreparePersonalRoom == nil {
 		return options, nil

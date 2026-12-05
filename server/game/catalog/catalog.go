@@ -213,8 +213,8 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			}
 			declaration.recordChanges = !defined || policy.RecordChanges
 			declaration.temporary = defined && policy.Lifetime == game.WorldTemporary
-			if layout.HasGroundLoot() && (layout.Parent != "" || policy.Lifetime != game.WorldPermanent) {
-				return nil, fmt.Errorf("map %q must be a permanent world's main map to configure ground loot", layout.Key)
+			if layout.HasGroundLoot() && (layout.Home || policy.Lifetime != game.WorldPermanent) {
+				return nil, fmt.Errorf("map %q must belong to a permanent adventure world to configure ground loot", layout.Key)
 			}
 			if len(layout.BossRewards) != 0 && (!defined || policy.Lifetime != game.WorldPermanent) {
 				return nil, fmt.Errorf("map %q requires a permanent world for boss reward stations", layout.Key)

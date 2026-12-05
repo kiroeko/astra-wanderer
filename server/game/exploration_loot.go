@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
@@ -22,8 +24,9 @@ import (
 
 const (
 	lootLifetime = exploration.LootLifetime
-	pickupRange  = 1_500
 )
+
+var errLootExpired = &httpapi.HTTPError{Status: http.StatusGone, Code: "loot_expired", Message: "the ground loot has expired"}
 
 type Loot struct {
 	ID         string            `json:"id"`
@@ -214,8 +217,8 @@ func readProgress(character characters.Profile) (ExplorationProgress, error) {
 	return ExplorationProgress{Level: saved.level(), Experience: saved.Experience}, nil
 }
 
-// Loot stays in the instance that produced it. Reconnecting or coming back
-// to that still-running instance keeps the same room and epoch.
+// Saved-world loot belongs to its world and map. A room identifies transient
+// loot and provides authority for the requester, even when the map reopened.
 type lootLocation struct {
 	room, mapKey, worldID string
 	epoch                 uint64
@@ -223,8 +226,8 @@ type lootLocation struct {
 	seat                  ExplorationSeat
 }
 
-const lootSourceFilter = `d.room_id=$1 AND d.map_key=$2 AND d.world_id IS NOT DISTINCT FROM NULLIF($3,'')
-	AND d.character_id=$4 AND d.defeat_epoch=$5::numeric`
+const lootSourceFilter = `d.map_key=$2 AND d.character_id=$4 AND
+	(d.world_id=NULLIF($3,'') OR ($3='' AND d.world_id IS NULL AND d.room_id=$1 AND d.defeat_epoch=$5::numeric))`
 
 func (s *Service) nearbyLoot(ctx context.Context, place lootLocation, character characters.Profile, actor netcode.ActorState, grid netcode.RecordGrid) (ExplorationStatus, error) {
 	progress, err := readProgress(character)
@@ -257,7 +260,7 @@ func (s *Service) nearbyLoot(ctx context.Context, place lootLocation, character 
 	return result, rows.Err()
 }
 
-func (s *Service) pickUp(ctx context.Context, place lootLocation, dropID string, actor netcode.ActorState, grid netcode.RecordGrid) (PickupReceipt, error) {
+func (s *Service) pickUp(ctx context.Context, place lootLocation, dropID string) (PickupReceipt, error) {
 	if place.seat == nil {
 		return PickupReceipt{}, identity.ErrForbidden
 	}
@@ -266,59 +269,36 @@ func (s *Service) pickUp(ctx context.Context, place lootLocation, dropID string,
 		if err != nil {
 			return PickupReceipt{}, err
 		}
-		layout := s.layouts[place.mapKey]
-		if layout == nil {
-			return claimNearbyLoot(ctx, tx, place, profile, dropID, actor, grid, nil)
-		}
-		reachable, err := interactionReachability(ctx, tx, layout, place.member)
-		if err != nil {
-			return PickupReceipt{}, err
-		}
-		if layout.Spatial != nil {
-			return claimLoot(ctx, tx, place, profile, dropID, func(drop Loot) bool {
-				target := spatial.Point{X: drop.Position.X, Y: drop.Height, Z: drop.Position.Z}
-				return drop.Space == actor.Space && withinDungeonPoint(layout, actor, target, pickupRange) && reachable(actor, target)
-			})
-		}
-		return claimNearbyLoot(ctx, tx, place, profile, dropID, actor, grid, func(actor netcode.ActorState, point exploration.Point) bool {
-			return reachable(actor, spatial.Point{X: point.X, Z: point.Z})
-		})
+		return claimLoot(ctx, tx, place, profile, dropID)
 	})
 }
 
-func claimNearbyLoot(ctx context.Context, tx *sql.Tx, place lootLocation, profile characters.Profile, dropID string, actor netcode.ActorState,
-	grid netcode.RecordGrid, reachable func(netcode.ActorState, exploration.Point) bool) (PickupReceipt, error) {
-	return claimLoot(ctx, tx, place, profile, dropID, func(drop Loot) bool {
-		return combat.ReadView(actor).GetHealth() > 0 && inPickupRange(actor, drop.Position, grid) &&
-			(reachable == nil || reachable(actor, drop.Position))
-	})
-}
-
-func inPickupRange(actor netcode.ActorState, target exploration.Point, grid netcode.RecordGrid) bool {
-	return grid.InView(actor, 0, target.X, target.Z) && exploration.WithinRadius(target, actor, pickupRange)
-}
-
-func claimLoot(ctx context.Context, tx *sql.Tx, place lootLocation, profile characters.Profile, dropID string, verify func(Loot) bool) (PickupReceipt, error) {
+func claimLoot(ctx context.Context, tx *sql.Tx, place lootLocation, profile characters.Profile, dropID string) (PickupReceipt, error) {
 	progress, err := readProgress(profile)
 	if err != nil {
 		return PickupReceipt{}, err
 	}
 	receipt := PickupReceipt{Loot: Loot{ID: dropID}, Progress: progress}
-	var claimed, expired bool
+	var claimed bool
+	var expiresAt time.Time
 	err = tx.QueryRowContext(ctx, `SELECT d.room_id, position_x, position_z, item_key, quantity,
 			defeat_epoch::text, defeat_tick::text, guard_actor, position_y, space_id, claimed_at IS NOT NULL,
-			expires_at <= statement_timestamp() FROM exploration_drops d WHERE d.id = $6 AND `+lootSourceFilter+` FOR UPDATE`,
+			expires_at FROM exploration_drops d WHERE d.id = $6 AND `+lootSourceFilter+` FOR UPDATE`,
 		place.room, place.mapKey, place.worldID, profile.ID, strconv.FormatUint(place.epoch, 10), dropID).Scan(&receipt.SourceRoom, &receipt.Position.X, &receipt.Position.Z,
 		&receipt.Item.Key, &receipt.Item.Quantity, &receipt.RoomEpoch, &receipt.DefeatTick, &receipt.GuardActor,
-		&receipt.Height, &receipt.Space, &claimed, &expired)
+		&receipt.Height, &receipt.Space, &claimed, &expiresAt)
 	if postgres.IsMissing(err) {
 		return PickupReceipt{}, postgres.ErrNotFound
 	}
 	if err != nil || claimed {
 		return receipt, err
 	}
-	if expired || !verify(receipt.Loot) {
-		return PickupReceipt{}, errInteractionOutOfRange
+	var now time.Time
+	if err := tx.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
+		return PickupReceipt{}, err
+	}
+	if !now.Before(expiresAt) {
+		return PickupReceipt{}, errLootExpired
 	}
 	return settlePickup(ctx, tx, profile, receipt)
 }

@@ -83,7 +83,7 @@ func TestPostgresStableDefeatAndPassiveObjectives(t *testing.T) {
 		capture := PersonalExpeditionResults(source, func(_ context.Context, staged outbox.Message) error {
 			message = staged
 			return nil
-		}, kind, combat.FirstGuardActor, &layout, false)
+		}, kind, combat.FirstGuardActor, &layout, false, nil)
 		batch := netcode.RoomEvents{Room: room, Epoch: 1, Tick: tick, OccurredAt: when,
 			Members: []netcode.RoomMember{{Actor: 1, Principal: owner.ID}, {Actor: 2, Principal: guest.ID}, {Actor: 3, Principal: second.ID}},
 			Events: []netcode.WorldEvent{exploration.GuardDefeatEvent(

@@ -65,38 +65,33 @@ func TestPostgresPersonalLootGridVisibilityAndPickup(t *testing.T) {
 			t.Fatalf("listed drops at (%d,%d) in space %d radius %d: got %v, want %v", actor.X, actor.Z, actor.Space, g.Radius, got, want)
 		}
 	}
-	pickUp := func(id string, actor netcode.ActorState, grid netcode.RecordGrid) (PickupReceipt, error) {
+	pickUp := func(id string) (PickupReceipt, error) {
 		return backend.InTx(ctx, store, func(tx *sql.Tx) (PickupReceipt, error) {
 			profile, err := backend.LockCharacterInTx(ctx, tx, account.ID, player.ID)
 			if err != nil {
 				return PickupReceipt{}, err
 			}
-			return claimNearbyLoot(ctx, tx, place, profile.Profile, id, actor, grid, nil)
+			return claimLoot(ctx, tx, place, profile.Profile, id)
 		})
 	}
-	reject := func(id string, actor netcode.ActorState, g netcode.RecordGrid, want error) {
+	reject := func(id string, want error) {
 		t.Helper()
-		if _, err := pickUp(id, actor, g); !errors.Is(err, want) {
-			t.Fatalf("pickup %s at (%d,%d) in space %d radius %d: got %v, want %v", id, actor.X, actor.Z, actor.Space, g.Radius, err, want)
+		if _, err := pickUp(id); !errors.Is(err, want) {
+			t.Fatalf("pickup %s: got %v, want %v", id, err, want)
 		}
 	}
 	visible(observer, grid, diagonal.ID, edge.ID)
-	reject(diagonal.ID, observer, grid, errInteractionOutOfRange)
-	reject(others.ID, observer, grid, backend.ErrNotFound)
+	reject(others.ID, backend.ErrNotFound)
 
 	upstairs := observer
 	upstairs.Space = 1
 	visible(upstairs, grid)
-	reject(edge.ID, upstairs, grid, errInteractionOutOfRange)
 
 	grid.Radius = 0
 	visible(observer, grid)
-	reject(edge.ID, observer, grid, errInteractionOutOfRange) // Only one unit away across the boundary.
-	observer.X = 0
-	visible(observer, grid, edge.ID)
-	receipt, err := pickUp(edge.ID, observer, grid)
+	receipt, err := pickUp(edge.ID)
 	if err != nil || receipt.ID != edge.ID || receipt.Item != edge.Item || receipt.Progress.Experience != 0 {
-		t.Fatalf("same-cell settlement: %+v, %v", receipt, err)
+		t.Fatalf("ownership settled independently of the viewing cell: %+v, %v", receipt, err)
 	}
 	visible(observer, grid)
 
@@ -104,15 +99,15 @@ func TestPostgresPersonalLootGridVisibilityAndPickup(t *testing.T) {
 	observer.X = 3999
 	observer.Z = 3999
 	visible(observer, grid)
-	reject(diagonal.ID, observer, grid, backend.ErrNotFound)
+	reject(diagonal.ID, backend.ErrNotFound)
 	place.room = room
 	place.mapKey = "chamber"
 	visible(observer, grid)
-	reject(diagonal.ID, observer, grid, backend.ErrNotFound)
+	reject(diagonal.ID, backend.ErrNotFound)
 	place.mapKey = "forest"
 
 	visible(observer, grid, diagonal.ID)
-	receipt, err = pickUp(diagonal.ID, observer, grid)
+	receipt, err = pickUp(diagonal.ID)
 	if err != nil || receipt.Progress.Experience != 0 {
 		t.Fatalf("could not settle a second personal drop in its original instance: %+v, %v", receipt, err)
 	}

@@ -17,7 +17,7 @@ import (
 func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 	store := testStore(t)
 	s, owner, save := progressionFixture(t, store)
-	_, visitor, _ := progressionFixture(t, store)
+	_, visitor, guestSave := progressionFixture(t, store)
 	_, late, _ := progressionFixture(t, store)
 	ctx := t.Context()
 	place := lootLocation{room: "boss-room-" + owner.ID, mapKey: save.WorldMode, worldID: save.WorldID, epoch: 42}
@@ -53,18 +53,23 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 			if err != nil {
 				return BossRewardStation{}, err
 			}
-			return s.claimBossRewardTx(ctx, tx, writer, where, account, id, func(station BossRewardStation) bool {
-				return station.Position.Y == 123 && station.Space == 2
-			})
+			return s.claimBossRewardTx(ctx, tx, writer, where, account, id)
 		})
 	}
 	if _, err := claim(place, late.AccountID); !errors.Is(err, postgres.ErrNotFound) {
 		t.Fatalf("a later arrival could redeem: %v", err)
 	}
-	wrongRoom := place
-	wrongRoom.epoch++
-	if _, err := claim(wrongRoom, owner.AccountID); !errors.Is(err, postgres.ErrNotFound) {
-		t.Fatalf("another instance could redeem: %v", err)
+	reopened := place
+	reopened.room = "reopened"
+	reopened.epoch++
+	wrong := reopened
+	wrong.mapKey = "side-map"
+	if _, err := claim(wrong, owner.AccountID); !errors.Is(err, postgres.ErrNotFound) {
+		t.Fatalf("another map could redeem: %v", err)
+	}
+	wrong.mapKey, wrong.worldID = reopened.mapKey, guestSave.WorldID
+	if _, err := claim(wrong, owner.AccountID); !errors.Is(err, postgres.ErrNotFound) {
+		t.Fatalf("another world could redeem: %v", err)
 	}
 	adjust := func(account string, balance int64) {
 		t.Helper()
@@ -86,10 +91,11 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 	if err := bag.CreditReward(ctx, owner.ID, "test", "fill-bag", nil, full); err != nil {
 		t.Fatal(err)
 	}
-	first, err := claim(place, owner.AccountID)
-	second, retry := claim(place, owner.AccountID)
+	first, err := claim(reopened, owner.AccountID)
+	second, retry := claim(reopened, owner.AccountID)
 	if err != nil || retry != nil || first.ClaimedAt == nil || second.ClaimedAt == nil || !first.ClaimedAt.Equal(*second.ClaimedAt) ||
-		!first.ExpiresAt.Equal(kill.Add(3*time.Minute)) || first.Delivery == nil || second.Delivery == nil ||
+		!first.ExpiresAt.Equal(kill.Add(3*time.Minute)) || first.Position.Y != 123 || first.Space != 2 ||
+		first.Delivery == nil || second.Delivery == nil ||
 		!reflect.DeepEqual(first.Delivery, second.Delivery) || len(first.Delivery.Mail) != 1 ||
 		len(first.Delivery.Items) != 0 || len(first.Delivery.Mail[0].Attachments) != 2 ||
 		first.Delivery.Mail[0].Attachments[0].Key != "boss-material" || first.Delivery.Mail[0].Attachments[1].Key != full.Key {

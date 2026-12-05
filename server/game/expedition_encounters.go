@@ -34,11 +34,12 @@ type encounterResult struct {
 // PersonalExpeditionResults accepts a durable delivery before publishing the
 // fight. It never waits on PostgreSQL from the room loop.
 func PersonalExpeditionResults(source directory.PersonalResultSource, submit func(context.Context, outbox.Message) error,
-	kind uint32, firstGuard netcode.ActorID, layout *exploration.Layout, recordChanges bool) func(context.Context, netcode.RoomEvents) error {
+	kind uint32, firstGuard netcode.ActorID, layout *exploration.Layout, recordChanges bool,
+	worldParticipants func() []string) func(context.Context, netcode.RoomEvents) error {
 	persistRefreshes := recordChanges && layout.OrdinaryGuardRespawnSeconds != 0
 	ordinary := guardDropCommitter(submit, kind, layout, source.World)
 	settlement := layout.NeedsRewardSettlement()
-	if len(layout.CriticalEncounters) == 0 && len(layout.RevivalPoints) == 0 && layout.Dungeon == nil && !persistRefreshes && !source.Recoverable && !settlement {
+	if len(layout.CriticalEncounters) == 0 && len(layout.RevivalPoints) == 0 && layout.Dungeon == nil && !persistRefreshes && !source.Recoverable && !settlement && worldParticipants == nil {
 		return ordinary
 	}
 	critical := make(map[netcode.ActorID]exploration.CriticalEncounter, len(layout.CriticalEncounters))
@@ -114,10 +115,10 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 			}
 			completed = append(completed, result)
 		}
-		if !source.Recoverable && !settlement && len(completed) == 0 && len(refreshes) == 0 && beacon == nil && dungeon == nil {
+		if !source.Recoverable && !settlement && len(completed) == 0 && len(refreshes) == 0 && beacon == nil && dungeon == nil && worldParticipants == nil {
 			return ordinary(ctx, normalBatch)
 		}
-		return stagePersonalResult(ctx, submit, source, layout, kind, normalBatch, completed, refreshes, beacon, dungeon)
+		return stagePersonalResult(ctx, submit, source, layout, kind, normalBatch, completed, refreshes, beacon, dungeon, worldParticipants)
 	}
 }
 

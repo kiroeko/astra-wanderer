@@ -36,7 +36,7 @@ func TestPostgresOrdinaryGuardRefreshCommitsWithDrops(t *testing.T) {
 	commit := PersonalExpeditionResults(source, func(_ context.Context, staged outbox.Message) error {
 		message = staged
 		return nil
-	}, defeated, guard, layout, true)
+	}, defeated, guard, layout, true, nil)
 	death := time.Now().UTC().Truncate(time.Microsecond)
 	batch := netcode.RoomEvents{Room: source.Room, Epoch: 1, Tick: 10, OccurredAt: death,
 		Members: []netcode.RoomMember{{Actor: 1, Principal: owner.ID}},
@@ -131,7 +131,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 		t.Fatal(err)
 	}
 	stageCtx, cancel := context.WithTimeout(ctx, time.Second)
-	err = stagePersonalResult(stageCtx, journal.Submit, source, &layout, kind, ordinary, []encounterResult{critical}, nil, nil, nil)
+	err = stagePersonalResult(stageCtx, journal.Submit, source, &layout, kind, ordinary, []encounterResult{critical}, nil, nil, nil, nil)
 	cancel()
 	if err != nil || !journal.PendingScope(source.Room) {
 		t.Fatalf("combat loop must accept the result while the durable world row is locked: %v", err)

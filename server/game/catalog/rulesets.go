@@ -264,8 +264,12 @@ func bindWorldRewards(mode *backend.Mode, declaration modeDeclaration, effects *
 		}
 	}
 	mode.PreparePersonalRoom = func(_ context.Context, personal backend.PersonalRoom, options netcode.RoomOptions) (netcode.RoomOptions, error) {
+		var participants func() []string
+		if !declaration.temporary && !layout.Home && layout.Dungeon == nil && layout.HasWorldLoot() {
+			participants = personal.OtherMapParticipants
+		}
 		options.CommitEvents = game.PersonalExpeditionResults(personal.ResultSource(), effects.Submit, native.ArenaDefeatedEvent, combat.FirstGuardActor,
-			layout, declaration.recordChanges)
+			layout, declaration.recordChanges, participants)
 		options.SignalNames = append(slices.Clone(options.SignalNames), declaration.personalSignals...)
 		if options.Recovery != nil {
 			options.Recovery.RetrySignals = len(options.SignalNames) != 0

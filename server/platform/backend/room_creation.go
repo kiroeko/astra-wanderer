@@ -100,6 +100,7 @@ func (r *Rooms) createdRoomView(item roomInstance, install bool) (roomdirectory.
 	}
 	if install {
 		r.items[item.room.Name()] = item
+		r.indexPersonalMap(item)
 	}
 	return r.view(item), nil
 }

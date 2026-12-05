@@ -52,8 +52,13 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 		GuardLoot: []exploration.GuardLootRule{{Guard: 1, Ranks: ranks}},
 		BossRewards: []exploration.BossRewardRule{{Guard: 4, Radius: 1_500, StaminaCost: 40,
 			Items: []exploration.Drop{{Item: "summit-reward", Quantity: 1}}}},
+		Portals: []exploration.Portal{{Key: "to-cliffs", Name: "Cliffs", Destination: "cliffs", Radius: 900}},
 		CollectionNodes: []exploration.CollectionNode{{Key: "rank-cache", Name: "Rank cache", Kind: exploration.CollectionChest,
 			Radius: 500, PlayerXP: 10, Reward: exploration.Drop{Item: "cache-marker", Quantity: 1}}}}
+	cliffs := exploration.Layout{Key: "cliffs", Parent: layout.Key, Name: "Cliffs", Capacity: 4,
+		Bounds: residencyRect(-2_000, -2_000, 2_000, 2_000), Guards: []exploration.Point{{X: 1_250}}, DetectionRange: 1_000,
+		Drop:    &exploration.Drop{Item: "cliffs-ore", Quantity: 1},
+		Portals: []exploration.Portal{{Key: "to-forest", Name: "Forest", Destination: layout.Key, Radius: 900}}}
 	mapFile := filepath.Join(work, "ranked-forest.json")
 	progression := game.DefaultPlayerProgressRules()
 	for i := range progression.ExperienceThresholds {
@@ -69,12 +74,15 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	writeJSON(mapFile, map[string]any{"format_version": 1, "maps": []exploration.Layout{layout}})
+	writeJSON(mapFile, map[string]any{"format_version": 1, "maps": []exploration.Layout{layout, cliffs}})
+	if _, err := exploration.Load(mapFile); err != nil {
+		t.Fatal(err)
+	}
 	writeJSON(config, map[string]any{"format_version": 1, "database": map[string]string{"dsn": dsn},
 		"host": map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true,
 			"cluster_key": rand.Text() + rand.Text(), "dll": dll, "exploration_config": mapFile,
 			"effect_journal_directory": filepath.Join(work, "effects")},
-		"gameplay": map[string]any{"enabled_modes": []string{"expedition"},
+		"gameplay": map[string]any{"enabled_modes": []string{"expedition", cliffs.Key},
 			"player_progression": progression}})
 	origin, _ := startProductionRecoveryHost(t, ctx, executable, config, work, rand.Text())
 	call := func(base, path, token string, input, output any, expected int) {
@@ -239,7 +247,56 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 	}
 	paired := moveUntil(guest, ArenaNPC+1, 78)
 	assertStrength(paired, ArenaNPC+1, 78, 9, 3)
-	ready := readSnapshot(owner, func(snapshot *wire.Snapshot) bool { return snapshot.Tick >= paired.Tick })
+	siblingGuest, siblingCharacter := createPlayer(second)
+	giveFixtureVisitAccess(t, ctx, store, progression.ExperienceThresholds[4], siblingGuest.ID)
+	change(second, http.MethodPost, "/v1/social/friends/"+siblingGuest.ID+"/request", player.AccessToken, "", http.StatusNoContent)
+	change(second, http.MethodPost, "/v1/social/friends/"+player.ID+"/accept", siblingGuest.AccessToken, "", http.StatusNoContent)
+	var siblingOwn gameEntry
+	call(second, "/v1/player-save/continue", siblingGuest.AccessToken, struct{}{}, &siblingOwn, http.StatusOK)
+	join(siblingOwn.Grant)
+	waitForEnteredVisitSeat(t, ctx, store.DB(), siblingCharacter, siblingOwn.Grant.Room.ID)
+	var siblingEntry admission.Grant
+	call(second, enter, siblingGuest.AccessToken, struct{}{}, &siblingEntry, http.StatusOK)
+	join(siblingEntry)
+	travel := func(room, portal, key string) admission.Grant {
+		t.Helper()
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, second+"/v1/rooms/"+room+"/portals/"+portal,
+			strings.NewReader(fmt.Sprintf(`{"character_id":%q}`, siblingCharacter)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Authorization", "Bearer "+siblingGuest.AccessToken)
+		request.Header.Set("Idempotency-Key", key)
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		var grant admission.Grant
+		if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&grant) != nil {
+			t.Fatalf("cross-map travel through %s returned %d", portal, response.StatusCode)
+		}
+		return grant
+	}
+	siblingMap := travel(room.ID, "to-cliffs", "ranked-cliffs-out")
+	siblingLink := join(siblingMap)
+	siblingLink.endpoint.Close()
+	awaitRecovery(t, ctx, func() bool {
+		var side directory.RoomView
+		call(origin, "/v1/rooms/"+siblingMap.Room.ID, siblingGuest.AccessToken, nil, &side, http.StatusOK)
+		return side.Reconnecting == 1
+	})
+	freshSnapshot := func(link *fighterLink, nonce uint64) *wire.Snapshot {
+		t.Helper()
+		sendUDP(t, link.endpoint, link.conn, &wire.Packet{Body: &wire.Packet_Ping{Ping: &wire.Ping{
+			Epoch: link.welcome.Baseline.Epoch, Nonce: nonce,
+		}}})
+		clock := waitForUDP(t, ctx, link.endpoint, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message },
+			func(packet *wire.Packet) bool { return packet.GetPong().GetNonce() == nonce }).GetPong()
+		return readSnapshot(link, func(snapshot *wire.Snapshot) bool { return snapshot.Tick >= clock.ServerTick })
+	}
+	ready := freshSnapshot(owner, 1337)
 	assertStrength(ready, ArenaNPC, 50, 8, 0)
 	actorIndex := slices.IndexFunc(ready.Actors, func(actor *wire.Actor) bool { return actor.Id == ready.ControlledActorId })
 	if actorIndex < 0 {
@@ -261,15 +318,58 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 		var count, quantity int
 		return store.DB().QueryRowContext(ctx, `SELECT count(*),COALESCE(sum(quantity),0) FROM exploration_drops
 			WHERE world_id=$1 AND room_id=$2 AND guard_actor=$3 AND item_key='rank-marker'`, room.WorldID, room.ID, uint32(ArenaNPC)).
-			Scan(&count, &quantity) == nil && count == 2 && quantity == 4
+			Scan(&count, &quantity) == nil && count == 3 && quantity == 6
 	})
+	siblingPeer, siblingConn, siblingResume := joinCampaignFixture(t, ctx, sockets, siblingMap, siblingLink.welcome.ResumeToken)
+	branch := siblingResume.Baseline
+	siblingIndex := slices.IndexFunc(branch.Actors, func(actor *wire.Actor) bool { return actor.Id == branch.ControlledActorId })
+	if siblingIndex < 0 {
+		t.Fatal("the returning sibling has no fighter")
+	}
+	siblingFighter := branch.Actors[siblingIndex]
+	sidePayload := binary.LittleEndian.AppendUint32(nil, siblingFighter.MotionRevision)
+	sidePayload = binary.LittleEndian.AppendUint32(sidePayload, uint32(ArenaNPC))
+	sendUDP(t, siblingPeer, siblingConn, &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
+		Epoch: branch.Epoch, Sequence: 1, IssuedTick: branch.Tick, Kind: ArenaMelee, ControlledActorId: siblingFighter.Id, Payload: sidePayload,
+		View: &wire.RenderView{FromTick: branch.Tick, ToTick: branch.Tick},
+	}}})
+	sideResult := waitForUDP(t, ctx, siblingPeer, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message },
+		func(packet *wire.Packet) bool { return packet.GetResult().GetSequence() == 1 }).GetResult()
+	if sideResult.Code != wire.ResultCode_RESULT_CODE_APPLIED {
+		t.Fatalf("the linked map strike did not apply: %v fighter=%v guard=%v", sideResult,
+			combat.ReadView(netcode.ActorState{Data: siblingFighter.Data}), guardView(branch, ArenaNPC))
+	}
+	sideAfter := readSnapshot(&fighterLink{endpoint: siblingPeer, conn: siblingConn},
+		func(snapshot *wire.Snapshot) bool { return snapshot.Tick >= sideResult.Tick+15 })
+	receiptDeadline, stopReceipts := context.WithTimeout(ctx, 5*time.Second)
+	defer stopReceipts()
+	for receiptDeadline.Err() == nil {
+		var count int
+		err := store.DB().QueryRowContext(ctx, `SELECT count(*) FROM exploration_drops
+			WHERE world_id=$1 AND map_key=$2 AND item_key='cliffs-ore' AND quantity=2`, room.WorldID, cliffs.Key).Scan(&count)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if count == 3 {
+			break
+		}
+		select {
+		case <-receiptDeadline.Done():
+			t.Fatalf("linked map defeat stored %d drops, want 3. Fighter (%d,%d): %v, guard before: %v and after: %v",
+				count, siblingFighter.X, siblingFighter.Z, combat.ReadView(netcode.ActorState{Data: siblingFighter.Data}),
+				guardView(branch, ArenaNPC), guardView(sideAfter, ArenaNPC))
+		case <-time.After(30 * time.Millisecond):
+		}
+	}
 	var credited int
 	if err := store.DB().QueryRowContext(ctx, `SELECT count(*) FROM item_stacks
-		WHERE character_id IN ($1,$2) AND item_key='rank-direct' AND quantity=3`, protagonist, visitorCharacter).Scan(&credited); err != nil || credited != 2 {
-		t.Fatalf("the defeat did not grant the same direct reward to both players: %d (%v)", credited, err)
+		WHERE character_id IN ($1,$2,$3) AND item_key='rank-direct' AND quantity=3`, protagonist, visitorCharacter, siblingCharacter).Scan(&credited); err != nil || credited != 2 {
+		t.Fatalf("the direct reward did not stay with the combat room: %d (%v)", credited, err)
 	}
 	change(second, http.MethodDelete, worldPath+"/presence/"+visitorCharacter, visitor.AccessToken, "", http.StatusNoContent)
 	guest.endpoint.Close()
+	change(second, http.MethodDelete, worldPath+"/presence/"+siblingCharacter, siblingGuest.AccessToken, "", http.StatusNoContent)
+	siblingPeer.Close()
 	var view directory.RoomView
 	call(origin, roomPath, player.AccessToken, nil, &view, http.StatusOK)
 	if view.Connected != 1 || view.Reconnecting != 0 {
@@ -285,6 +385,31 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 	lowered := moveUntil(owner, ArenaNPC+3, 50)
 	assertStrength(lowered, ArenaNPC+2, 63, 9, 3)
 	assertStrength(lowered, ArenaNPC+3, 50, 8, 0)
+	call(second, "/v1/player-save/continue", siblingGuest.AccessToken, struct{}{}, &siblingOwn, http.StatusOK)
+	join(siblingOwn.Grant)
+	waitForEnteredVisitSeat(t, ctx, store.DB(), siblingCharacter, siblingOwn.Grant.Room.ID)
+	call(second, enter, siblingGuest.AccessToken, struct{}{}, &siblingEntry, http.StatusOK)
+	siblingLink = join(siblingEntry)
+	readSnapshot(siblingLink, func(snapshot *wire.Snapshot) bool {
+		for _, actor := range snapshot.Actors {
+			if actor.Id != snapshot.ControlledActorId {
+				continue
+			}
+			var movement int32
+			if actor.X > 400 {
+				movement = -1
+			}
+			siblingLink.move++
+			sendUDP(t, siblingLink.endpoint, siblingLink.conn, &wire.Packet{Body: &wire.Packet_Move{Move: &wire.Move{
+				Epoch: snapshot.Epoch, Sequence: siblingLink.move, X: movement,
+			}}})
+			return movement == 0
+		}
+		return false
+	})
+	siblingMap = travel(room.ID, "to-cliffs", "ranked-cliffs-boss")
+	join(siblingMap)
+	lowered = freshSnapshot(owner, 1338)
 
 	actorIndex = slices.IndexFunc(lowered.Actors, func(actor *wire.Actor) bool { return actor.Id == lowered.ControlledActorId })
 	if actorIndex < 0 {
@@ -301,6 +426,23 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 	awaitRecovery(t, ctx, func() bool {
 		return store.DB().QueryRowContext(ctx, "SELECT id FROM world_boss_rewards WHERE room_id=$1", room.ID).Scan(&station) == nil
 	})
+	var ownDrop, guestDrop, siblingDrop string
+	for character, target := range map[string]*string{protagonist: &ownDrop, visitorCharacter: &guestDrop, siblingCharacter: &siblingDrop} {
+		if err := store.DB().QueryRowContext(ctx, "SELECT id FROM exploration_drops WHERE room_id=$1 AND character_id=$2 AND guard_actor=$3",
+			room.ID, character, uint32(ArenaNPC)).Scan(target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pickup := func(drop string) string { return roomPath + "/loot/" + drop + "/pickup" }
+	body := map[string]string{"character_id": protagonist}
+	call(origin, pickup(guestDrop), player.AccessToken, body, nil, http.StatusNotFound)
+	for range 2 {
+		var receipt game.PickupReceipt
+		call(origin, pickup(ownDrop), player.AccessToken, body, &receipt, http.StatusOK)
+		if receipt.ID != ownDrop || receipt.Position.X == fighter.X || receipt.Item.Quantity != 2 {
+			t.Fatalf("personal pickup from the other end of the map failed: %+v", receipt)
+		}
+	}
 	statusPath := roomPath + "/exploration?character_id="
 	var explorationView game.ExplorationStatus
 	call(origin, statusPath+protagonist, player.AccessToken, nil, &explorationView, http.StatusOK)
@@ -316,6 +458,12 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 	if stamina.Balance != 260 {
 		t.Fatalf("boss reward did not charge stamina exactly once: %+v", stamina)
 	}
+	siblingBody := fmt.Sprintf(`{"character_id":%q}`, siblingCharacter)
+	change(origin, http.MethodPut, "/v1/rooms/"+siblingMap.Room.ID+"/boss-rewards/"+station, siblingGuest.AccessToken, siblingBody, http.StatusNotFound)
+	siblingReturn := travel(siblingMap.Room.ID, "to-forest", "ranked-cliffs-back")
+	join(siblingReturn)
+	call(origin, pickup(siblingDrop), siblingGuest.AccessToken, map[string]string{"character_id": siblingCharacter}, nil, http.StatusOK)
+	change(origin, http.MethodPut, rewardPath, siblingGuest.AccessToken, siblingBody, http.StatusOK)
 	launchGuest()
 	call(second, enter, visitor.AccessToken, struct{}{}, &guestGrant, http.StatusOK)
 	join(guestGrant)

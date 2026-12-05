@@ -275,10 +275,10 @@ func TestPostgresGuardDropsCommitAsOneBatch(t *testing.T) {
 			t.Fatalf("personal drops after batch: %d, want %d (%v)", count, want, err)
 		}
 	}
-	if err := commit(ctx, batch); err == nil {
-		t.Fatal("missing character accepted")
+	if err := commit(ctx, batch); err != nil {
+		t.Fatalf("a deleted recipient must not block the other recipients: %v", err)
 	}
-	check(0)
+	check(2)
 	batch.Members = batch.Members[:1]
 	for range 2 {
 		if err := commit(ctx, batch); err != nil {
@@ -334,9 +334,9 @@ func TestPostgresGuardDropsCommitAsOneBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := pendingGuardDrops(resolved)
-	rows[dropRowsPerInsert].character = rand.Text()
+	rows[dropRowsPerInsert].ID = strings.Repeat("z", 65)
 	if err := service.stageDrops(ctx, rows); err == nil {
-		t.Fatal("invalid character in second drop INSERT was accepted")
+		t.Fatal("invalid drop ID in the second INSERT was accepted")
 	}
 	check(3)
 	if err := commit(ctx, batch); err != nil {

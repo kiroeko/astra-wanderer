@@ -14,7 +14,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
-func TestCatalogRestrictsGroundLootToPermanentMainMaps(t *testing.T) {
+func TestCatalogRestrictsGroundLootToPermanentAdventureMaps(t *testing.T) {
 	for _, scenario := range []struct {
 		name, mapKey string
 		permanent    bool
@@ -22,7 +22,7 @@ func TestCatalogRestrictsGroundLootToPermanentMainMaps(t *testing.T) {
 		wantError    bool
 	}{
 		{name: "main_map", mapKey: "expedition"},
-		{name: "linked_map", mapKey: "forest-chamber", wantError: true},
+		{name: "linked_map", mapKey: "forest-chamber"},
 		{name: "linked_direct_reward", mapKey: "forest-chamber", rankedDirect: true},
 		{name: "home", mapKey: "forest-home", wantError: true},
 		{name: "temporary_spatial_map", mapKey: "skyway", wantError: true},

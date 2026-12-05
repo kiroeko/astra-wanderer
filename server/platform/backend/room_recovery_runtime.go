@@ -193,8 +193,10 @@ func (r *Rooms) restoreRoom(ctx context.Context, candidate retainedRoomCheckpoin
 	for id, placed := range placements {
 		r.setPlacement(id, placed)
 	}
-	r.items[candidate.Room] = roomInstance{control: newRoomControlGate(), room: room, owner: candidate.View.Owner, definition: candidate.View.CreateRoom,
+	item := roomInstance{control: newRoomControlGate(), room: room, owner: candidate.View.Owner, definition: candidate.View.CreateRoom,
 		createRequest: candidate.Original, requestID: candidate.RequestKey, matchRoom: candidate.MatchRoom, worldID: candidate.View.WorldID, idleSince: time.Now(), used: true}
+	r.items[candidate.Room] = item
+	r.indexPersonalMap(item)
 	return nil
 }
 

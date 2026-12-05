@@ -86,6 +86,24 @@ func (r GuardRewards) DefeatKey(guard netcode.ActorID) string {
 }
 
 func (m Layout) ResolveGuardRewards(batch netcode.RoomEvents, defeated uint32) (GuardRewards, error) {
+	return m.resolveGuardRewards(batch, defeated, nil)
+}
+
+// ResolveWorldGuardRewards uses the shared world's roster for physical drops
+// and Boss stations. Combat credit and direct awards use the combat room.
+func (m Layout) ResolveWorldGuardRewards(batch netcode.RoomEvents, defeated uint32, otherMaps []string) (GuardRewards, error) {
+	participants := make([]string, 0, len(otherMaps)+len(batch.Members))
+	participants = append(participants, otherMaps...)
+	for _, member := range batch.Members {
+		if member.Actor != 0 && member.State != netcode.MemberReserved {
+			participants = append(participants, member.Principal)
+		}
+	}
+	slices.Sort(participants)
+	return m.resolveGuardRewards(batch, defeated, slices.Compact(participants))
+}
+
+func (m Layout) resolveGuardRewards(batch netcode.RoomEvents, defeated uint32, worldParticipants []string) (GuardRewards, error) {
 	result := GuardRewards{Room: batch.Room, MapKey: m.Key, Epoch: batch.Epoch, Tick: batch.Tick, OccurredAt: batch.OccurredAt.UTC(),
 		ExpiresAt: batch.OccurredAt.UTC().Add(LootLifetime)}
 	type seenDefeat struct {
@@ -138,13 +156,17 @@ func (m Layout) ResolveGuardRewards(batch netcode.RoomEvents, defeated uint32) (
 		result.Defeats = append(result.Defeats, resolved)
 		if rule, boss := m.bossReward(event.Target); boss {
 			fallen := BossDefeat{Guard: event.Target, Position: defeat.position, Space: defeat.Space, Reward: rule}
-			for _, member := range batch.Members {
-				if member.Actor != 0 && member.State != netcode.MemberReserved {
-					fallen.Characters = append(fallen.Characters, member.Principal)
+			if worldParticipants != nil {
+				fallen.Characters = worldParticipants
+			} else {
+				for _, member := range batch.Members {
+					if member.Actor != 0 && member.State != netcode.MemberReserved {
+						fallen.Characters = append(fallen.Characters, member.Principal)
+					}
 				}
+				slices.Sort(fallen.Characters)
+				fallen.Characters = slices.Compact(fallen.Characters)
 			}
-			slices.Sort(fallen.Characters)
-			fallen.Characters = slices.Compact(fallen.Characters)
 			if len(fallen.Characters) > 0 {
 				result.Bosses = append(result.Bosses, fallen)
 			}
@@ -155,18 +177,26 @@ func (m Layout) ResolveGuardRewards(batch netcode.RoomEvents, defeated uint32) (
 			continue
 		}
 		critical := m.isCriticalGuard(event.Target)
-		for _, member := range batch.Members {
-			if member.Actor == 0 || member.State == netcode.MemberReserved ||
-				m.DropAudience == DropForFinisher && member.Actor != defeat.Finisher {
-				continue
-			}
-			character := member.Principal
-			for _, item := range items {
+		for _, item := range items {
+			direct := item.Direct || critical
+			addDrop := func(character string) {
 				key := fmt.Sprintf("%s/%d/%d/%d/%s/%s", batch.Room, batch.Epoch, batch.Tick, event.Target, character, item.Item)
 				digest := sha256.Sum256([]byte(key))
 				result.Drops = append(result.Drops, PersonalDrop{ID: hex.EncodeToString(digest[:]), Character: character,
 					Position: Point{X: defeat.position.X, Z: defeat.position.Z}, Height: defeat.position.Y, Space: defeat.Space,
-					Reward: item.Drop, Direct: item.Direct || critical, Guard: event.Target})
+					Reward: item.Drop, Direct: direct, Guard: event.Target})
+			}
+			if worldParticipants != nil && !direct {
+				for _, character := range worldParticipants {
+					addDrop(character)
+				}
+				continue
+			}
+			for _, member := range batch.Members {
+				if member.Actor != 0 && member.State != netcode.MemberReserved &&
+					(m.DropAudience != DropForFinisher || member.Actor == defeat.Finisher) {
+					addDrop(member.Principal)
+				}
 			}
 		}
 	}

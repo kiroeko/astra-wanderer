@@ -110,10 +110,10 @@
 | --- | --- |
 | [大世界宝箱的击杀解锁条件](../requirements/REVIEW.md#大世界宝箱的击杀解锁条件) | 待核对。 |
 | [怪物是否刷新与出现条件](../requirements/REVIEW.md#怪物是否刷新与出现条件) | 待核对。 |
-| [主世界各地图的地面素材掉落](../requirements/REVIEW.md#主世界各地图的地面素材掉落) | 待核对。 |
-| [主世界普通怪掉落与 Boss 领奖资格](../requirements/REVIEW.md#主世界普通怪掉落与-boss-领奖资格) | 待核对。 |
-| [地图重开后的地面掉落与 Boss 领奖](../requirements/REVIEW.md#地图重开后的地面掉落与-boss-领奖) | 待核对。 |
-| [地面拾取与 Boss 领奖的服务端校验](../requirements/REVIEW.md#地面拾取与-boss-领奖的服务端校验) | 待核对。 |
+| [主世界各地图的地面素材掉落](../requirements/REVIEW.md#主世界各地图的地面素材掉落) | 已修正。`TestCatalogRestrictsGroundLootToPermanentAdventureMaps` 核对配置范围。真实 PostgreSQL 和 GNS `TestPostgresWorldCombatLocksRankAndPartyPerEncounter` 实际击杀主地图和附属地图各一只普通怪，核对各自的掉落归属和数量。 |
+| [主世界普通怪掉落与 Boss 领奖资格](../requirements/REVIEW.md#主世界普通怪掉落与-boss-领奖资格) | 已修正。真实 PostgreSQL 和双宿主 GNS `TestPostgresWorldCombatLocksRankAndPartyPerEncounter` 验证不同地图中的短线保留席仍分到地面素材，另一地图的玩家拥有 Boss 资格，返回原地图可领取两类奖励，后来访客领不到旧奖励。 |
+| [地图重开后的地面掉落与 Boss 领奖](../requirements/REVIEW.md#地图重开后的地面掉落与-boss-领奖) | 已修正。真实 PostgreSQL `TestPostgresGroundDropsReopenWithWorldAndMap` 与 `TestPostgresWorldBossLocksRosterAndRedeemsAtomically` 用不同房间和 epoch 在原地图领取，验证坐标和原期限保留、过期清除与已领回执重试。 |
+| [地面拾取与 Boss 领奖的服务端校验](../requirements/REVIEW.md#地面拾取与-boss-领奖的服务端校验) | 已修正。真实 GNS `TestPostgresWorldCombatLocksRankAndPartyPerEncounter` 在远离原点的情况下通过 HTTP 领取自己的两类奖励，拒绝他人掉落、错误地图和迟到者。PostgreSQL 回归核对背包不足不入账也不寄信、Boss 体力和奖励只结算一次。交互范围归客户端。 |
 | [房主与访客重进时的大世界 Boss 状态](../requirements/REVIEW.md#房主与访客重进时的大世界-boss-状态) | 待核对。 |
 
 ### 任务
