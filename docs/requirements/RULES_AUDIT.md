@@ -8,6 +8,10 @@
 - **单个地面掉落分别拾取。** 同一种素材在一个对象里的数量一起判容量。同一击杀生成的其他对象仍可分别拾取。现有实现按素材生成对象，并按对象结算。接正式掉落表时补一场「一个对象放不下，另一个能拾取」的组合验收。[地面掉落](EXPLORATION_REWARDS.md#怪物掉落) · [生成](../../server/game/exploration/guard_rewards.go#L183) · [拾取](../../server/game/exploration/loot_store.go#L229)
 - **任务节点扣除道具与推进同一事务。** 包括中途消耗唯一任务道具。提交后重登沿用新节点。复跑 PostgreSQL 的 `TestPostgresQuestItemChecksConsumptionAndRetry`，覆盖中途扣减并推进、最终交付失败回滚和同节点重试。[任务道具规则](QUESTS.md#任务与参与) · [扣减和进度写入](../../server/game/quest_http.go#L590) · [回归用例](../../server/game/shop_quest_items_postgres_test.go#L148)
 - **本世界秘境邀请按接收者互斥。** 玩家有有效的待答邀请时，服务端拒绝新邀请。接受、拒绝或到期释放待答状态。现有资格回归覆盖单条邀请，接收者互斥和到期后再邀仍待实现及验收。[组队规则](DUNGEONS.md#组队准备与开场) · [现有邀请入口](../../server/game/dungeon_parties.go#L59)
+- **可能卡住的谜题可复位。** 复位恢复可解状态，保留已经提交的永久解锁和领取结果。现有开启和投影逻辑待补复位操作。[谜题与复位](WORLDS.md#谜题与复位)
+- **活动成就可以设开放门槛。** 玩家同时符合门槛和开放时段时才计入活动行为。已达成者沿用活动结束后仍可领奖的规则。现有事件时段统计待接玩家门槛。[成就](OBJECTIVES.md#成就)
+- **邮件有标题、正文和物品附件。** 运营补偿带说明，自动溢出按来源使用模板，附件沿用整封领取。现有运营寄送与附件领取已可用，标题和正文待接。[游戏内邮件](MAIL.md) · [现有运营补发](../server/INVENTORY.md#发放与恢复)
+- **首发食物使用共用 Buff 系统。** 食物可以提供一次性或限时效果。太阳煎蛋在大世界允许战斗中复活队伍成员，并给目标角色施加三分钟的食物复活限制。食物使用与效果接入待实现。[食物与 Buff](FOOD.md)
 
 ## 仍需确定的规则
 
@@ -15,10 +19,7 @@
 | --- | --- | --- |
 | 先定 · 主动重开已消耗唯一道具的任务 | 主线主动退出会重置进度。可放弃的支线可能重接。已提交的道具消耗仍在，重走节点时可能已经无法再获得同一道具。 | 按玩家、任务、节点和道具保留一次性交付事实。主动重开后可从头重看剧情，再到该节点时沿用已交过唯一道具的记录。普通可再获取材料沿用该次任务的扣减规则。验收中途提交唯一物品后主动重开，再推进至交付并完成。[道具扣减](../../server/game/quests/items.go#L60) · [任务重开](../../server/game/quests/progress.go#L28) |
 | 先定 · 秘境邀请的答复期限 | 待答邀请互斥已确认。接受邀请进入准备后，适用共用活动名额。 | 答复期限建议使用与来访审批相同的 20 秒。进入准备队伍后沿用准备阶段的独立期限。[来访审批](WORLD_VISITS.md) · [组队准备](DUNGEONS.md#组队准备与开场) |
-| 按首发内容决定 · 共享世界解谜 | 一次激活的开关、门、怪物与宝箱前置及保存已有实现，主世界机关分别保存激活状态。 | 首发主世界先用任意顺序、可独立保存的机关步骤。单人可以做完，联机时可由获准交互的玩家分工。实际需要顺序和犯错复位的谜题可先放进秘境，将复位范围限于本趟未完成的机关。多人同时触发适合之后的明确联机关卡。[世界地图](WORLDS.md#持久与临时世界) · [机关配置和持久范围](../../server/game/exploration/world_objects.go#L20) |
-| 按首发内容决定 · 限时成就用什么条件 | 永久成就可以用等级、已拥有角色数或行为累计。限时成就只接受发生在窗口内的事件。已达成的限时成就活动结束后仍可领取。 | 首发限时成就按活动期内的行为计数。等级可以作为活动资格门槛。活动开放时已达标的玩家立即开始计数，其余玩家达到等级后开始计数。每条成就仍只有一个达成条件。[成就规则](OBJECTIVES.md#成就) · [目录约束](../../server/game/objectives/catalog.go#L88) |
-| 按首发运营需求决定 · 邮件正文 | 游戏邮件现有来源、发件时间、附件、期限和分页。过期附件失效，保留的空信可删除。现有邮件记录没有主题或正文。 | 首发支持简短的纯文字主题和正文。溢出邮件按来源使用模板，运营补偿可填写原因和适用范围。纯通知邮件与过期空信保留策略可随运营需求另行确认。[邮件规则](MAIL.md) · [邮件记录](../../server/platform/services/economy/assets/mail.go#L19) |
-| 按首发物品决定 · 食物如何使用 | 食物的分类、数量与格数已定义。体力道具有独立使用入口，普通食物的消耗规则待定。 | 首发可用食物先做主世界脱战回血，目标为当前操控的存活角色。满血、倒下或场景不符合条件时拒绝消耗。服务端在一次成功操作中确认扣除食物和回血，重试沿用结果。其他食物效果随战斗数值定义。[背包规则](INVENTORY.md) · [战斗规则](COMBAT.md) |
+| 按首发内容决定 · 谜题的顺序与联动 | 可能卡住的谜题必须可复位。首发的具体谜题是否要求严格顺序或多名玩家同时交互仍取决于内容。 | 普通主世界谜题优先让单人可以完成，联机时由获准玩家分工。必须多人同时操作的玩法可由专门的联机关卡定义。[谜题与复位](WORLDS.md#谜题与复位) |
 
 ## 已有口径和发行缺口
 
@@ -40,13 +41,13 @@
 | 角色养成 | 已有回归 · 继续定义 | 等级与突破、重复获取、技能升级、好感的已定部分有证据，角色内容继续设计。[养成回归](../../server/game/growth_postgres_test.go) · [好感回归](../../server/game/character_affinity_postgres_test.go) |
 | 角色装备 | 已有回归 · 继续定义 | 基本穿戴、装备共享、销毁及属性结算已有回归，实际装备和效果表继续设计。[装备回归](../../server/game/growth_equipment_postgres_test.go) |
 | 常用配队 | 可收口 | 八套、启用、存活换人、同一角色装备共享、旧快照写入保护均有回归。秘境并行准备属于秘境准入。[配队回归](../../server/game/formation_lineups_postgres_test.go) · [实战和过图](../../server/game/native/spatial_campaign_windows_test.go) |
-| 实时战斗与角色生命 | 已有回归 · 继续定义 | 权威战斗和复活的现行入口有回归。正式技能、手感、目标公网时延和战斗配套内容继续设计及联调。[战斗规则](COMBAT.md) · [复活 GNS 验收](../../server/game/native/world_revival_windows_test.go) |
-| 世界、地图与探索 | 拾取单位已确认 · 待 Boss 新规则和三维联测 | 地图和机关持久化、采集竞争、宝箱、地面拾取及 Boss 资格有回归。新定的 Boss 状态、领奖时限与距离待实现。首发谜题范围仍待确认，实际地图和跨区块热点待验收。[地图机关回归](../../server/game/world_object_store_postgres_test.go) · [采集](../../server/game/exploration_collections_postgres_test.go) · [掉落](../../server/game/exploration_loot_instance_postgres_test.go) · [Boss](../../server/game/world_boss_rewards_postgres_test.go) |
+| 实时战斗与角色生命 | 已有回归 · 待食物效果接入 | 权威战斗和信标复活的现行入口有回归。食物的一次性效果和限时 Buff 待接权威战斗。正式技能、手感及目标公网时延继续设计及联调。[战斗规则](COMBAT.md) · [食物与 Buff](FOOD.md) · [信标复活 GNS 验收](../../server/game/native/world_revival_windows_test.go) |
+| 世界、地图与探索 | 拾取单位已确认 · 待谜题复位和 Boss 新规则 | 地图和机关持久化、采集竞争、宝箱、地面拾取及 Boss 资格有回归。谜题复位、Boss 状态与领奖新规则待实现，实际地图和跨区块热点待验收。[地图机关回归](../../server/game/world_object_store_postgres_test.go) · [采集](../../server/game/exploration_collections_postgres_test.go) · [掉落](../../server/game/exploration_loot_instance_postgres_test.go) · [Boss](../../server/game/world_boss_rewards_postgres_test.go) |
 | 任务 | 已验证主链路及道具原子扣减 · 待活动互斥和主动重开边界 | 接取与参与、主线限制及续播、任务秘境、并发战果、进度补投和奖励有回归。活动名额的跨玩法准入待实现，主动重开沿用唯一道具交付记录仍是建议。另需验收实际首条剧情。[任务规则回归](../../server/game/quest_rules_postgres_test.go) · [投影补投](../../server/game/quest_guard_stages_postgres_test.go) · [任务场景 GNS](../../server/game/native/spatial_dungeon_windows_test.go) |
 | 秘境 | 已验证主链路 · 待新准入规则和组合验收 | 单人和多人、准备、接受邀请、加载、失败、通关、领奖名单及回程有回归。待按接收者限制待答邀请，并和任务共用活动名额。还需验收准备阶段的房主离开、跨额度周期和首发内容整场。[邀请回归](../../server/game/dungeon_invite_postgres_test.go) · [通关与兑换](../../server/game/dungeon_rewards_postgres_test.go) · [入场与回程](../../server/game/native/dungeon_lifecycle_windows_test.go) |
-| 成就与通行证目标 | 成就主链路通过 · 边界待定 | 授权事件去重、永久目标、三种达成状态、领取和回滚有回归。限时状态型成就的规则及通行证赛季和奖励继续列为待定。[被动统计](../../server/game/player_objectives_postgres_test.go) · [成就领取](../../server/game/player_achievements_postgres_test.go) |
-| 背包 | 可收口 | 账号共享、分类和容量、唯一物品、货币、整份入包/溢出及交付回滚已验证。食物使用规则仍待确认。[背包与邮件回归](../../server/game/inventory_postgres_test.go) |
-| 游戏内邮件 | 已定附件可收口 · 待运营范围 | 期限、分封、整封领取、空间不足、并发与删除已有证据。主题、正文和纯通知邮件仍待确认。[背包与邮件回归](../../server/game/inventory_postgres_test.go) |
+| 成就与通行证目标 | 成就主链路通过 · 待开放门槛 | 授权事件去重、永久目标、三种达成状态、领取和回滚有回归。活动成就按时段和开放门槛统计待接，通行证赛季和奖励继续设计。[被动统计](../../server/game/player_objectives_postgres_test.go) · [成就领取](../../server/game/player_achievements_postgres_test.go) |
+| 背包 | 已验证库存和发放 · 待食物消费结算 | 账号共享、分类和容量、唯一物品、货币、整份入包及溢出交付回滚已验证。食物消费需和效果一同提交。[背包与邮件回归](../../server/game/inventory_postgres_test.go) · [食物](FOOD.md) |
+| 游戏内邮件 | 已验证附件 · 待标题和正文 | 运营寄送、期限、分封、整封领取、空间不足、并发与删除已有证据。标题和正文待接入寄送与读取。[背包与邮件回归](../../server/game/inventory_postgres_test.go) · [运营补发回归](../../server/platform/backend/economy_postgres_test.go) |
 | 领奖体力 | 可收口 | 时间补算、阶段变更、自然上限、道具重试及同 Boss/秘境奖励的扣费回滚已有回归。[恢复算法](../../server/game/stamina/stamina_test.go) · [道具接口](../../server/game/player_stamina_test.go) · [秘境领奖](../../server/game/dungeon_rewards_postgres_test.go) |
 | 商城 | 已有回归 · 继续定义 | 余额、发奖、邮件及幂等的兑换机制有证据，选品、币种来源、价格和开放安排继续设计。[商城回归](../../server/game/shop_quest_items_postgres_test.go) |
 | 家园 | 后续开放 | 好友访问、家具编辑与撤权、回收转赠和冷却有回归。直接续进家园、上线内容以及联机表现随家园开放验证。[家园规则](HOME.md) · [家园 GNS](../../server/game/native/world_lifecycle_windows_test.go) |
