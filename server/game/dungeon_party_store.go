@@ -72,6 +72,33 @@ func readDungeonParty(ctx context.Context, db dungeonPartyReader, party, account
 		ON viewer.party_id=p.id AND viewer.account_id=$2 WHERE p.id=$1`, party, account))
 }
 
+func (s *Service) stagePartyReturnLanding(ctx context.Context, party DungeonParty, account, character string) (QuestLanding, error) {
+	return postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (QuestLanding, error) {
+		var stored []byte
+		err := tx.QueryRowContext(ctx, `SELECT return_landing FROM dungeon_party_members
+			WHERE party_id=$1 AND account_id=$2 AND character_id=$3 FOR UPDATE`, party.ID, account, character).Scan(&stored)
+		if err != nil {
+			return QuestLanding{}, err
+		}
+		if len(stored) != 0 {
+			var landing QuestLanding
+			err := json.Unmarshal(stored, &landing)
+			return landing, err
+		}
+		landing, err := s.personalSafeLanding(ctx, tx, party.World, party.Owner, account)
+		if err != nil {
+			return QuestLanding{}, err
+		}
+		raw, err := json.Marshal(landing)
+		if err != nil {
+			return QuestLanding{}, err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE dungeon_party_members SET return_landing=$4::jsonb
+			WHERE party_id=$1 AND account_id=$2 AND character_id=$3`, party.ID, account, character, raw)
+		return landing, err
+	})
+}
+
 func lockDungeonParty(ctx context.Context, tx *sql.Tx, party, account string) (DungeonParty, error) {
 	var id string
 	err := tx.QueryRowContext(ctx, `SELECT p.id FROM dungeon_parties p JOIN dungeon_party_members viewer

@@ -14,6 +14,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
@@ -217,6 +218,104 @@ func TestPostgresDungeonReturnResumesWhenWorldReopens(t *testing.T) {
 		t.Fatalf("pending return resolved to the wrong world: %+v", returned.Room)
 	}
 	joinCampaignFixture(t, ctx, testSockets(t), returned, nil)
+}
+
+func TestPostgresSoloAndPublicDungeonReturnUseTheDepartedWorld(t *testing.T) {
+	dsn, dll := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
+	if dsn == "" || dll == "" {
+		t.Skip("requires PostgreSQL and the combined C++ and GNS bridge")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
+	defer cancel()
+	fixture := startDungeonRewardFixture(t, ctx, dsn, dll, dungeonRewardSetup{splitHosts: true})
+	owner, guest, opponent := fixture.createPilot(t), fixture.createPilot(t), fixture.createPilot(t)
+	sockets := testSockets(t)
+	worldEntry := func(pilot dungeonRewardPilot) admission.Grant {
+		t.Helper()
+		var result gameEntry
+		fixture.call(t, http.MethodPost, "/v1/player-save/continue", pilot.session.AccessToken, struct{}{}, &result, http.StatusOK)
+		joinCampaignFixture(t, ctx, sockets, result.Grant, nil)
+		waitForEnteredVisitSeat(t, ctx, fixture.store.DB(), pilot.character, result.Grant.Room.ID)
+		return result.Grant
+	}
+	ownGrant, guestWorld := worldEntry(owner), worldEntry(guest)
+	giveFixtureVisitAccess(t, ctx, fixture.store, game.DefaultPlayerProgressRules().ExperienceThresholds[4], owner.session.ID, guest.session.ID)
+	fixture.call(t, http.MethodPost, "/v1/social/friends/"+guest.session.ID+"/request", owner.session.AccessToken, nil, nil, http.StatusNoContent)
+	fixture.call(t, http.MethodPost, "/v1/social/friends/"+owner.session.ID+"/accept", guest.session.AccessToken, nil, nil, http.StatusNoContent)
+	world := "/v1/personal-worlds/" + ownGrant.Room.WorldID
+	fixture.call(t, http.MethodPost, "/v1/player-save/world-visits/"+owner.session.ID, guest.session.AccessToken, struct{}{}, nil, http.StatusNoContent)
+	fixture.call(t, http.MethodPut, world+"/visit-requests/"+guest.session.ID,
+		owner.session.AccessToken, map[string]bool{"allow": true}, nil, http.StatusNoContent)
+	var visiting admission.Grant
+	awaitRecovery(t, ctx, func() bool {
+		status, err := fixture.request(http.MethodGet, "/v1/player-save/world-visits/current", guest.session.AccessToken, nil, &visiting)
+		return status == http.StatusOK && err == nil
+	})
+	link, conn, welcome := joinCampaignFixture(t, ctx, sockets, visiting, nil)
+	waitForEnteredVisitSeat(t, ctx, fixture.store.DB(), guest.character, visiting.Room.ID)
+	var sequence uint64
+	waitForUDP(t, ctx, link, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(packet *wire.Packet) bool {
+		actor := controlledFixtureActor(packet.GetSnapshot())
+		if actor == nil {
+			return false
+		}
+		sequence++
+		var direction int32 = 1
+		if actor.X >= 600 {
+			direction = 0
+		}
+		sendUDP(t, link, conn, &wire.Packet{Body: &wire.Packet_Move{Move: &wire.Move{
+			Epoch: welcome.Baseline.Epoch, Sequence: sequence, X: direction,
+		}}})
+		return direction == 0
+	})
+	const enter = "/v1/activities/trial-free/enter"
+	var solo struct{ Grant admission.Grant }
+	fixture.call(t, http.MethodPost, enter, guest.session.AccessToken,
+		map[string]string{"play": "solo"}, &solo, http.StatusOK)
+	joinCampaignFixture(t, ctx, sockets, solo.Grant, nil)
+	var recorded int32
+	if err := fixture.store.DB().QueryRowContext(ctx, `SELECT x FROM player_world_safe_points
+		WHERE world_id=$1 AND account_id=$2`, ownGrant.Room.WorldID, guest.session.ID).Scan(&recorded); err != nil || recorded < 600 {
+		t.Fatalf("solo entry did not commit the guest's last actual safe position: %d (%v)", recorded, err)
+	}
+	exit := func(grant admission.Grant) admission.Grant {
+		t.Helper()
+		var result admission.Grant
+		fixture.call(t, http.MethodPut, "/v1/rooms/"+grant.Room.ID+"/activity-exit", guest.session.AccessToken,
+			map[string]string{"character_id": guest.character}, &result, http.StatusOK)
+		return result
+	}
+	returned := exit(solo.Grant)
+	_, _, at := joinCampaignFixture(t, ctx, sockets, returned, nil)
+	if returned.Room.WorldID != ownGrant.Room.WorldID || controlledFixtureActor(at.Baseline).GetX() != recorded {
+		t.Fatalf("solo return did not resume the approved visit at its own safe point: %+v, %v", returned.Room, at)
+	}
+	waitForEnteredVisitSeat(t, ctx, fixture.store.DB(), guest.character, returned.Room.ID)
+	for _, player := range []dungeonRewardPilot{guest, opponent} {
+		fixture.call(t, http.MethodPost, enter, player.session.AccessToken, map[string]string{"play": "multiplayer"}, nil, http.StatusOK)
+	}
+	fixture.readyMatch(t, guest)
+	fixture.readyMatch(t, opponent)
+	assigned := func(pilot dungeonRewardPilot) admission.Grant {
+		t.Helper()
+		var status matchmaking.Status
+		awaitRecovery(t, ctx, func() bool {
+			fixture.call(t, http.MethodGet, "/v1/matchmaking/current", pilot.session.AccessToken, nil, &status, http.StatusOK)
+			return status.Grant != nil
+		})
+		return *status.Grant
+	}
+	matched := assigned(guest)
+	joinCampaignFixture(t, ctx, sockets, matched, nil)
+	joinCampaignFixture(t, ctx, sockets, assigned(opponent), nil)
+	fixture.call(t, http.MethodPut, world+"/visit-policy", owner.session.AccessToken,
+		map[string]string{"policy": "closed"}, nil, http.StatusOK)
+	returned = exit(matched)
+	if returned.Room.WorldID != guestWorld.Room.WorldID {
+		t.Fatalf("a public run resumed a visit after its destination closed: %+v", returned.Room)
+	}
+	joinCampaignFixture(t, ctx, sockets, returned, nil)
 }
 
 func TestPostgresDungeonRewardClockStartsWhenRewardOpens(t *testing.T) {

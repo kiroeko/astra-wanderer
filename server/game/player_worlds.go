@@ -131,6 +131,22 @@ func (s *Service) safeWorldLanding(ctx context.Context, db worldStateReader, wor
 	return QuestLanding{}, postgres.ErrNotFound
 }
 
+func (s *Service) personalSafeLanding(ctx context.Context, db worldStateReader, world, owner, account string) (QuestLanding, error) {
+	home, err := readMainWorld(ctx, db, owner, world)
+	if err != nil {
+		return QuestLanding{}, err
+	}
+	if account != owner {
+		home.SafeMap, home.SafePosition = "", worlds.PersonalPosition{}
+		err := db.QueryRowContext(ctx, `SELECT map_key,x,y,z FROM player_world_safe_points WHERE world_id=$1 AND account_id=$2`,
+			world, account).Scan(&home.SafeMap, &home.SafePosition.X, &home.SafePosition.Y, &home.SafePosition.Z)
+		if err != nil && !postgres.IsMissing(err) {
+			return QuestLanding{}, err
+		}
+	}
+	return s.safeWorldLanding(ctx, db, home)
+}
+
 func mapStart(layout *exploration.Layout) worlds.PersonalPosition {
 	if layout.Spatial != nil {
 		return worlds.PersonalPosition(layout.Spatial.Camp)

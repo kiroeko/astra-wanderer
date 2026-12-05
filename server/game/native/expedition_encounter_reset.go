@@ -91,6 +91,15 @@ func (e *expedition) applyGuardResets(input *netcode.TickInput) ([]netcode.RoomS
 	output := make([]netcode.RoomSignalResult, len(input.Signals))
 	changed := len(due) > 0
 	for index, signal := range input.Signals {
+		if signal.Name == combat.RelocatePlayerSignal {
+			moved, err := e.relocatePlayer(signal.Payload, input.Players)
+			if err != nil {
+				return nil, err
+			}
+			output[index].Rejected = !moved
+			changed = changed || moved
+			continue
+		}
 		if signal.Name == exploration.GuardSpawnActivationSignal {
 			gate, valid := e.layout.DecodeGuardActivation(signal.Payload)
 			output[index].Rejected = !valid

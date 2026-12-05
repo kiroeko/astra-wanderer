@@ -14,6 +14,36 @@ func (s *spatialSeat) allowsActivity(point spatial.Point) bool {
 	return s.Activity == nil || s.Activity.Bounds == nil || s.Activity.Bounds.ContainsPosition(point.X, point.Y, point.Z)
 }
 
+func (w *spatialExpedition) relocateSpatialPlayer(payload []byte) bool {
+	var move combat.PlayerRelocation
+	if json.Unmarshal(payload, &move) != nil || move.Actor == 0 {
+		return false
+	}
+	point := spatial.Point(move.Position)
+	for id, seat := range w.state.Seats {
+		body := seat.fighter()
+		actor, revision := id, seat.DefaultMotion
+		if seat.Formation != nil {
+			active := seat.Formation.Bodies[seat.Formation.Active]
+			actor, revision = active.Actor, active.Motion
+		}
+		if actor != move.Actor || revision != move.Revision {
+			continue
+		}
+		if body.Health <= 0 || !seat.allowsActivity(point) || !w.allowsPosition(point, point, seat) {
+			return false
+		}
+		seat.Position, seat.Space, seat.LandingTick = point, w.spaceAt(point), w.state.Tick
+		if seat.Formation != nil {
+			seat.Formation.Bodies[seat.Formation.Active].Motion++
+		} else {
+			seat.DefaultMotion++
+		}
+		return true
+	}
+	return false
+}
+
 func (w *spatialExpedition) validSpatialActivity(policy *combat.ActivityPolicy) bool {
 	return policy == nil || (policy.Bounds == nil || policy.Bounds.Valid() && policy.Bounds.UsesHeight()) &&
 		policy.GuardStage.ValidFor(len(w.guards))

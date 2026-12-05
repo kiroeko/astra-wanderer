@@ -25,9 +25,10 @@ type DungeonScenario struct {
 }
 
 type DungeonInteraction struct {
-	Key      string        `json:"key"`
-	Position spatial.Point `json:"position"`
-	Radius   int32         `json:"radius"`
+	Key          string        `json:"key"`
+	Position     spatial.Point `json:"position"`
+	Radius       int32         `json:"radius"`
+	SwitchToSlot uint8         `json:"switch_to_slot,omitempty"`
 }
 
 // DungeonMechanism is a switch local to one run. A nil target means active.

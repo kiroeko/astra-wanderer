@@ -65,6 +65,8 @@ func (w *spatialExpedition) applySpatialSignals(input netcode.TickInput) []netco
 			results[i].Rejected = !w.spatialDungeonInteraction(signal.Payload, input.Players)
 		case combat.ReviveInPlaceSignal:
 			results[i].Rejected = !w.reviveSpatialFormation(signal.Payload)
+		case combat.RelocatePlayerSignal:
+			results[i].Rejected = !w.relocateSpatialPlayer(signal.Payload)
 		case combat.EditFormationSignal:
 			results[i] = w.editSpatialFormation(signal.Payload)
 		case combat.DungeonReturnSignal:
@@ -91,9 +93,13 @@ func (w *spatialExpedition) spatialDungeonInteraction(payload []byte, players []
 	if seat == nil || seat.fighter().Health == 0 {
 		return false
 	}
-	return w.state.Dungeon.interact(w.layout.Dungeon, use, seat.fighter().Actor, func(point spatial.Point, radius int32) bool {
+	reach := func(point spatial.Point, radius int32) bool {
 		return w.mapDef.CanInteract(seat.Position, point, seat.Space, radius)
-	})
+	}
+	switchSlot := func(slot int) bool {
+		return seat.Formation != nil && (seat.Formation.Active == slot || w.switchFighter(seat, slot))
+	}
+	return w.state.Dungeon.interact(w.layout.Dungeon, use, seat.fighter().Actor, reach, switchSlot)
 }
 
 func (w *spatialExpedition) advanceDungeon(input netcode.TickInput, frame *netcode.Frame) error {

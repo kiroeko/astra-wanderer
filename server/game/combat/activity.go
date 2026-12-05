@@ -72,6 +72,14 @@ type ActivityUpdate struct {
 	Landing *netcode.SpatialPosition `json:"landing,omitempty"`
 }
 
+const RelocatePlayerSignal = "relocate-player"
+
+type PlayerRelocation struct {
+	Actor    netcode.ActorID         `json:"actor"`
+	Revision uint32                  `json:"revision"`
+	Position netcode.SpatialPosition `json:"position"`
+}
+
 type ReviveInPlace struct {
 	Actor    netcode.ActorID `json:"actor"`
 	Revision uint32          `json:"revision"`

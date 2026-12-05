@@ -127,11 +127,11 @@
 
 | 子单元 | 验收状态与证据 |
 | --- | --- |
-| [秘境内切换操控角色](../requirements/REVIEW.md#秘境内切换操控角色) | 待核对。 |
+| [秘境内切换操控角色](../requirements/REVIEW.md#秘境内切换操控角色) | 已修正。真实 PostgreSQL 和 GNS `TestPostgresSpatialDungeonEntryAndClear/mechanism_state` 在曾禁切换的场景发送两次普通切换，并通过实际机关接口切换到试用角色。回执及权威快照确认操控对象。 |
 | [本世界秘境邀请的弹窗与接受](../requirements/REVIEW.md#本世界秘境邀请的弹窗与接受) | 服务端已修正。双宿主 `TestPostgresDungeonPartyAdmissionAndReturn` 核对通知只发布一次、旁人无权接受、接受重试和接受前不能准备。邀请弹窗归客户端。 |
-| [本世界秘境组队的准备地点](../requirements/REVIEW.md#本世界秘境组队的准备地点) | 待核对。 |
+| [本世界秘境组队的准备地点](../requirements/REVIEW.md#本世界秘境组队的准备地点) | 已修正。真实 PostgreSQL 和双宿主 GNS `TestPostgresLinkedDungeonWaitsForEligibleLateTeammate` 验证访客在另一张主世界地图收到并接受邀请，从实际地图准备，在入口取得自己的安全点和入场票。 |
 | [进入秘境待准备状态前的资格校验](../requirements/REVIEW.md#进入秘境待准备状态前的资格校验) | 已修正。真实 PostgreSQL `TestPostgresDungeonInviteChecksQualificationBeforePreparation` 核对开放、解锁、额度和到期；双宿主 `TestPostgresDungeonMatchRejectsIneligibleQueuedPlayerBeforeProposal` 核对已排队玩家资格变化时不进入准备，其他合格玩家仍在队列；`TestPostgresDungeonPartyAdmissionAndReturn` 核对确认时的编队资格。 |
-| [普通秘境入场前的安全点记录与正常回程](../requirements/REVIEW.md#普通秘境入场前的安全点记录与正常回程) | 待核对。 |
+| [普通秘境入场前的安全点记录与正常回程](../requirements/REVIEW.md#普通秘境入场前的安全点记录与正常回程) | 已修正。真实 PostgreSQL 和 GNS `TestPostgresSoloAndPublicDungeonReturnUseTheDepartedWorld` 验证单人出发前记录好友世界实际坐标、返回已获准来访，以及公开匹配时目的地关闭改回自己世界。`TestPostgresDungeonPartyAdmissionAndReturn` 验证本世界成员各自在实际安全点回程并重试取票。`TestPostgresDungeonReturnResumesWhenWorldReopens` 验证跨宿主补办等待中的回程。 |
 
 ### 背包
 

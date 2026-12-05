@@ -309,7 +309,7 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 				continue
 			}
 			if command.Kind == combat.SwitchFighterAction {
-				maySwitch := !w.layout.ForbidCharacterSwitch && (form.Activity == nil || !form.Activity.LockCharacterSwitch)
+				maySwitch := w.dungeon != nil || !w.layout.ForbidCharacterSwitch && (form.Activity == nil || !form.Activity.LockCharacterSwitch)
 				if maySwitch && len(command.Payload) == 1 && int(command.Payload[0]) < len(form.Slots) {
 					applied[i], err = w.switchBody(&translated, form, form.Slots[command.Payload[0]])
 					if err != nil {

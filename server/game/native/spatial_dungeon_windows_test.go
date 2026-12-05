@@ -60,6 +60,7 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 	trial.Spatial = &definition
 	puzzle := trial
 	puzzle.Key = "skyway-puzzle"
+	puzzle.ForbidCharacterSwitch = true
 	questMap := trial
 	questMap.Key = "skyway-quest"
 	dialogueMap := trial
@@ -128,8 +129,11 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 					}},
 				}},
 				puzzle.Key: {Solo: true, Dungeon: &game.DungeonRule{StreamMap: true, Reward: reward,
+					Lineup: &game.DungeonLineup{Slots: 2, LockedSlots: []string{"", "puzzle-trial"}, Trials: []game.DungeonTrial{
+						{Key: "puzzle-trial", Template: "vanguard", Profile: json.RawMessage(`{"attributes":{"max_health":123}}`)},
+					}},
 					Mechanisms: []exploration.DungeonMechanism{
-						{DungeonInteraction: exploration.DungeonInteraction{Key: "bridge", Position: upper, Radius: 800}},
+						{DungeonInteraction: exploration.DungeonInteraction{Key: "bridge", Position: upper, Radius: 800, SwitchToSlot: 2}},
 						{DungeonInteraction: exploration.DungeonInteraction{Key: "floor", Position: lower, Radius: 800},
 							StartsActive: true, TargetActive: &off},
 					},
@@ -312,6 +316,28 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 			run := status().DungeonRun
 			return run != nil && run.Phase == combat.DungeonFighting && run.Mechanisms["floor"] && !run.Mechanisms["bridge"]
 		})
+		awaitFighter := func(character string) *wire.Snapshot {
+			t.Helper()
+			return waitForUDP(t, ctx, link, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(packet *wire.Packet) bool {
+				actor := controlledFixtureActor(packet.GetSnapshot())
+				return actor != nil && combat.ReadView(netcode.ActorState{Data: actor.Data}).GetCharacterId() == character
+			}).GetSnapshot()
+		}
+		changeFighter := func(snapshot *wire.Snapshot, sequence uint64, slot byte) {
+			t.Helper()
+			sendUDP(t, link, connection, &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
+				Epoch: snapshot.Epoch, Sequence: sequence, IssuedTick: snapshot.Tick,
+				ControlledActorId: snapshot.ControlledActorId, Kind: combat.SwitchFighterAction, Payload: []byte{slot},
+			}}})
+			result := waitForUDP(t, ctx, link, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message },
+				func(packet *wire.Packet) bool { return packet.GetResult().GetSequence() == sequence }).GetResult()
+			if result.GetCode() != wire.ResultCode_RESULT_CODE_APPLIED {
+				t.Fatalf("manual dungeon switch returned %v", result)
+			}
+		}
+		changeFighter(awaitFighter(pilot.character), 1, 1)
+		changeFighter(awaitFighter("trial.puzzle-trial"), 2, 0)
+		awaitFighter(pilot.character)
 		set := func(key string, active bool, want int) {
 			t.Helper()
 			fixture.call(t, http.MethodPut, base+"/dungeon-objective", token,
@@ -319,6 +345,7 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 		}
 		set("floor", false, http.StatusConflict)
 		set("bridge", true, http.StatusOK)
+		awaitFighter("trial.puzzle-trial")
 		set("bridge", false, http.StatusOK)
 		moveDungeonSpatial(t, ctx, link, connection, welcome, 1, lower)
 		set("floor", false, http.StatusOK)

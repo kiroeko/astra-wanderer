@@ -328,12 +328,24 @@ func (r *Rooms) linkedActivityDestination(ctx context.Context, source roomdirect
 		saved, activity = target, source
 	}
 	if target.Mode != mode || !saved.Personal || saved.WorldID == "" || activity.Personal ||
-		activity.WorldID != "" || !activity.Unlisted || activity.ParentRoom != saved.ID ||
+		activity.WorldID != "" || !activity.Unlisted || activity.ParentRoom == "" ||
 		saved.Owner != activity.Owner || !r.modes[activity.Mode].acceptsLinkedActivity() {
 		return roomdirectory.RoomView{}, ErrForbidden
 	}
+	if activity.ParentRoom != saved.ID {
+		if !target.Personal {
+			return roomdirectory.RoomView{}, ErrForbidden
+		}
+		entrance, err := r.Get(activity.ParentRoom)
+		if err != nil {
+			return roomdirectory.RoomView{}, err
+		}
+		if !entrance.Personal || entrance.WorldID != saved.WorldID || entrance.Owner != saved.Owner {
+			return roomdirectory.RoomView{}, ErrForbidden
+		}
+	}
 	if caller.ID != saved.Owner {
-		if err := admission.RequireOnlineOwner(ctx, r.store.db, saved.Owner); err != nil {
+		if err := admission.RequireOwnerForContinuingVisit(ctx, r.store.db, saved.WorldID, saved.Owner); err != nil {
 			return roomdirectory.RoomView{}, err
 		}
 	}

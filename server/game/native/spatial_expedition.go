@@ -36,6 +36,7 @@ type spatialSeat struct {
 	Activity             *combat.ActivityPolicy `json:",omitempty"`
 	Vaults               map[uint32]uint8
 	LastCombat           netcode.Tick     `json:",omitempty"`
+	LandingTick          netcode.Tick     `json:",omitempty"`
 	NextProtectionSample netcode.Tick     `json:",omitempty"`
 	BeaconPrincipal      string           `json:",omitempty"`
 	Recovery             *formationBeacon `json:",omitempty"`
@@ -402,7 +403,8 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 		}
 		w.connectedPlayers++
 		previous := seat.Position
-		if player.Position != nil && seat.fighter().Health > 0 && (seat.Formation == nil || !seat.Formation.Growth.Held(input.Tick)) {
+		if player.Position != nil && player.ObservedSnapshot >= seat.LandingTick && seat.fighter().Health > 0 &&
+			(seat.Formation == nil || !seat.Formation.Growth.Held(input.Tick)) {
 			point := spatial.Point{X: player.Position.X, Y: player.Position.Y, Z: player.Position.Z}
 			if point != previous && seat.allowsActivity(point) {
 				allowed, vault := w.positionVerdict(previous, point, seat, w.worldObjects.active)
@@ -439,8 +441,8 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 			continue
 		}
 		if command.Kind == combat.SwitchFighterAction {
-			if !w.layout.ForbidCharacterSwitch && len(command.Payload) == 1 &&
-				(seat.Activity == nil || !seat.Activity.LockCharacterSwitch) {
+			maySwitch := dungeon != nil || !w.layout.ForbidCharacterSwitch && (seat.Activity == nil || !seat.Activity.LockCharacterSwitch)
+			if maySwitch && len(command.Payload) == 1 {
 				frame.CommandApplied[i] = w.switchFighter(seat, int(command.Payload[0]))
 			}
 			continue

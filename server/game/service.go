@@ -79,7 +79,9 @@ type ActivityRooms interface {
 	ActivityAlive(ctx context.Context, room string) (bool, error)
 	LocalActivity(room string) (admission.ActivityInstance, error)
 	CloseActivity(ctx context.Context, room string) error
-	ConnectedAccounts(room string) ([]string, error)
+	CharacterRoom(ctx context.Context, character string) (directory.RoomView, error)
+	ConnectedPersonalWorldAccounts(world string) []string
+	PersonalMapRoom(ctx context.Context, from, target string) (directory.RoomView, error)
 	OpenLinkedActivity(ctx context.Context, origin, owner, mode, request string, members int, enterUntil time.Time) (directory.RoomView, error)
 	TransferLinkedActivity(ctx context.Context, from, to string, caller identity.Identity, character, key, request string,
 		plan func(RoomObservation) (admission.LinkedTransfer, error)) (admission.Grant, error)

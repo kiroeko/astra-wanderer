@@ -8,8 +8,8 @@ public sealed record BackendDungeonLineup(int Slots, BackendDungeonTrial[]? Tria
 public sealed record BackendDungeonTrial(string Key, string Template);
 public sealed record BackendDungeonSlot(string? CharacterId = null, string? Trial = null);
 public sealed record BackendDungeonSelection(string? FormationId = null, BackendDungeonSlot[]? Slots = null, int Active = 0);
-public sealed record BackendDungeonInteraction(string Key, Position Position, int Radius);
-public sealed record BackendDungeonMechanism(string Key, Position Position, int Radius, bool StartsActive = false, bool? TargetActive = null);
+public sealed record BackendDungeonInteraction(string Key, Position Position, int Radius, byte SwitchToSlot = 0);
+public sealed record BackendDungeonMechanism(string Key, Position Position, int Radius, bool StartsActive = false, bool? TargetActive = null, byte SwitchToSlot = 0);
 public sealed record BackendDungeonRewardPoint(Position Position, int Radius);
 public sealed record BackendDungeonAssets(Dictionary<string, long>? Currencies, BackendItem? Item);
 public sealed record BackendDungeonRewardRule(string Delivery, BackendDungeonAssets Grant, BackendDungeonAssets? Cost,

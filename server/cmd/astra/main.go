@@ -293,6 +293,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		modeKey := modes[i].Key
 		if gameService.IsDungeonMode(modeKey) {
 			modes[i].OnVoluntaryLeave = gameService.LeaveDungeonSeat
+			modes[i].BeforeReserve = gameService.PrepareDungeonWorldDeparture
 			if modes[i].Matchmaking.ConfirmationTimeout != 0 {
 				modes[i].ConfirmMatchMember = func(ctx context.Context, tx *sql.Tx, account string, selection json.RawMessage) (json.RawMessage, error) {
 					return gameService.CaptureDungeonMatchLineupTx(ctx, tx, modeKey, account, selection)

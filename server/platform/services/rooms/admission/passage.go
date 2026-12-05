@@ -216,7 +216,10 @@ func lockPassageAuthority(ctx context.Context, tx *sql.Tx, p Passage, committing
 			OR $5 AND $4 <> '' AND src.owner_id=dest.owner_id
 				AND EXISTS (SELECT 1 FROM world_states w WHERE w.id=$4 AND w.personal AND w.retired_at IS NULL)
 				AND (src.world_id=$4 AND dest.world_id IS NULL AND dest.unlisted AND dest.parent_room_id=src.id
-					OR dest.world_id=$4 AND src.world_id IS NULL AND src.unlisted AND src.parent_room_id=dest.id)
+					OR dest.world_id=$4 AND src.world_id IS NULL AND src.unlisted AND EXISTS (
+						SELECT 1 FROM hosted_rooms entry WHERE entry.id=src.parent_room_id
+						AND entry.host_id=$1 AND entry.world_id=$4 AND entry.owner_id=dest.owner_id
+						AND entry.recovery_ready))
 		)`+roomLock, host, p.Source, p.Target, p.WorldID, p.LinkedActivity).Scan(&mode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", directory.ErrUnavailable

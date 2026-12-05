@@ -64,6 +64,9 @@ type Mode struct {
 	ValidateMatchMember func(context.Context, Character) error
 	// ConfirmMatchMember resolves game admission data to save with the confirmation.
 	ConfirmMatchMember func(context.Context, *sql.Tx, string, json.RawMessage) (json.RawMessage, error)
+	// BeforeReserve may complete an activity's trusted departure before
+	// the destination takes its character locks and signs any tickets.
+	BeforeReserve func(context.Context, roomdirectory.RoomView, []admission.Member) error
 	// PreferFilledRooms ranks available public quick-join rooms by held seats.
 	PreferFilledRooms bool
 	AdmissionData     func(Character) ([]byte, error)
@@ -703,6 +706,11 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 	mode := r.modes[item.definition.Mode]
 	if len(characters) == 0 || len(characters) > mode.Options.Config.MaxPlayers {
 		return nil, netcode.ErrInvalidAdmission
+	}
+	if mode.BeforeReserve != nil {
+		if err := mode.BeforeReserve(ctx, r.view(item), admissionMembers(characters)); err != nil {
+			return nil, err
+		}
 	}
 	ids := make([]string, len(characters))
 	for index, character := range characters {

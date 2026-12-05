@@ -161,13 +161,15 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 	waitForEnteredVisitSeat(t, ctx, store.DB(), guestSave.ProtagonistID, guestDeparture.Grant.Room.ID)
 	var guestRoot admission.Grant
 	request(http.MethodPost, "/v1/player-save/world-visits/"+owner.ID+"/enter", guest.AccessToken, "", nil, &guestRoot, http.StatusOK)
-	joinCampaignFixture(t, ctx, client, guestRoot, nil)
+	guestPeer, _, guestSeat := joinCampaignFixture(t, ctx, client, guestRoot, nil)
 	portal := "/v1/rooms/" + root.Room.ID + "/portals/to-hall"
 	var hall, guestHall admission.Grant
 	request(http.MethodPost, portal, owner.AccessToken, "to-hall-owner", ownerInput, &hall, http.StatusOK)
-	request(http.MethodPost, portal, guest.AccessToken, "to-hall-guest", guestInput, &guestHall, http.StatusOK)
 	joinCampaignFixture(t, ctx, client, hall, nil)
-	guestPeer, _, guestSeat := joinCampaignFixture(t, ctx, client, guestHall, nil)
+	if !lateEntry {
+		request(http.MethodPost, portal, guest.AccessToken, "to-hall-guest", guestInput, &guestHall, http.StatusOK)
+		guestPeer, _, guestSeat = joinCampaignFixture(t, ctx, client, guestHall, nil)
+	}
 	if !lateEntry && !ownerLeaves {
 		awaitRecovery(t, ctx, func() bool {
 			var count int
@@ -189,6 +191,9 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 	var badge string
 	equipment := "/v1/characters/" + guestSave.ProtagonistID + "/growth/equipment"
 	roomGrowth := "/v1/rooms/" + hall.Room.ID + "/character-growth"
+	if lateEntry {
+		roomGrowth = "/v1/rooms/" + guestRoot.Room.ID + "/character-growth"
+	}
 	changeGear := func(key string, change map[string]string, status ...int) {
 		t.Helper()
 		change["character"] = guestSave.ProtagonistID
@@ -242,6 +247,10 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 			t.Fatalf("unexpected invitation or retry: %+v / %+v", party, duplicate)
 		}
 		partyPath := parties + "/" + party.ID
+		guestReadyPath := partyPath + "/ready"
+		if lateEntry {
+			guestReadyPath = "/v1/rooms/" + guestRoot.Room.ID + "/dungeon-parties/" + party.ID + "/ready"
+		}
 		accept := "/v1/dungeon-parties/" + party.ID + "/accept"
 		var notices []struct {
 			Kind string
@@ -264,7 +273,7 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 		request(http.MethodPost, partyPath+"/start", owner.AccessToken, "", ownerInput, nil, http.StatusConflict)
 		request(http.MethodPut, partyPath+"/ready", outsider.AccessToken, "", map[string]any{
 			"ready": true, "character_id": outsiderSave.ProtagonistID}, nil, http.StatusNotFound)
-		request(http.MethodPut, partyPath+"/ready", guest.AccessToken, "", map[string]any{
+		request(http.MethodPut, guestReadyPath, guest.AccessToken, "", map[string]any{
 			"ready": true, "character_id": guestSave.ProtagonistID}, nil, http.StatusConflict)
 		request(http.MethodPost, accept, outsider.AccessToken, "", nil, nil, http.StatusNotFound)
 		for range 2 {
@@ -279,7 +288,7 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 		if !checkAccepted {
 			t.Fatalf("accepted member did not enter preparation: %+v", party)
 		}
-		request(http.MethodPut, partyPath+"/ready", guest.AccessToken, "", map[string]any{
+		request(http.MethodPut, guestReadyPath, guest.AccessToken, "", map[string]any{
 			"ready": true, "character_id": guestSave.ProtagonistID,
 			"lineup": game.DungeonSelection{Slots: []game.DungeonSlot{{Character: ownerSave.ProtagonistID}}},
 		}, nil, http.StatusNotFound)
@@ -290,7 +299,7 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 				changeGear("preparing-"+operation, map[string]string{"operation": operation}, http.StatusConflict)
 			}
 		}
-		request(http.MethodPut, partyPath+"/ready", guest.AccessToken, "", guestReady, nil, http.StatusOK)
+		request(http.MethodPut, guestReadyPath, guest.AccessToken, "", guestReady, nil, http.StatusOK)
 		if badge != "" && key == "first-visit-trial" {
 			request(http.MethodPost, equipment+"/"+badge+"/lock", guest.AccessToken, "unlock-before-start",
 				map[string]bool{"locked": false}, nil, http.StatusOK)
@@ -331,9 +340,27 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 				}
 				return true
 			})
+			gather := "/v1/rooms/" + guestRoot.Room.ID + "/dungeon-parties/" + party.ID + "/enter"
+			var staged, stagedAgain admission.Grant
+			request(http.MethodPut, gather, guest.AccessToken, "", guestInput, &staged, http.StatusOK)
+			request(http.MethodPut, gather, guest.AccessToken, "", guestInput, &stagedAgain, http.StatusOK)
+			if staged.Room.ID != hall.Room.ID || staged.Ticket != stagedAgain.Ticket {
+				t.Fatalf("the prepared guest did not receive a stable stop at the entrance: %+v", staged)
+			}
+			_, _, gathered := joinCampaignFixture(t, ctx, client, staged, nil)
+			if location := controlledFixtureActor(gathered.Baseline); location.GetX() != 200 {
+				t.Fatalf("the group transfer landed outside the entrance: %+v", location)
+			}
 		}
 		request(http.MethodPut, partyPath+"/enter", guest.AccessToken, "", guestInput, &b, http.StatusOK)
 		request(http.MethodPut, partyPath+"/enter", guest.AccessToken, "", guestInput, &repeated, http.StatusOK)
+		if lateEntry {
+			var location int32
+			if err := store.DB().QueryRowContext(ctx, `SELECT x FROM player_world_safe_points
+				WHERE world_id=$1 AND account_id=$2 AND map_key='entry-hall'`, ownerSave.WorldID, guest.ID).Scan(&location); err != nil || location != 200 {
+				t.Fatalf("the guest's actual stop did not become their safe point before entry: %d (%v)", location, err)
+			}
+		}
 		if a.Room.ID != b.Room.ID || party.ActivityRoom != a.Room.ID || a.Room.ParentRoom != hall.Room.ID ||
 			a.Room.WorldID != "" || a.Room.Personal || !a.Room.Unlisted || a.Room.Node.ID != hall.Room.Node.ID ||
 			repeated.Ticket != b.Ticket || b.Ticket == "" {
@@ -442,8 +469,8 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 	}
 	_, _, welcome := joinCampaignFixture(t, ctx, client, backB, nil)
 	returned := controlledFixtureActor(welcome.Baseline)
-	if returned.GetX() != 200 || combat.ReadView(netcode.ActorState{Data: returned.GetData()}).GetHealth() != 137 {
-		t.Fatalf("the visitor did not return at the entrance with their existing health: %+v", returned)
+	if returned.GetX() != 0 || combat.ReadView(netcode.ActorState{Data: returned.GetData()}).GetHealth() != 137 {
+		t.Fatalf("the visitor did not return to their recorded safe point with existing health: %+v", returned)
 	}
 	request(http.MethodPut, exit, owner.AccessToken, "", ownerInput, &backA, http.StatusOK)
 	joinCampaignFixture(t, ctx, client, backA, nil)

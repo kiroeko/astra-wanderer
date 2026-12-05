@@ -234,7 +234,7 @@ func describeExpedition(c *Catalog, _ Settings, declaration modeDeclaration, con
 		signals = append(signals, combat.DungeonInteractSignal, combat.DungeonReturnSignal)
 		checkpoint = nil
 	} else {
-		signals = append(signals, combat.GrowthSignal)
+		signals = append(signals, combat.GrowthSignal, combat.RelocatePlayerSignal)
 	}
 	return backend.Mode{Name: layout.Name, Parent: layout.Parent, PublicMap: public,
 		AdmissionData: admit, Checkpoint: checkpoint,
@@ -319,7 +319,7 @@ func describeSpatialExpedition(c *Catalog, _ Settings, declaration modeDeclarati
 		signals = append(signals, combat.DungeonInteractSignal, combat.DungeonReturnSignal)
 		checkpoint = nil
 	} else if layout.SpatialCampaign {
-		signals = append(signals, combat.ReviveInPlaceSignal, combat.EditFormationSignal, combat.GrowthSignal)
+		signals = append(signals, combat.ReviveInPlaceSignal, combat.EditFormationSignal, combat.GrowthSignal, combat.RelocatePlayerSignal)
 	}
 	return backend.Mode{Name: layout.Name, Parent: layout.Parent, PublicMap: public, AdmissionData: admit, Checkpoint: checkpoint,
 		PersonalWorld: layout.SpatialCampaign,

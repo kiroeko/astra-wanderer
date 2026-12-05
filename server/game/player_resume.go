@@ -141,10 +141,15 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 		}
 	}
 	away := !ownPermanent || departing && formation.BossEncounter
-	_, err = tx.ExecContext(ctx, `UPDATE player_saves SET resume_character_id=$2::varchar,away=$3,world_id=$4::varchar,resume_map_key=$5::varchar
-		WHERE account_id=$1 AND (resume_character_id,away,world_id,resume_map_key)
-			IS DISTINCT FROM ($2::varchar,$3,$4::varchar,$5::varchar)`,
-		profile.AccountID, active, away, save.WorldID, resumeMap)
+	dungeonRoom := ""
+	if activity, found := s.activity(room.Mode); !room.Personal && found && activity.Dungeon != nil {
+		dungeonRoom = room.ID
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE player_saves SET resume_character_id=$2::varchar,away=$3,world_id=$4::varchar,
+		resume_map_key=$5::varchar,dungeon_room=$6::varchar
+		WHERE account_id=$1 AND (resume_character_id,away,world_id,resume_map_key,dungeon_room)
+			IS DISTINCT FROM ($2::varchar,$3,$4::varchar,$5::varchar,$6::varchar)`,
+		profile.AccountID, active, away, save.WorldID, resumeMap, dungeonRoom)
 	return err
 }
 

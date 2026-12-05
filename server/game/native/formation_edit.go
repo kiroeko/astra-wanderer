@@ -22,7 +22,11 @@ func (w *formationExpedition) stageFormationSignals(input netcode.TickInput, tra
 			}
 			results[index] = result
 		case combat.DungeonInteractSignal:
-			results[index].Rejected = !w.dungeonInteraction(signal.Payload, input.Players)
+			applied, err := w.dungeonInteraction(signal.Payload, input.Players, translated)
+			if err != nil {
+				return nil, nil, err
+			}
+			results[index].Rejected = !applied
 		case combat.DungeonReturnSignal:
 			reason := string(signal.Payload)
 			if !w.dungeon.mayReturn(reason) {

@@ -130,8 +130,8 @@ func (s *Service) returnDungeonMember(ctx context.Context, room directory.RoomVi
 		if err != nil && !errors.Is(err, postgres.ErrNotFound) {
 			return err
 		}
-		if entrance, found := activity.Dungeon.Entrance(party.Entrance); found && party.member(caller.ID).Character == member.Character {
-			_, err = s.transferDungeonReturn(ctx, caller, party, member.Character, entrance)
+		if _, found := activity.Dungeon.Entrance(party.Entrance); found && party.member(caller.ID).Character == member.Character {
+			_, err = s.transferDungeonReturn(ctx, caller, party, member.Character)
 			if !dungeonReturnFallsBack(err) {
 				return err
 			}

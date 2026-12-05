@@ -15,6 +15,45 @@ func (e *expedition) validActivity(policy combat.ActivityPolicy) bool {
 	return (policy.Bounds == nil || policy.Bounds.Valid()) && e.validGuardStage(policy.GuardStage)
 }
 
+func (e *expedition) relocatePlayer(payload []byte, players []netcode.PlayerInput) (bool, error) {
+	var move combat.PlayerRelocation
+	if json.Unmarshal(payload, &move) != nil || move.Actor == 0 || move.Position.Y != 0 {
+		return false, nil
+	}
+	seat := slices.Index(e.players, move.Actor)
+	point := combat.SpawnPosition{X: move.Position.X, Z: move.Position.Z}
+	if seat < 0 || e.revisions[seat] != move.Revision || e.fighters[seat].health <= 0 ||
+		!e.catalog.WalkableWithDoors(0, point, e.worldObjects.active) {
+		return false, nil
+	}
+	if bounds := e.activities[seat].Bounds; bounds != nil && !bounds.Contains(point.X, point.Z) {
+		return false, nil
+	}
+	profile := e.profiles[seat]
+	profile.fields |= nativeProfilePosition
+	profile.x, profile.z = point.X, point.Z
+	fighter := e.fighters[seat]
+	var melee netcode.Tick
+	if fighter.readyTick > e.tick {
+		melee = fighter.readyTick - e.tick
+	}
+	if e.lib.setExpeditionPlayer(e.handle, seat, nil) != 0 {
+		return false, errors.New("cannot remove actor for relocation")
+	}
+	if err := e.spawn(seat, profile); err != nil {
+		return false, err
+	}
+	if e.lib.restoreExpeditionPlayer(e.handle, seat, fighter.health, melee) != 0 {
+		return false, errors.New("cannot restore actor after relocation")
+	}
+	for i := range players {
+		if players[i].Actor == move.Actor {
+			players[i].Move = netcode.Direction{}
+		}
+	}
+	return true, nil
+}
+
 func (e *expedition) updateActivity(payload []byte, admissions *[]netcode.SeatChange) (bool, error) {
 	var update combat.ActivityUpdate
 	if err := json.Unmarshal(payload, &update); err != nil || update.Seat == 0 || !e.validActivity(update.Policy) {

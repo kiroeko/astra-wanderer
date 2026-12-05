@@ -18,9 +18,11 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 const dungeonEntryPassage = ".activity-entry"
+const dungeonGatherPassage = ".activity-gather"
 const dungeonReturnPassage = ".activity-return"
 
 func (s *Service) enterDungeonParty(w http.ResponseWriter, r *http.Request, caller identity.Identity, routes GameplayRoutes) error {
@@ -29,7 +31,7 @@ func (s *Service) enterDungeonParty(w http.ResponseWriter, r *http.Request, call
 		return postgres.ErrInvalid
 	}
 	ctx, room := r.Context(), r.PathValue("room")
-	party, activity, entrance, err := s.dungeonPartyEntry(ctx, r.PathValue("party"), room, caller.ID)
+	party, activity, entrance, err := s.dungeonPartyEntry(ctx, r.PathValue("party"), "", caller.ID)
 	if err != nil {
 		return err
 	}
@@ -39,6 +41,9 @@ func (s *Service) enterDungeonParty(w http.ResponseWriter, r *http.Request, call
 	if !party.Started || party.ActivityRoom == "" {
 		return errDungeonPartyNotReady
 	}
+	if room != party.SourceRoom {
+		return s.gatherDungeonPartyMember(w, r, caller, routes, party, entrance, input)
+	}
 	request := "dungeon-enter-" + party.ID
 	r.Header.Set("Idempotency-Key", request)
 	hostRoom, forwarded, err := s.routePassage(w, r, routes, caller, dungeonEntryPassage, input)
@@ -46,6 +51,9 @@ func (s *Service) enterDungeonParty(w http.ResponseWriter, r *http.Request, call
 		return err
 	}
 	if hostRoom == room {
+		if err := s.placeAtDungeonEntrance(ctx, room, caller, input.Character, party, entrance); err != nil {
+			return err
+		}
 		if err := s.withDungeonEntrance(ctx, room, caller, input.Character, entrance, func(tx *sql.Tx, seat ExplorationSeat) error {
 			_, err := lockEntranceParty(ctx, tx, party, seat, caller.ID)
 			return err
@@ -65,6 +73,81 @@ func (s *Service) enterDungeonParty(w http.ResponseWriter, r *http.Request, call
 			return dungeonActorTransfer(activity.Key, s.layouts[activity.Key].DungeonSpawn(), reach), nil
 		})
 	return httpjson.OK(w, grant, err)
+}
+
+func (s *Service) gatherDungeonPartyMember(w http.ResponseWriter, r *http.Request, caller identity.Identity,
+	routes GameplayRoutes, party DungeonParty, entrance DungeonEntrance, input passagePlayer) error {
+	ctx, room := r.Context(), r.PathValue("room")
+	request := "dungeon-gather-" + party.ID
+	r.Header.Set("Idempotency-Key", request)
+	hostRoom, forwarded, err := s.routePassage(w, r, routes, caller, dungeonGatherPassage, input)
+	if forwarded || err != nil {
+		return err
+	}
+	if hostRoom == room {
+		if err := s.withDungeonMember(ctx, room, caller, input.Character, nil, func(tx *sql.Tx, seat ExplorationSeat) error {
+			if _, err := lockActiveDungeonParty(ctx, tx, party.ID, caller.ID); err != nil {
+				return err
+			}
+			return s.authorizeDungeonPartyMap(ctx, tx, party, seat.Observation())
+		}); err != nil {
+			return err
+		}
+	}
+	grant, err := s.Passages.Transfer(ctx, room, caller, input.Character, dungeonGatherPassage, request,
+		func(member RoomObservation) (admission.LinkedTransfer, error) {
+			if err := s.authorizeDungeonPartyMap(ctx, s.Store.DB(), party, member); err != nil {
+				return admission.LinkedTransfer{}, err
+			}
+			clear, err := s.worldLandingClear(ctx, s.Store.DB(), party.World, entrance.Map, worlds.PersonalPosition(entrance.Position))
+			if err != nil {
+				return admission.LinkedTransfer{}, err
+			}
+			if !clear {
+				return admission.LinkedTransfer{}, errInteractionOutOfRange
+			}
+			return dungeonActorTransfer(entrance.Map, entrance.Position, func(actor netcode.ActorState) bool {
+				return combat.ReadView(actor).GetHealth() > 0
+			}), nil
+		})
+	return httpjson.OK(w, grant, err)
+}
+
+func (s *Service) placeAtDungeonEntrance(ctx context.Context, room string, caller identity.Identity, character string,
+	party DungeonParty, entrance DungeonEntrance) error {
+	var relocation *combat.PlayerRelocation
+	err := s.withDungeonMember(ctx, room, caller, character, nil, func(tx *sql.Tx, seat ExplorationSeat) error {
+		if _, err := lockEntranceParty(ctx, tx, party, seat, caller.ID); err != nil {
+			return err
+		}
+		member := seat.Observation()
+		reach, err := s.dungeonEntranceReach(ctx, member, entrance)
+		if err != nil || reach(member.Actor) {
+			return err
+		}
+		clear, err := s.worldLandingClear(ctx, tx, party.World, entrance.Map, worlds.PersonalPosition(entrance.Position))
+		if err != nil {
+			return err
+		}
+		if !clear || combat.ReadView(member.Actor).GetHealth() <= 0 {
+			return errInteractionOutOfRange
+		}
+		relocation = &combat.PlayerRelocation{Actor: member.Actor.ID, Revision: member.Actor.MotionRevision,
+			Position: netcode.SpatialPosition(entrance.Position)}
+		return nil
+	})
+	if err != nil || relocation == nil {
+		return err
+	}
+	raw, err := json.Marshal(relocation)
+	if err != nil {
+		return err
+	}
+	_, err = s.SignalRoom(ctx, room, combat.RelocatePlayerSignal, raw)
+	if errors.Is(err, netcode.ErrSignalRejected) {
+		return errInteractionOutOfRange
+	}
+	return err
 }
 
 func (s *Service) exitActivity(w http.ResponseWriter, r *http.Request, caller identity.Identity, routes GameplayRoutes) error {
@@ -162,8 +245,8 @@ func (s *Service) departDungeon(ctx context.Context, room string, caller identit
 			}
 		}
 		if activity, found := s.activity(party.Activity); found && activity.Dungeon != nil {
-			if entrance, found := activity.Dungeon.Entrance(party.Entrance); found {
-				grant, err := s.transferDungeonReturn(ctx, caller, party, character, entrance)
+			if _, found := activity.Dungeon.Entrance(party.Entrance); found {
+				grant, err := s.transferDungeonReturn(ctx, caller, party, character)
 				if !dungeonReturnFallsBack(err) {
 					return grant, err
 				}
@@ -194,17 +277,29 @@ func (s *Service) resumeDungeonReturnRequest(ctx context.Context, receipt dungeo
 
 func dungeonReturnFallsBack(err error) bool {
 	return errors.Is(err, admission.ErrWorldOwnerOffline) || errors.Is(err, postgres.ErrNotFound) ||
-		errors.Is(err, identity.ErrForbidden) || errors.Is(err, netcode.ErrRoomClosed)
+		errors.Is(err, admission.ErrVisitsClosed) || errors.Is(err, directory.ErrNotFound) ||
+		errors.Is(err, identity.ErrForbidden) || errors.Is(err, netcode.ErrRoomClosed) || postgres.IsMissing(err)
 }
 
 func (s *Service) transferDungeonReturn(ctx context.Context, caller identity.Identity, party DungeonParty,
-	character string, entrance DungeonEntrance) (admission.Grant, error) {
-	return s.ActivityRooms.TransferLinkedActivity(ctx, party.ActivityRoom, party.SourceRoom, caller, character,
+	character string) (admission.Grant, error) {
+	landing, err := s.stagePartyReturnLanding(ctx, party, caller.ID, character)
+	if err != nil {
+		if postgres.IsMissing(err) {
+			err = postgres.ErrNotFound
+		}
+		return admission.Grant{}, err
+	}
+	room, err := s.ActivityRooms.PersonalMapRoom(ctx, party.SourceRoom, landing.Mode)
+	if err != nil {
+		return admission.Grant{}, err
+	}
+	return s.ActivityRooms.TransferLinkedActivity(ctx, party.ActivityRoom, room.ID, caller, character,
 		dungeonReturnPassage, "dungeon-return-"+party.ID, func(observed RoomObservation) (admission.LinkedTransfer, error) {
 			if !observed.HasActor || observed.Personal || observed.Owner != party.Owner || observed.Mode != party.Activity {
 				return admission.LinkedTransfer{}, identity.ErrForbidden
 			}
-			return dungeonActorTransfer(party.SourceMap, entrance.Position, nil), nil
+			return dungeonActorTransfer(landing.Mode, spatial.Point(landing.Position), nil), nil
 		})
 }
 

@@ -39,6 +39,10 @@ func validDungeonScenario(layout *exploration.Layout) bool {
 		len(rule.Interactions) != 0 && len(rule.Mechanisms) != 0 {
 		return false
 	}
+	if slices.ContainsFunc(rule.Interactions, func(item exploration.DungeonInteraction) bool { return item.SwitchToSlot > combat.FormationSize }) ||
+		slices.ContainsFunc(rule.Mechanisms, func(item exploration.DungeonMechanism) bool { return item.SwitchToSlot > combat.FormationSize }) {
+		return false
+	}
 	count := layout.DungeonGuardCount()
 	var previous uint32
 	for _, target := range rule.Targets {
@@ -293,18 +297,18 @@ func (w *formationExpedition) livingFormation(form *formationSeat) bool {
 	return false
 }
 
-func (w *formationExpedition) dungeonInteraction(payload []byte, players []netcode.PlayerInput) bool {
+func (w *formationExpedition) dungeonInteraction(payload []byte, players []netcode.PlayerInput, translated *netcode.TickInput) (bool, error) {
 	var use combat.DungeonInteraction
 	if !readDungeonInteraction(payload, players, &use) {
-		return false
+		return false, nil
 	}
 	form := w.forms[use.Seat]
 	if form == nil {
-		return false
+		return false, nil
 	}
 	index := slices.Index(w.players, form.Fighters[form.Active].Actor)
 	if index < 0 {
-		return false
+		return false, nil
 	}
 	fighter := w.fighters[index]
 	actor := netcode.ActorState{X: fighter.x, Z: fighter.z}
@@ -313,7 +317,20 @@ func (w *formationExpedition) dungeonInteraction(payload []byte, players []netco
 		return fighter.health > 0 && exploration.WithinRadius(planar, actor, radius) &&
 			w.catalog.InteractionSegmentClear(exploration.Point{X: actor.X, Z: actor.Z}, planar, w.worldObjects.active)
 	}
-	return w.dungeon.interact(w.layout.Dungeon, use, form.Fighters[form.Active].Actor, reach)
+	var switchErr error
+	switchSlot := func(slot int) bool {
+		if slot >= len(form.Slots) {
+			return false
+		}
+		if id := form.Slots[slot]; id == form.Active {
+			return true
+		}
+		var applied bool
+		applied, switchErr = w.switchBody(translated, form, form.Slots[slot])
+		return applied
+	}
+	applied := w.dungeon.interact(w.layout.Dungeon, use, form.Fighters[form.Active].Actor, reach, switchSlot)
+	return applied, switchErr
 }
 
 func readDungeonInteraction(payload []byte, players []netcode.PlayerInput, use *combat.DungeonInteraction) bool {
@@ -322,9 +339,13 @@ func readDungeonInteraction(payload []byte, players []netcode.PlayerInput, use *
 }
 
 func (state *dungeonCombatState) interact(rule *exploration.DungeonScenario, use combat.DungeonInteraction,
-	fighter netcode.ActorID, reachable func(spatial.Point, int32) bool) bool {
+	fighter netcode.ActorID, reachable func(spatial.Point, int32) bool, switchSlot func(int) bool) bool {
 	if state == nil || state.Phase != combat.DungeonFighting {
 		return false
+	}
+	apply := func(point exploration.DungeonInteraction) bool {
+		return reachable(point.Position, point.Radius) &&
+			(point.SwitchToSlot == 0 || switchSlot(int(point.SwitchToSlot)-1))
 	}
 	if len(rule.Mechanisms) != 0 {
 		index := slices.IndexFunc(rule.Mechanisms, func(item exploration.DungeonMechanism) bool { return item.Key == use.Key })
@@ -332,7 +353,7 @@ func (state *dungeonCombatState) interact(rule *exploration.DungeonScenario, use
 			return false
 		}
 		mechanism := rule.Mechanisms[index]
-		if !reachable(mechanism.Position, mechanism.Radius) {
+		if !apply(mechanism.DungeonInteraction) {
 			return false
 		}
 		state.Mechanisms[mechanism.Key] = use.Active == nil || *use.Active
@@ -341,7 +362,7 @@ func (state *dungeonCombatState) interact(rule *exploration.DungeonScenario, use
 			return false
 		}
 		point := rule.Interactions[state.Objective]
-		if point.Key != use.Key || !reachable(point.Position, point.Radius) {
+		if point.Key != use.Key || !apply(point) {
 			return false
 		}
 		state.Objective++

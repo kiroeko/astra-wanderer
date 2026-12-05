@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/accesschanges"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 type VisitDeparture struct{ Room, Character string }
@@ -44,6 +45,46 @@ func CancelEnteredVisitSeatTx(ctx context.Context, tx *sql.Tx, seat WorldSeat, c
 		return departure, err
 	}
 	return departure, accesschanges.RecordTx(ctx, tx, account)
+}
+
+// ReauthorizeActivityVisitTx redeems a game's retained departure record. The
+// caller proved entry into this world before relinquishing the original seat.
+// A changed relationship or a closed world can still prevent normal return.
+func ReauthorizeActivityVisitTx(ctx context.Context, tx *sql.Tx, source WorldSeat, character, account, session string) error {
+	var owner string
+	var allowed, direct bool
+	var policy worlds.VisitPolicy
+	err := tx.QueryRowContext(ctx, `SELECT w.owner_id,w.visits_open,w.visit_policy,m.direct_visit
+		FROM world_states w JOIN personal_world_memberships m ON m.world_id=w.id
+		JOIN characters c ON c.id=m.character_id AND c.account_id=$5
+		WHERE w.id=$1 AND m.character_id=$2 AND m.session_id=$3 AND m.room_id=$4
+		AND m.visit_map='' AND m.entered_at IS NOT NULL AND NOT m.ended_by_owner_offline
+		FOR SHARE OF w,m`, source.World, character, session, source.Room, account).Scan(&owner, &allowed, &policy, &direct)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrForbidden
+	}
+	if err != nil {
+		return err
+	}
+	if owner != source.Owner || !allowed {
+		return ErrVisitsClosed
+	}
+	if err := RequireEligibleVisitor(ctx, tx, owner, account, policy); err != nil {
+		return err
+	}
+	if policy == worlds.FriendsMayVisit {
+		return nil
+	}
+	if direct {
+		// A direct visit cannot supply approval under a newly selected policy.
+		return ErrForbidden
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO personal_world_visit_requests(world_id,account_id,map_key,applicant_session,approved_until)
+		VALUES($1,$2,'',$3,statement_timestamp()+interval '30 seconds')
+		ON CONFLICT(world_id,account_id,map_key) DO UPDATE
+		SET approved_until=EXCLUDED.approved_until
+		WHERE personal_world_visit_requests.applicant_session=EXCLUDED.applicant_session`, source.World, account, session)
+	return err
 }
 
 // CancelVisitTx clears a player's visit and publishes the changed access.

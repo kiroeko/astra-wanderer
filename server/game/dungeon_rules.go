@@ -196,7 +196,7 @@ func (d DungeonRule) compileChallenge(layout *exploration.Layout) (*exploration.
 	if layout == nil || layout.Parent != "" || layout.Home ||
 		layout.HasWorldLoot() || len(layout.CriticalEncounters) != 0 || len(layout.CollectionNodes) != 0 ||
 		len(layout.WorldObjects) != 0 || len(layout.RevivalPoints) != 0 || len(layout.Portals) != 0 ||
-		layout.OrdinaryGuardRespawnSeconds != 0 {
+		layout.TracksGuardDefeats() {
 		return nil, fmt.Errorf("a dungeon requires an independent expedition map without open-world rewards or portals")
 	}
 	for _, percent := range []uint32{d.GuardHealthPercent, d.GuardDamagePercent} {
@@ -209,6 +209,7 @@ func (d DungeonRule) compileChallenge(layout *exploration.Layout) (*exploration.
 		TimeLimitSeconds: d.TimeLimitSeconds, Interactions: slices.Clone(d.Interactions), Mechanisms: slices.Clone(d.Mechanisms),
 		GuardHealthPercent: d.GuardHealthPercent, GuardDamagePercent: d.GuardDamagePercent}
 	compiled.Dungeon = scenario
+	compiled.ForbidCharacterSwitch = false
 	compiled.EncounterScaling = nil
 	if !d.StreamMap && layout.Spatial == nil {
 		collision, err := compiled.CollisionCatalog()
@@ -279,7 +280,8 @@ func (d DungeonRule) validatePuzzle(layout *exploration.Layout) error {
 	seen := make(map[string]bool, len(d.Interactions)+len(d.Mechanisms))
 	valid := func(interaction exploration.DungeonInteraction) bool {
 		if !keys.Valid(interaction.Key, 48) || seen[interaction.Key] || interaction.Radius < 1 ||
-			interaction.Radius > 5_000 || !layout.ValidDungeonPosition(interaction.Position) {
+			interaction.Radius > 5_000 || !layout.ValidDungeonPosition(interaction.Position) ||
+			int(interaction.SwitchToSlot) > d.Lineup.size() {
 			return false
 		}
 		seen[interaction.Key] = true

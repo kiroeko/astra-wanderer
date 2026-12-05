@@ -86,6 +86,45 @@ func (r *Rooms) ConnectedAccounts(room string) ([]string, error) {
 	return accounts, nil
 }
 
+// CharacterRoom locates the held seat. Gameplay must still authorize the
+// caller against the mounted actor before writing any state.
+func (r *Rooms) CharacterRoom(ctx context.Context, character string) (directory.RoomView, error) {
+	return r.joinHeldRoom(ctx, character)
+}
+
+// ConnectedPersonalWorldAccounts snapshots connected participants across the
+// ordinary maps on this world's authority.
+func (r *Rooms) ConnectedPersonalWorldAccounts(world string) []string {
+	r.personalMapMu.RLock()
+	defer r.personalMapMu.RUnlock()
+	var accounts []string
+	for room := range r.personalMaps[world] {
+		for _, member := range room.Members() {
+			if member.State == netcode.MemberConnected {
+				placed := r.placementOf(member.Principal)
+				if placed.room == room && placed.account != "" {
+					accounts = append(accounts, placed.account)
+				}
+			}
+		}
+	}
+	return accounts
+}
+
+func (r *Rooms) PersonalMapRoom(ctx context.Context, from, target string) (directory.RoomView, error) {
+	source, err := r.Get(from)
+	if err != nil {
+		return directory.RoomView{}, err
+	}
+	if !source.Personal || source.WorldID == "" {
+		return directory.RoomView{}, ErrForbidden
+	}
+	if target == source.Mode {
+		return source, nil
+	}
+	return r.linkedRoom(ctx, source, target)
+}
+
 // OpenLinkedActivity allocates a private activity alongside the originating
 // saved map. The activity has its own unsaved state and only accepts transfers
 // from that map. Its host and return map stay together for the run.
