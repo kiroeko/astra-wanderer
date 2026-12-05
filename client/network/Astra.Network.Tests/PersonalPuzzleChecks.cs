@@ -60,6 +60,10 @@ internal static class PersonalPuzzleChecks
             var clients = new[] { first, second };
             await Until(clients, default, () => clients.All(seat => seat.RecordsReady && LocalX(seat) != int.MinValue), "joining the puzzle room", stop);
             await Until(clients, new(1, 0), () => clients.All(seat => LocalX(seat) == DoorX - 1), "stopping at the closed door", stop);
+            var stoppedAt = clients.Select(seat => (Tick: seat.LatestTick, Move: seat.LastMoveAcknowledged)).ToArray();
+            await Until(clients, default, () => clients.Select((seat, i) => LocalX(seat) == DoorX - 1 &&
+                seat.LatestTick >= stoppedAt[i].Tick + 12 && seat.LastMoveAcknowledged > stoppedAt[i].Move).All(stopped => stopped),
+                "settling both neutral moves before opening the door", stop);
             Require(clients.All(seat => seat.MapCollision!.TryReadSegment(new(DoorX - 1, 0), new(DoorX + 40, 0), out var geometry) &&
                 geometry.Any(block => block.Mechanism == Switch)), "The closed door is absent from prediction geometry.");
             var closed = await ReadChest(owner, original, stop);
