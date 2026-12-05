@@ -32,7 +32,7 @@ func TestPostgresTrialAccountAccess(t *testing.T) {
 	}
 	api, err := backend.NewAPI(store, &backend.Rooms{}, backend.APIOptions{
 		Templates: templates.Public(), InitializePlayer: start.Initialize, DisableGuestAccounts: true,
-		DisableAccountSaveSlots: true, DisableRegistration: true, DisableSelfDeletion: true,
+		DisableAccountSaveSlots: true, DisableCharacterCreation: true, DisableRegistration: true, DisableSelfDeletion: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -80,6 +80,12 @@ func TestPostgresTrialAccountAccess(t *testing.T) {
 	call(http.MethodGet, "/v1/player-save", session.AccessToken, nil, http.StatusOK, &save)
 	if save.ProtagonistID == "" || save.RequiredQuest == nil || save.RequiredQuest.Status != "entered" {
 		t.Fatalf("operator did not create the playable save: %+v", save)
+	}
+	call(http.MethodPost, "/v1/characters", session.AccessToken, nil, http.StatusMethodNotAllowed, nil)
+	var roster []backend.Character
+	call(http.MethodGet, "/v1/characters", session.AccessToken, nil, http.StatusOK, &roster)
+	if len(roster) != 1 || roster[0].ID != save.ProtagonistID {
+		t.Fatalf("initialization did not create exactly one protagonist: %+v", roster)
 	}
 	call(http.MethodDelete, "/v1/accounts/me", session.AccessToken, nil, http.StatusMethodNotAllowed, nil)
 	call(http.MethodPost, "/v1/account-deletions/current/cancel", "", nil, http.StatusNotFound, nil)

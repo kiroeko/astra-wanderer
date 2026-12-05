@@ -293,7 +293,8 @@ func TestPostgresGuardDropsCommitAsOneBatch(t *testing.T) {
 	check(2)
 
 	// A partially replayed tick may add new keys after old drops were claimed.
-	if _, err := store.DB().ExecContext(ctx, "UPDATE exploration_drops SET claimed_at = statement_timestamp() WHERE room_id = $1", batch.Room); err != nil {
+	if _, err := store.DB().ExecContext(ctx, `UPDATE exploration_drops SET claimed_at=statement_timestamp(),
+		level_after=1,experience_after=0 WHERE room_id=$1`, batch.Room); err != nil {
 		t.Fatal(err)
 	}
 	defeat := func(target netcode.ActorID, x int32) netcode.WorldEvent {

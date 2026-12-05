@@ -262,7 +262,7 @@ func TestPostgresPersonalRoomReopensWithoutTheOldResultJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopen := func() (admission.Grant, error) {
-		return f.replacement.joinPersonalWorld(ctx, world, owner, character, source.Room, "", nil)
+		return f.replacement.joinPersonalWorld(ctx, world, owner, character, source.Room, "", nil, false)
 	}
 	if _, err := reopen(); !errors.Is(err, errPersonalWorldRecovering) {
 		t.Fatalf("old journal lost its retry interval: %v", err)

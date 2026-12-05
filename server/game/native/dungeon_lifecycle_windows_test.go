@@ -5,6 +5,7 @@ package native
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/sessions"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
@@ -197,6 +199,15 @@ func TestPostgresDungeonReturnResumesWhenWorldReopens(t *testing.T) {
 	path := "/v1/rooms/" + room + "/activity-exit"
 	input := map[string]string{"character_id": pilot.character}
 	fixture.call(t, http.MethodPut, path, token, input, nil, http.StatusServiceUnavailable)
+	replacement := replaceDungeonDevice(t, fixture, pilot)
+	fixture.call(t, http.MethodPut, path, token, input, nil, http.StatusUnauthorized)
+	token = replacement.AccessToken
+	var pendingSession string
+	if err := fixture.store.DB().QueryRowContext(ctx, `SELECT session_id FROM dungeon_returns
+		WHERE source_room=$1 AND character_id=$2 AND completed_at IS NULL`, room, pilot.character).
+		Scan(&pendingSession); err != nil || pendingSession != replacement.SessionID {
+		t.Fatalf("the durable pending return did not follow the active device: %q (%v)", pendingSession, err)
+	}
 	if err := fixture.host.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
@@ -240,6 +251,7 @@ func TestPostgresSoloAndPublicDungeonReturnUseTheDepartedWorld(t *testing.T) {
 		return result.Grant
 	}
 	ownGrant, guestWorld := worldEntry(owner), worldEntry(guest)
+	waitForPlayingPresence(t, ctx, fixture.store.DB(), owner.session.ID)
 	giveFixtureVisitAccess(t, ctx, fixture.store, game.DefaultPlayerProgressRules().ExperienceThresholds[4], owner.session.ID, guest.session.ID)
 	fixture.call(t, http.MethodPost, "/v1/social/friends/"+guest.session.ID+"/request", owner.session.AccessToken, nil, nil, http.StatusNoContent)
 	fixture.call(t, http.MethodPost, "/v1/social/friends/"+owner.session.ID+"/accept", guest.session.AccessToken, nil, nil, http.StatusNoContent)
@@ -274,12 +286,30 @@ func TestPostgresSoloAndPublicDungeonReturnUseTheDepartedWorld(t *testing.T) {
 	var solo struct{ Grant admission.Grant }
 	fixture.call(t, http.MethodPost, enter, guest.session.AccessToken,
 		map[string]string{"play": "solo"}, &solo, http.StatusOK)
-	joinCampaignFixture(t, ctx, sockets, solo.Grant, nil)
+	_, _, beforeHandoff := joinCampaignFixture(t, ctx, sockets, solo.Grant, nil)
 	var recorded int32
 	if err := fixture.store.DB().QueryRowContext(ctx, `SELECT x FROM player_world_safe_points
 		WHERE world_id=$1 AND account_id=$2`, ownGrant.Room.WorldID, guest.session.ID).Scan(&recorded); err != nil || recorded < 600 {
 		t.Fatalf("solo entry did not commit the guest's last actual safe position: %d (%v)", recorded, err)
 	}
+	next := replaceDungeonDevice(t, fixture, guest)
+	if next.Handoff == nil || next.Handoff.Room != solo.Grant.Room.ID || next.Handoff.Character != guest.character {
+		t.Fatal("new session did not retain the dungeon seat")
+	}
+	var resumeGrant admission.Grant
+	fixture.call(t, http.MethodGet, "/v1/rooms/"+next.Handoff.Room+"/session-handoff/"+next.Handoff.Character,
+		next.AccessToken, nil, &resumeGrant, http.StatusOK)
+	token, err := base64.RawURLEncoding.DecodeString(next.Handoff.ResumeToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, afterHandoff := joinCampaignFixture(t, ctx, sockets, resumeGrant, token)
+	if afterHandoff.ActorId != beforeHandoff.ActorId {
+		t.Fatal("device replacement created a second dungeon actor")
+	}
+	fixture.call(t, http.MethodPut, "/v1/rooms/"+solo.Grant.Room.ID+"/activity-exit", guest.session.AccessToken,
+		map[string]string{"character_id": guest.character}, nil, http.StatusUnauthorized)
+	guest.session = *next.Session
 	exit := func(grant admission.Grant) admission.Grant {
 		t.Helper()
 		var result admission.Grant
@@ -317,6 +347,22 @@ func TestPostgresSoloAndPublicDungeonReturnUseTheDepartedWorld(t *testing.T) {
 		t.Fatalf("a public run resumed a visit after its destination closed: %+v", returned.Room)
 	}
 	joinCampaignFixture(t, ctx, sockets, returned, nil)
+}
+
+func replaceDungeonDevice(t *testing.T, fixture dungeonRewardFixture, pilot dungeonRewardPilot) sessions.PasswordLoginResult {
+	t.Helper()
+	login := sessions.PasswordLogin{Username: pilot.username, Password: pilot.password}
+	var prompt, next sessions.PasswordLoginResult
+	fixture.call(t, http.MethodPost, "/v1/sessions", "", login, &prompt, http.StatusAccepted)
+	if prompt.ConfirmSession == "" {
+		t.Fatal("device replacement was not confirmed")
+	}
+	login.ReplaceSession = prompt.ConfirmSession
+	fixture.call(t, http.MethodPost, "/v1/sessions", "", login, &next, http.StatusCreated)
+	if next.Session == nil || next.SessionID == pilot.session.SessionID {
+		t.Fatal("device replacement did not issue a new game session")
+	}
+	return next
 }
 
 func TestPostgresDungeonRewardClockStartsWhenRewardOpens(t *testing.T) {

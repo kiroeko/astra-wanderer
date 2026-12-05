@@ -44,8 +44,12 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller i
 		return WorldObjectReceipt{}, postgres.ErrInvalid
 	}
 	var receipt WorldObjectReceipt
-	var awardsExperience bool
-	err := s.EditableWorld.UpdateEditableMemberWorld(ctx, room, caller, character, func(tx *sql.Tx, world worlds.Snapshot, member RoomObservation) (json.RawMessage, error) {
+	var rewardAccount string
+	if s.PersonalWorld == nil {
+		return WorldObjectReceipt{}, postgres.ErrNotFound
+	}
+	err := s.PersonalWorld.UpdatePersonalMemberWorld(ctx, room, caller, character, func(tx *sql.Tx,
+		world worlds.Snapshot, member RoomObservation, access worlds.MemberAccess) (json.RawMessage, error) {
 		layout := s.layouts[member.Mode]
 		if layout == nil {
 			return nil, postgres.ErrNotFound
@@ -54,7 +58,7 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller i
 		if !found {
 			return nil, postgres.ErrNotFound
 		}
-		if object.QuestOnly {
+		if object.QuestOnly || !object.AllowsInteraction(member.Owner == caller.ID, access.CanEdit) {
 			return nil, identity.ErrForbidden
 		}
 		prior, err := previousWorldObjectAction(ctx, tx, world.ID, character, request)
@@ -98,18 +102,23 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller i
 		if err != nil {
 			return nil, err
 		}
-		if err := s.awardPlayerExperience(ctx, tx, caller.ID, "object/"+receipt.ID, object.PlayerXP); err != nil {
+		if object.PlayerXP > 0 {
+			rewardAccount = caller.ID
+			if object.RewardTo == exploration.ObjectRewardOwner {
+				rewardAccount = member.Owner
+			}
+		}
+		if err := s.awardPlayerExperience(ctx, tx, rewardAccount, "object/"+receipt.ID, object.PlayerXP); err != nil {
 			return nil, err
 		}
-		awardsExperience = object.PlayerXP > 0
 		return data, s.objectives.record(ctx, tx, objectiveEvent{Kind: objectiveWorldObject, Map: layout.Key, Source: object.Key,
 			Key: receipt.ID, At: time.Now().UTC(), Account: caller.ID})
 	})
 	if err != nil {
 		return WorldObjectReceipt{}, err
 	}
-	if awardsExperience {
-		s.publishWorldCombatRank(ctx, caller.ID)
+	if rewardAccount != "" {
+		s.publishWorldCombatRank(ctx, rewardAccount)
 	}
 	return receipt, nil
 }

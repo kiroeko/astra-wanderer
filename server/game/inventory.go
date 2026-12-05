@@ -51,6 +51,46 @@ func (start PlayerStart) WithInventory(input *assets.InventoryRules, growth Grow
 	return start, nil
 }
 
+func (start PlayerStart) ValidateAcquisitionInventory(templates TemplateCatalog, overflow DuplicateOverflowSpec) error {
+	rules := start.inventoryRules()
+	check := func(key string) error {
+		definition := rules.Definition(key)
+		if definition.GrantDisabled || definition.Category != assets.Material && definition.Category != assets.Food {
+			return fmt.Errorf("repeatable character reward %q must be an available stackable item", key)
+		}
+		return nil
+	}
+	for _, template := range templates.Definitions() {
+		if template.ConstellationMaterial != "" {
+			if err := check(template.ConstellationMaterial); err != nil {
+				return fmt.Errorf("template %q: %w", template.Key, err)
+			}
+		}
+	}
+	if err := check(overflow.DrawItem); err != nil {
+		return err
+	}
+	for _, quest := range start.quests {
+		if quest.Reward == nil || quest.Reward.CharacterTemplate == "" {
+			continue
+		}
+		key := quest.Reward.CharacterTemplate
+		template, found := templates.lookup(key)
+		if !found {
+			return fmt.Errorf("quest %q names unknown character template %q", quest.Key, key)
+		}
+		for _, conversion := range []acquisitionReceipt{
+			{Item: &assets.ItemStack{Key: template.ConstellationMaterial, Quantity: 1}},
+			{Item: &assets.ItemStack{Key: overflow.DrawItem, Quantity: 1}, Currency: overflow.Currency, Points: overflow.Points},
+		} {
+			if err := rules.ValidateReward(quest.Reward.bundleWithAcquisition(conversion)); err != nil {
+				return fmt.Errorf("quest %q reward with a repeated character: %w", quest.Key, err)
+			}
+		}
+	}
+	return nil
+}
+
 func (start PlayerStart) PrepareInventory(ctx context.Context, db *sql.DB) error {
 	return assets.ConfigureInventory(ctx, db, start.inventoryRules())
 }

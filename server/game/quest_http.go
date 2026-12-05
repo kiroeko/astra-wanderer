@@ -116,7 +116,16 @@ func (s *Service) registerQuests(routes GameplayRoutes) {
 		}
 		return httpjson.OK(w, views, nil)
 	})
-	routes.Protect("PUT /v1/quests/{quest}", s.changeQuestAcceptance)
+	routes.Protect("PUT /v1/quests/{quest}", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
+		quest, found := s.quests.find(r.PathValue("quest"))
+		if !found {
+			return postgres.ErrNotFound
+		}
+		if quest.acceptsInLiveWorld() {
+			return s.acceptInLiveWorld(w, r, user, quest, routes)
+		}
+		return s.changeQuestAcceptance(w, r, user)
+	})
 	routes.Protect("DELETE /v1/quests/{quest}", s.changeQuestAcceptance)
 	routes.Protect("POST /v1/quests/{quest}/enter-world", s.enterQuestWorld)
 	const base = "/v1/rooms/{room}/quests/{quest}"
@@ -140,6 +149,39 @@ func (s *Service) roomQuestAction(action questAction) httpapi.AccountEndpoint {
 	return func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
 		return s.changeRoomQuest(w, r, user, action)
 	}
+}
+
+func (s *Service) acceptInLiveWorld(w http.ResponseWriter, r *http.Request, user identity.Identity,
+	quest QuestDefinition, routes GameplayRoutes) error {
+	ctx := r.Context()
+	if _, err := readQuestCursor(ctx, s.Store.DB(), user.ID, quest.Key); err == nil {
+		return s.changeQuestAcceptance(w, r, user)
+	} else if !postgres.IsMissing(err) {
+		return err
+	}
+	if s.ActivityRooms == nil || s.Exploration == nil {
+		return errQuestEntry
+	}
+	var character string
+	if err := s.Store.DB().QueryRowContext(ctx, "SELECT protagonist_id FROM player_saves WHERE account_id=$1", user.ID).Scan(&character); err != nil {
+		return err
+	}
+	room, err := s.ActivityRooms.CharacterRoom(ctx, character)
+	if dungeonRoomMissing(err) || err == nil && room.ID == "" {
+		return errQuestEntry
+	}
+	if err != nil {
+		return err
+	}
+	if forwarded, err := routes.RouteRoom(w, r, room.ID); forwarded || err != nil {
+		return err
+	}
+	view, err := s.runRoomQuest(ctx, user, room.ID, "", quest, enterQuest, roomQuestInput{Character: character})
+	if err == errQuestAttempt {
+		// Concurrent accepts can commit before this request acquires the quest lock.
+		return s.changeQuestAcceptance(w, r, user)
+	}
+	return httpjson.OK(w, view, inventoryError(err))
 }
 
 func (s *Service) changeQuestAcceptance(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
@@ -220,12 +262,7 @@ func (s *Service) changeRoomQuest(w http.ResponseWriter, r *http.Request, user i
 	if !found {
 		return postgres.ErrNotFound
 	}
-	var input struct {
-		Character      string `json:"character_id"`
-		Interaction    string `json:"interaction_key,omitempty"`
-		Attempt        int64  `json:"attempt,omitempty"`
-		ConfirmRestart bool   `json:"confirm_restart,omitempty"`
-	}
+	var input roomQuestInput
 	if err := httpjson.Read(w, r, &input); err != nil || !keys.Valid(input.Character, 64) || input.Attempt < 0 ||
 		(action != enterQuest && input.Attempt <= 0) ||
 		input.Interaction != "" && (action != enterQuest && action != completeQuestStep || !keys.Valid(input.Interaction, 64)) {
@@ -234,9 +271,21 @@ func (s *Service) changeRoomQuest(w http.ResponseWriter, r *http.Request, user i
 	if action == exitQuest && quest.Kind == "main" && !quest.Required && !input.ConfirmRestart {
 		return errQuestExitConfirmation
 	}
-	ctx := r.Context()
+	view, err := s.runRoomQuest(r.Context(), user, r.PathValue("room"), r.PathValue("step"), quest, action, input)
+	return httpjson.OK(w, view, inventoryError(err))
+}
+
+type roomQuestInput struct {
+	Character      string `json:"character_id"`
+	Interaction    string `json:"interaction_key,omitempty"`
+	Attempt        int64  `json:"attempt,omitempty"`
+	ConfirmRestart bool   `json:"confirm_restart,omitempty"`
+}
+
+func (s *Service) runRoomQuest(ctx context.Context, user identity.Identity, room, step string,
+	quest QuestDefinition, action questAction, input roomQuestInput) (QuestView, error) {
 	var view QuestView
-	err := s.Exploration.WithMember(r.PathValue("room"), user, input.Character, func(seat ExplorationSeat) error {
+	err := s.Exploration.WithMember(room, user, input.Character, func(seat ExplorationSeat) error {
 		member := seat.Observation()
 		var projection questRoomProjection
 		apply := func(tx *sql.Tx, observed RoomObservation) error {
@@ -246,7 +295,7 @@ func (s *Service) changeRoomQuest(w http.ResponseWriter, r *http.Request, user i
 			}
 			var policy combat.ActivityPolicy
 			var err error
-			view, policy, err = s.changeRoomQuestTx(ctx, tx, user.ID, r.PathValue("step"), action, member, quest, input.Interaction, input.Attempt)
+			view, policy, err = s.changeRoomQuestTx(ctx, tx, user.ID, step, action, member, quest, input.Interaction, input.Attempt)
 			if err != nil {
 				return err
 			}
@@ -295,7 +344,7 @@ func (s *Service) changeRoomQuest(w http.ResponseWriter, r *http.Request, user i
 		action == completeQuestStep && view.Status == "completed" {
 		s.publishWorldCombatRank(ctx, user.ID)
 	}
-	return httpjson.OK(w, view, inventoryError(err))
+	return view, err
 }
 
 func (s *Service) changeRoomQuestTx(ctx context.Context, tx *sql.Tx, account, step string, action questAction,
@@ -328,6 +377,15 @@ func (s *Service) changeRoomQuestTx(ctx context.Context, tx *sql.Tx, account, st
 		return QuestView{}, policy, errQuestAttempt
 	}
 	if action == enterQuest && !cursor.Entered && !cursor.Completed {
+		if quest.acceptsInLiveWorld() {
+			world, err := readMainWorld(ctx, tx, member.Owner, member.WorldID)
+			switch {
+			case postgres.IsMissing(err) || err == nil && (!member.Personal || !s.inMainWorldMap(world.Mode, member.Mode)):
+				return QuestView{}, policy, errQuestEntry
+			case err != nil:
+				return QuestView{}, policy, err
+			}
+		}
 		if err := s.requireQuestUnlock(ctx, tx, account, quest); err != nil {
 			return QuestView{}, policy, err
 		}

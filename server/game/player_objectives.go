@@ -49,6 +49,7 @@ func (start PlayerStart) WithObjectives(definitions []ObjectiveDefinition, layou
 		return PlayerStart{}, fmt.Errorf("too many player objectives")
 	}
 	seen := make(map[string]bool, len(definitions))
+	inventory := start.inventoryRules()
 	for _, rule := range definitions {
 		if !keys.Valid(rule.Key, 64) || seen[rule.Key] || rule.Name == "" || len(rule.Name) > 192 ||
 			rule.Kind != objectiveBattlePass && rule.Kind != objectiveAchievement || rule.Target < 1 || rule.Target > maxObjectiveTarget ||
@@ -63,6 +64,11 @@ func (start PlayerStart) WithObjectives(definitions []ObjectiveDefinition, layou
 		if rule.Kind == objectiveAchievement && !validRewardItems(rule.Reward) ||
 			rule.Kind == objectiveBattlePass && len(rule.Reward) != 0 {
 			return PlayerStart{}, fmt.Errorf("invalid reward for objective %q", rule.Key)
+		}
+		if rule.Kind == objectiveAchievement {
+			if err := inventory.ValidateReward(assets.RewardBundle{Items: rule.Reward}); err != nil {
+				return PlayerStart{}, fmt.Errorf("objective %q reward: %w", rule.Key, err)
+			}
 		}
 		seen[rule.Key] = true
 	}

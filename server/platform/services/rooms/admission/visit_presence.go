@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/realtime/presence"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 var ErrWorldOwnerOffline = errors.New("the world owner is offline")
@@ -13,23 +14,29 @@ var ErrWorldOwnerOffline = errors.New("the world owner is offline")
 func RequireOnlineOwner(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, owner string) error {
-	online, err := presence.Online(ctx, db, owner)
+	online, err := presence.Playing(ctx, db, owner)
 	if err == nil && !online {
 		return ErrWorldOwnerOffline
 	}
 	return err
 }
 
-const ownerVisitSeat = `SELECT 1 FROM personal_world_memberships owner JOIN characters owner_character ON owner_character.id=owner.character_id
-	JOIN hosted_seats s ON s.character_id=owner.character_id AND s.room_id=owner.room_id
-	JOIN hosted_rooms r ON r.id=s.room_id JOIN room_hosts h ON h.id=r.host_id
-	JOIN auth_sessions a ON a.id=owner.session_id AND a.account_id=owner_character.account_id
-	WHERE owner_character.account_id=w.owner_id AND owner.world_id=w.id AND owner.token<>'' AND owner.entered_at IS NOT NULL
-	AND h.lease_until>clock_timestamp() AND a.scope='game' AND a.revoked_at IS NULL AND NOT a.room_access_revoked`
+const ownerVisitSeat = `SELECT 1 FROM authorized_personal_world_memberships owner
+	JOIN characters c ON c.id=owner.character_id AND c.account_id=w.owner_id
+	JOIN auth_sessions a ON a.id=owner.session_id AND a.account_id=c.account_id
+	WHERE owner.world_id=w.id AND owner.entered_at IS NOT NULL
+	AND a.scope='game' AND a.revoked_at IS NULL AND NOT a.room_access_revoked AND a.refresh_expires>statement_timestamp()
+	AND (owner.recover_until>statement_timestamp() OR EXISTS (
+		SELECT 1 FROM hosted_seats s JOIN hosted_rooms r ON r.id=s.room_id JOIN room_hosts h ON h.id=r.host_id
+		WHERE s.character_id=owner.character_id AND s.room_id=owner.room_id AND s.access_session_id=owner.session_id
+		AND owner.entered_room=s.room_id AND h.incarnation=owner.host_incarnation
+		AND h.lease_until+` + directory.PersonalVisitRecoveryGrace + `>statement_timestamp()))`
+
+const ownerInGame = `SELECT 1 FROM online_game_presence p WHERE p.account_id=w.owner_id AND p.in_game`
 
 func RequireOwnerForContinuingVisit(ctx context.Context, db *sql.DB, world, owner string) error {
 	var active bool
-	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM online_game_presence p WHERE p.account_id=w.owner_id)
+	err := db.QueryRowContext(ctx, `SELECT EXISTS (`+ownerInGame+`)
 		OR EXISTS (`+ownerVisitSeat+`) FROM world_states w WHERE w.id=$1 AND w.owner_id=$2`, world, owner).Scan(&active)
 	if err == nil && !active {
 		return ErrWorldOwnerOffline
@@ -45,7 +52,7 @@ func EndVisitsWithOfflineOwnerTx(ctx context.Context, tx *sql.Tx, rooms []string
 		FROM world_states w, characters c
 		WHERE m.room_id=ANY($1::varchar[]) AND m.host_id=$2 AND m.host_incarnation=$3
 		AND m.world_id=w.id AND c.id=m.character_id AND c.account_id<>w.owner_id AND m.token<>''
-		AND NOT EXISTS (SELECT 1 FROM online_game_presence p WHERE p.account_id=w.owner_id)
+		AND NOT EXISTS (`+ownerInGame+`)
 		AND NOT EXISTS (`+ownerVisitSeat+`)
 		AND ($3='' OR EXISTS (SELECT 1 FROM room_hosts h
 			WHERE h.id=$2 AND h.incarnation=$3 AND h.lease_until>clock_timestamp()))

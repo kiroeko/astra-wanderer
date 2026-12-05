@@ -13,7 +13,8 @@ type VisitDeparture struct{ Room, Character string }
 
 // MarkVisitEnteredTx distinguishes a mounted actor from an unused reservation.
 func MarkVisitEnteredTx(ctx context.Context, tx *sql.Tx, world, room, character, mode string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE personal_world_memberships SET entered_at=COALESCE(entered_at,statement_timestamp()),entered_room=$2,entered_mode=$4
+	_, err := tx.ExecContext(ctx, `UPDATE personal_world_memberships SET entered_at=COALESCE(entered_at,statement_timestamp()),
+		entered_room=$2,entered_mode=$4,recover_until=NULL
 		WHERE world_id=$1 AND room_id=$2 AND character_id=$3 AND entered_room<>$2 AND token<>''`, world, room, character, mode)
 	return err
 }

@@ -3,6 +3,7 @@ package game
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -110,6 +111,13 @@ func TestPostgresGroundDropsReopenWithWorldAndMap(t *testing.T) {
 		t.Fatalf("could not free ground pickup space: %t (%v)", spent, err)
 	}
 	first := claim(reopened, guest, guestDrop.ID, nil)
+	if err := store.SaveCharacter(ctx, guest.AccountID, guest.ID, guest.Revision, json.RawMessage(`{"level":2}`)); err != nil {
+		t.Fatal(err)
+	}
+	guest, err = characters.ReadOwned(ctx, store.DB(), guest.AccountID, guest.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if repeat := claim(place, guest, guestDrop.ID, nil); repeat != first {
 		t.Fatalf("retry returned a different receipt: %+v, %+v", first, repeat)
 	}

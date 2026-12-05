@@ -83,6 +83,76 @@ func TestPostgresOrdinaryGuardRefreshCommitsWithDrops(t *testing.T) {
 	}
 }
 
+func TestPostgresDirectGuardRewardsGroupByKill(t *testing.T) {
+	for _, critical := range []bool{false, true} {
+		t.Run(strconv.FormatBool(critical), func(t *testing.T) {
+			store := testStore(t)
+			_, player, save := progressionFixture(t, store)
+			_, teammate, _ := progressionFixture(t, store)
+			ctx := t.Context()
+			bag, err := assets.NewRepository(store.DB(), assets.GoldCurrency)
+			if err != nil {
+				t.Fatal(err)
+			}
+			full := assets.ItemStack{Key: "kill-shard", Quantity: assets.StackLimit}
+			if err := bag.CreditReward(ctx, player.ID, "test", "full-kill-stack", nil, full); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC().Truncate(time.Microsecond)
+			batch := netcode.RoomEvents{Room: "group-kill", Epoch: 1, Tick: 10, OccurredAt: now}
+			drop := func(character, item string, guard netcode.ActorID) exploration.PersonalDrop {
+				return exploration.PersonalDrop{ID: rand.Text(), Character: character, Guard: guard, Direct: true,
+					Reward: exploration.Drop{Item: item, Quantity: 1}}
+			}
+			rewards := exploration.GuardRewards{Room: batch.Room, Epoch: batch.Epoch, Tick: batch.Tick,
+				MapKey: save.WorldMode, WorldID: save.WorldID, OccurredAt: now, ExpiresAt: now.Add(time.Minute),
+				Drops: []exploration.PersonalDrop{drop(player.ID, "kill-ore", combat.FirstGuardActor), drop(player.ID, full.Key, combat.FirstGuardActor),
+					drop(teammate.ID, "kill-ore", combat.FirstGuardActor), drop(teammate.ID, full.Key, combat.FirstGuardActor)}}
+			if !critical {
+				rewards.Drops = append(rewards.Drops, drop(player.ID, "other-kill", combat.FirstGuardActor+1))
+			}
+			commit := func(tx *sql.Tx) error {
+				if !critical {
+					return deliverDirectGuardLoot(ctx, tx, rewards)
+				}
+				saved, err := worlds.LockPersonalTx(ctx, tx, save.WorldID)
+				if err != nil {
+					return err
+				}
+				projection, err := readEncounterProjection(saved)
+				if err != nil {
+					return err
+				}
+				entry := encounterResult{Key: "fixture-encounter", Guard: combat.FirstGuardActor, Rewards: rewards}
+				return commitCriticalEncounters(ctx, tx, saved, save.WorldMode, batch, []encounterResult{entry}, projection)
+			}
+			for range 2 {
+				if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
+					return struct{}{}, commit(tx)
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mail, err := assets.ReadMail(ctx, store.DB(), player.ID, 0)
+			if err != nil || len(mail) != 1 || len(mail[0].Attachments) != 2 {
+				t.Fatalf("expected one bundle for one kill: %+v (%v)", mail, err)
+			}
+			if quantity, err := assets.ReadItemQuantity(ctx, store.DB(), player.ID, "kill-ore"); err != nil || quantity != 0 {
+				t.Fatalf("mailed bundle partly entered the backpack: %d (%v)", quantity, err)
+			}
+			if rewards, err := assets.ReadItems(ctx, store.DB(), teammate.ID); err != nil || len(rewards) != 2 ||
+				rewards[0].Quantity != 1 || rewards[1].Quantity != 1 {
+				t.Fatalf("a teammate with room did not receive their own two items once: %+v (%v)", rewards, err)
+			}
+			if !critical {
+				if quantity, err := assets.ReadItemQuantity(ctx, store.DB(), player.ID, "other-kill"); err != nil || quantity != 1 {
+					t.Fatalf("a distinct kill at the same tick did not settle on its own: %d (%v)", quantity, err)
+				}
+			}
+		})
+	}
+}
+
 func TestPostgresSpawnActivationUsesCommittedConditionAndReopens(t *testing.T) {
 	store := testStore(t)
 	s, owner, save := progressionFixture(t, store)

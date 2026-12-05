@@ -21,15 +21,45 @@ const (
 // WorldObject is an authored mechanism that can be permanently activated
 // through an authorized interaction in a personal expedition world.
 type WorldObject struct {
-	Key         string       `json:"key"`
-	Name        string       `json:"name"`
-	Position    Point        `json:"position"`
-	Height      int32        `json:"height,omitempty"`
-	Radius      int32        `json:"radius"`
-	OpensDoor   *Rect        `json:"opens_door,omitempty"`
-	OpensVolume *spatial.Box `json:"opens_volume,omitempty"`
-	QuestOnly   bool         `json:"quest_only,omitempty"`
-	PlayerXP    int64        `json:"player_xp,omitempty"`
+	Key         string                `json:"key"`
+	Name        string                `json:"name"`
+	Position    Point                 `json:"position"`
+	Height      int32                 `json:"height,omitempty"`
+	Radius      int32                 `json:"radius"`
+	OpensDoor   *Rect                 `json:"opens_door,omitempty"`
+	OpensVolume *spatial.Box          `json:"opens_volume,omitempty"`
+	QuestOnly   bool                  `json:"quest_only,omitempty"`
+	PlayerXP    int64                 `json:"player_xp,omitempty"`
+	Interaction ObjectInteraction     `json:"interaction,omitempty"`
+	RewardTo    ObjectRewardRecipient `json:"reward_to,omitempty"`
+}
+
+type ObjectInteraction string
+
+const (
+	ObjectEditors ObjectInteraction = "editors"
+	ObjectOwner   ObjectInteraction = "owner"
+	ObjectMembers ObjectInteraction = "members"
+)
+
+type ObjectRewardRecipient string
+
+const (
+	ObjectRewardActor ObjectRewardRecipient = "actor"
+	ObjectRewardOwner ObjectRewardRecipient = "owner"
+)
+
+func (o WorldObject) AllowsInteraction(owner, editor bool) bool {
+	switch o.Interaction {
+	case ObjectOwner:
+		return owner
+	case ObjectMembers:
+		return true
+	case "", ObjectEditors:
+		return editor
+	default:
+		return false
+	}
 }
 
 func (o WorldObject) SpatialPoint() spatial.Point {
@@ -71,7 +101,9 @@ func (o WorldObject) MechanismView(id string, active bool) *WorldObjectsGraphMec
 
 func validWorldObject(object WorldObject) bool {
 	return validKey(object.Key) && validLabel(object.Name) && object.Radius >= 1 && object.Radius <= 3_000 &&
-		object.PlayerXP >= 0 && object.PlayerXP <= MaxPlayerXPAward && (!object.QuestOnly || object.PlayerXP == 0)
+		object.PlayerXP >= 0 && object.PlayerXP <= MaxPlayerXPAward && (!object.QuestOnly || object.PlayerXP == 0) &&
+		(object.Interaction == "" || object.Interaction == ObjectEditors || object.Interaction == ObjectOwner || object.Interaction == ObjectMembers) &&
+		(object.RewardTo == "" || object.RewardTo == ObjectRewardActor || object.RewardTo == ObjectRewardOwner)
 }
 
 func worldObjectRecordCost(object WorldObject, id string, space uint32) (netcode.RegionUpdateCost, error) {

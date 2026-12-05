@@ -314,6 +314,9 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 			return gameService.SavePlayerActor(ctx, tx, room, character.Profile, actor, departing)
 		}
 		modes[i].RetireWhenEmpty = gameService.RetireEmptyRoom
+		if modes[i].PersonalWorld && modes[i].Parent == "" {
+			modes[i].RecoverPersonalLanding = gameService.RecoverPersonalLanding
+		}
 	}
 	rooms, err := backend.NewRooms(room.network, roomdirectory.Node{
 		ID: host.Node, Role: host.Role, API: host.PublicAPI, UDP: host.PublicUDP, DirectIP: room.directIP, UDPIdentity: room.identity,
@@ -356,7 +359,9 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		Templates:               settings.catalog.Templates().Public(),
 		InitializePlayer:        settings.catalog.PlayerStart().Initialize,
 		UpdatePlayerDisplayName: gameService.RenamePlayerTx,
-		DisableAccountSaveSlots: true, DisableGuestAccounts: true, DisablePersistentWorldGrants: true, GameDeviceTakeover: true,
+		DisableAccountSaveSlots: true, DisableCharacterCreation: true, DisableGuestAccounts: true,
+		DisablePersistentWorldGrants: true, GameDeviceTakeover: true,
+		RebindGameDeviceTx:  gameService.RebindGameDeviceTx,
 		WorldVisitApproved:  gameService.QueueApprovedWorldVisitTx,
 		DisableRegistration: !settings.Accounts.PublicRegistration, DisableSelfDeletion: !settings.Accounts.SelfServiceDeletion,
 		DisablePlayerBlocking: true,
@@ -405,6 +410,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	gameService.OpenOwnedWorldMap = rooms.OpenOwnedWorldMap
 	gameService.VisitSavedWorld = rooms.VisitSavedWorld
 	gameService.VisitSavedWorldAt = rooms.VisitSavedWorldAt
+	gameService.ResumeVisitAt = rooms.ResumeVisitAt
 	gameService.DepartEnteredWorld = rooms.DepartEnteredWorld
 	gameService.OpenActivityRoom = rooms.OpenUnlistedRoom
 	gameService.MatchActivity = api.Matchmaker().Submit

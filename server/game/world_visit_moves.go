@@ -31,18 +31,19 @@ type visitOrigin struct {
 
 type worldVisitMove struct {
 	id, account, session, character, world string
+	redirectedFrom                         string
 	source                                 admission.WorldSeat
 	target                                 QuestLanding
 	returning, released, arrived           bool
 	grant                                  *admission.Grant
 }
 
-const worldVisitMoveFields = `id,account_id,session_id,character_id,target_world,source,target,own_return,released,arrived,grant_data`
+const worldVisitMoveFields = `id,account_id,session_id,character_id,target_world,COALESCE(redirected_from,''),source,target,own_return,released,arrived,grant_data`
 
 func scanWorldVisitMove(row interface{ Scan(...any) error }) (worldVisitMove, error) {
 	var move worldVisitMove
 	var source, target, grant []byte
-	err := row.Scan(&move.id, &move.account, &move.session, &move.character, &move.world, &source, &target,
+	err := row.Scan(&move.id, &move.account, &move.session, &move.character, &move.world, &move.redirectedFrom, &source, &target,
 		&move.returning, &move.released, &move.arrived, &grant)
 	if err != nil {
 		return move, err
@@ -112,7 +113,8 @@ func (s *Service) stageWorldVisitTx(ctx context.Context, tx *sql.Tx, user identi
 	previous, err := scanWorldVisitMove(tx.QueryRowContext(ctx, `SELECT `+worldVisitMoveFields+` FROM player_world_visit_moves
 		WHERE account_id=$1 AND session_id=$2 AND expires_at>statement_timestamp()`, user.ID, user.SessionID))
 	if err == nil {
-		if previous.world == world && previous.returning == returning && !previous.arrived && (previous.grant == nil || previous.grant.ExpiresAt.After(time.Now())) {
+		sameRequest := previous.world == world && previous.returning == returning || !returning && previous.redirectedFrom == world
+		if sameRequest && !previous.arrived && (previous.grant == nil || previous.grant.ExpiresAt.After(time.Now())) {
 			return previous, nil
 		}
 		if previous.grant == nil {
@@ -157,7 +159,7 @@ func (s *Service) stageWorldVisitTx(ctx context.Context, tx *sql.Tx, user identi
 	return scanWorldVisitMove(tx.QueryRowContext(ctx, `INSERT INTO player_world_visit_moves
 		(account_id,id,session_id,character_id,source,target_world,target,own_return) VALUES($1,$2,$3,$4,$5::jsonb,$6,$7::jsonb,$8)
 		ON CONFLICT (account_id) DO UPDATE SET id=EXCLUDED.id,session_id=EXCLUDED.session_id,character_id=EXCLUDED.character_id,
-		source=EXCLUDED.source,target_world=EXCLUDED.target_world,target=EXCLUDED.target,own_return=EXCLUDED.own_return,
+		source=EXCLUDED.source,target_world=EXCLUDED.target_world,redirected_from=NULL,target=EXCLUDED.target,own_return=EXCLUDED.own_return,
 		released=FALSE,arrived=FALSE,grant_data=NULL,next_attempt=EXCLUDED.next_attempt,expires_at=EXCLUDED.expires_at
 		RETURNING `+worldVisitMoveFields, user.ID, rand.Text(), user.SessionID, anchor, from, world, to, returning))
 }
@@ -246,7 +248,7 @@ func (s *Service) runVisitMove(ctx context.Context, id string) (admission.Grant,
 				return struct{}{}, s.requireVisitTarget(ctx, tx, user, move.world, owner, move.target.Mode)
 			})
 			if err != nil {
-				return admission.Grant{}, s.finishDeniedVisit(ctx, move.id, err)
+				return admission.Grant{}, s.finishDeniedVisit(ctx, move, err)
 			}
 		}
 		if err := s.DepartEnteredWorld(ctx, user, move.character, move.source); err != nil {
@@ -257,13 +259,20 @@ func (s *Service) runVisitMove(ctx context.Context, id string) (admission.Grant,
 		}
 	}
 	grant, err := s.VisitSavedWorldAt(ctx, user, move.character, move.world, move.target.Mode, move.target.Position)
+	if !move.returning && visitDenied(err) {
+		move, err = s.redirectReleasedVisit(ctx, user, move)
+		if err != nil {
+			return admission.Grant{}, err
+		}
+		grant, err = s.VisitSavedWorldAt(ctx, user, move.character, move.world, move.target.Mode, move.target.Position)
+	}
 	if err != nil {
-		return admission.Grant{}, s.finishDeniedVisit(ctx, move.id, err)
+		return admission.Grant{}, err
 	}
 	raw, _ := json.Marshal(grant)
 	_, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
-		result, err := tx.ExecContext(ctx, `UPDATE player_world_visit_moves SET grant_data=$2::jsonb,expires_at=$3 WHERE id=$1 AND grant_data IS NULL`,
-			move.id, raw, grant.ExpiresAt)
+		result, err := tx.ExecContext(ctx, `UPDATE player_world_visit_moves SET grant_data=$2::jsonb,expires_at=$3
+			WHERE id=$1 AND session_id=$4 AND grant_data IS NULL`, move.id, raw, grant.ExpiresAt, move.session)
 		if err := postgres.ChangedRevision(result, err); err != nil {
 			return struct{}{}, err
 		}
@@ -273,13 +282,43 @@ func (s *Service) runVisitMove(ctx context.Context, id string) (admission.Grant,
 	return grant, err
 }
 
-func (s *Service) finishDeniedVisit(ctx context.Context, id string, cause error) error {
-	if !errors.Is(cause, admission.ErrWorldOwnerOffline) && !errors.Is(cause, admission.ErrForbidden) &&
-		!errors.Is(cause, admission.ErrVisitsClosed) {
+func visitDenied(err error) bool {
+	return errors.Is(err, admission.ErrWorldOwnerOffline) || errors.Is(err, admission.ErrForbidden) ||
+		errors.Is(err, admission.ErrVisitsClosed) || errors.Is(err, identity.ErrForbidden)
+}
+
+func (s *Service) finishDeniedVisit(ctx context.Context, move worldVisitMove, cause error) error {
+	if !visitDenied(cause) {
 		return cause
 	}
-	_, err := s.Store.DB().ExecContext(ctx, `DELETE FROM player_world_visit_moves WHERE id=$1 AND grant_data IS NULL`, id)
+	_, err := s.Store.DB().ExecContext(ctx, `DELETE FROM player_world_visit_moves
+		WHERE id=$1 AND session_id=$2 AND NOT released AND grant_data IS NULL`, move.id, move.session)
 	return errors.Join(cause, err)
+}
+
+func (s *Service) redirectReleasedVisit(ctx context.Context, user identity.Identity, move worldVisitMove) (worldVisitMove, error) {
+	return postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (worldVisitMove, error) {
+		if err := identity.LockGameSession(ctx, tx, user); err != nil {
+			return worldVisitMove{}, err
+		}
+		save, err := readPlayerSave(ctx, tx, user.ID)
+		if err != nil {
+			return worldVisitMove{}, err
+		}
+		world, landing, err := s.visitReturnLanding(ctx, tx, user, save)
+		if err != nil {
+			return worldVisitMove{}, err
+		}
+		raw, _ := json.Marshal(landing)
+		redirected, err := scanWorldVisitMove(tx.QueryRowContext(ctx, `UPDATE player_world_visit_moves
+			SET redirected_from=target_world,target_world=$3,target=$4::jsonb,own_return=TRUE
+			WHERE id=$1 AND session_id=$2 AND released AND grant_data IS NULL
+			RETURNING `+worldVisitMoveFields, move.id, user.SessionID, world, raw))
+		if err != nil {
+			return worldVisitMove{}, err
+		}
+		return redirected, s.writeVisitReturn(ctx, tx, user.ID, world, landing)
+	})
 }
 
 func (s *Service) recordVisitDeparture(ctx context.Context, move worldVisitMove) error {
@@ -311,8 +350,8 @@ func (s *Service) recordVisitDeparture(ctx context.Context, move worldVisitMove)
 				return struct{}{}, err
 			}
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE player_world_visit_moves SET released=TRUE WHERE id=$1`, move.id)
-		return struct{}{}, err
+		result, err := tx.ExecContext(ctx, `UPDATE player_world_visit_moves SET released=TRUE WHERE id=$1 AND session_id=$2`, move.id, move.session)
+		return struct{}{}, postgres.ChangedRevision(result, err)
 	})
 	return err
 }
@@ -351,26 +390,30 @@ func (s *Service) chooseVisitReturn(ctx context.Context, user identity.Identity,
 		if inProgress {
 			return PlayerSave{}, errVisitMoving
 		}
-		origin := s.availableVisitOrigin(save)
-		if origin == nil {
-			origin = &visitOrigin{World: save.WorldID, QuestLanding: QuestLanding{Mode: save.SafeMap, Position: save.SafePosition}}
-		}
-		clear, err := s.worldLandingClear(ctx, tx, origin.World, origin.Mode, origin.Position)
+		world, target, err := s.visitReturnLanding(ctx, tx, user, save)
 		if err != nil {
 			return PlayerSave{}, err
 		}
-		target := origin.QuestLanding
-		if !clear {
-			target, err = s.defaultVisitLanding(ctx, tx, origin.World, user.ID, origin.Mode, user, save)
-			if err != nil {
-				return PlayerSave{}, err
-			}
-		}
-		if err := s.writeVisitReturn(ctx, tx, user.ID, origin.World, target); err != nil {
+		if err := s.writeVisitReturn(ctx, tx, user.ID, world, target); err != nil {
 			return PlayerSave{}, err
 		}
 		return readPlayerSave(ctx, tx, user.ID)
 	})
+}
+
+func (s *Service) visitReturnLanding(ctx context.Context, db worldStateRows, user identity.Identity, save PlayerSave) (string, QuestLanding, error) {
+	if origin := s.availableVisitOrigin(save); origin != nil {
+		clear, err := s.worldLandingClear(ctx, db, origin.World, origin.Mode, origin.Position)
+		if err != nil || clear {
+			return origin.World, origin.QuestLanding, err
+		}
+		if s.enabledHomes[origin.Mode] {
+			landing, err := s.defaultVisitLanding(ctx, db, origin.World, user.ID, origin.Mode, user, save)
+			return origin.World, landing, err
+		}
+	}
+	landing, err := s.personalSafeLanding(ctx, db, save.WorldID, user.ID, user.ID)
+	return save.WorldID, landing, err
 }
 
 func (s *Service) RunWorldVisitMoves(ctx context.Context, logger *slog.Logger) {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
 const (
@@ -52,14 +53,23 @@ func (table WorldLootTable) valid() bool {
 }
 
 type BossRewardRule struct {
-	Guard       int    `json:"guard"`
-	Radius      int32  `json:"radius"`
-	StaminaCost int64  `json:"stamina_cost,omitempty"`
-	Items       []Drop `json:"items"`
+	Guard       int             `json:"guard"`
+	Radius      int32           `json:"radius"`
+	StaminaCost int64           `json:"stamina_cost,omitempty"`
+	Cost        *BossRewardCost `json:"cost,omitempty"`
+	Items       []Drop          `json:"items"`
+}
+
+type BossRewardCost struct {
+	Item       assets.ItemStack     `json:"item,omitzero"`
+	Currencies assets.WalletAmounts `json:"currencies,omitempty"`
 }
 
 func (rule BossRewardRule) Valid() bool {
 	if rule.Guard < 1 || rule.Radius < 1 || rule.Radius > 5_000 || rule.StaminaCost < 0 || len(rule.Items) == 0 {
+		return false
+	}
+	if rule.Cost != nil && !assets.ValidBundle(rule.Cost.Currencies, rule.Cost.Item) {
 		return false
 	}
 	for i, item := range rule.Items {

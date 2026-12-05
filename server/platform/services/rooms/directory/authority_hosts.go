@@ -48,8 +48,8 @@ func ReleaseHostTx(ctx context.Context, tx *sql.Tx, host, incarnation string) er
 	return markHostChange(ctx, tx, retired, err)
 }
 
-// removeHostsTx preserves a short recovery window for signed guest seats
-// which outlive their directory rows when a host is pruned by any node.
+// removeHostsTx preserves the recovery window for guests and previously
+// mounted owners when their host's directory rows disappear.
 func removeHostsTx(ctx context.Context, tx *sql.Tx, filter string, args ...any) (int, error) {
 	var removed int
 	err := tx.QueryRowContext(ctx, `WITH removed AS (
@@ -57,12 +57,16 @@ func removeHostsTx(ctx context.Context, tx *sql.Tx, filter string, args ...any) 
 		RETURNING h.id, h.incarnation, h.lease_until
 	), recovering AS (
 		UPDATE personal_world_memberships m
-		SET recover_until = LEAST(h.lease_until, statement_timestamp()) + `+personalVisitRecoveryGrace+`
+		SET recover_until = LEAST(h.lease_until, statement_timestamp()) + `+PersonalVisitRecoveryGrace+`
 		FROM removed h WHERE m.host_id=h.id AND m.host_incarnation=h.incarnation
-		AND m.room_id<>'' AND m.token<>'' AND m.temporary_visit
+		AND m.room_id<>'' AND `+visitCanOutliveRoom+`
 	) SELECT count(*) FROM removed`, args...).Scan(&removed)
 	return removed, err
 }
+
+const visitCanOutliveRoom = `m.token<>'' AND (m.temporary_visit OR m.entered_room=m.room_id AND EXISTS (
+	SELECT 1 FROM hosted_seats s WHERE s.room_id=m.room_id
+	AND s.character_id=m.character_id AND s.access_session_id=m.session_id))`
 
 func markHostChange(ctx context.Context, tx *sql.Tx, result sql.Result, err error) error {
 	if err != nil {
@@ -90,9 +94,15 @@ func lockConflictingHosts(ctx context.Context, tx *sql.Tx, host, owner, request,
 }
 
 func pruneConflictingRooms(ctx context.Context, tx *sql.Tx, lockedHosts []string, owner, request, world string) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM hosted_rooms r USING room_hosts h
+	_, err := tx.ExecContext(ctx, `WITH removed AS (
+		DELETE FROM hosted_rooms r USING room_hosts h
 		WHERE h.id = r.host_id AND h.id = ANY($1) AND (h.lease_until <= clock_timestamp() OR NOT r.recovery_ready)
-		AND NOT `+roomRetainsCheckpoint+` AND ((r.owner_id = $2 AND r.request_id = NULLIF($3, '')) OR r.world_id = NULLIF($4, ''))`,
+		AND NOT `+roomRetainsCheckpoint+` AND ((r.owner_id = $2 AND r.request_id = NULLIF($3, '')) OR r.world_id = NULLIF($4, ''))
+		RETURNING r.id,h.id AS host_id,h.incarnation,h.lease_until
+	) UPDATE personal_world_memberships m
+	SET recover_until = LEAST(h.lease_until, statement_timestamp()) + `+PersonalVisitRecoveryGrace+`
+	FROM removed h WHERE m.room_id=h.id AND m.host_id=h.host_id AND m.host_incarnation=h.incarnation
+	AND `+visitCanOutliveRoom,
 		lockedHosts, owner, request, world)
 	return err
 }

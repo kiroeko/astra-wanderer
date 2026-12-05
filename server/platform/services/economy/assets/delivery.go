@@ -86,6 +86,11 @@ func (w Writer) deliver(ctx context.Context, primary, source, receipt string, re
 	if err != nil {
 		return Delivery{}, err
 	}
+	if w.shared {
+		if err := rules.ValidateReward(reward); err != nil {
+			return Delivery{}, err
+		}
+	}
 	lines, err := w.rewardLines(ctx, rules, reward)
 	if err != nil {
 		return Delivery{}, err
@@ -127,6 +132,39 @@ func validReward(reward RewardBundle) bool {
 		}
 	}
 	return true
+}
+
+// ValidateReward checks whether each attachment group can fit an empty
+// backpack. Current stock and balances are checked by the transaction.
+func (rules InventoryRules) ValidateReward(reward RewardBundle) error {
+	if !reward.Valid() {
+		return ErrInvalid
+	}
+	type group struct {
+		category  Category
+		permanent bool
+	}
+	slots := make(map[group]int64)
+	for _, item := range reward.Items {
+		definition := rules.Definition(item.Key)
+		category := definition.Category
+		if definition.GrantDisabled {
+			return fmt.Errorf("item %q is unavailable: %w", item.Key, ErrInvalid)
+		}
+		if (category == Material || category == Food) && item.Quantity > StackLimit {
+			return fmt.Errorf("item %q exceeds its stack limit: %w", item.Key, ErrInvalid)
+		}
+		key := group{category: category, permanent: permanentAttachment(category, definition.Rarity)}
+		cost := int64(1)
+		if category.equipment() {
+			cost = item.Quantity
+		}
+		if cost > int64(rules.Limits[category])-slots[key] {
+			return fmt.Errorf("attachments exceed the %s category limit: %w", category, ErrInvalid)
+		}
+		slots[key] += cost
+	}
+	return nil
 }
 
 func (w Writer) rewardLines(ctx context.Context, rules InventoryRules, reward RewardBundle) ([]Attachment, error) {
@@ -284,6 +322,39 @@ func (w Writer) writeExactWallet(ctx context.Context, source, receipt string, be
 func deliveryLedgerKey(receipt, suffix string) string {
 	digest := sha256.Sum256([]byte(receipt + "\x00" + suffix))
 	return hex.EncodeToString(digest[:])
+}
+
+// CheckItemDelivery checks the asset evidence referenced by a game result.
+// Mailed items are represented by the delivery receipt until collected.
+func CheckItemDelivery(ctx context.Context, db inventoryOwnerReader, character, source, receipt string,
+	expected json.RawMessage) (bool, error) {
+	var delivery Delivery
+	if err := json.Unmarshal(expected, &delivery); err != nil {
+		return false, err
+	}
+	if !delivery.Valid() || len(delivery.Currencies) != 0 {
+		return false, nil
+	}
+	var matches bool
+	err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM asset_deliveries
+		WHERE character_id=$1 AND source=$2 AND receipt_id=$3 AND result=$4::jsonb)`,
+		character, source, receipt, expected).Scan(&matches)
+	if err != nil || !matches {
+		return false, err
+	}
+	for i, item := range delivery.Items {
+		key := receipt
+		if i > 0 {
+			key = deliveryLedgerKey(receipt, "item/"+item.Key)
+		}
+		err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM asset_ledger
+			WHERE character_id=$1 AND source=$2 AND receipt_id=$3 AND wallet_delta_count=0
+			AND item_key=$4 AND item_delta=$5)`, character, source, key, item.Key, item.Quantity).Scan(&matches)
+		if err != nil || !matches {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func (w Writer) readDelivery(ctx context.Context, source, key string, request, decoded any) (bool, error) {

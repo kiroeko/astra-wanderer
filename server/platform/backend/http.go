@@ -39,41 +39,44 @@ import (
 type CharacterTemplate = characters.Template
 
 type APIOptions struct {
-	AdminOrigin             string
-	TrustedProxyCIDRs       []netip.Prefix
-	Logger                  *slog.Logger
-	Templates               []CharacterTemplate
-	InitializePlayer        playeraccounts.Initialize
-	UpdatePlayerDisplayName PlayerDisplayNameUpdater
-	DisableAccountSaveSlots bool
-	DisableGuestAccounts    bool
-	DisableRegistration     bool
-	DisableSelfDeletion     bool
-	DisablePlayerBlocking   bool
-	Friends                 PlayerFriendPolicy
-	GameDeviceTakeover      bool
-	Rewards                 *RewardQueue
-	EffectStats             func() outbox.Stats
-	PasswordReset           PasswordResetSender
-	GuestAuthEnabled        bool
-	VerifyEmail             EmailVerificationSender
-	ExportGameData          AccountExportGameData
-	ImportGameData          AccountImportGameData
-	PurgeGameData           AccountPurgeGameData
-	AssetEvidence           assets.ReconciliationEvidence
-	UDPAuthority            *UDPAuthority
-	OperatorMFA             *OperatorMFA
-	Collections             []StorageCollection
-	Platforms               []PlatformConfig
-	Events                  *PlatformEvents
-	Operations              []Operation
-	OperationHooks          []OperationHook
-	ScoreboardResets        *scoreboards.ResetDispatcher
-	TournamentLifecycle     *TournamentLifecycleDispatcher
-	HostStartup             HostStartupConfig
-	MetricsScrapeToken      string
-	ApplicationMetrics      *ApplicationMetrics
-	LiveBus                 LiveWakeBus
+	AdminOrigin              string
+	TrustedProxyCIDRs        []netip.Prefix
+	Logger                   *slog.Logger
+	Templates                []CharacterTemplate
+	InitializePlayer         playeraccounts.Initialize
+	UpdatePlayerDisplayName  PlayerDisplayNameUpdater
+	DisableAccountSaveSlots  bool
+	DisableCharacterCreation bool
+	DisableGuestAccounts     bool
+	DisableRegistration      bool
+	DisableSelfDeletion      bool
+	DisablePlayerBlocking    bool
+	Friends                  PlayerFriendPolicy
+	GameDeviceTakeover       bool
+	// RebindGameDeviceTx updates game-owned continuations during a device replacement.
+	RebindGameDeviceTx  func(ctx context.Context, tx *sql.Tx, account, previous, next string) error
+	Rewards             *RewardQueue
+	EffectStats         func() outbox.Stats
+	PasswordReset       PasswordResetSender
+	GuestAuthEnabled    bool
+	VerifyEmail         EmailVerificationSender
+	ExportGameData      AccountExportGameData
+	ImportGameData      AccountImportGameData
+	PurgeGameData       AccountPurgeGameData
+	AssetEvidence       assets.ReconciliationEvidence
+	UDPAuthority        *UDPAuthority
+	OperatorMFA         *OperatorMFA
+	Collections         []StorageCollection
+	Platforms           []PlatformConfig
+	Events              *PlatformEvents
+	Operations          []Operation
+	OperationHooks      []OperationHook
+	ScoreboardResets    *scoreboards.ResetDispatcher
+	TournamentLifecycle *TournamentLifecycleDispatcher
+	HostStartup         HostStartupConfig
+	MetricsScrapeToken  string
+	ApplicationMetrics  *ApplicationMetrics
+	LiveBus             LiveWakeBus
 
 	// Games with per-visit approval can omit the durable grant and party-share routes.
 	DisablePersistentWorldGrants bool
@@ -92,6 +95,7 @@ type API struct {
 	initializePlayer          playeraccounts.Initialize
 	updatePlayerDisplayName   PlayerDisplayNameUpdater
 	disableAccountSaveSlots   bool
+	disableCharacterCreation  bool
 	collections               map[string]StorageCollection
 	platforms                 map[string]PlatformConfig
 	login                     authLimiter
@@ -125,6 +129,7 @@ type API struct {
 	httpMetrics               apiHTTPMetrics
 	applicationMetrics        *ApplicationMetrics
 	worldVisitApproved        func(context.Context, *sql.Tx, string, string, string) error
+	rebindGameDeviceTx        func(context.Context, *sql.Tx, string, string, string) error
 	overviewCounts            dashboardCountCache
 }
 
@@ -169,14 +174,16 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	matcher.bindPartyDeviceSessions = options.GameDeviceTakeover
 	api := &API{
 		store: store, rooms: rooms, mux: http.NewServeMux(), logger: options.Logger,
-		friends:                 options.Friends,
-		worldVisitApproved:      options.WorldVisitApproved,
-		metricsKey:              newMetricsScrapeKey(options.MetricsScrapeToken),
-		applicationMetrics:      options.ApplicationMetrics,
-		initializePlayer:        options.InitializePlayer,
-		updatePlayerDisplayName: options.UpdatePlayerDisplayName,
-		disableAccountSaveSlots: options.DisableAccountSaveSlots,
-		origin:                  options.AdminOrigin, templates: make(map[string]CharacterTemplate, len(options.Templates)),
+		friends:                  options.Friends,
+		worldVisitApproved:       options.WorldVisitApproved,
+		rebindGameDeviceTx:       options.RebindGameDeviceTx,
+		metricsKey:               newMetricsScrapeKey(options.MetricsScrapeToken),
+		applicationMetrics:       options.ApplicationMetrics,
+		initializePlayer:         options.InitializePlayer,
+		updatePlayerDisplayName:  options.UpdatePlayerDisplayName,
+		disableAccountSaveSlots:  options.DisableAccountSaveSlots,
+		disableCharacterCreation: options.DisableCharacterCreation,
+		origin:                   options.AdminOrigin, templates: make(map[string]CharacterTemplate, len(options.Templates)),
 		trustedProxyCIDRs:       slices.Clone(options.TrustedProxyCIDRs),
 		matcher:                 matcher,
 		rewards:                 options.Rewards,

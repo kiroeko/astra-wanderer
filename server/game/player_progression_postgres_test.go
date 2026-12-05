@@ -393,4 +393,17 @@ func TestPostgresWorldSafetyFollowsEachVisitorAndBossExit(t *testing.T) {
 	if err != nil || guestSave.WorldID != own.WorldID || guestSave.SafePosition != own.SafePosition {
 		t.Fatalf("a visit overwrote the visitor's own safe position: %+v (%v)", guestSave, err)
 	}
+	mode, point, err := s.RecoverPersonalLanding(ctx, save.WorldID, host.AccountID, guest.AccountID)
+	if err != nil || mode != room.Mode || point == nil || *point != guestPoint {
+		t.Fatalf("host recovery ignored the guest's last safe map: %s %+v (%v)", mode, point, err)
+	}
+	if _, err := store.DB().ExecContext(ctx, `UPDATE player_world_safe_points SET x=1000000000
+		WHERE world_id=$1 AND account_id=$2`, save.WorldID, guest.AccountID); err != nil {
+		t.Fatal(err)
+	}
+	beacon, found := s.layouts[save.WorldMode].StartingBeacon()
+	mode, point, err = s.RecoverPersonalLanding(ctx, save.WorldID, host.AccountID, guest.AccountID)
+	if err != nil || !found || mode != save.WorldMode || point == nil || *point != worlds.PersonalPosition(beacon.SpatialPoint()) {
+		t.Fatalf("an invalid guest safe point did not fall back to the world's starting beacon: %s %+v (%v)", mode, point, err)
+	}
 }

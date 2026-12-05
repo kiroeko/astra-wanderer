@@ -248,33 +248,62 @@ func (s *Service) writeExpeditionOutcomes(ctx context.Context, tx *sql.Tx, saved
 }
 
 func deliverDirectGuardLoot(ctx context.Context, tx *sql.Tx, rewards exploration.GuardRewards) error {
-	var recipients []string
-	for _, drop := range rewards.Drops {
-		if drop.Direct {
-			recipients = append(recipients, drop.Character)
-		}
-	}
-	if len(recipients) == 0 {
+	grants := directGuardGrants(rewards.Drops)
+	if len(grants) == 0 {
 		return nil
 	}
 	eligible, err := eligibleEncounterCharacters(ctx, tx, rewards)
 	if err != nil {
 		return err
 	}
-	recipients = slices.DeleteFunc(recipients, func(character string) bool { return !eligible[character] })
+	recipients := make([]string, 0, len(grants))
+	for _, grant := range grants {
+		if eligible[grant.character] {
+			recipients = append(recipients, grant.character)
+		}
+	}
 	writers, err := assets.LockCharactersTx(ctx, tx, recipients)
 	if err != nil {
 		return err
 	}
-	for _, drop := range rewards.Drops {
-		if drop.Direct && eligible[drop.Character] {
-			if _, err := writers.For(drop.Character).DeliverReward(ctx, assets.GoldCurrency, "guard-reward", drop.ID,
-				nil, []assets.ItemStack{{Key: drop.Reward.Item, Quantity: drop.Reward.Quantity}}); err != nil {
+	for _, group := range grants {
+		if eligible[group.character] {
+			if _, err := writers.For(group.character).DeliverReward(ctx, assets.GoldCurrency, "guard-reward",
+				group.receipt, nil, group.items); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+type directGuardGrant struct {
+	character, receipt string
+	items              []assets.ItemStack
+}
+
+func directGuardGrants(drops []exploration.PersonalDrop) []directGuardGrant {
+	type recipient struct {
+		character string
+		guard     netcode.ActorID
+	}
+	indexes := make(map[recipient]int)
+	var grants []directGuardGrant
+	for _, drop := range drops {
+		if !drop.Direct {
+			continue
+		}
+		key := recipient{drop.Character, drop.Guard}
+		index, found := indexes[key]
+		if !found {
+			index = len(grants)
+			indexes[key] = index
+			grants = append(grants, directGuardGrant{character: drop.Character, receipt: drop.ID})
+		}
+		grant := &grants[index]
+		grant.items = append(grant.items, assets.ItemStack{Key: drop.Reward.Item, Quantity: drop.Reward.Quantity})
+	}
+	return grants
 }
 
 type encounterDelivery uint8

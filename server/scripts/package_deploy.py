@@ -36,6 +36,7 @@ SERVER_REQUIRED = {
     "compose.yaml",
     "server/Dockerfile",
     "server/Dockerfile.dockerignore",
+    "server/configs/config.launch.json",
     "server/scripts/init_compose_postgres.sql",
     "server/scripts/prepare_compose.py",
     "server/scripts/setup.py",

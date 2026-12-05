@@ -402,7 +402,8 @@ func assertPersonalRecoveryCommit(t *testing.T, ctx context.Context, store *back
 		(SELECT count(*) FROM exploration_drops WHERE world_id=$1 AND room_id=$2 AND guard_actor=2147483648),
 		(SELECT count(*) FROM exploration_encounter_awards WHERE world_id=$1 AND encounter_key='rally-warden'),
 		(SELECT count(*) FROM exploration_encounter_awards r JOIN asset_ledger l ON l.receipt_id=r.id AND l.character_id=r.character_id
-			AND l.source='encounter' AND l.item_delta=r.quantity WHERE r.world_id=$1 AND r.encounter_key='rally-warden')`, world, room).
+			AND l.source='encounter' AND l.item_delta=(r.delivery#>>'{items,0,quantity}')::bigint
+			WHERE r.world_id=$1 AND r.encounter_key='rally-warden')`, world, room).
 		Scan(&receipts, &activations, &drops, &awards, &ledger)
 	if err != nil || receipts != 1 || activations != 1 || drops != 0 || awards != wantAwards || ledger != wantAwards {
 		t.Fatalf("unexpected committed world results: encounters=%d activations=%d drops=%d awards=%d ledger=%d: %v",

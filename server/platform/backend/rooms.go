@@ -101,6 +101,9 @@ type Mode struct {
 	// room. Closing retains their authority after removing the live route.
 	PendingRoomResults func(string) (pending bool, ordered []netcode.Tick)
 	PersonalAdmission  func(Character, *PersonalPosition) ([]byte, error)
+	// RecoverPersonalLanding selects the position and map after a world has
+	// lost its previous room. A blank map keeps the platform's default landing.
+	RecoverPersonalLanding func(ctx context.Context, world, owner, account string) (string, *PersonalPosition, error)
 	// Checkpoint returns the updated save, or nil when nothing changed.
 	Checkpoint func(Character, netcode.ActorState) (json.RawMessage, error)
 	// SaveActor runs within the held seat's checkpoint transaction. The flag
@@ -735,8 +738,15 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 			return nil, ErrForbidden
 		}
 		if mode.RequireOnlineOwnerForVisitors && characters[0].AccountID != item.owner {
-			onlineOwner = item.owner
-			if err := admission.RequireOnlineOwner(ctx, r.store.db, onlineOwner); err != nil {
+			var err error
+			switch {
+			case personal.RecoverFrom != "" || personal.Continued:
+				err = admission.RequireOwnerForContinuingVisit(ctx, r.store.db, personal.WorldID, item.owner)
+			default:
+				onlineOwner = item.owner
+				err = admission.RequireOnlineOwner(ctx, r.store.db, onlineOwner)
+			}
+			if err != nil {
 				return nil, err
 			}
 		}

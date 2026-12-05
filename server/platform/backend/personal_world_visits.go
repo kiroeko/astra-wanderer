@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"net/http"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/services/realtime/presence"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
@@ -64,7 +63,7 @@ func (a *API) resolveWorldVisitRequest(w http.ResponseWriter, r *http.Request, u
 				if err := lockGameSession(ctx, tx, user); err != nil {
 					return struct{}{}, err
 				}
-				if err := presence.Renew(ctx, tx, user.ID, user.SessionID); err != nil {
+				if err := admission.RequireOnlineOwner(ctx, tx, user.ID); err != nil {
 					return struct{}{}, err
 				}
 			}

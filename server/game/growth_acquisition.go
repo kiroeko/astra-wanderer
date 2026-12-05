@@ -31,10 +31,36 @@ func (s *Service) acquireGrowth(ctx context.Context, tx *sql.Tx, source characte
 	if err != nil {
 		return acquisitionReceipt{}, err
 	}
-	return s.grantCharacter(ctx, tx, backpack, source.AccountID, "character-copy", request, spec)
+	receipt, err := s.recordCharacterAcquisition(ctx, tx, source.AccountID, spec)
+	if err != nil || receipt.Item == nil {
+		return receipt, err
+	}
+	delivery, err := backpack.DeliverReward(ctx, assets.GoldCurrency, "character-copy", request,
+		receipt.rewardCurrency(), []assets.ItemStack{*receipt.Item})
+	if err != nil {
+		return acquisitionReceipt{}, err
+	}
+	receipt.Delivery = &delivery
+	receipt.applyDelivery(delivery)
+	return receipt, nil
 }
 
-func (s *Service) grantCharacter(ctx context.Context, tx *sql.Tx, backpack assets.Writer, account, source, request string, spec TemplateSpec) (acquisitionReceipt, error) {
+func (receipt acquisitionReceipt) rewardCurrency() assets.WalletAmounts {
+	if receipt.Points == 0 {
+		return nil
+	}
+	return assets.WalletAmounts{receipt.Currency: receipt.Points}
+}
+
+func (receipt *acquisitionReceipt) applyDelivery(delivery assets.Delivery) {
+	if len(delivery.Mail) != 0 {
+		receipt.Item, receipt.Points = nil, 0
+	}
+}
+
+// recordCharacterAcquisition applies the character change and describes any
+// converted assets. The caller delivers those assets in the same transaction.
+func (s *Service) recordCharacterAcquisition(ctx context.Context, tx *sql.Tx, account string, spec TemplateSpec) (acquisitionReceipt, error) {
 	target, err := characters.LockFirstOfTemplate(ctx, tx, account, spec.Key)
 	if err != nil && err != postgres.ErrNotFound {
 		return acquisitionReceipt{}, err
@@ -68,26 +94,15 @@ func (s *Service) grantCharacter(ctx context.Context, tx *sql.Tx, backpack asset
 	}
 	saved.Growth.DuplicateAcquisitions++
 	receipt := acquisitionReceipt{CharacterID: target.ID, Template: spec.Key, CopiesReceived: saved.Growth.copiesReceived()}
-	item := assets.ItemStack{Key: spec.ConstellationMaterial, Quantity: 1}
-	var points assets.WalletAmounts
+	receipt.Item = &assets.ItemStack{Key: spec.ConstellationMaterial, Quantity: 1}
 	if saved.Growth.DuplicateAcquisitions > maxRefinement {
 		overflow := s.growth.DuplicateOverflow
-		item.Key = overflow.DrawItem
-		receipt.Currency = overflow.Currency
-		points = assets.WalletAmounts{overflow.Currency: overflow.Points}
-	}
-	delivery, err := backpack.DeliverReward(ctx, assets.GoldCurrency, source, request, points, []assets.ItemStack{item})
-	if err != nil {
-		return acquisitionReceipt{}, err
+		receipt.Item.Key = overflow.DrawItem
+		receipt.Currency, receipt.Points = overflow.Currency, overflow.Points
 	}
 	if _, err := writeGrowthSave(ctx, tx, target, saved.Growth); err != nil {
 		return acquisitionReceipt{}, err
 	}
-	receipt.Delivery = &delivery
-	if len(delivery.Items) > 0 {
-		receipt.Item = &delivery.Items[0]
-	}
-	receipt.Points = int64(delivery.Currencies[receipt.Currency])
 	return receipt, nil
 }
 

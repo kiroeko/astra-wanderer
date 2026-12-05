@@ -471,6 +471,10 @@ func roomRoutingError(code string) error {
 		return ErrConflict
 	case "world_recovering":
 		return errPersonalWorldRecovering
+	case "world_owner_offline":
+		return admission.ErrWorldOwnerOffline
+	case "world_visits_closed":
+		return admission.ErrVisitsClosed
 	case "room_full":
 		return netcode.ErrRoomFull
 	case "room_closed":

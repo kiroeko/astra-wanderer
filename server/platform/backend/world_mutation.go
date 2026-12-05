@@ -66,7 +66,22 @@ func (r *Rooms) UpdatePersonalMemberWorld(ctx context.Context, room string, call
 		if !member.Room.Personal {
 			return ErrForbidden
 		}
-		guard := func(tx *sql.Tx) error { return r.lockMemberAccessTx(ctx, tx, member, caller, character) }
+		guard := func(tx *sql.Tx) error {
+			if caller.ID != member.Room.Owner {
+				// The world owner can receive an effect of a member's action.
+				// Fence account removal before locking the world or its assets.
+				var owner string
+				err := tx.QueryRowContext(ctx, `SELECT id FROM accounts
+					WHERE id=$1 AND deletion_requested_at IS NULL FOR SHARE`, member.Room.Owner).Scan(&owner)
+				if IsMissing(err) {
+					return ErrForbidden
+				}
+				if err != nil {
+					return err
+				}
+			}
+			return r.lockMemberAccessTx(ctx, tx, member, caller, character)
+		}
 		return r.updateWorld(ctx, member, guard, func(tx *sql.Tx, world worlds.Snapshot) (json.RawMessage, error) {
 			if err := r.requirePersonalMemberTx(ctx, tx, member, caller, character); err != nil {
 				return nil, err

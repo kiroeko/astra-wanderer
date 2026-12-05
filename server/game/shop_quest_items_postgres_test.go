@@ -89,6 +89,23 @@ func TestPostgresShopUsesExactBalanceAndAtomicReceipt(t *testing.T) {
 	if _, err := service.exchangeShopOffer(ctx, user, "bundle", "after-close"); !errors.Is(err, errShopClosed) {
 		t.Fatalf("closed offer accepted an exchange: %v", err)
 	}
+	oversized := ShopOffer{Key: "oversized", Name: "Oversized", Currency: credit, Price: 1,
+		Reward: assets.RewardBundle{Items: []assets.ItemStack{{Key: "oversized-stack", Quantity: assets.StackLimit + 1}}}}
+	if _, err := (PlayerStart{}).WithShop([]ShopOffer{oversized}); !errors.Is(err, assets.ErrInvalid) {
+		t.Fatalf("unclaimable offer passed authoring validation: %v", err)
+	}
+	service.shop = append(service.shop, oversized)
+	if _, err := service.exchangeShopOffer(ctx, user, oversized.Key, "unclaimable-offer"); !errors.Is(err, assets.ErrInvalid) {
+		t.Fatalf("the shared reward path accepted an unclaimable offer: %v", err)
+	}
+	backpack, err = service.readBackpack(ctx, profile.AccountID)
+	if err != nil || backpack.Currencies[credit] != 3 {
+		t.Fatalf("unclaimable offer charged the account: %+v (%v)", backpack, err)
+	}
+	mail, err := assets.ReadMail(ctx, store.DB(), profile.ID, 0)
+	if err != nil || len(mail) != 1 || mail[0].ID != first.receipt.Delivery.Mail[0].ID {
+		t.Fatalf("unclaimable offer wrote an attachment: %+v (%v)", mail, err)
+	}
 	api, err := backend.NewAPI(store, &backend.Rooms{}, backend.APIOptions{Templates: service.templates.Public()})
 	if err != nil {
 		t.Fatal(err)

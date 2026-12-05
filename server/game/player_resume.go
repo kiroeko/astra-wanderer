@@ -247,7 +247,7 @@ func (s *Service) restorePlayerActor(ctx context.Context, room directory.RoomVie
 		}
 		returning := home.ID == save.WorldID && (save.Away || save.ResumeMap != room.Mode) && save.questLanding == nil
 		if !clear || returning {
-			landing, err := s.safeWorldLanding(ctx, s.Store.DB(), home)
+			landing, err := s.personalSafeLanding(ctx, s.Store.DB(), home.ID, room.Owner, profile.AccountID)
 			if err != nil {
 				return nil, err
 			}

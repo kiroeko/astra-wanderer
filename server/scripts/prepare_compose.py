@@ -12,6 +12,7 @@ import tempfile
 
 
 LOCAL = Path(__file__).resolve().parents[1] / "configs" / "compose.local"
+LAUNCH = LOCAL.with_name("config.launch.json")
 LOOPBACK = IPv4Address("127.0.0.1")
 FILES = ("config.json", "astra.password", "postgres.password", "tls.crt", "tls.key")
 
@@ -35,8 +36,8 @@ def prepare(bind_ip: IPv4Address | None) -> None:
         restrict_host_access(staged)
         password = secrets.token_urlsafe(32)
         api_host = "localhost" if bind_ip == LOOPBACK else str(bind_ip)
-        settings = {
-            "format_version": 1,
+        settings = json.loads(LAUNCH.read_text(encoding="utf-8"))
+        settings.update({
             "database": {
                 "host": "postgres",
                 "port": 5432,
@@ -57,7 +58,7 @@ def prepare(bind_ip: IPv4Address | None) -> None:
                 "tls_key": "/run/secrets/astra_tls_key",
                 "effect_journal_directory": "/var/lib/astra/effects",
             },
-        }
+        })
         (staged / "config.json").write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
         (staged / "astra.password").write_text(password + "\n", encoding="ascii")
         (staged / "postgres.password").write_text(secrets.token_urlsafe(32) + "\n", encoding="ascii")

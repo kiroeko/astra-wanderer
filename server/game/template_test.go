@@ -7,8 +7,43 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
+
+func TestAcquisitionInventoryRequiresRepeatableRewards(t *testing.T) {
+	templates, err := NewTemplateCatalog([]TemplateSpec{{Key: "hero", Name: "Hero", Initial: []byte(`{}`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	growth := DefaultGrowthRules()
+	template, _ := templates.lookup("hero")
+	for _, item := range []string{template.ConstellationMaterial, growth.DuplicateOverflow.DrawItem} {
+		start, err := (PlayerStart{}).WithInventory(&assets.InventoryRules{
+			Items: map[string]assets.ItemDefinition{item: {Category: assets.Important}},
+		}, growth)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := start.ValidateAcquisitionInventory(templates, growth.DuplicateOverflow); err == nil {
+			t.Fatalf("unique item %q was allowed as a repeated acquisition reward", item)
+		}
+	}
+	if err := (PlayerStart{}).ValidateAcquisitionInventory(templates, growth.DuplicateOverflow); err != nil {
+		t.Fatalf("the default stackable materials did not pass validation: %v", err)
+	}
+	for _, item := range []string{template.ConstellationMaterial, growth.DuplicateOverflow.DrawItem} {
+		reward := &QuestReward{CharacterTemplate: template.Key, Items: []assets.ItemStack{{Key: item, Quantity: assets.StackLimit}}}
+		start := PlayerStart{quests: questCatalog{{Key: "reward-with-hero", Reward: reward}}}
+		if err := start.ValidateAcquisitionInventory(templates, growth.DuplicateOverflow); err == nil {
+			t.Fatalf("adding a repeat %q to a full quest stack should be rejected at startup", item)
+		}
+		reward.Items[0].Quantity--
+		if err := start.ValidateAcquisitionInventory(templates, growth.DuplicateOverflow); err != nil {
+			t.Fatalf("a valid stack after conversion was rejected: %v", err)
+		}
+	}
+}
 
 func TestTemplateCatalogKeepsIndependentProjections(t *testing.T) {
 	const initial = `{"level":1,"attributes":{"attack_damage":0},"designer":{"note":"kept"}}`

@@ -245,8 +245,12 @@ func (s *Service) taskRevivalPoint(quest QuestDefinition, mode string) (explorat
 	if quest.Required {
 		return layout.StartingBeacon()
 	}
+	return questRevivalBeacon(quest, layout)
+}
+
+func questRevivalBeacon(quest QuestDefinition, layout *exploration.Layout) (exploration.RevivalPoint, bool) {
 	for _, point := range layout.RevivalPoints {
-		if point.Automatic && (quest.Area == nil || quest.Area.Mode != mode ||
+		if point.Automatic && (quest.Area == nil || quest.Area.Mode != layout.Key ||
 			quest.Area.Bounds.ContainsPosition(point.Position.X, point.Height, point.Position.Z)) {
 			return point, true
 		}
@@ -254,7 +258,7 @@ func (s *Service) taskRevivalPoint(quest QuestDefinition, mode string) (explorat
 	return exploration.RevivalPoint{}, false
 }
 
-func (s *Service) worldRevivalDestination(ctx context.Context, tx *sql.Tx, account, owner string, world MainWorld) (revivalDestination, error) {
+func (s *Service) worldRevivalDestination(ctx context.Context, tx worldStateRows, account, owner string, world MainWorld) (revivalDestination, error) {
 	saved, err := worlds.ReadPersonal(ctx, tx, world.ID)
 	if err != nil {
 		return revivalDestination{}, err
@@ -398,8 +402,9 @@ func (s *Service) resumeDefeatedWorld(ctx context.Context, account string, save 
 		if err != nil || !dead {
 			return mode, err
 		}
-		world := MainWorld{ID: save.WorldID, Mode: save.WorldMode}
-		target, err := s.worldRevivalDestination(ctx, tx, account, account, world)
+		target, err := s.revivalDestination(ctx, tx, account, RoomObservation{
+			Mode: mode, Owner: account, WorldID: save.WorldID, Personal: true,
+		})
 		return target.mapKey, err
 	})
 }

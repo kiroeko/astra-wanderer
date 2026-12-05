@@ -34,6 +34,26 @@ func (r *QuestReward) clone() *QuestReward {
 	return &QuestReward{Items: slices.Clone(r.Items), Currencies: maps.Clone(r.Currencies), CharacterTemplate: r.CharacterTemplate}
 }
 
+func (r QuestReward) bundleWithAcquisition(character acquisitionReceipt) assets.RewardBundle {
+	reward := assets.RewardBundle{Items: r.Items, Currencies: make(assets.WalletBalances, len(r.Currencies))}
+	for key, amount := range r.Currencies {
+		reward.Currencies[key] = uint64(amount)
+	}
+	if character.Item != nil {
+		reward.Items = slices.Clone(r.Items)
+		index := slices.IndexFunc(reward.Items, func(item assets.ItemStack) bool { return item.Key == character.Item.Key })
+		if index < 0 {
+			reward.Items = append(reward.Items, *character.Item)
+		} else {
+			reward.Items[index].Quantity += character.Item.Quantity
+		}
+	}
+	if character.Points != 0 {
+		reward.Currencies[character.Currency] += uint64(character.Points)
+	}
+	return reward
+}
+
 // QuestRewardReceipt is the committed asset change shown by the client.
 type QuestRewardReceipt struct {
 	assets.Delivery
@@ -48,23 +68,29 @@ func (s *Service) grantQuestReward(ctx context.Context, tx *sql.Tx, writer asset
 	}
 	receipt := fmt.Sprintf("%s/%d", quest.Key, attempt)
 	granted := &QuestRewardReceipt{GrantedAt: time.Now().UTC()}
-	if len(quest.Reward.Currencies)+len(quest.Reward.Items) > 0 {
-		delivery, err := writer.DeliverReward(ctx, assets.GoldCurrency, "quest", receipt, quest.Reward.Currencies, quest.Reward.Items)
-		if err != nil {
-			return nil, err
-		}
-		granted.Delivery = delivery
-	}
+	var conversion acquisitionReceipt
 	if key := quest.Reward.CharacterTemplate; key != "" {
 		spec, found := s.templates.lookup(key)
 		if !found {
 			return nil, postgres.ErrInvalid
 		}
-		character, err := s.grantCharacter(ctx, tx, writer, account, "quest-character", growthReceipt(receipt, 0), spec)
+		character, err := s.recordCharacterAcquisition(ctx, tx, account, spec)
 		if err != nil {
 			return nil, err
 		}
-		granted.Character = &character
+		conversion = character
+		granted.Character = &conversion
+	}
+	reward := quest.Reward.bundleWithAcquisition(conversion)
+	if len(reward.Currencies)+len(reward.Items) > 0 {
+		delivery, err := writer.Deliver(ctx, assets.GoldCurrency, "quest", receipt, reward)
+		if err != nil {
+			return nil, err
+		}
+		granted.Delivery = delivery
+		if granted.Character != nil {
+			granted.Character.applyDelivery(delivery)
+		}
 	}
 	raw, err := json.Marshal(granted)
 	if err != nil {

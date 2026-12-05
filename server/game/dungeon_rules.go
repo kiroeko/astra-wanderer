@@ -178,6 +178,11 @@ func (d DungeonRule) Compile(layout *exploration.Layout, start PlayerStart, layo
 	if err := d.Reward.validate(); err != nil {
 		return nil, err
 	}
+	if grant := d.Reward.Grant.Item; grant.Quantity != 0 {
+		if err := start.inventoryRules().ValidateReward(assets.RewardBundle{Items: []assets.ItemStack{grant}}); err != nil {
+			return nil, fmt.Errorf("dungeon reward: %w", err)
+		}
+	}
 	if layout != nil && !layout.ValidDungeonPosition(d.Reward.Point.Position) {
 		return nil, fmt.Errorf("dungeon reward point must be in the playable area")
 	}

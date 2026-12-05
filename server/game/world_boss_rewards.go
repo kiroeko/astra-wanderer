@@ -20,6 +20,8 @@ import (
 
 var errBossRewardExpired = &httpapi.HTTPError{Status: http.StatusGone, Code: "boss_reward_expired",
 	Message: "the time to exchange this boss reward has expired"}
+var errBossRewardCost = &httpapi.HTTPError{Status: http.StatusConflict, Code: "boss_reward_cost_missing",
+	Message: "the account lacks the required items or currency"}
 
 type BossRewardStation struct {
 	ID        string                     `json:"id"`
@@ -180,6 +182,15 @@ func (s *Service) claimBossRewardTx(ctx context.Context, tx *sql.Tx, writer asse
 	}
 	if err := s.stamina.spend(ctx, tx, account, station.Reward.StaminaCost); err != nil {
 		return BossRewardStation{}, err
+	}
+	if cost := station.Reward.Cost; cost != nil {
+		spent, err := writer.Spend(ctx, assets.GoldCurrency, "boss-exchange", id, cost.Currencies, cost.Item)
+		if err != nil {
+			return BossRewardStation{}, err
+		}
+		if !spent {
+			return BossRewardStation{}, errBossRewardCost
+		}
 	}
 	items := make([]assets.ItemStack, 0, len(station.Reward.Items))
 	for _, item := range station.Reward.Items {

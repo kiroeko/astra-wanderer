@@ -28,6 +28,10 @@ type Mail struct {
 const mailLimit = 50
 const attachmentLifetime = 30 * 24 * time.Hour
 
+func permanentAttachment(category Category, rarity int) bool {
+	return category == Currency || category == Important || category.equipment() && rarity == 5
+}
+
 func (message Mail) valid() bool {
 	if message.ID <= 0 || message.SentAt.IsZero() || !validLedgerKey(message.Source, 16) || len(message.Attachments) > 128+MaxWalletCurrencies ||
 		message.ExpiresAt != nil && !message.ExpiresAt.Equal(message.SentAt.Add(attachmentLifetime)) {
@@ -46,7 +50,7 @@ func (message Mail) valid() bool {
 				return false
 			}
 		case Material, Food:
-			if message.ExpiresAt == nil || line.Quantity > MaxWalletBalance {
+			if message.ExpiresAt == nil || line.Quantity > StackLimit {
 				return false
 			}
 		case LightCone, Relic:
@@ -63,7 +67,7 @@ func (message Mail) valid() bool {
 func (w Writer) queueRewardMail(ctx context.Context, rules InventoryRules, source string, lines []Attachment) ([]Mail, error) {
 	var longTerm, temporary []Attachment
 	for _, line := range lines {
-		if line.Category == Currency || line.Category == Important || line.Category.equipment() && rules.Definition(line.Key).Rarity == 5 {
+		if permanentAttachment(line.Category, rules.Definition(line.Key).Rarity) {
 			longTerm = append(longTerm, line)
 		} else {
 			temporary = append(temporary, line)

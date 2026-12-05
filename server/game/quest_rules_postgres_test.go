@@ -19,6 +19,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
@@ -29,6 +30,171 @@ func questAttemptForTest(t *testing.T, ctx context.Context, db questRowReader, a
 		t.Fatal(err)
 	}
 	return cursor.Attempt
+}
+
+func TestPostgresBoundedWorldQuestKeepsARevivalDestination(t *testing.T) {
+	store := testStore(t)
+	s, player, save := progressionFixture(t, store)
+	ctx := t.Context()
+	finishFixtureTutorial(t, store, player.AccountID)
+	mode := save.WorldMode
+	layout := *s.layouts[mode]
+	layout.RevivalPoints = nil
+	start, err := NewPlayerStart(s.templates, player.Template, layout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spawn := layout.StartPosition()
+	quest := QuestDefinition{Key: "bounded-revival", Kind: "side", Name: "Bounded revival",
+		Entry: &QuestEntry{Trigger: questEnterOnAccept},
+		Area: &QuestArea{Mode: mode, Bounds: combat.ActivityBounds{
+			Min: combat.SpawnPosition{X: spawn.X - 300, Z: spawn.Z - 300},
+			Max: combat.SpawnPosition{X: spawn.X + 300, Z: spawn.Z + 300},
+		}},
+		Steps: []QuestStep{{Key: "arrive", Text: "Find camp", Mode: mode, Reach: &QuestReach{Position: spawn, Radius: 100}}},
+	}
+	content := append(slices.Clone(start.quests), quest)
+	if _, err := start.WithQuests(content, map[string]*exploration.Layout{mode: &layout}); err == nil ||
+		!strings.Contains(err.Error(), "bounded-revival") || !strings.Contains(err.Error(), "beacon") {
+		t.Fatalf("a restricted quest without any viable beacon passed validation: %v", err)
+	}
+	layout, err = layout.WithStartingBeacon()
+	if err != nil {
+		t.Fatal(err)
+	}
+	provided := map[string]*exploration.Layout{mode: &layout}
+	start, err = start.WithQuests(content, provided)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.quests, s.layouts = start.quests, provided
+	member := RoomObservation{ID: "home", Mode: mode, WorldID: save.WorldID, Owner: player.AccountID, Personal: true, HasActor: true,
+		Actor: combat.WithView(netcode.ActorState{ID: 1, X: spawn.X, Z: spawn.Z}, &combat.View{Health: 100})}
+	_, err = postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
+		view, policy, err := s.changeRoomQuestTx(ctx, tx, player.AccountID, "", enterQuest, member, quest, "", 0)
+		if err != nil || view.Status != "entered" || policy.Bounds == nil {
+			t.Fatalf("bounded quest was not projected: %+v %+v (%v)", view, policy, err)
+		}
+		member.Actor = combat.WithView(member.Actor, &combat.View{Health: 0})
+		target, err := s.revivalDestination(ctx, tx, player.AccountID, member)
+		if err != nil || target.mapKey != mode || target.point.SpatialPoint() != spawn {
+			t.Fatalf("active quest did not have its local beacon: %+v (%v)", target, err)
+		}
+		var dead int32
+		formation := combat.FormationAdmission{Active: player.ID, Members: []combat.FormationMember{
+			{ID: player.ID, Template: player.Template, Profile: combat.PlayerProfile{Health: &dead}},
+		}}
+		var restore combat.PlayerProfile
+		if err := s.restoreDefeatedAdmission(ctx, tx, directory.RoomView{Owner: player.AccountID, WorldID: save.WorldID,
+			CreateRoom: directory.CreateRoom{Mode: mode, Personal: true}}, player.AccountID, save, &restore, &formation); err != nil {
+			return struct{}{}, err
+		}
+		fighter := formation.Members[0].Profile
+		if restore.Spawn == nil || restore.Spawn.X != spawn.X || restore.Spawn.Z != spawn.Z ||
+			fighter.Health == nil || *fighter.Health <= 0 {
+			t.Fatalf("reentry lost the bounded task's revival: %+v %+v", restore, fighter)
+		}
+		other := layout
+		other.Key, other.Parent = "annex", mode
+		s.layouts[other.Key] = &other
+		beacon, _ := other.StartingBeacon()
+		if _, err := tx.ExecContext(ctx, `INSERT INTO player_revival_visits(world_id,account_id,map_key,point_key,visited_at)
+			VALUES($1,$2,$3,$4,statement_timestamp())`, save.WorldID, player.AccountID, other.Key, beacon.Key); err != nil {
+			return struct{}{}, err
+		}
+		if fallback, err := s.worldRevivalDestination(ctx, tx, player.AccountID, player.AccountID,
+			MainWorld{ID: save.WorldID, Mode: mode}); err != nil || fallback.mapKey != other.Key {
+			t.Fatalf("fixture does not have a more recent beacon on the other map: %+v (%v)", fallback, err)
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO player_character_vitals(character_id,health) VALUES($1,0)`, player.ID)
+		return struct{}{}, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := s.resumeDefeatedWorld(ctx, player.AccountID, save, mode)
+	if err != nil || resumed != mode {
+		t.Fatalf("signing in after defeat selected the general world beacon over the task's map: %s (%v)", resumed, err)
+	}
+}
+
+func TestPostgresQuestCharacterConversionDeliversOneReward(t *testing.T) {
+	store := testStore(t)
+	s, player, save := progressionFixture(t, store)
+	ctx := t.Context()
+	finishFixtureTutorial(t, store, player.AccountID)
+	template, _ := s.templates.lookup(player.Template)
+	quest := QuestDefinition{Key: "repeat-companion", Kind: "side", Name: "Repeat companion",
+		Entry:  &QuestEntry{Trigger: questEnterOnAccept},
+		Reward: &QuestReward{CharacterTemplate: template.Key, Items: []assets.ItemStack{{Key: "quest-ore", Quantity: 2}}},
+		Steps: []QuestStep{{Key: "arrive", Text: "Arrive at camp", Mode: save.WorldMode,
+			Reach: &QuestReach{Position: spatial.Point(save.Position), Radius: 100}}},
+	}
+	s.quests = append(s.quests, quest)
+	bag, err := assets.NewRepository(store.DB(), assets.GoldCurrency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := assets.ItemStack{Key: template.ConstellationMaterial, Quantity: assets.StackLimit}
+	if err := bag.CreditReward(ctx, player.ID, "fixture", quest.Key, nil, full); err != nil {
+		t.Fatal(err)
+	}
+	member := RoomObservation{ID: "home", WorldID: save.WorldID, Mode: save.WorldMode, Personal: true, Owner: player.AccountID,
+		HasActor: true, Actor: combat.WithView(netcode.ActorState{ID: 1, X: save.Position.X, Y: save.Position.Y, Z: save.Position.Z},
+			&combat.View{Health: 100})}
+	run := func(action questAction, attempt int64) QuestView {
+		t.Helper()
+		result, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (QuestView, error) {
+			view, _, err := s.changeRoomQuestTx(ctx, tx, player.AccountID, "arrive", action, member, quest, "", attempt)
+			return view, err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	start := run(enterQuest, 0)
+	complete := run(completeQuestStep, start.Attempt)
+	receipt := complete.RewardReceipt
+	if receipt == nil || receipt.Character == nil || receipt.Character.CopiesReceived != 2 || len(receipt.Items) != 0 ||
+		len(receipt.Mail) != 1 || len(receipt.Mail[0].Attachments) != 2 {
+		t.Fatalf("quest split the converted and authored assets: %+v", receipt)
+	}
+	if replay := run(completeQuestStep, start.Attempt); !reflect.DeepEqual(replay.RewardReceipt, receipt) {
+		t.Fatalf("replaying the quest changed its combined receipt: %+v", replay.RewardReceipt)
+	}
+	if quantity, err := assets.ReadItemQuantity(ctx, store.DB(), player.ID, "quest-ore"); err != nil || quantity != 0 {
+		t.Fatalf("a mailed quest reward also entered stock: %d (%v)", quantity, err)
+	}
+	overflow := s.growth.DuplicateOverflow
+	if err := bag.CreditReward(ctx, player.ID, "fixture", "full-draws", nil,
+		assets.ItemStack{Key: overflow.DrawItem, Quantity: assets.StackLimit}); err != nil {
+		t.Fatal(err)
+	}
+	for copy := int64(3); copy <= 8; copy++ {
+		quest.Key = fmt.Sprintf("repeat-companion-%d", copy)
+		s.quests = append(s.quests, quest)
+		joined := run(enterQuest, 0)
+		completed := run(completeQuestStep, joined.Attempt)
+		reward := completed.RewardReceipt
+		if reward == nil || reward.Character == nil || reward.Character.CopiesReceived != copy || len(reward.Items) != 0 {
+			t.Fatalf("copy %d did not convert into one mailed reward: %+v", copy, reward)
+		}
+		if copy == 8 {
+			if len(reward.Mail) != 2 {
+				t.Fatalf("the draw refund and points were not separated by attachment expiry: %+v", reward)
+			}
+			temporary, permanent := reward.Mail[0], reward.Mail[1]
+			if temporary.ExpiresAt == nil {
+				temporary, permanent = permanent, temporary
+			}
+			if temporary.ExpiresAt == nil || permanent.ExpiresAt != nil || len(permanent.Attachments) != 1 ||
+				permanent.Attachments[0].Key != overflow.Currency || permanent.Attachments[0].Quantity != uint64(overflow.Points) ||
+				len(temporary.Attachments) != 2 {
+				t.Fatalf("draw refund and points did not follow the common attachment rules: %+v", reward)
+			}
+		}
+	}
 }
 
 func TestPostgresQuestMainExplicitRestart(t *testing.T) {

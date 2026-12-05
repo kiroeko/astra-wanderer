@@ -275,19 +275,16 @@ func (s *Service) pickUp(ctx context.Context, place lootLocation, dropID string)
 }
 
 func claimLoot(ctx context.Context, tx *sql.Tx, place lootLocation, profile characters.Profile, dropID string) (PickupReceipt, error) {
-	progress, err := readProgress(profile)
-	if err != nil {
-		return PickupReceipt{}, err
-	}
-	receipt := PickupReceipt{Loot: Loot{ID: dropID}, Progress: progress}
+	receipt := PickupReceipt{Loot: Loot{ID: dropID}}
 	var claimed bool
 	var expiresAt time.Time
-	err = tx.QueryRowContext(ctx, `SELECT d.room_id, position_x, position_z, item_key, quantity,
+	err := tx.QueryRowContext(ctx, `SELECT d.room_id, position_x, position_z, item_key, quantity,
 			defeat_epoch::text, defeat_tick::text, guard_actor, position_y, space_id, claimed_at IS NOT NULL,
-			expires_at FROM exploration_drops d WHERE d.id = $6 AND `+lootSourceFilter+` FOR UPDATE`,
+			expires_at, COALESCE(level_after,0), COALESCE(experience_after,0)
+			FROM exploration_drops d WHERE d.id = $6 AND `+lootSourceFilter+` FOR UPDATE`,
 		place.room, place.mapKey, place.worldID, profile.ID, strconv.FormatUint(place.epoch, 10), dropID).Scan(&receipt.SourceRoom, &receipt.Position.X, &receipt.Position.Z,
 		&receipt.Item.Key, &receipt.Item.Quantity, &receipt.RoomEpoch, &receipt.DefeatTick, &receipt.GuardActor,
-		&receipt.Height, &receipt.Space, &claimed, &expiresAt)
+		&receipt.Height, &receipt.Space, &claimed, &expiresAt, &receipt.Progress.Level, &receipt.Progress.Experience)
 	if postgres.IsMissing(err) {
 		return PickupReceipt{}, postgres.ErrNotFound
 	}
@@ -301,6 +298,10 @@ func claimLoot(ctx context.Context, tx *sql.Tx, place lootLocation, profile char
 	if !now.Before(expiresAt) {
 		return PickupReceipt{}, errLootExpired
 	}
+	receipt.Progress, err = readProgress(profile)
+	if err != nil {
+		return PickupReceipt{}, err
+	}
 	return settlePickup(ctx, tx, profile, receipt)
 }
 
@@ -308,7 +309,8 @@ func settlePickup(ctx context.Context, tx *sql.Tx, character characters.Profile,
 	if err := awardExplorationItem(ctx, tx, character.ID, "loot", receipt.ID, receipt.Item); err != nil {
 		return PickupReceipt{}, err
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE exploration_drops SET claimed_at = statement_timestamp() WHERE id = $1`, receipt.ID)
+	_, err := tx.ExecContext(ctx, `UPDATE exploration_drops SET claimed_at=statement_timestamp(),
+		level_after=$2,experience_after=$3 WHERE id=$1`, receipt.ID, receipt.Progress.Level, receipt.Progress.Experience)
 	return receipt, err
 }
 

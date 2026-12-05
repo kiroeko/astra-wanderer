@@ -125,8 +125,12 @@ func (s *Service) PreparePlayerAdmission(ctx context.Context, room directory.Roo
 			spawn = step.Reach.Position
 		} else if step.Interaction != nil {
 			spawn = step.Interaction.Position
-		} else if layout := s.layouts[room.Mode]; layout != nil {
-			spawn = spatial.Point(mapStart(layout))
+		} else {
+			point, found := s.taskRevivalPoint(quest, room.Mode)
+			if !found {
+				return nil, errQuestActivity
+			}
+			spawn = point.SpatialPoint()
 		}
 		if !policy.Bounds.ContainsPosition(spawn.X, spawn.Y, spawn.Z) || !s.layouts[room.Mode].ValidDungeonPosition(spawn) {
 			return nil, errQuestActivity

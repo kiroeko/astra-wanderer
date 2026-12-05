@@ -51,13 +51,15 @@ CREATE TABLE player_world_visit_moves (
     character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
     source JSONB NOT NULL CHECK (jsonb_typeof(source)='object'),
     target_world VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
+    redirected_from VARCHAR(64) COLLATE "C",
     target JSONB NOT NULL CHECK (jsonb_typeof(target)='object'),
     own_return BOOLEAN NOT NULL DEFAULT FALSE,
     released BOOLEAN NOT NULL DEFAULT FALSE,
     arrived BOOLEAN NOT NULL DEFAULT FALSE,
     grant_data JSONB CHECK (grant_data IS NULL OR jsonb_typeof(grant_data)='object'),
     next_attempt TIMESTAMPTZ(6) NOT NULL DEFAULT clock_timestamp(),
-    expires_at TIMESTAMPTZ(6) NOT NULL DEFAULT (clock_timestamp()+interval '90 seconds')
+    expires_at TIMESTAMPTZ(6) NOT NULL DEFAULT (clock_timestamp()+interval '90 seconds'),
+    CHECK (redirected_from IS NULL OR (released AND own_return AND redirected_from<>target_world))
 );
 CREATE INDEX player_world_visit_moves_pending ON player_world_visit_moves(next_attempt) WHERE grant_data IS NULL;
 
@@ -415,6 +417,10 @@ CREATE TABLE exploration_drops (
     guard_actor BIGINT NOT NULL DEFAULT 0 CHECK (guard_actor BETWEEN 0 AND 4294967295),
     expires_at TIMESTAMPTZ(6) NOT NULL,
     claimed_at TIMESTAMPTZ(6) NULL,
+    level_after INTEGER CHECK (level_after > 0),
+    experience_after BIGINT CHECK (experience_after >= 0),
+    CHECK ((claimed_at IS NULL AND level_after IS NULL AND experience_after IS NULL)
+        OR (claimed_at IS NOT NULL AND level_after IS NOT NULL AND experience_after IS NOT NULL)),
     FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
 );
 CREATE INDEX exploration_room_drops ON exploration_drops (room_id, character_id, claimed_at, expires_at);
@@ -511,11 +517,9 @@ CREATE TABLE exploration_encounter_awards (
     map_key VARCHAR(64) COLLATE "C" NOT NULL,
     encounter_key VARCHAR(64) COLLATE "C" NOT NULL,
     character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
-    item_key VARCHAR(64) COLLATE "C" NOT NULL,
-    quantity BIGINT NOT NULL CHECK (quantity > 0),
     delivery JSONB NOT NULL CHECK (jsonb_typeof(delivery)='object'),
     FOREIGN KEY (world_id,map_key,encounter_key) REFERENCES exploration_encounter_completions(world_id,map_key,encounter_key) ON DELETE CASCADE,
-    UNIQUE (world_id,map_key,encounter_key,character_id,item_key)
+    UNIQUE (world_id,map_key,encounter_key,character_id)
 );
 CREATE INDEX exploration_encounter_awards_character ON exploration_encounter_awards (character_id);
 

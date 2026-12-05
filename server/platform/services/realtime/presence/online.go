@@ -15,10 +15,11 @@ func Renew(ctx context.Context, db interface {
 	return err
 }
 
-func Online(ctx context.Context, db interface {
+// Playing requires a live seat projected by a room authority.
+func Playing(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, account string) (bool, error) {
 	var active bool
-	err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM online_game_presence WHERE account_id=$1)", account).Scan(&active)
+	err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM online_game_presence WHERE account_id=$1 AND in_game)", account).Scan(&active)
 	return active, err
 }

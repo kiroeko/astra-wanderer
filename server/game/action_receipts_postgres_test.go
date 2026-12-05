@@ -62,10 +62,10 @@ func (f *receiptWorld) UpdatePublicMemberWorld(ctx context.Context, _ string, ca
 	}, mutate)
 }
 
-func (f *receiptWorld) UpdateEditableMemberWorld(ctx context.Context, _ string, _ backend.Identity, _ string,
-	mutate func(*sql.Tx, worlds.Snapshot, RoomObservation) (json.RawMessage, error)) error {
+func (f *receiptWorld) UpdatePersonalMemberWorld(ctx context.Context, _ string, _ backend.Identity, _ string,
+	mutate func(*sql.Tx, worlds.Snapshot, RoomObservation, worlds.MemberAccess) (json.RawMessage, error)) error {
 	return f.update(ctx, nil, func(tx *sql.Tx, world worlds.Snapshot) (json.RawMessage, error) {
-		return mutate(tx, world, f.member)
+		return mutate(tx, world, f.member, worlds.MemberAccess{CanEdit: true})
 	})
 }
 
@@ -161,7 +161,7 @@ func TestPostgresGameplayReceiptsRollBackAndReplay(t *testing.T) {
 			Mode: layout.Key, Personal: true, WorldID: world.ID,
 			HasActor: true, Actor: combat.WithView(netcode.ActorState{ID: 1}, &combat.View{Health: 100}),
 		}}
-		service := Service{Store: store, EditableWorld: room, layouts: map[string]*exploration.Layout{layout.Key: layout}}
+		service := Service{Store: store, PersonalWorld: room, layouts: map[string]*exploration.Layout{layout.Key: layout}}
 		key := rand.Text()
 		activate := func(object string) (WorldObjectReceipt, error) {
 			return service.activateWorldObject(ctx, "expedition-room", caller, character.ID, object, key)

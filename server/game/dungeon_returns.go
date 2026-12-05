@@ -40,6 +40,21 @@ func (s *Service) readDungeonReturn(ctx context.Context, room string, caller ide
 	return receipt, err
 }
 
+func (s *Service) RebindGameDeviceTx(ctx context.Context, tx *sql.Tx, account, previous, next string) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE dungeon_entry_worlds SET session_id=$3
+		WHERE account_id=$1 AND session_id=$2`, account, previous, next); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE dungeon_returns SET session_id=$3,next_attempt=statement_timestamp()
+		WHERE account_id=$1 AND session_id=$2 AND completed_at IS NULL`, account, previous, next); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE player_world_visit_moves SET session_id=$3,next_attempt=statement_timestamp()
+		WHERE account_id=$1 AND session_id=$2 AND NOT arrived AND grant_data IS NULL`,
+		account, previous, next)
+	return err
+}
+
 // Commit the return before removing the seat. A different room host can
 // finish an admitted return if the original authority expires.
 func (s *Service) stageDungeonReturn(ctx context.Context, room string, caller identity.Identity, character string,
@@ -158,6 +173,9 @@ func (s *Service) admitDungeonReturn(ctx context.Context, receipt dungeonReturn,
 		if err != nil {
 			return admission.Grant{}, err
 		}
+	}
+	if receipt.Owner != caller.ID {
+		return s.ResumeVisitAt(ctx, caller, receipt.Character, receipt.World, receipt.Landing.Mode, receipt.Landing.Position)
 	}
 	return s.VisitSavedWorldAt(ctx, caller, receipt.Character, receipt.World, receipt.Landing.Mode, receipt.Landing.Position)
 }

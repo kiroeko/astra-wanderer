@@ -1,0 +1,14 @@
+{
+  "format_version": 1,
+  "database": {
+    "host": "127.0.0.1",
+    "port": 5432,
+    "name": "astra",
+    "user": "astra",
+    "ssl_mode": "disable"
+  },
+  "gameplay": {
+    "starting_world": "expedition",
+    "enabled_modes": ["expedition", "forest-chamber", "forest-trial"]
+  }
+}

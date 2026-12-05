@@ -23,6 +23,8 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 	place := lootLocation{room: "boss-room-" + owner.ID, mapKey: save.WorldMode, worldID: save.WorldID, epoch: 42}
 	rules := exploration.Layout{Key: place.mapKey, BossRewards: []exploration.BossRewardRule{{
 		Guard: 1, Radius: 1000, StaminaCost: 40,
+		Cost: &exploration.BossRewardCost{Item: assets.ItemStack{Key: "boss-token", Quantity: 1},
+			Currencies: assets.WalletAmounts{"boss-credit": 4}},
 		Items: []exploration.Drop{{Item: "boss-material", Quantity: 2}, {Item: "boss-relic", Quantity: 1}},
 	}}}
 	kill := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
@@ -83,6 +85,12 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 		t.Fatalf("insufficient stamina gave a reward: %v", err)
 	}
 	adjust(owner.AccountID, 300)
+	if _, err := claim(place, owner.AccountID); !errors.Is(err, errBossRewardCost) {
+		t.Fatalf("claim ignored the configured item and currency cost: %v", err)
+	}
+	if stamina, _, err := readStamina(ctx, store.DB(), owner.AccountID, false); err != nil || stamina.Balance != 300 {
+		t.Fatalf("failed asset debit also charged stamina: %+v (%v)", stamina, err)
+	}
 	bag, err := assets.NewRepository(store.DB(), assets.GoldCurrency)
 	if err != nil {
 		t.Fatal(err)
@@ -90,6 +98,12 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 	full := assets.ItemStack{Key: "boss-relic", Quantity: assets.StackLimit}
 	if err := bag.CreditReward(ctx, owner.ID, "test", "fill-bag", nil, full); err != nil {
 		t.Fatal(err)
+	}
+	for _, character := range []string{owner.ID, visitor.ID} {
+		if err := bag.CreditReward(ctx, character, "test", "fund-boss", rewards.Bosses[0].Reward.Cost.Currencies,
+			rewards.Bosses[0].Reward.Cost.Item); err != nil {
+			t.Fatal(err)
+		}
 	}
 	first, err := claim(reopened, owner.AccountID)
 	second, retry := claim(reopened, owner.AccountID)
@@ -103,6 +117,12 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 	}
 	if stamina, _, err := readStamina(ctx, store.DB(), owner.AccountID, false); err != nil || stamina.Balance != 260 {
 		t.Fatalf("claim did not debit exactly once: %+v (%v)", stamina, err)
+	}
+	if wallet, err := assets.ReadWallet(ctx, store.DB(), owner.ID); err != nil || wallet["boss-credit"] != 0 {
+		t.Fatalf("claim left the configured currency cost uncharged: %+v (%v)", wallet, err)
+	}
+	if quantity, err := assets.ReadItemQuantity(ctx, store.DB(), owner.ID, "boss-token"); err != nil || quantity != 0 {
+		t.Fatalf("claim left the exchange token uncharged: %d (%v)", quantity, err)
 	}
 	if _, err := claim(place, visitor.AccountID); err != nil {
 		t.Fatalf("present non-contributor was excluded: %v", err)
@@ -133,5 +153,23 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 	id = claimedID
 	if replay, err := claim(place, owner.AccountID); err != nil || replay.ClaimedAt == nil || !replay.ClaimedAt.Equal(*first.ClaimedAt) {
 		t.Fatalf("expiry maintenance erased a completed receipt: %+v (%v)", replay, err)
+	}
+	for _, cost := range []int64{0, 40} {
+		adjust(visitor.AccountID, 125)
+		rewards.Tick++
+		id = rewards.DefeatKey(combat.FirstGuardActor)
+		rewards.Bosses[0].Reward.Cost = nil
+		rewards.Bosses[0].Reward.StaminaCost = cost
+		if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
+			return struct{}{}, stageBossRewards(ctx, tx, rewards)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if station, err := claim(place, visitor.AccountID); err != nil || station.Delivery == nil {
+			t.Fatalf("claim with stamina cost %d required another asset: %+v (%v)", cost, station, err)
+		}
+		if stamina, _, err := readStamina(ctx, store.DB(), visitor.AccountID, false); err != nil || stamina.Balance != 125-cost {
+			t.Fatalf("claim with stamina cost %d charged the wrong amount: %+v (%v)", cost, stamina, err)
+		}
 	}
 }

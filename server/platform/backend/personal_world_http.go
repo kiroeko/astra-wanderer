@@ -91,7 +91,7 @@ func (r *Rooms) openOwnedWorld(ctx context.Context, user Identity, character Cha
 	if err != nil {
 		return admission.Grant{}, err
 	}
-	return r.joinPersonalWorld(ctx, world, user, character, "", mapKey, nil)
+	return r.joinPersonalWorld(ctx, world, user, character, "", mapKey, nil, false)
 }
 
 // OpenOwnedWorldMap resumes a trusted gameplay checkpoint on a secondary map.
@@ -135,13 +135,24 @@ func (r *Rooms) VisitSavedWorld(ctx context.Context, user Identity, characterKey
 		return admission.Grant{}, err
 	}
 	character.roomAccess = roomAccessFor(user)
-	return r.joinPersonalWorld(ctx, world, user, character, "", mapKey, nil)
+	return r.joinPersonalWorld(ctx, world, user, character, "", mapKey, nil, false)
 }
 
 // VisitSavedWorldAt uses a placement selected by game rules. Client-facing
 // reservation routes have no authority to supply this position.
 func (r *Rooms) VisitSavedWorldAt(ctx context.Context, user Identity, characterKey, worldID, mapKey string,
 	position worlds.PersonalPosition) (admission.Grant, error) {
+	return r.visitSavedWorldAt(ctx, user, characterKey, worldID, mapKey, position, false)
+}
+
+// ResumeVisitAt is for an activity that has reauthorized the member's previous visit.
+func (r *Rooms) ResumeVisitAt(ctx context.Context, user Identity, characterKey, worldID, mapKey string,
+	position worlds.PersonalPosition) (admission.Grant, error) {
+	return r.visitSavedWorldAt(ctx, user, characterKey, worldID, mapKey, position, true)
+}
+
+func (r *Rooms) visitSavedWorldAt(ctx context.Context, user Identity, characterKey, worldID, mapKey string,
+	position worlds.PersonalPosition, continuing bool) (admission.Grant, error) {
 	world, err := r.store.readPersonalWorld(ctx, worldID)
 	if err != nil {
 		return admission.Grant{}, err
@@ -154,7 +165,7 @@ func (r *Rooms) VisitSavedWorldAt(ctx context.Context, user Identity, characterK
 	if mapKey == world.Mode {
 		mapKey = ""
 	}
-	return r.joinPersonalWorld(ctx, world, user, character, "", mapKey, &position)
+	return r.joinPersonalWorld(ctx, world, user, character, "", mapKey, &position, continuing)
 }
 
 func (r *Rooms) DepartEnteredWorld(ctx context.Context, user Identity, character string, seat admission.WorldSeat) error {
@@ -196,12 +207,12 @@ func (a *API) joinPersonalWorld(w http.ResponseWriter, r *http.Request, user Ide
 	if a.worldVisitApproved != nil && oldRoom == "" && world.Owner != user.ID {
 		return ErrForbidden
 	}
-	grant, err := a.rooms.joinPersonalWorld(r.Context(), world, user, character, oldRoom, "", nil)
+	grant, err := a.rooms.joinPersonalWorld(r.Context(), world, user, character, oldRoom, "", nil, false)
 	return Respond(w, grant, err)
 }
 
 func (r *Rooms) joinPersonalWorld(ctx context.Context, world PersonalWorld, user Identity, character Character,
-	oldRoom, mapKey string, position *worlds.PersonalPosition) (admission.Grant, error) {
+	oldRoom, mapKey string, position *worlds.PersonalPosition, continuing bool) (admission.Grant, error) {
 	mode := r.modes[world.Mode]
 	if !mode.PersonalWorld || mode.Parent != "" {
 		return admission.Grant{}, ErrNotFound
@@ -214,6 +225,15 @@ func (r *Rooms) joinPersonalWorld(ctx context.Context, world PersonalWorld, user
 			return admission.Grant{}, err
 		}
 		mapKey = membership.MapKey
+		if mode.RecoverPersonalLanding != nil {
+			recoveryMap, point, err := mode.RecoverPersonalLanding(ctx, world.ID, world.Owner, user.ID)
+			if err != nil {
+				return admission.Grant{}, err
+			}
+			if recoveryMap != "" {
+				mapKey, position = recoveryMap, point
+			}
+		}
 	}
 	if mapKey == world.Mode {
 		mapKey = ""
@@ -226,11 +246,20 @@ func (r *Rooms) joinPersonalWorld(ctx context.Context, world PersonalWorld, user
 		}
 	}
 	scope := destinationMode.visitScope()
+	if oldRoom != "" && world.Owner != user.ID && scope != membership.MapKey {
+		return admission.Grant{}, ErrForbidden
+	}
 	if scope == "" && world.Owner != user.ID && !world.VisitsOpen && oldRoom == "" {
 		return admission.Grant{}, admission.ErrVisitsClosed
 	}
 	if destinationMode.RequireOnlineOwnerForVisitors && world.Owner != user.ID {
-		if err := admission.RequireOnlineOwner(ctx, r.store.db, world.Owner); err != nil {
+		switch {
+		case oldRoom != "" || continuing:
+			err = admission.RequireOwnerForContinuingVisit(ctx, r.store.db, world.ID, world.Owner)
+		default:
+			err = admission.RequireOnlineOwner(ctx, r.store.db, world.Owner)
+		}
+		if err != nil {
 			return admission.Grant{}, err
 		}
 	}
@@ -271,6 +300,7 @@ func (r *Rooms) joinPersonalWorld(ctx context.Context, world PersonalWorld, user
 		}
 	}
 	membership.Position = position
+	membership.Continued = continuing
 	grants, err := r.reserveHostedPersonal(ctx, view, []Character{character}, nil, &membership.personalReservation)
 	if err != nil {
 		return admission.Grant{}, personalRecoveryError(err, oldRoom)

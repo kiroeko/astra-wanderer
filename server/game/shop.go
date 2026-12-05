@@ -52,16 +52,16 @@ func (start PlayerStart) WithShop(offers []ShopOffer) (PlayerStart, error) {
 	for _, offer := range offers {
 		if !keys.Valid(offer.Key, 64) || seen[offer.Key] || strings.TrimSpace(offer.Name) != offer.Name ||
 			!utf8.ValidString(offer.Name) || offer.Name == "" || utf8.RuneCountInString(offer.Name) > 64 ||
-			!assets.ValidCurrency(offer.Currency) || offer.Price == 0 || !offer.Reward.Valid() ||
+			!assets.ValidCurrency(offer.Currency) || offer.Price == 0 ||
 			offer.StartsAt != nil && offer.StartsAt.IsZero() || offer.EndsAt != nil && offer.EndsAt.IsZero() ||
 			offer.StartsAt != nil && offer.EndsAt != nil && !offer.StartsAt.Before(*offer.EndsAt) {
 			return PlayerStart{}, fmt.Errorf("invalid shop offer %q", offer.Key)
 		}
+		if err := inventory.ValidateReward(offer.Reward); err != nil {
+			return PlayerStart{}, fmt.Errorf("invalid shop offer %q: %w", offer.Key, err)
+		}
 		for _, item := range offer.Reward.Items {
 			definition := inventory.Definition(item.Key)
-			if definition.GrantDisabled {
-				return PlayerStart{}, fmt.Errorf("shop offer %q rewards unavailable item %q", offer.Key, item.Key)
-			}
 			if definition.Category == assets.Important {
 				return PlayerStart{}, fmt.Errorf("shop offer %q rewards unique important item %q", offer.Key, item.Key)
 			}

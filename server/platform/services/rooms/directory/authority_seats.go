@@ -104,11 +104,13 @@ type PersonalVisit struct {
 	World, Token, Room, Map string
 }
 
-const personalVisitRecoveryGrace = `INTERVAL '75 seconds'`
+// PersonalVisitRecoveryGrace is the PostgreSQL interval shared by seat
+// recovery and the admission check for a visit retained by a lost host.
+const PersonalVisitRecoveryGrace = `INTERVAL '75 seconds'`
 
 const guestHostRecoveryOpen = `(COALESCE(m.recover_until>statement_timestamp(),FALSE) OR EXISTS (
 	SELECT 1 FROM room_hosts h WHERE h.id=m.host_id AND h.incarnation=m.host_incarnation
-	AND h.lease_until+` + personalVisitRecoveryGrace + `>statement_timestamp()))`
+	AND h.lease_until+` + PersonalVisitRecoveryGrace + `>statement_timestamp()))`
 
 // ReadPersonalVisitForRecovery looks up a bound visit even when a different
 // survivor already opened the world and the old directory seats are gone.

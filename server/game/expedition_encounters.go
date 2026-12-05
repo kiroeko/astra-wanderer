@@ -240,8 +240,8 @@ func commitCriticalEncounters(ctx context.Context, tx *sql.Tx, saved worlds.Snap
 			return err
 		}
 		for _, encounter := range completedNow {
-			for _, reward := range encounter.Rewards.Drops {
-				if err := awardCriticalEncounter(ctx, tx, writers.For(reward.Character), saved.ID, mapKey, encounter.Key, reward); err != nil {
+			for _, reward := range directGuardGrants(encounter.Rewards.Drops) {
+				if err := awardCriticalEncounter(ctx, tx, writers.For(reward.character), saved.ID, mapKey, encounter.Key, reward); err != nil {
 					return err
 				}
 			}
@@ -261,9 +261,8 @@ func commitCriticalEncounters(ctx context.Context, tx *sql.Tx, saved worlds.Snap
 	return worlds.StateError(err)
 }
 
-func awardCriticalEncounter(ctx context.Context, tx *sql.Tx, writer assets.Writer, world, mapKey, encounter string, reward exploration.PersonalDrop) error {
-	item := assets.ItemStack{Key: reward.Reward.Item, Quantity: reward.Reward.Quantity}
-	delivery, err := writer.DeliverReward(ctx, assets.GoldCurrency, "encounter", reward.ID, nil, []assets.ItemStack{item})
+func awardCriticalEncounter(ctx context.Context, tx *sql.Tx, writer assets.Writer, world, mapKey, encounter string, reward directGuardGrant) error {
+	delivery, err := writer.DeliverReward(ctx, assets.GoldCurrency, "encounter", reward.receipt, nil, reward.items)
 	if err != nil {
 		return err
 	}
@@ -271,8 +270,8 @@ func awardCriticalEncounter(ctx context.Context, tx *sql.Tx, writer assets.Write
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO exploration_encounter_awards (id,world_id,map_key,encounter_key,character_id,item_key,quantity,delivery)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb)`, reward.ID, world, mapKey, encounter, reward.Character, item.Key, item.Quantity, raw)
+	_, err = tx.ExecContext(ctx, `INSERT INTO exploration_encounter_awards (id,world_id,map_key,encounter_key,character_id,delivery)
+		VALUES($1,$2,$3,$4,$5,$6::jsonb)`, reward.receipt, world, mapKey, encounter, reward.character, raw)
 	return err
 }
 

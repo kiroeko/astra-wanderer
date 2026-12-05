@@ -209,6 +209,9 @@ func makeExperienceChange(materials []ExperienceMaterialSpec, amount int64) []as
 			counts[0] %= value / unit
 		}
 	}
+	if slices.ContainsFunc(counts, func(count int64) bool { return count > assets.StackLimit }) {
+		counts = boundedExperienceChange(coins, best, assets.StackLimit)
+	}
 	var result []assets.ItemStack
 	for i, count := range counts {
 		if count != 0 {
@@ -216,6 +219,90 @@ func makeExperienceChange(materials []ExperienceMaterialSpec, amount int64) []as
 		}
 	}
 	return result
+}
+
+type changeDenomination struct {
+	value    int64
+	limit    int64
+	capacity int64
+	divisor  int64
+	first    int
+	end      int
+}
+
+// boundedExperienceChange searches below the unbounded optimum. The capacity
+// and greatest common divisor of the remaining denominations bound each branch.
+func boundedExperienceChange(coins []ExperienceMaterialSpec, amount, stackLimit int64) []int64 {
+	var denominations []changeDenomination
+	var capacity, divisor int64
+	for first := 0; first < len(coins); {
+		end := first + 1
+		value := coins[first].Experience
+		for end < len(coins) && coins[end].Experience == value {
+			end++
+		}
+		limit := int64(end-first) * stackLimit
+		capacity += value * limit
+		divisor = changeGCD(divisor, value)
+		denominations = append(denominations, changeDenomination{value, limit, capacity, divisor, first, end})
+		first = end
+	}
+	amount = min(capacity, amount)
+	amount -= amount % divisor
+	current := make([]int64, len(denominations))
+	best := make([]int64, len(denominations))
+	var credited int64
+	var search func(int, int64)
+	search = func(i int, remaining int64) {
+		used := amount - remaining
+		coin := denominations[i]
+		maxChange := min(coin.capacity, remaining-remaining%coin.divisor)
+		if used+maxChange <= credited {
+			return
+		}
+		if maxChange == coin.capacity {
+			for j := 0; j <= i; j++ {
+				current[j] = denominations[j].limit
+			}
+			credited = used + maxChange
+			copy(best, current)
+			return
+		}
+		if i == 0 {
+			current[0] = maxChange / coin.value
+			credited = used + maxChange
+			copy(best, current)
+			return
+		}
+		for count := min(coin.limit, remaining/coin.value); count >= 0; count-- {
+			next := remaining - count*coin.value
+			if amount-next+denominations[i-1].capacity <= credited {
+				break
+			}
+			current[i] = count
+			search(i-1, next)
+			if credited == used+maxChange {
+				return
+			}
+		}
+	}
+	search(len(denominations)-1, amount)
+	counts := make([]int64, len(coins))
+	for i, coin := range denominations {
+		count := best[i]
+		for j := coin.first; j < coin.end; j++ {
+			counts[j] = min(count, stackLimit)
+			count -= counts[j]
+		}
+	}
+	return counts
+}
+
+func changeGCD(first, second int64) int64 {
+	for second != 0 {
+		first, second = second, first%second
+	}
+	return first
 }
 
 func validateExperienceMaterials(materials []ExperienceMaterialSpec) error {

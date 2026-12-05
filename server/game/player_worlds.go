@@ -3,6 +3,7 @@ package game
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
@@ -22,6 +23,11 @@ type MainWorld struct {
 	SafePosition worlds.PersonalPosition `json:"safe_position"`
 	RevivalMap   string                  `json:"revival_map,omitempty"`
 	RevivalPoint string                  `json:"revival_point,omitempty"`
+}
+
+type worldStateRows interface {
+	worldStateReader
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
 const ownerSafePointJoin = ` JOIN player_world_safe_points safe ON safe.world_id=w.id AND safe.account_id=w.owner_id`
@@ -110,11 +116,8 @@ func (s *Service) inMainWorldMap(root, mode string) bool {
 }
 
 func (s *Service) safeWorldLanding(ctx context.Context, db worldStateReader, world MainWorld) (QuestLanding, error) {
-	if s.inMainWorldMap(world.Mode, world.SafeMap) {
-		clear, err := s.worldLandingClear(ctx, db, world.ID, world.SafeMap, world.SafePosition)
-		if err != nil || clear {
-			return QuestLanding{Mode: world.SafeMap, Position: world.SafePosition}, err
-		}
+	if landing, clear, err := s.savedWorldLanding(ctx, db, world); err != nil || clear {
+		return landing, err
 	}
 	if s.inMainWorldMap(world.Mode, world.RevivalMap) {
 		if point, found := s.layouts[world.RevivalMap].Revival(world.RevivalPoint); found {
@@ -131,21 +134,49 @@ func (s *Service) safeWorldLanding(ctx context.Context, db worldStateReader, wor
 	return QuestLanding{}, postgres.ErrNotFound
 }
 
-func (s *Service) personalSafeLanding(ctx context.Context, db worldStateReader, world, owner, account string) (QuestLanding, error) {
+func (s *Service) savedWorldLanding(ctx context.Context, db worldStateReader, world MainWorld) (QuestLanding, bool, error) {
+	if !s.inMainWorldMap(world.Mode, world.SafeMap) {
+		return QuestLanding{}, false, nil
+	}
+	clear, err := s.worldLandingClear(ctx, db, world.ID, world.SafeMap, world.SafePosition)
+	return QuestLanding{Mode: world.SafeMap, Position: world.SafePosition}, clear, err
+}
+
+func (s *Service) personalSafeLanding(ctx context.Context, db worldStateRows, world, owner, account string) (QuestLanding, error) {
 	home, err := readMainWorld(ctx, db, owner, world)
 	if err != nil {
 		return QuestLanding{}, err
 	}
 	if account != owner {
 		home.SafeMap, home.SafePosition = "", worlds.PersonalPosition{}
-		home.RevivalMap, home.RevivalPoint = "", ""
 		err := db.QueryRowContext(ctx, `SELECT map_key,x,y,z FROM player_world_safe_points WHERE world_id=$1 AND account_id=$2`,
 			world, account).Scan(&home.SafeMap, &home.SafePosition.X, &home.SafePosition.Y, &home.SafePosition.Z)
 		if err != nil && !postgres.IsMissing(err) {
 			return QuestLanding{}, err
 		}
 	}
-	return s.safeWorldLanding(ctx, db, home)
+	if landing, clear, err := s.savedWorldLanding(ctx, db, home); err != nil || clear {
+		return landing, err
+	}
+	target, err := s.worldRevivalDestination(ctx, db, account, owner, home)
+	if errors.Is(err, postgres.ErrNotFound) && s.layouts[home.Mode] != nil {
+		return QuestLanding{Mode: home.Mode, Position: mapStart(s.layouts[home.Mode])}, nil
+	}
+	if err != nil {
+		return QuestLanding{}, err
+	}
+	return QuestLanding{Mode: target.mapKey, Position: worlds.PersonalPosition(target.point.SpatialPoint())}, nil
+}
+
+func (s *Service) RecoverPersonalLanding(ctx context.Context, world, owner, account string) (string, *worlds.PersonalPosition, error) {
+	landing, err := s.personalSafeLanding(ctx, s.Store.DB(), world, owner, account)
+	if postgres.IsMissing(err) {
+		return "", nil, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	return landing.Mode, &landing.Position, nil
 }
 
 func mapStart(layout *exploration.Layout) worlds.PersonalPosition {

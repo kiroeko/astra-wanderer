@@ -199,7 +199,7 @@ func TestPostgresRetiredSettlementRetriesWhenDeletionStartsDuringRecipientQuery(
 			(SELECT count(*) FROM exploration_drops WHERE world_id=$1),
 			(SELECT count(*) FROM exploration_drops WHERE world_id=$1 AND id=$5 AND quantity=$6),
 			(SELECT count(*) FROM exploration_encounter_awards r JOIN asset_ledger l ON l.receipt_id=r.id AND l.character_id=r.character_id
-				AND l.source='encounter' AND r.quantity=l.item_delta WHERE r.world_id=$1 AND r.id=$7),
+				AND l.source='encounter' AND (r.delivery#>>'{items,0,quantity}')::bigint=l.item_delta WHERE r.world_id=$1 AND r.id=$7),
 			(SELECT cardinality(pending_ordered_ticks) FROM room_result_retirements WHERE room_id=$2)
 			FROM world_states WHERE id=$1`, source.World, source.Room, mapKey, encounterKey,
 			ordinary.Drops[0].ID, reward.Quantity, bossRewards.Drops[0].ID).

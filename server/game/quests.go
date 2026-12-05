@@ -14,6 +14,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
 // QuestDefinition describes content and participation rules. Each accepted
@@ -284,6 +285,11 @@ func (start PlayerStart) WithQuests(content []QuestDefinition, layouts map[strin
 		if quest.Reward != nil && !quest.Reward.valid() {
 			return PlayerStart{}, fmt.Errorf("quest %q has an invalid reward", quest.Key)
 		}
+		if quest.Reward != nil && len(quest.Reward.Items) != 0 {
+			if err := inventory.ValidateReward(assets.RewardBundle{Items: quest.Reward.Items}); err != nil {
+				return PlayerStart{}, fmt.Errorf("quest %q reward: %w", quest.Key, err)
+			}
+		}
 		if quest.Requirements != nil && (quest.AutoAccept || !quest.Requirements.valid()) {
 			return PlayerStart{}, fmt.Errorf("quest %q has invalid unlock requirements", quest.Key)
 		}
@@ -296,10 +302,7 @@ func (start PlayerStart) WithQuests(content []QuestDefinition, layouts map[strin
 				return PlayerStart{}, fmt.Errorf("quest %q needs a distinct top-level room variant", quest.Key)
 			}
 			variants[quest.RoomVariant] = true
-			if !slices.ContainsFunc(layout.RevivalPoints, func(point exploration.RevivalPoint) bool {
-				return point.Automatic && (quest.Area == nil || quest.Area.Mode != layout.Key ||
-					quest.Area.Bounds.ContainsPosition(point.Position.X, point.Height, point.Position.Z))
-			}) {
+			if _, found := questRevivalBeacon(*quest, layout); !found {
 				return PlayerStart{}, fmt.Errorf("quest %q requires a system-unlocked revival beacon in %q", quest.Key, layout.Key)
 			}
 		}
@@ -351,6 +354,11 @@ func (start PlayerStart) WithQuests(content []QuestDefinition, layouts map[strin
 				kinds > 1 || kinds == 0 && len(step.RequiredItems) == 0 || len(step.GuardSpawns) != 0 && step.Defeats == 0 ||
 				!validQuestStepItems(step.RequiredItems, inventory) {
 				return PlayerStart{}, fmt.Errorf("quest %q has an invalid step %q", quest.Key, step.Key)
+			}
+			if !quest.Required && quest.RoomVariant != step.Mode && questUsesLocalRevival(*quest, step.Mode) {
+				if _, found := questRevivalBeacon(*quest, layout); !found {
+					return PlayerStart{}, fmt.Errorf("quest %q requires a system-unlocked revival beacon in the playable area of %q", quest.Key, step.Mode)
+				}
 			}
 			steps[step.Key] = true
 			if staged && (quest.RoomVariant == "" || quest.Dungeon != nil || !validGuardSpawnFilter(layout, step.StageGuards) ||

@@ -42,6 +42,10 @@ func (quest QuestDefinition) entryTrigger() string {
 	return questEnterManual
 }
 
+func (quest QuestDefinition) acceptsInLiveWorld() bool {
+	return !quest.Required && quest.entryTrigger() == questEnterOnAccept && quest.RoomVariant == "" && quest.restrictsActivity()
+}
+
 func (quest QuestDefinition) validateEntry(layouts map[string]*exploration.Layout) error {
 	trigger := quest.entryTrigger()
 	if quest.Kind == "main" && !quest.Required && trigger != questEnterInteract {

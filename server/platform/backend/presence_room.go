@@ -10,10 +10,10 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/realtime/presence"
 )
 
-// RunRoomFriendPresence publishes only connected seats for games that opted
-// into the live-seat friend policy. Each host publishes its own observations.
+// RunRoomFriendPresence publishes connected seats for friend lists and visits.
+// Each host publishes its own observations.
 func (a *API) RunRoomFriendPresence(ctx context.Context) {
-	if !a.friends.RequireLiveSeat || a.rooms.network == nil {
+	if a.rooms.network == nil || !a.friends.RequireLiveSeat && !a.rooms.watchesVisitorOwnerPresence() {
 		return
 	}
 	job := maintenanceJob{failure: "Room friend presence delayed", run: a.rooms.refreshFriendPresence, level: slog.LevelWarn}

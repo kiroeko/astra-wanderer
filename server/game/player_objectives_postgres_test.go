@@ -136,7 +136,7 @@ func TestPostgresStableDefeatAndPassiveObjectives(t *testing.T) {
 		return setQuestParticipation(ctx, tx, owner.AccountID, puzzle.Key, true)
 	})
 	worldRoom := &receiptWorld{store: store, id: save.WorldID, member: member}
-	s.EditableWorld = worldRoom
+	s.PersonalWorld = worldRoom
 	activate := func(key string) {
 		t.Helper()
 		object, found := layout.WorldObject(key)

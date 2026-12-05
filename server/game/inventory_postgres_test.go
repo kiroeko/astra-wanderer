@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -247,25 +248,35 @@ func TestPostgresSharedBackpackAndMail(t *testing.T) {
 		t.Fatalf("incorrect final bag: %+v", final)
 	}
 	operator := rand.Text()
-	grant := func(input assets.Grant) (assets.GrantReceipt, error) {
+	grant := func(key string, input assets.Grant) (assets.GrantReceipt, error) {
 		return postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (assets.GrantReceipt, error) {
 			writer, err := lockPlayerBackpack(ctx, tx, owner.AccountID)
 			if err != nil {
 				return assets.GrantReceipt{}, err
 			}
-			receipt, _, err := writer.PostGrant(ctx, assets.GoldCurrency, operator, "compensation", input)
+			receipt, _, err := writer.PostGrant(ctx, assets.GoldCurrency, operator, key, input)
 			return receipt, err
 		})
 	}
 	input := assets.Grant{Currencies: assets.WalletAmounts{"compensation": 5}, Reason: "Compensation fixture", ByMail: true}
-	firstGrant, err := grant(input)
-	secondGrant, again := grant(input)
+	firstGrant, err := grant("compensation", input)
+	secondGrant, again := grant("compensation", input)
 	if err != nil || again != nil || firstGrant.Delivery == nil || len(firstGrant.Delivery.Mail) != 1 || !reflect.DeepEqual(firstGrant, secondGrant) ||
 		assertBag(owner.AccountID).Currencies["compensation"] != 0 {
 		t.Fatalf("mailed compensation entered the bag or changed on retry: %+v %+v (%v %v)", firstGrant, secondGrant, err, again)
 	}
 	input.ByMail = false
-	if _, err := grant(input); err != assets.ErrReceiptConflict {
+	if _, err := grant("compensation", input); err != assets.ErrReceiptConflict {
 		t.Fatalf("grant retry changed its delivery method: %v", err)
+	}
+	input = assets.Grant{Item: assets.ItemStack{Key: "stack-limit-test", Quantity: assets.StackLimit + 1}, Reason: "Stack limit", ByMail: true}
+	if _, err := grant("oversized", input); !errors.Is(err, assets.ErrInvalid) {
+		t.Fatalf("the operator queued an attachment that could never be claimed: %v", err)
+	}
+	input.Item.Quantity = assets.StackLimit
+	limit, err := grant("oversized", input)
+	if err != nil || limit.Delivery == nil || len(limit.Delivery.Mail) != 1 || len(limit.Delivery.Mail[0].Attachments) != 1 ||
+		limit.Delivery.Mail[0].Attachments[0].Quantity != assets.StackLimit {
+		t.Fatalf("a valid boundary grant could not reuse the uncommitted request: %+v (%v)", limit, err)
 	}
 }

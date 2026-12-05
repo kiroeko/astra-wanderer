@@ -206,6 +206,7 @@ type personalReservation struct {
 	WorldID     string                   `json:"world_id"`
 	Token       string                   `json:"token"`
 	RecoverFrom string                   `json:"recover_from,omitempty"`
+	Continued   bool                     `json:"continued,omitempty"`
 	MapKey      string                   `json:"map_key,omitempty"`
 	Position    *worlds.PersonalPosition `json:"position,omitempty"`
 }
@@ -262,12 +263,13 @@ func (r *Rooms) recordPersonalReservation(ctx context.Context, room string, proo
 	}
 	query := `UPDATE personal_world_memberships m SET
 		previous_room_id=CASE WHEN $5<>'' THEN $5 WHEN m.room_id<>$4 THEN '' ELSE m.previous_room_id END,
-		room_id=$4,host_id=$6,host_incarnation=$7,recover_until=NULL,updated_at=statement_timestamp()
+		room_id=$4,host_id=$6,host_incarnation=$7,
+		recover_until=CASE WHEN $5<>'' THEN m.recover_until END,updated_at=statement_timestamp()
 		FROM world_states w WHERE m.character_id=$1 AND m.world_id=$2 AND m.token=$3 AND m.session_id=$8
 			AND w.id=m.world_id AND m.visit_map=$9 AND ($5='' OR m.room_id=$5 OR m.previous_room_id=$5)
 			AND EXISTS (SELECT 1 FROM authorized_personal_world_memberships v WHERE v.character_id=m.character_id)`
 	if onlineOwner != "" {
-		query += ` AND EXISTS (SELECT 1 FROM online_game_presence p WHERE p.account_id=w.owner_id)`
+		query += ` AND EXISTS (SELECT 1 FROM online_game_presence p WHERE p.account_id=w.owner_id AND p.in_game)`
 	}
 	result, err := r.store.db.ExecContext(ctx, query,
 		character.ID, proof.WorldID, proof.Token, room, proof.RecoverFrom, r.node.ID, generation,

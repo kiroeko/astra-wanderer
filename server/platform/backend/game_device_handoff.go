@@ -55,6 +55,11 @@ func (a *API) loginGameDevice(ctx context.Context, input sessions.PasswordLogin)
 						if err := directory.RebindDeviceSeatsTx(ctx, tx, user.ID, previous, issued.SessionID, generation, hash); err != nil {
 							return Session{}, err
 						}
+						if a.rebindGameDeviceTx != nil {
+							if err := a.rebindGameDeviceTx(ctx, tx, user.ID, previous, issued.SessionID); err != nil {
+								return Session{}, err
+							}
+						}
 						if held.Session == previous {
 							handoff = &sessions.RoomHandoff{Room: held.Room, Character: held.Character, ResumeToken: secret}
 						}

@@ -27,6 +27,17 @@ type SaveSlotList struct {
 }
 
 func (a *API) builtinOperations() []Operation {
+	var operations []Operation
+	if !a.disableAccountSaveSlots {
+		operations = append(operations, a.saveSlotsOperation())
+	}
+	if !a.disableCharacterCreation {
+		operations = append(operations, a.createCharacterOperation())
+	}
+	return operations
+}
+
+func (a *API) saveSlotsOperation() Operation {
 	listSaveSlots := NewOperation(OperationDefinition{
 		ID: "save_slots.list", Summary: "列出账号的存档槽和版本",
 		InputSchema: json.RawMessage(EmptyOperationSchema), OperatorPermission: "storage.read", TargetAccount: true,
@@ -35,6 +46,10 @@ func (a *API) builtinOperations() []Operation {
 		return SaveSlotList{Slots: slots}, err
 	})
 	listSaveSlots.method, listSaveSlots.path = http.MethodGet, "/v1/save-slots"
+	return listSaveSlots
+}
+
+func (a *API) createCharacterOperation() Operation {
 	templateKeys := slices.Sorted(maps.Keys(a.templates))
 	example := templateKeys[0]
 	for _, key := range templateKeys {
@@ -59,8 +74,5 @@ func (a *API) builtinOperations() []Operation {
 		return a.store.CreateCharacter(ctx, caller.SubjectAccountID, input.Name, template.Key, template.Initial)
 	})
 	createCharacter.method, createCharacter.path, createCharacter.status = http.MethodPost, "/v1/characters", http.StatusCreated
-	if a.disableAccountSaveSlots {
-		return []Operation{createCharacter}
-	}
-	return []Operation{listSaveSlots, createCharacter}
+	return createCharacter
 }

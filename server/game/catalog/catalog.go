@@ -102,6 +102,9 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	if err != nil {
 		return nil, fmt.Errorf("gameplay.profiles: %w", err)
 	}
+	if err := start.ValidateAcquisitionInventory(templates, growth.DuplicateOverflow); err != nil {
+		return nil, fmt.Errorf("gameplay.character_templates: %w", err)
+	}
 	start, err = start.WithAffinityUnlocks(templates)
 	if err != nil {
 		return nil, fmt.Errorf("gameplay.character_templates: %w", err)
@@ -249,7 +252,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			} else if layout.EncounterScaling != nil {
 				return nil, fmt.Errorf("map %q cannot use world combat scaling outside a permanent exploration map with guards", layout.Key)
 			}
-			if err := validateGroundInventory(declaration.layout, inventoryRules); err != nil {
+			if err := validateMapInventory(declaration.layout, inventoryRules); err != nil {
 				return nil, err
 			}
 			if layout.Spatial != nil && len(layout.WorldObjects) != 0 && (!defined || !policy.RecordChanges) {
