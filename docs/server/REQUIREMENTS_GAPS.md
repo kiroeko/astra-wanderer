@@ -1,6 +1,66 @@
 # 玩法需求与服务端实现差异
 
-审查以 `2c23947` 为基线，从已确认的玩法规则逐条核对服务端入口、房间权限、持久化和结算。下面先记录修复行为与回归证据，随后保留基线发现和原验收条件，便于定位对应规则。首发和后续开放条件沿用各模块的需求。[玩法需求索引](../requirements/README.md) · [共用玩法规则](../requirements/COMMON_RULES.md) · [原清单验收记录](REVIEW_ACCEPTANCE.md)
+复审以 `0a922a6` 为基线，从现行的玩法需求核对服务端入口、房间权限、持久化和结算。最新复审和规则归纳列在前面，随后保留 `2c23947` 基线的 15 项差异及其修复证据。首发和后续开放条件沿用各模块的需求。[玩法需求索引](../requirements/README.md) · [共用玩法规则](../requirements/COMMON_RULES.md) · [原清单验收记录](REVIEW_ACCEPTANCE.md)
+
+## 第二轮复审
+
+### 16 取得秘境回程或来访票后，入场前换设备会丢失交接
+
+**已用真实 PostgreSQL、GNS 和实际 HTTP 入口复现两条路径。** 访客在好友世界进入单人秘境，正常离场取得回好友世界的票。房主仍在游戏内，访客还没有用票入场便确认换设备。新会话调用接管入口和重试原离场均返回 HTTP 404，「开始游戏」回到自己的世界。另一次在申请获批并拿到入场票后、实际进好友世界前换设备，接管入口和「当前来访」也都返回 404。已有挑战中换设备、回程票尚未签发两项回归，这次覆盖签发后到实际入场之间的窗口。[设备接管规则](../requirements/ACCOUNTS.md#双设备接管) · [秘境回程规则](../requirements/COMMON_RULES.md#目标世界和落点) · [回程会话绑定与完成时间](../../server/game/dungeon_returns.go#L43) · [实时接管条件](../../server/platform/core/netcode/room_device_handoff.go#L16)
+
+回程写入 `completed_at` 的时机是目标房签发入场票。设备接管只接续还未写入该时间的回程。目标房可能已有预留席位，但实时接管要求本人已经入场。来访同样在签发入场票后停止重新绑定会话，且此时还没有记录玩家抵达。[回程票签发](../../server/game/dungeon_returns.go#L113) · [来访票签发与接续](../../server/game/world_visit_moves.go#L223) · [设备接管选席](../../server/platform/services/rooms/directory/device_handoff.go#L15)
+
+验收覆盖来源已离场、目标已签发票据、本人已入场三个阶段。在每个阶段确认第二台设备接管。新会话用当前权限接续同一次交接，保留原回程与有效的个人落点，旧会话无法继续使用原票，全程至多一个有效席位。来访权限在交接中失效时，使用该次交接规定的回退位置。[原回程回归](../../server/game/native/dungeon_lifecycle_windows_test.go) · [原来访回归](../../server/game/native/world_visit_moves_windows_test.go)
+
+### 17 满级经验折算绕过整份直发规则
+
+**已用 PostgreSQL 分别复现任务交付和宝箱开启。** 玩家已达 60 级，同时获得经验和一件材料，材料对应的堆叠已达 999。两条路径都将经验折成 25 单位货币直接进余额，只发一封材料邮件。本次奖励应在折算后合并判断容量，装不下时按附件期限分封。[满级经验折算](../requirements/PROGRESSION.md#玩家等级与经验) · [整份直发约定](../requirements/INVENTORY.md#物品发放与现场获取) · [经验折算](../../server/game/player_world_level.go#L233) · [任务交付](../../server/game/quest_http.go#L465) · [宝箱结算](../../server/game/exploration_collections.go#L290)
+
+验收覆盖正好满级、跨过满级和已满级。先完成经验及重复角色折算，再决定整份道具和货币入包或按期限分封。进度、领取资格与回执随奖励在同一事务确认。失败回滚、同键重试和领附件时分别核对余额、堆叠和门槛进度。[既有重复角色回归](../../server/game/quest_rules_postgres_test.go#L121) · [附件回归](../../server/game/inventory_postgres_test.go)
+
+### 18 同一世界的机关共用一个存档上限
+
+**已用 `check-config` 复现。** 在拓宽的样例主地图中，将新增机关分散到不同区块。增加 256 个时校验通过，增加 2,200 个时报告 `exceeds the 16384-byte object save budget`，服务启动前即被拒绝。加载器把主地图及其附属地图的机关键合计进一份世界存档预算。同步已经按区域索引，存档仍按整世界估算。这会在扩充地图内容时阻止部署。[世界持久化规则](../requirements/WORLDS.md#持久与临时世界) · [区块索引与存档预算](../../server/game/exploration/world_objects.go#L126) · [物件保存格式](../../server/game/exploration/world_objects.go#L203) · [启动校验](../../server/game/exploration/layout.go#L507)
+
+验收以至少 3,000 个分布在多张地图和多个区域的机关为例，核对启动、跨区激活、重开后的原状态以及重复操作的唯一奖励。持久状态可以按世界、地图、机关键或所属分区写入。每个区域的同步容量、访问范围及存档修订继续独立校验。这里的 3,000 是容量回归样例，具体地图的密度由场景配置决定。[世界变更事务](../../server/game/world_objects.go) · [三维驻留与投影](../network/WORLD_RESIDENCY.md)
+
+### 19 技能成长配置与房间可用动作没有对齐
+
+**已用当前发布配置及 `check-config` 复现。** 使用现有普攻和两种远程技能的结构可以通过。将普通攻击配置为远程动作后，模板校验拒绝，原因是普攻硬绑定近战动作。保持现有普攻，再为角色启用第三个已有的远程动作，场景校验以每角色最多两个远程动作拒绝。反过来，把主动技能的动作号设成该角色可入场地图里均没有定义的 `250`，配置通过。开场后的动作注册只取地图已定义的近战和投射物动作，技能可出现在成长面板上却没有可执行的战斗效果。[三条技能线](../requirements/CHARACTERS.md#探索技能和战斗技能) · [技能模板及地图校验](../../server/game/growth_skills.go#L32) · [普攻绑定](../../server/game/growth_skills.go#L85) · [远程数量与预算](../../server/game/exploration/ranged_skills.go#L40) · [三维房间动作注册](../../server/game/native/spatial_expedition.go#L124)
+
+验收先把普攻、主动技能和大招定义成角色的三个位置，每个位置明确绑定可执行的技能效果与成长。开服校验可入场角色的三招在对应场景都有定义，缺失时指出角色、技能与地图。用全远程和混合角色跑真实房间，核对三个输入都能释放、单独冷却并应用各自成长。容量按配置允许的最大同时在空数量和消息成本校验，继续覆盖短冷却、多人同时出招和跨区飞行。[投射物并发预估](../../server/game/exploration/ranged_skills.go#L130) · [现有投射物回归](../../server/game/native/expedition_projectiles_test.go)
+
+### 发行配置与验收
+
+当前发布模板仍开放 `expedition`、`forest-chamber` 和 `forest-trial`，三者使用平面场景。已用发布模板实际登入并进入主地图、附属地图及秘境。三维玩法另有真实房间联测。发行时需用三维首发地图及对应秘境替换模板内容，并在八人真客户端和目标网络上验收同图跨区、战斗、重连及结算。[首发需求](../requirements/README.md) · [发布模板](../../server/configs/config.launch.json#L10) · [场景目录](../../server/game/exploration/layouts.json) · [模板联测](../../server/game/native/launch_config_windows_test.go) · [发行验收](FIRST_RELEASE.md#发行验收)
+
+### 模块复验记录
+
+服务端及平台的 `go test ./...` 通过。用隔离的 PostgreSQL 19 空库执行 `go -C server test -count=1 -json ./game`，79 项通过，零跳过，掉落并发批次跑 8 轮。平台另跑 14 项真实 PostgreSQL 用例，包括自助与运营删号、清理遇到活跃房间、资料写入、好友解除后的来访撤权及资产回滚。原生组实际通过 25 项顶层用例，其中 18 项使用 PostgreSQL 和 GNS，7 项覆盖共享战斗模拟和投射物。前述第 16—19 项由另外的隔离复现确认。[PostgreSQL 验收入口](../../server/scripts/test_postgresql.py) · [GNS 测试目录](../../server/game/native/)
+
+| 模块 | 本轮覆盖的正常流程和边界 | 代表性回归 |
+| --- | --- | --- |
+| [账号](../requirements/ACCOUNTS.md)、[存档](../requirements/PLAYER_SAVE.md)、[资料卡](../requirements/PLAYER_PROFILE.md)、[好友](../requirements/FRIENDS.md) | 运营开通、初始化唯一存档与主角、原席换设备、强停后续接、资料展示及改名、好友权限撤销、删号冷却与跨宿主清理。入场票已签发但本人未抵达的交接见 16。 | `TestPostgresTrialAccountAccess`、`TestPostgresGameDeviceTakeoverSurvivesHostLoss`、`TestPostgresPublicPlayerProfileAndRenamePolicy`、`TestPostgresFriendAccessAndPlayPresence`、`TestPostgresSelfDeletionCooldownAndCancellation` |
+| [玩家与世界等级](../requirements/PROGRESSION.md)、[角色](../requirements/CHARACTERS.md)、[装备](../requirements/EQUIPMENT.md)、[编队](../requirements/FORMATIONS.md) | 玩家等级突破、世界档位和参战人数锁定、角色成长和重复获取、技能条件和好感、穿戴中装备的养成消耗、角色配装共享与八套编队。满级经验进入奖励时见 17。 | `TestPostgresWorldLevelUnlockAndAdjustment`、`TestPostgresWorldCombatLocksRankAndPartyPerEncounter`、`TestPostgresCharacterAffinityUsesKillRosterAndSurvivesArchive`、`TestPostgresCharacterSkillsSpendConfirmedMaterialsAndAffectOnlyTheirAction`、`TestPostgresCharacterEquipmentIsSharedByFormations`、`TestPostgresSavedFormationLimit` |
+| [实时战斗](../requirements/COMBAT.md)、[阵亡与复活](../requirements/REVIVAL.md) | 权威蓄力档位和冷却、受击中断、事故落点与 20% 生命值、访客的个人信标和跨图落点、新手教程全灭后重进。技能绑定的配置边界见 19。 | `TestSpatialHoldTiersUseReleasePoseAndSharedCooldown`、`TestSpatialChargeInterruptionAndResistance`、`TestPostgresSpatialAccidentAndTimedRevival`、`TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps`、`TestPostgresTutorialReentryRevivesAtHiddenStart` |
+| [世界](../requirements/WORLDS.md)、[来访](../requirements/WORLD_VISITS.md)、[世界奖励](../requirements/EXPLORATION_REWARDS.md)、[家园](../requirements/HOME.md) | 主附地图、好友直入、批准来访、房主短断和离开、恢复各自安全点、机关交互与房主奖励、采集、掉落过期与防重领、Boss 资格及兑换。家园用启用配置核对访问、布置及家具赠送。机关大地图容量见 18。 | `TestPostgresWorldVisitApprovalMovesAcrossHostsAndPreservesOrigin`、`TestPostgresRecoverVisitedWorldUsesEachPlayersSafePoint`、`TestPostgresProductionWorldLifecycles`、`TestPostgresGroundDropsReopenWithWorldAndMap`、`TestPostgresWorldBossLocksRosterAndRedeemsAtomically` |
+| [任务](../requirements/QUESTS.md)、[秘境](../requirements/DUNGEONS.md)、[成就与通行证目标](../requirements/OBJECTIVES.md) | 限制区、主线重开和支线对话续接、任务投影补投、活动截止时有效票、单人和组队、取消准备、通关资格、试用角色、回程及领奖额度。成就和计数器覆盖来源、重复投递及领取回滚。 | `TestPostgresQuestMainExplicitRestart`、`TestPostgresQuestRoomProjectionRecoversAfterInterruptedDelivery`、`TestPostgresSpatialDungeonEntryAndClear`、`TestPostgresDungeonPartyAdmissionAndReturn`、`TestPostgresDungeonStoryUnlockTrialAndQuota`、`TestPostgresDungeonRewardsUseCompletionRoster`、`TestPostgresAchievementClaimsAreAtomicAndReplayable`、`TestPostgresStableDefeatAndPassiveObjectives` |
+| [背包](../requirements/INVENTORY.md)、[邮件](../requirements/MAIL.md)、[体力](../requirements/STAMINA.md)、[商城](../requirements/SHOP.md) | 背包容量和唯一物品、整封领取和期限分封、无法领取的附件校验、体力按时间恢复与消费幂等、商城扣款和发奖同进退。 | `TestPostgresSharedBackpackAndMail`、`TestStaminaRegenerationUsesElapsedTimeAndPhaseBoundaries`、`TestPostgresStaminaRestorationOnlyConsumesOnce`、`TestPostgresShopUsesExactBalanceAndAtomicReceipt` |
+
+另构建当前托管网络测试程序，尝试三项旧联测。跨区追击的启动夹具写了当前配置读取器拒绝的 `null`，在临时夹具中省略空字段后又触发 19 的每角色远程动作上限。八人接管和双人共享机关夹具都在房主实际进场前申请来访，触发 `world_visits_closed`。三项均未执行到玩法断言。家园的可选 Godot 子用例未运行。现有三项产品决定仍见[待确认的规则](#待确认的规则)。[追击夹具](../../server/game/native/expedition_seam_windows_test.go#L121) · [八人联测程序](../../client/network/Astra.Network.Tests/PersonalWorldRecoveryChecks.cs#L35) · [双人机关联测程序](../../client/network/Astra.Network.Tests/PersonalPuzzleChecks.cs#L25)
+
+## 可合并的四条共用规则
+
+这是从当前需求和差异提炼出的设计建议。可以把共同判定写在共用玩法规则里，各模块只维护自己的配置、例外与验收场景。[现行共用玩法规则](../requirements/COMMON_RULES.md)
+
+| 共用规则 | 统一回答的问题 | 可以合并的具体规则 |
+| --- | --- | --- |
+| **归属决定保存位置和寿命。** | 这份状态是谁的，场景关闭或换宿主后应当保留多久？ | 账号保存长期成长、背包、解锁和已领奖记录。各角色实例保存装备与自身状态。世界按地图和物件保存变化。任务专属状态随任务保存，普通秘境战斗及试用状态随本趟清理。个人安全点按玩家与世界保存。区域订阅和模拟驻留分别从这些状态决定读取、发送和计算范围。 |
+| **当前阶段和身份决定能做什么。** | 这个人处于哪个阶段，此刻有权执行哪个动作？ | 任务接取、参与和完成各有权限。秘境准备、锁队加载、挑战、领奖和关场各自规定能改队、离场或兑换的条件。来访档位由来访对象、是否审批和房主是否须在场三个条件表达。移动交接分别记来源已离场、目标已签票和本人已入场。 |
+| **关键事件固定当时的依据。** | 按什么时点取参与者、坐标和配置，后来的变化能影响哪一步？ | 首次命中固定遭遇强度，击杀或通关固定领奖名单与期限，出发时记来源和候选落点。续接同一次交接时保留原记录，再核对当前目标权限和落点可用性。角色切换变更操控对象，正在结算的战斗沿用原施放者与原受击者。 |
+| **一次操作完整结算并留下回执。** | 什么内容一起成功，重试时返回什么？ | 经验溢出、重复角色等转换先算出最终内容。扣费、发奖、次数、任务及存档变化随同一操作提交。直发奖励按整份判断容量，地面拾取或采集装不下时保留原机会。成功回执可重读，房间投影按已提交的记录补投。 |
+
+现有来访档位可保留为预设。例如主世界好友直入和家园好友开放都以好友为对象、免审批，房主是否须在场由预设决定。新入场检查当前档位，已入场者按本次来访期限和资格续接。回程可共用一张判定表，由「离场原因、原场景、当前资格」决定目标、落点和保留状态。发奖可共用一套交付规则，由「资格时点、每人完整内容、交付方式」决定物品怎样到手。各领域继续维护自己的条件和事务入口。[现行来访档位](../requirements/WORLD_VISITS.md) · [现行回程表](../requirements/COMMON_RULES.md#目标世界和落点) · [现行奖励规则](../requirements/COMMON_RULES.md#领奖资格与结算)
 
 ## 修复与验收记录
 
