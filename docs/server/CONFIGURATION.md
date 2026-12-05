@@ -249,7 +249,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 地图的 `world_objects` 可以通过 `interaction` 允许 `owner`、`editors` 或当前来访成员 `members` 操作，省略时允许 `editors`。配置 `player_xp` 时，`reward_to` 选择经验归实际操作者 `actor` 或房主 `owner`。省略时经验归操作者。[机关规则](../../server/game/exploration/world_objects.go)
 
-`initial` 是创角时写入的实例初始存档。启动校验和入房读取使用同一份等级、经验、成长、位置和战斗属性定义，自定义字段随实例保留。省略的战斗属性使用大厅、成长计算和模拟共用的玩法默认值，显式填写的 `0` 按该属性允许的取值处理。投射物授权始终按实例的模板键从服务器模板读取。[角色模板](../../server/game/template.go)
+`initial` 是创角时写入的实例初始存档。启动校验和入房读取使用同一份等级、经验、成长、位置和战斗属性定义，自定义字段随实例保留。省略的战斗属性使用大厅、成长计算和模拟共用的玩法默认值，显式填写的 `0` 按该属性允许的取值处理。投射物授权始终按实例的模板键从服务器模板读取。[角色模板](../../server/game/roles/templates.go)
 
 角色模板的 `element` 是战斗攻击附加属性，支持 `ice`、`fire`、`lightning` 和 `wind`。`path` 是策划定义的命途键。穿戴光锥要求光锥配置的 `path` 与角色一致。
 

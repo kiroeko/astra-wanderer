@@ -20,6 +20,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/formations"
+	"github.com/kiroeko/astra-wanderer/server/game/progression"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
@@ -106,7 +107,7 @@ func TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	giveFixtureVisitAccess(t, ctx, store, game.DefaultPlayerProgressRules().ExperienceThresholds[4], owner.ID, visitor.ID)
+	giveFixtureVisitAccess(t, ctx, store, progression.DefaultRules().ExperienceThresholds[4], owner.ID, visitor.ID)
 	ownerInput := map[string]string{"character_id": ownerSave.ProtagonistID}
 	visitorInput := map[string]string{"character_id": visitorSave.ProtagonistID}
 	var ownerWorld struct{ Grant admission.Grant }

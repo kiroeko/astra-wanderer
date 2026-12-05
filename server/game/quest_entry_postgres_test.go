@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -37,10 +38,10 @@ func TestPostgresQuestEntryUsesCommittedRoomPosition(t *testing.T) {
 	}
 	for i := range s.quests {
 		if s.quests[i].Key == "private-test" {
-			s.quests[i].Entry = &QuestEntry{Trigger: questEnterInteract, Location: &QuestEntryLocation{
+			s.quests[i].Entry = &quests.Entry{Trigger: quests.EnterInteract, Location: &quests.EntryLocation{
 				Mode: initial.WorldMode, Position: initial.Position, Interaction: "dream-guide", Radius: 500,
 			}}
-			if err := s.quests[i].validateEntry(s.layouts); err != nil {
+			if err := s.quests[i].ValidateEntry(s.layouts); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -54,7 +55,7 @@ func TestPostgresQuestEntryUsesCommittedRoomPosition(t *testing.T) {
 		req := httptest.NewRequestWithContext(ctx, http.MethodPut, "/", nil)
 		req.SetPathValue("quest", quest)
 		response := httptest.NewRecorder()
-		var view QuestView
+		var view quests.View
 		if err := s.changeQuestAcceptance(response, req, session.Identity); err != nil ||
 			json.NewDecoder(response.Body).Decode(&view) != nil || view.Status != want {
 			t.Fatalf("accept %s should return %s: %s / %v", quest, want, response.Body, err)
@@ -63,7 +64,7 @@ func TestPostgresQuestEntryUsesCommittedRoomPosition(t *testing.T) {
 	accept("local-patrol", "entered")
 	accept("npc-test", "accepted")
 	accept("private-test", "accepted")
-	cursor, err := readQuestCursor(ctx, store.DB(), character.AccountID, "private-test")
+	cursor, err := quests.ReadCursor(ctx, store.DB(), character.AccountID, "private-test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +79,7 @@ func TestPostgresQuestEntryUsesCommittedRoomPosition(t *testing.T) {
 	s.OpenActivityRoom = func(_ context.Context, _ identity.Identity, _, mode string, _ json.RawMessage) (admission.Grant, error) {
 		return admission.Grant{Room: directory.RoomView{CreateRoom: directory.CreateRoom{Mode: mode}}}, nil
 	}
-	tryWorld(errQuestEntry)
+	tryWorld(quests.ErrEntry)
 	act := func(action questAction, key string, want error) {
 		t.Helper()
 		body, err := json.Marshal(map[string]any{"character_id": character.ID, "interaction_key": key, "attempt": cursor.Attempt})
@@ -92,9 +93,9 @@ func TestPostgresQuestEntryUsesCommittedRoomPosition(t *testing.T) {
 			t.Fatalf("room quest action %d with interaction %q: %v, want %v", action, key, err, want)
 		}
 	}
-	act(enterQuest, "dream-guide", errQuestEntry)
+	act(enterQuest, "dream-guide", quests.ErrEntry)
 	room.member.Actor.X = initial.Position.X
-	act(enterQuest, "wrong-guide", errQuestEntry)
+	act(enterQuest, "wrong-guide", quests.ErrEntry)
 	act(enterQuest, "dream-guide", nil)
 	tryWorld(nil)
 	variant := directory.RoomView{Owner: character.AccountID, CreateRoom: directory.CreateRoom{Mode: "skyway", Unlisted: true}}
@@ -105,7 +106,7 @@ func TestPostgresQuestEntryUsesCommittedRoomPosition(t *testing.T) {
 	}
 	tryWorld(nil)
 	act(exitQuest, "", nil)
-	tryWorld(errQuestEntry)
+	tryWorld(quests.ErrEntry)
 }
 
 type questEntryTestRoom struct {

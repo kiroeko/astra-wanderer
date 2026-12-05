@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
 	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
@@ -35,25 +36,7 @@ type DungeonSlot struct {
 	Trial     string `json:"trial,omitempty"`
 }
 
-func (l *DungeonLineup) trial(key string) (DungeonTrial, bool) {
-	if l != nil {
-		for _, trial := range l.Trials {
-			if trial.Key == key {
-				return trial, true
-			}
-		}
-	}
-	return DungeonTrial{}, false
-}
-
-func (l *DungeonLineup) lockedTrial(index int) string {
-	if l == nil || index >= len(l.LockedSlots) {
-		return ""
-	}
-	return l.LockedSlots[index]
-}
-
-func dungeonSlots(ctx context.Context, db worldStateReader, rule *DungeonLineup, account string, selection *DungeonSelection) ([]DungeonSlot, error) {
+func dungeonSlots(ctx context.Context, db worldStateReader, rule *dungeons.Lineup, account string, selection *DungeonSelection) ([]DungeonSlot, error) {
 	if selection == nil {
 		selection = &DungeonSelection{}
 	}
@@ -61,8 +44,8 @@ func dungeonSlots(ctx context.Context, db worldStateReader, rule *DungeonLineup,
 		return nil, postgres.ErrInvalid
 	}
 	var editable int
-	for index := range rule.size() {
-		if rule.lockedTrial(index) == "" {
+	for index := range rule.Size() {
+		if rule.LockedTrial(index) == "" {
 			editable++
 		}
 	}
@@ -85,9 +68,9 @@ func dungeonSlots(ctx context.Context, db worldStateReader, rule *DungeonLineup,
 	if len(picks) > editable {
 		return nil, postgres.ErrInvalid
 	}
-	result := make([]DungeonSlot, 0, rule.size())
-	for index := range rule.size() {
-		if trial := rule.lockedTrial(index); trial != "" {
+	result := make([]DungeonSlot, 0, rule.Size())
+	for index := range rule.Size() {
+		if trial := rule.LockedTrial(index); trial != "" {
 			result = append(result, DungeonSlot{Trial: trial})
 		} else if len(picks) != 0 {
 			result = append(result, picks[0])
@@ -158,11 +141,11 @@ func (s *Service) resolveDungeonFormation(ctx context.Context, db worldStateRead
 			return combat.FormationAdmission{}, postgres.ErrInvalid
 		}
 		if slot.Trial != "" {
-			trial, found := rule.trial(slot.Trial)
+			trial, found := rule.Trial(slot.Trial)
 			if !found {
 				return combat.FormationAdmission{}, postgres.ErrInvalid
 			}
-			trialProfile, err := trial.profile()
+			trialProfile, err := trial.CombatProfile()
 			if err != nil {
 				return combat.FormationAdmission{}, err
 			}
@@ -204,7 +187,7 @@ func (s *Service) prepareDungeonFormation(ctx context.Context, db dungeonReader,
 		if member.Trial {
 			continue
 		}
-		health, err := readFormationHealth(ctx, db, account, member.ID)
+		health, err := combat.ReadHealth(ctx, db, account, member.ID)
 		if err != nil {
 			return nil, err
 		}

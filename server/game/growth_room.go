@@ -13,6 +13,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
 	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/platform/application/jobs"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
@@ -87,7 +88,7 @@ func (s *Service) checkDungeonGrowth(ctx context.Context, tx *sql.Tx, account st
 			return errGrowthDungeon
 		}
 	}
-	preparing, ready, err := dungeonPreparation(ctx, tx, account)
+	preparing, ready, err := dungeons.PreparationTx(ctx, tx, account)
 	if err != nil {
 		return err
 	}
@@ -146,7 +147,7 @@ func (s *Service) beginGrowthHold(ctx context.Context, tx *sql.Tx, observation R
 		if !keys.Valid(id, 64) || health < 0 || health > 1_000_000 {
 			return hold, postgres.ErrConflict
 		}
-		if err := saveCharacterHealth(ctx, tx, account, id, health); err != nil {
+		if err := combat.WriteHealthTx(ctx, tx, account, id, health); err != nil {
 			return hold, err
 		}
 	}
@@ -186,7 +187,7 @@ func (s *Service) stageGrowthProjection(ctx context.Context, tx *sql.Tx, account
 		if slices.Contains(hold.snapshot.Slots, id) {
 			continue
 		}
-		health, err := readFormationHealth(ctx, tx, account, id)
+		health, err := combat.ReadHealth(ctx, tx, account, id)
 		if err != nil {
 			return growthProjection{}, err
 		}

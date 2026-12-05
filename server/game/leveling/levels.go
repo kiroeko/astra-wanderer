@@ -1,4 +1,4 @@
-package game
+package leveling
 
 import (
 	"container/heap"
@@ -11,11 +11,11 @@ import (
 )
 
 const (
-	maxGrowthLevel   = 80
-	growthLevelStep  = 10
-	growthStages     = maxGrowthLevel/growthLevelStep - 1
-	maxGrowthXP      = 1_000_000_000_000
-	characterXPTrack = "character"
+	MaxLevel       = 80
+	LevelStep      = 10
+	Stages         = MaxLevel/LevelStep - 1
+	MaxExperience  = 1_000_000_000_000
+	CharacterTrack = "character"
 )
 
 type LevelPrice struct {
@@ -23,18 +23,18 @@ type LevelPrice struct {
 	Gold       int64 `json:"gold"`
 }
 
-type GrowthPrices struct {
+type Prices struct {
 	Levels           []LevelPrice `json:"levels"`
 	BreakthroughGold []int64      `json:"breakthrough_gold"`
 }
 
-func defaultGrowthPrices(experience, gold int64, breakthroughs bool) GrowthPrices {
-	result := GrowthPrices{Levels: make([]LevelPrice, maxGrowthLevel-1)}
+func DefaultPrices(experience, gold int64, breakthroughs bool) Prices {
+	result := Prices{Levels: make([]LevelPrice, MaxLevel-1)}
 	for i := range result.Levels {
 		result.Levels[i] = LevelPrice{Experience: experience + 5*int64(i), Gold: gold + int64(i)}
 	}
 	if breakthroughs {
-		result.BreakthroughGold = make([]int64, growthStages)
+		result.BreakthroughGold = make([]int64, Stages)
 		for i := range result.BreakthroughGold {
 			result.BreakthroughGold[i] = 10 * (gold + int64(i))
 		}
@@ -42,8 +42,8 @@ func defaultGrowthPrices(experience, gold int64, breakthroughs bool) GrowthPrice
 	return result
 }
 
-func (p GrowthPrices) valid(breakthroughs bool) bool {
-	if len(p.Levels) != maxGrowthLevel-1 || breakthroughs && len(p.BreakthroughGold) != growthStages ||
+func (p Prices) Valid(breakthroughs bool) bool {
+	if len(p.Levels) != MaxLevel-1 || breakthroughs && len(p.BreakthroughGold) != Stages ||
 		!breakthroughs && len(p.BreakthroughGold) != 0 {
 		return false
 	}
@@ -60,22 +60,22 @@ func (p GrowthPrices) valid(breakthroughs bool) bool {
 	return true
 }
 
-type levelGrowth struct {
+type Progress struct {
 	Level        int
 	Experience   int64
 	Breakthrough int
 }
 
-func (g levelGrowth) limit() int {
-	return (g.Breakthrough + 1) * growthLevelStep
+func (g Progress) Limit() int {
+	return (g.Breakthrough + 1) * LevelStep
 }
 
-func (g levelGrowth) valid(limit int) bool {
-	return g.Level >= 1 && g.Level <= limit && g.Breakthrough >= 0 && g.Breakthrough <= growthStages &&
-		g.Experience >= 0 && g.Experience <= maxGrowthXP && (g.Level != limit || g.Experience == 0)
+func (g Progress) Valid(limit int) bool {
+	return g.Level >= 1 && g.Level <= limit && g.Breakthrough >= 0 && g.Breakthrough <= Stages &&
+		g.Experience >= 0 && g.Experience <= MaxExperience && (g.Level != limit || g.Experience == 0)
 }
 
-func (g levelGrowth) advance(prices GrowthPrices, limit int, added int64) (levelGrowth, int64, int64) {
+func (g Progress) Advance(prices Prices, limit int, added int64) (Progress, int64, int64) {
 	total := g.Experience + added
 	level := g.Level
 	var gold int64
@@ -88,7 +88,7 @@ func (g levelGrowth) advance(prices GrowthPrices, limit int, added int64) (level
 		gold += step.Gold
 		level++
 	}
-	next := levelGrowth{Level: level, Breakthrough: g.Breakthrough}
+	next := Progress{Level: level, Breakthrough: g.Breakthrough}
 	if level == limit {
 		return next, gold, total
 	}
@@ -96,13 +96,13 @@ func (g levelGrowth) advance(prices GrowthPrices, limit int, added int64) (level
 	return next, gold, 0
 }
 
-type ExperienceMaterialSpec struct {
+type Material struct {
 	Key        string `json:"key"`
 	Track      string `json:"track"`
 	Experience int64  `json:"experience"`
 }
 
-func normalizedCosts(input []assets.ItemStack) ([]assets.ItemStack, error) {
+func NormalizeCosts(input []assets.ItemStack) ([]assets.ItemStack, error) {
 	if len(input) > 32 {
 		return nil, assets.ErrInvalid
 	}
@@ -117,23 +117,23 @@ func normalizedCosts(input []assets.ItemStack) ([]assets.ItemStack, error) {
 		return 0
 	})
 	for i, cost := range result {
-		if !validGrowthCost(cost) || i > 0 && result[i-1].Key == cost.Key {
+		if !ValidCost(cost) || i > 0 && result[i-1].Key == cost.Key {
 			return nil, assets.ErrInvalid
 		}
 	}
 	return result, nil
 }
 
-func experienceFrom(materials []ExperienceMaterialSpec, costs []assets.ItemStack) (int64, error) {
+func ExperienceFrom(materials []Material, costs []assets.ItemStack) (int64, error) {
 	var total int64
 	for _, item := range costs {
-		index := slices.IndexFunc(materials, func(material ExperienceMaterialSpec) bool { return material.Key == item.Key })
+		index := slices.IndexFunc(materials, func(material Material) bool { return material.Key == item.Key })
 		if index < 0 {
 			return 0, assets.ErrInvalid
 		}
 		total += item.Quantity * materials[index].Experience
 	}
-	if total > maxGrowthXP {
+	if total > MaxExperience {
 		return 0, assets.ErrInvalid
 	}
 	return total, nil
@@ -156,15 +156,15 @@ func (q *changeQueue) Pop() any {
 	return last
 }
 
-// makeExperienceChange finds the lowest reachable sum for each residue modulo
+// MakeChange finds the lowest reachable sum for each residue modulo
 // the smallest denomination. Adding that denomination preserves the residue,
 // so the largest sum below the cap can be found without iterating to the cap.
-func makeExperienceChange(materials []ExperienceMaterialSpec, amount int64) []assets.ItemStack {
+func MakeChange(materials []Material, amount int64) []assets.ItemStack {
 	if amount <= 0 || len(materials) == 0 {
 		return nil
 	}
 	coins := slices.Clone(materials)
-	slices.SortStableFunc(coins, func(a, b ExperienceMaterialSpec) int { return int(a.Experience - b.Experience) })
+	slices.SortStableFunc(coins, func(a, b Material) int { return int(a.Experience - b.Experience) })
 	unit := coins[0].Experience
 	if amount < unit {
 		return nil
@@ -232,7 +232,7 @@ type changeDenomination struct {
 
 // boundedExperienceChange searches below the unbounded optimum. The capacity
 // and greatest common divisor of the remaining denominations bound each branch.
-func boundedExperienceChange(coins []ExperienceMaterialSpec, amount, stackLimit int64) []int64 {
+func boundedExperienceChange(coins []Material, amount, stackLimit int64) []int64 {
 	var denominations []changeDenomination
 	var capacity, divisor int64
 	for first := 0; first < len(coins); {
@@ -305,8 +305,8 @@ func changeGCD(first, second int64) int64 {
 	return first
 }
 
-func validateExperienceMaterials(materials []ExperienceMaterialSpec) error {
-	tracks := map[string]int64{characterXPTrack: 0, string(assets.LightCone): 0, string(assets.Relic): 0}
+func ValidateMaterials(materials []Material) error {
+	tracks := map[string]int64{CharacterTrack: 0, string(assets.LightCone): 0, string(assets.Relic): 0}
 	seen := make(map[string]bool, len(materials))
 	if len(materials) > 48 {
 		return errors.New("too many growth experience materials")
@@ -327,4 +327,29 @@ func validateExperienceMaterials(materials []ExperienceMaterialSpec) error {
 		}
 	}
 	return nil
+}
+func ValidCost(cost assets.ItemStack) bool {
+	return keys.Valid(cost.Key, 64) && cost.Quantity >= 1 && cost.Quantity <= 1_000_000
+}
+
+func ValidRarity(rarity int) bool { return rarity == 4 || rarity == 5 }
+
+func ValidBreakthroughCosts(costs [][]assets.ItemStack) bool {
+	if len(costs) != Stages {
+		return false
+	}
+	for _, cost := range costs {
+		if _, err := NormalizeCosts(cost); err != nil || len(cost) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func DefaultBreakthroughCosts(key string) [][]assets.ItemStack {
+	result := make([][]assets.ItemStack, Stages)
+	for i := range result {
+		result[i] = []assets.ItemStack{{Key: key, Quantity: int64(i + 1)}}
+	}
+	return result
 }

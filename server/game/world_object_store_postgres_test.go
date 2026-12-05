@@ -17,15 +17,15 @@ func TestPostgresWorldMechanismsScaleAndProjectByMap(t *testing.T) {
 	_, _, save := progressionFixture(t, store)
 	main := exploration.Layout{Key: save.WorldMode}
 	const count = 3_200
-	states := make([]accountMechanismState, 0, count+1)
+	states := make([]exploration.MechanismSnapshot, 0, count+1)
 	instant := time.Now().UTC()
 	for i := range count {
 		key := fmt.Sprintf("region-mechanism-%05d", i)
 		main.WorldObjects = append(main.WorldObjects, exploration.WorldObject{Key: key})
-		states = append(states, accountMechanismState{Map: main.Key, Object: key, ActivatedAt: instant})
+		states = append(states, exploration.MechanismSnapshot{Map: main.Key, Object: key, ActivatedAt: instant})
 	}
 	other := exploration.Layout{Key: "world-annex", WorldObjects: main.WorldObjects[:2]}
-	states = append(states, accountMechanismState{Map: other.Key, Object: states[1].Object, ActivatedAt: instant})
+	states = append(states, exploration.MechanismSnapshot{Map: other.Key, Object: states[1].Object, ActivatedAt: instant})
 	before, err := worlds.ReadPersonal(ctx, store.DB(), save.WorldID)
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +35,7 @@ func TestPostgresWorldMechanismsScaleAndProjectByMap(t *testing.T) {
 		if err != nil {
 			return saved, err
 		}
-		changed, err := restoreMechanismsTx(ctx, tx, saved, states)
+		changed, err := exploration.RestoreMechanismsTx(ctx, tx, saved, states)
 		if err != nil || !changed {
 			t.Fatalf("could not load mechanism rows: %t (%v)", changed, err)
 		}
@@ -49,7 +49,7 @@ func TestPostgresWorldMechanismsScaleAndProjectByMap(t *testing.T) {
 	}
 	check := func(saved worlds.Snapshot, layout exploration.Layout, want int) map[string]bool {
 		t.Helper()
-		projection, err := ProjectWorldMechanisms(ctx, store.DB(), saved, &layout)
+		projection, err := exploration.ProjectWorldMechanisms(ctx, store.DB(), saved, &layout)
 		if err != nil || len(projection) >= 1024 {
 			t.Fatalf("map projection (%d bytes): %v", len(projection), err)
 		}
@@ -69,7 +69,7 @@ func TestPostgresWorldMechanismsScaleAndProjectByMap(t *testing.T) {
 		if err != nil {
 			return struct{}{}, err
 		}
-		_, changed, err := recordWorldObjectTx(ctx, tx, saved, main.Key, states[0].Object)
+		_, changed, err := exploration.RecordMechanismTx(ctx, tx, saved, main.Key, states[0].Object)
 		if changed {
 			t.Fatal("replaying an existing activation created a new effect")
 		}

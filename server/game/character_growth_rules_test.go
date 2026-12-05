@@ -8,13 +8,18 @@ import (
 	"testing"
 
 	"github.com/kiroeko/astra-wanderer/server/game/backpack"
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/equipment"
+	"github.com/kiroeko/astra-wanderer/server/game/leveling"
+	"github.com/kiroeko/astra-wanderer/server/game/progression"
+	"github.com/kiroeko/astra-wanderer/server/game/roles"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
 func TestGrowthChangeUsesLargestRepresentableValue(t *testing.T) {
-	materials := []ExperienceMaterialSpec{{Key: "three", Experience: 3}, {Key: "five", Experience: 5}}
+	materials := []leveling.Material{{Key: "three", Experience: 3}, {Key: "five", Experience: 5}}
 	for limit := int64(0); limit < 50; limit++ {
 		var want int64
 		for a := int64(0); a*3 <= limit; a++ {
@@ -22,8 +27,8 @@ func TestGrowthChangeUsesLargestRepresentableValue(t *testing.T) {
 				want = max(want, a*3+b*5)
 			}
 		}
-		change := makeExperienceChange(materials, limit)
-		got, err := experienceFrom(materials, change)
+		change := leveling.MakeChange(materials, limit)
+		got, err := leveling.ExperienceFrom(materials, change)
 		if got != want || err != nil {
 			t.Fatalf("change for %d returned %d, want %d (%+v, %v)", limit, got, want, change, err)
 		}
@@ -37,7 +42,7 @@ func TestPostgresCharacterReachesEightyThroughSevenBreakthroughs(t *testing.T) {
 	lockHealth := func(health int32) {
 		t.Helper()
 		if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
-			return struct{}{}, saveCharacterHealth(ctx, tx, owner.AccountID, owner.ID, health)
+			return struct{}{}, combat.WriteHealthTx(ctx, tx, owner.AccountID, owner.ID, health)
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -73,8 +78,8 @@ func TestPostgresCharacterReachesEightyThroughSevenBreakthroughs(t *testing.T) {
 	}
 	prices := s.growth.CharacterPrices[4]
 	level := 1
-	for stage := 0; stage <= growthStages; stage++ {
-		cap := (stage + 1) * growthLevelStep
+	for stage := 0; stage <= leveling.Stages; stage++ {
+		cap := (stage + 1) * leveling.LevelStep
 		var need int64
 		for _, price := range prices.Levels[level-1 : cap-1] {
 			need += price.Experience
@@ -83,16 +88,16 @@ func TestPostgresCharacterReachesEightyThroughSevenBreakthroughs(t *testing.T) {
 		if err != nil || view.Level != cap || view.LevelLimit != cap || view.Experience != 0 || view.Change == nil {
 			t.Fatalf("level cap %d and change did not settle: level=%d change=%+v (%v)", cap, view.Level, view.Change, err)
 		}
-		change, err := experienceFrom(s.growth.materials(characterXPTrack), view.Change.Items)
+		change, err := leveling.ExperienceFrom(s.growth.materials(leveling.CharacterTrack), view.Change.Items)
 		overflow := (need/100+2)*100 - need
 		if err != nil || change != overflow-overflow%25 {
 			t.Fatalf("wrong change: %d for overflow %d (%v)", change, overflow, err)
 		}
-		health, err := readFormationHealth(ctx, store.DB(), owner.AccountID, owner.ID)
+		health, err := combat.ReadHealth(ctx, store.DB(), owner.AccountID, owner.ID)
 		if err != nil || health == nil || *health != view.Stats.MaxHealth {
 			t.Fatalf("successful character levels did not heal: %v (%v)", health, err)
 		}
-		if stage == growthStages {
+		if stage == leveling.Stages {
 			break
 		}
 		if stage == 0 {
@@ -100,7 +105,7 @@ func TestPostgresCharacterReachesEightyThroughSevenBreakthroughs(t *testing.T) {
 				t.Fatalf("player level gate was bypassed: %v", err)
 			}
 			if _, err := store.DB().ExecContext(ctx, `UPDATE player_saves SET player_experience=$2,unlocked_world_level=8,world_level=8 WHERE account_id=$1`,
-				owner.AccountID, s.progression.ExperienceThresholds[maxPlayerLevel-1]); err != nil {
+				owner.AccountID, s.progression.ExperienceThresholds[progression.MaxPlayerLevel-1]); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -109,7 +114,7 @@ func TestPostgresCharacterReachesEightyThroughSevenBreakthroughs(t *testing.T) {
 		if err != nil || unlocked.Level != cap || unlocked.LevelLimit != cap+10 || unlocked.Stats != view.Stats {
 			t.Fatalf("promotion changed actual level or attributes: %+v (%v)", unlocked.characterDetails, err)
 		}
-		health, err = readFormationHealth(ctx, store.DB(), owner.AccountID, owner.ID)
+		health, err = combat.ReadHealth(ctx, store.DB(), owner.AccountID, owner.ID)
 		if err != nil || health == nil || *health != 15 {
 			t.Fatalf("promotion unexpectedly healed: %v (%v)", health, err)
 		}
@@ -154,7 +159,7 @@ func TestPostgresCharacterEquipmentConsumesUnlockedGearAndPreservesRankValue(t *
 	}
 	wear := func(key, character, item string) {
 		t.Helper()
-		mutate(key, growthRequest{Character: character, Operation: "equipment", Slot: lightConeSlot, Item: item}, nil)
+		mutate(key, growthRequest{Character: character, Operation: "equipment", Slot: equipment.LightConeSlot, Item: item}, nil)
 	}
 	a, b, c, d := craft("cone-a"), craft("cone-b"), craft("cone-c"), craft("cone-d")
 	mutate("level-source", growthRequest{Character: owner.ID, Operation: "equipment-upgrade", Item: a,
@@ -197,21 +202,21 @@ func TestPostgresCharacterEquipmentConsumesUnlockedGearAndPreservesRankValue(t *
 func TestRelicRollsAndSetsUseTheHeldInstances(t *testing.T) {
 	rules := DefaultGrowthRules()
 	level := 1
-	saved := growthSave{Level: &level, Growth: characterGrowth{Equipment: make(map[string]string), Owned: make(map[string]assets.Equipment)}}
+	saved := roles.Save{Level: &level, Growth: roles.Growth{Equipment: make(map[string]string), Owned: make(map[string]assets.Equipment)}}
 	for i, key := range []string{"ruin-charm", "ruins-relic-2", "ruins-relic-3", "ruins-relic-4", "wayfarer-relic-5", "wayfarer-relic-6"} {
 		definition, _ := rules.equipment(key)
 		id := fmt.Sprintf("relic-%d", i)
 		saved.Growth.Equipment[definition.Slot] = id
-		saved.Growth.Owned[id] = assets.Equipment{ID: id, Item: key, Level: 1, Category: assets.Relic, Data: definition.assetDefinition().EquipmentData}
+		saved.Growth.Owned[id] = assets.Equipment{ID: id, Item: key, Level: 1, Category: assets.Relic, Data: definition.AssetDefinition().EquipmentData}
 	}
-	derived, err := rules.profile(saved, TemplateSpec{Element: "ice"})
+	derived, err := rules.profile(saved, roles.TemplateSpec{Element: "ice"})
 	if err != nil || *derived.Attributes.MaxHealth != 345 || *derived.Attributes.Damage != 26 {
 		t.Fatalf("4+2 equipment did not trigger three independent effects: %+v (%v)", derived.Attributes, err)
 	}
 	item := saved.Growth.Owned["relic-0"]
 	spec, _ := rules.equipment(item.Item)
-	spec.Relic.Minor = []RelicAffix{{Key: "attack", Weight: 1, Bonus: GrowthBonus{Damage: 2}}}
-	item.Data = spec.assetDefinition().EquipmentData
+	spec.Relic.Minor = []equipment.Affix{{Key: "attack", Weight: 1, Bonus: combat.GrowthBonus{Damage: 2}}}
+	item.Data = spec.AssetDefinition().EquipmentData
 	for _, level := range []int{1, 14, 15, 30, 45, 60, 80} {
 		item.Level = level
 		view, err := equipmentDetails(item, spec)
@@ -228,7 +233,7 @@ func TestRelicRollsAndSetsUseTheHeldInstances(t *testing.T) {
 }
 
 func TestGrowthRejectsDuplicateGearReferencesInSave(t *testing.T) {
-	_, err := readGrowthSave(characters.Profile{Save: characters.Save{Data: json.RawMessage(
+	_, err := roles.Read(characters.Profile{Save: characters.Save{Data: json.RawMessage(
 		`{"growth":{"equipment":{"light-cone":"same-gear","relic-1":"same-gear"}}}`)}})
 	if err == nil {
 		t.Fatal("invalid save reused the same gear instance")

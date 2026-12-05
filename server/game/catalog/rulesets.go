@@ -11,9 +11,11 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
 	"github.com/kiroeko/astra-wanderer/server/game/native"
+	"github.com/kiroeko/astra-wanderer/server/game/roles"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
@@ -30,7 +32,7 @@ type modeDeclaration struct {
 	rules           *rulesetDeclaration
 	personalSignals []string
 	payout          *backend.Payout
-	dungeon         *game.DungeonRule
+	dungeon         *dungeons.Rule
 	recordChanges   bool
 	temporary       bool
 }
@@ -176,7 +178,7 @@ func describeArena(c *Catalog, settings Settings, declaration modeDeclaration, _
 	if err != nil {
 		return backend.Mode{}, fmt.Errorf("gameplay.combat_attribute_view: %w", err)
 	}
-	admit, checkpoint := roomProgress(declaration.key, game.TemplateCatalog{}, c.growth)
+	admit, checkpoint := roomProgress(declaration.key, roles.TemplateCatalog{}, c.growth)
 	return backend.Mode{Ranked: true,
 		AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{Actions: native.ArenaActions(),
 			Initial: initial, StateGraphs: []*netcode.StateGraph{native.CombatAttributesSchema()},
@@ -196,7 +198,7 @@ func bindArenaEffects(mode *backend.Mode, declaration modeDeclaration, rewards *
 	mode.Options.CommitEvents = game.OnDefeat(rewards.SubmitRoomResult, mode.Key, native.ArenaDefeatedEvent, native.ArenaNPC, payout.Gold, payout.Item)
 }
 
-func roomProgress(mapKey string, templates game.TemplateCatalog, growth game.GrowthRules) (
+func roomProgress(mapKey string, templates roles.TemplateCatalog, growth game.GrowthRules) (
 	func(backend.Character) ([]byte, error), func(backend.Character, netcode.ActorState) (json.RawMessage, error),
 ) {
 	admit, checkpoint := game.PositionProgress(mapKey, templates, growth)
@@ -269,7 +271,7 @@ func bindWorldRewards(mode *backend.Mode, declaration modeDeclaration, effects *
 	}
 	if len(layout.WorldObjects) != 0 {
 		mode.ProjectWorldState = func(ctx context.Context, db worlds.StateReader, world worlds.Snapshot) ([]byte, error) {
-			return game.ProjectWorldMechanisms(ctx, db, world, layout)
+			return exploration.ProjectWorldMechanisms(ctx, db, world, layout)
 		}
 	}
 	mode.PreparePersonalRoom = func(_ context.Context, personal backend.PersonalRoom, options netcode.RoomOptions) (netcode.RoomOptions, error) {
@@ -292,7 +294,7 @@ func bindWorldRewards(mode *backend.Mode, declaration modeDeclaration, effects *
 	commitDefeats := game.GuardDropCommitter(effects.Submit, native.ArenaDefeatedEvent, layout)
 	mode.Options.CommitEvents = commitDefeats
 	if declaration.dungeon != nil {
-		commitClear := game.DungeonClearCommitter(effects.Submit, mode.Key, declaration.dungeon)
+		commitClear := dungeons.ClearCommitter(effects.Submit, mode.Key, declaration.dungeon)
 		mode.Options.CommitEvents = func(ctx context.Context, events netcode.RoomEvents) error {
 			if err := commitDefeats(ctx, events); err != nil {
 				return err

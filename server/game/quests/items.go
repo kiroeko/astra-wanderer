@@ -1,4 +1,4 @@
-package game
+package quests
 
 import (
 	"context"
@@ -12,16 +12,16 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
-type QuestStepItem struct {
+type StepItem struct {
 	Key      string `json:"key"`
 	Quantity int64  `json:"quantity"`
 	Consume  bool   `json:"consume,omitempty"`
 }
 
-var errQuestItemsMissing = &httpapi.HTTPError{Status: http.StatusConflict, Code: "quest_items_missing",
+var ErrItemsMissing = &httpapi.HTTPError{Status: http.StatusConflict, Code: "quest_items_missing",
 	Message: "the required items are unavailable in the account backpack"}
 
-func validQuestStepItems(items []QuestStepItem, inventory assets.InventoryRules) bool {
+func validQuestStepItems(items []StepItem, inventory assets.InventoryRules) bool {
 	if len(items) > 16 {
 		return false
 	}
@@ -44,21 +44,21 @@ func validQuestStepItems(items []QuestStepItem, inventory assets.InventoryRules)
 	return true
 }
 
-func checkQuestStepItems(ctx context.Context, writer assets.Writer, items []QuestStepItem) error {
+func CheckStepItems(ctx context.Context, writer assets.Writer, items []StepItem) error {
 	for _, item := range items {
 		quantity, err := writer.StockQuantity(ctx, item.Key)
 		if err != nil {
 			return err
 		}
 		if quantity < item.Quantity {
-			return errQuestItemsMissing
+			return ErrItemsMissing
 		}
 	}
 	return nil
 }
 
-func applyQuestStepItems(ctx context.Context, writer assets.Writer, quest string, attempt int64, step QuestStep) error {
-	if err := checkQuestStepItems(ctx, writer, step.RequiredItems); err != nil {
+func ApplyStepItems(ctx context.Context, writer assets.Writer, quest string, attempt int64, step Step) error {
+	if err := CheckStepItems(ctx, writer, step.RequiredItems); err != nil {
 		return err
 	}
 	for _, item := range step.RequiredItems {

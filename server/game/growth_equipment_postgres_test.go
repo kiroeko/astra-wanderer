@@ -11,8 +11,11 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
+	"github.com/kiroeko/astra-wanderer/server/game/equipment"
 	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/game/profile"
+	"github.com/kiroeko/astra-wanderer/server/game/roles"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -26,9 +29,9 @@ func TestPostgresLightConeUsesPathAndIgnoresAttackElement(t *testing.T) {
 	s, owner, _ := progressionFixture(t, store)
 	ctx := t.Context()
 	initial := json.RawMessage(`{"level":1}`)
-	templates, err := NewTemplateCatalog(append(s.templates.Definitions(),
-		TemplateSpec{Key: "fire-vanguard", Name: "Fire vanguard", Initial: initial, Element: "fire", Path: "vanguard"},
-		TemplateSpec{Key: "ice-ranger", Name: "Ice ranger", Initial: initial, Element: "ice", Path: "ranger"}))
+	templates, err := roles.NewTemplateCatalog(append(s.templates.Definitions(),
+		roles.TemplateSpec{Key: "fire-vanguard", Name: "Fire vanguard", Initial: initial, Element: "fire", Path: "vanguard"},
+		roles.TemplateSpec{Key: "ice-ranger", Name: "Ice ranger", Initial: initial, Element: "ice", Path: "ranger"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +55,7 @@ func TestPostgresLightConeUsesPathAndIgnoresAttackElement(t *testing.T) {
 			t.Fatal(err)
 		}
 		data, err := s.mutateGrowth(ctx, owner.AccountID, template, growthRequest{Character: character.ID, Operation: "equipment",
-			Slot: lightConeSlot, Item: lightCone.InstanceID})
+			Slot: equipment.LightConeSlot, Item: lightCone.InstanceID})
 		if template == "ice-ranger" {
 			if !errors.Is(err, postgres.ErrInvalid) {
 				t.Fatalf("same element but different path should be rejected: %v", err)
@@ -107,10 +110,10 @@ func TestPostgresCharacterEquipmentIsSharedByFormations(t *testing.T) {
 	}
 	if detail, err := s.growthEquipmentDetails(ctx, owner.AccountID, gear.InstanceID); err != nil || detail.Locked ||
 		detail.Level != 1 || detail.NextLevel == nil || detail.NextLevel.Experience != 75 || detail.MaterialExperience != 25 ||
-		detail.NextBreakthrough == nil || detail.NextBreakthrough.Level != 10 || len(detail.RefinementGold) != maxRefinement {
+		detail.NextBreakthrough == nil || detail.NextBreakthrough.Level != 10 || len(detail.RefinementGold) != equipment.MaxRefinement {
 		t.Fatalf("unequipped instance is missing its growth preview: %+v (%v)", detail, err)
 	}
-	equip := growthRequest{Operation: "equipment", Slot: lightConeSlot, Item: gear.InstanceID}
+	equip := growthRequest{Operation: "equipment", Slot: equipment.LightConeSlot, Item: gear.InstanceID}
 	crafted := mutate("craft-emblem", equip)
 	if len(crafted.Equipment) != 1 || crafted.Equipment[0].Level != 1 || crafted.Stats.AttackDamage != 15 {
 		t.Fatalf("crafting did not equip the character: %+v", crafted)
@@ -140,10 +143,10 @@ func TestPostgresCharacterEquipmentIsSharedByFormations(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if removed := mutate("remove-emblem", growthRequest{Operation: "equipment", Slot: lightConeSlot}); len(removed.Equipment) != 0 || !removed.Options[0].Owned {
+	if removed := mutate("remove-emblem", growthRequest{Operation: "equipment", Slot: equipment.LightConeSlot}); len(removed.Equipment) != 0 || !removed.Options[0].Owned {
 		t.Fatalf("unequipping removed the owned equipment: %+v", removed)
 	}
-	if fitted := mutate("equip-instance", growthRequest{Operation: "equipment", Slot: lightConeSlot, Item: instance}); len(fitted.Equipment) != 1 || fitted.Equipment[0].InstanceID != instance {
+	if fitted := mutate("equip-instance", growthRequest{Operation: "equipment", Slot: equipment.LightConeSlot, Item: instance}); len(fitted.Equipment) != 1 || fitted.Equipment[0].InstanceID != instance {
 		t.Fatalf("equipping did not reuse the owned instance: %+v", fitted)
 	}
 	upgrade := growthRequest{Character: owner.ID, Operation: "equipment-upgrade", Item: instance,
@@ -162,7 +165,7 @@ func TestPostgresCharacterEquipmentIsSharedByFormations(t *testing.T) {
 		t.Fatalf("upgrade used unavailable materials: %v", err)
 	}
 	finishFixtureTutorial(t, store, owner.AccountID)
-	dungeon := Activity{Key: "forest-trial", ActivityRule: ActivityRule{Dungeon: &DungeonRule{}}}
+	dungeon := Activity{Key: "forest-trial", ActivityRule: ActivityRule{Dungeon: &dungeons.Rule{}}}
 	showcase := []string{owner.ID}
 	_, err = s.profiles.Update(ctx, store.DB(), fixtureGameSession(t, store, owner.AccountID).Identity, profile.Edit{Showcase: &showcase})
 	if err != nil {

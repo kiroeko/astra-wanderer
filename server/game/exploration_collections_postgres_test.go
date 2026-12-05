@@ -13,6 +13,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/objectives"
+	"github.com/kiroeko/astra-wanderer/server/game/roles"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -66,41 +67,41 @@ func TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration(t *testing.T) {
 	firstWorld, secondWorld := newPlace(owner), newPlace(visitor)
 	chest, _ := layout.CollectionNode("camp-supply")
 	mint, _ := layout.CollectionNode("camp-mint")
-	claim := func(place lootLocation, character backend.Character, node exploration.CollectionNode, gen int64, closeEnough bool) (CollectionReceipt, error) {
-		return backend.InTx(ctx, store, func(tx *sql.Tx) (CollectionReceipt, error) {
+	claim := func(place lootLocation, character backend.Character, node exploration.CollectionNode, gen int64, closeEnough bool) (exploration.CollectionReceipt, error) {
+		return backend.InTx(ctx, store, func(tx *sql.Tx) (exploration.CollectionReceipt, error) {
 			profile, err := backend.LockCharacterInTx(ctx, tx, character.AccountID, character.ID)
 			if err != nil {
-				return CollectionReceipt{}, err
+				return exploration.CollectionReceipt{}, err
 			}
 			return service.claimCollectionTx(ctx, tx, place, profile.Profile, node, gen, closeEnough, nil)
 		})
 	}
-	if _, err := claim(firstWorld, owner, chest, 1, false); !errors.Is(err, errInteractionOutOfRange) {
+	if _, err := claim(firstWorld, owner, chest, 1, false); !errors.Is(err, exploration.ErrInteractionOutOfRange) {
 		t.Fatalf("out-of-range chest claim: %v", err)
 	}
-	if _, err := claim(firstWorld, owner, chest, 2, true); !errors.Is(err, errCollectionUnavailable) {
+	if _, err := claim(firstWorld, owner, chest, 2, true); !errors.Is(err, exploration.ErrCollectionUnavailable) {
 		t.Fatalf("forged initial generation: %v", err)
 	}
 	if _, err := claim(firstWorld, visitor, chest, 1, true); !errors.Is(err, identity.ErrForbidden) {
 		t.Fatalf("a visitor claimed an unopened host chest: %v", err)
 	}
-	service.templates, err = NewTemplateCatalog([]TemplateSpec{{Key: "vanguard", Name: "Vanguard", Initial: []byte(`{"level":1}`)}})
+	service.templates, err = roles.NewTemplateCatalog([]roles.TemplateSpec{{Key: "vanguard", Name: "Vanguard", Initial: []byte(`{"level":1}`)}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	chest.RequiresExplorationSkill = "survey"
-	if _, err := claim(firstWorld, owner, chest, 1, true); !errors.Is(err, errCollectionSkill) {
+	if _, err := claim(firstWorld, owner, chest, 1, true); !errors.Is(err, exploration.ErrCollectionSkill) {
 		t.Fatalf("claim without the skill: %v", err)
 	}
 	incorrect := firstWorld
 	incorrect.member.Actor = combat.WithView(netcode.ActorState{}, &combat.View{CharacterTemplate: "vanguard", Health: 0})
-	if _, err := claim(incorrect, owner, chest, 1, true); !errors.Is(err, errCollectionSkill) {
+	if _, err := claim(incorrect, owner, chest, 1, true); !errors.Is(err, exploration.ErrCollectionSkill) {
 		t.Fatalf("defeated character used an exploration skill: %v", err)
 	}
 	firstWorld.member.Actor = combat.WithView(firstWorld.member.Actor, &combat.View{CharacterTemplate: "vanguard", Health: 100})
 	secondWorld.member.Actor = firstWorld.member.Actor
 	type outcome struct {
-		receipt CollectionReceipt
+		receipt exploration.CollectionReceipt
 		err     error
 	}
 	results := make(chan outcome, 2)
@@ -115,7 +116,7 @@ func TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration(t *testing.T) {
 		one.receipt.Progress.Experience != 0 || one.receipt.AvailableAt != nil {
 		t.Fatalf("concurrent first chest claims: %+v, %+v", one, two)
 	}
-	claimOK := func(place lootLocation, character backend.Character, node exploration.CollectionNode, gen int64, inRange bool) CollectionReceipt {
+	claimOK := func(place lootLocation, character backend.Character, node exploration.CollectionNode, gen int64, inRange bool) exploration.CollectionReceipt {
 		t.Helper()
 		receipt, err := claim(place, character, node, gen, inRange)
 		if err != nil {
@@ -126,10 +127,10 @@ func TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration(t *testing.T) {
 	if later := claimOK(incorrect, owner, chest, 1, false); !reflect.DeepEqual(later, one.receipt) {
 		t.Fatalf("claim did not replay its receipt: %+v", later)
 	}
-	if _, err := claim(firstWorld, owner, chest, 2, true); !errors.Is(err, errCollectionUnavailable) {
+	if _, err := claim(firstWorld, owner, chest, 2, true); !errors.Is(err, exploration.ErrCollectionUnavailable) {
 		t.Fatalf("claimed chest renewed: %v", err)
 	}
-	if _, err := claim(firstWorld, alternate, chest, 1, true); !errors.Is(err, errCollectionUnavailable) {
+	if _, err := claim(firstWorld, alternate, chest, 1, true); !errors.Is(err, exploration.ErrCollectionUnavailable) {
 		t.Fatalf("switching characters reset a chest claim: %v", err)
 	}
 	if receipt := claimOK(secondWorld, visitor, chest, 1, true); receipt.ID == one.receipt.ID {
@@ -167,7 +168,7 @@ func TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration(t *testing.T) {
 	if winner.err != nil {
 		winner, other = other, winner
 	}
-	if winner.err != nil || !errors.Is(other.err, errCollectionUnavailable) {
+	if winner.err != nil || !errors.Is(other.err, exploration.ErrCollectionUnavailable) {
 		t.Fatalf("gathering must have exactly one winner: %v and %v", winner.err, other.err)
 	}
 	minted := winner.receipt
@@ -188,7 +189,7 @@ func TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration(t *testing.T) {
 			t.Fatalf("only the fresh chest should count toward chest achievements: %+v (%v)", views, err)
 		}
 	}
-	if _, err := claim(firstWorld, owner, mint, 2, true); !errors.Is(err, errCollectionUnavailable) {
+	if _, err := claim(firstWorld, owner, mint, 2, true); !errors.Is(err, exploration.ErrCollectionUnavailable) {
 		t.Fatalf("gathering before cooldown: %v", err)
 	}
 	for _, character := range []backend.Character{owner, visitor, alternate} {
@@ -247,7 +248,7 @@ func TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration(t *testing.T) {
 	}
 	firstWorld.member.Actor = netcode.ActorState{X: -9_400, Z: 3_400}
 	secondWorld.member.Actor = firstWorld.member.Actor
-	cacheView := func(place lootLocation, character backend.Character) CollectionNodeView {
+	cacheView := func(place lootLocation, character backend.Character) exploration.CollectionNodeView {
 		t.Helper()
 		views, err := service.nearbyCollections(ctx, place, character.Profile)
 		if err != nil {
@@ -259,17 +260,17 @@ func TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration(t *testing.T) {
 			}
 		}
 		t.Fatal("missing nearby ruins cache")
-		return CollectionNodeView{}
+		return exploration.CollectionNodeView{}
 	}
-	claimCache := func(place lootLocation, character backend.Character, reachable bool) (CollectionReceipt, error) {
-		return backend.InTx(ctx, store, func(tx *sql.Tx) (CollectionReceipt, error) {
-			active, err := readOpenMechanisms(ctx, tx, place.worldID, layout.Key)
+	claimCache := func(place lootLocation, character backend.Character, reachable bool) (exploration.CollectionReceipt, error) {
+		return backend.InTx(ctx, store, func(tx *sql.Tx) (exploration.CollectionReceipt, error) {
+			active, err := exploration.ReadOpenMechanisms(ctx, tx, place.worldID, layout.Key)
 			if err != nil {
-				return CollectionReceipt{}, err
+				return exploration.CollectionReceipt{}, err
 			}
 			profile, err := backend.LockCharacterInTx(ctx, tx, character.AccountID, character.ID)
 			if err != nil {
-				return CollectionReceipt{}, err
+				return exploration.CollectionReceipt{}, err
 			}
 			return service.claimCollectionTx(ctx, tx, place, profile.Profile, cache, 1, reachable, active)
 		})
@@ -277,7 +278,7 @@ func TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration(t *testing.T) {
 	if view := cacheView(firstWorld, owner); !view.Locked || view.Ready {
 		t.Fatalf("the closed shared prerequisite permits a personal claim: %+v", view)
 	}
-	if _, err := claimCache(firstWorld, owner, true); !errors.Is(err, errCollectionLocked) {
+	if _, err := claimCache(firstWorld, owner, true); !errors.Is(err, exploration.ErrCollectionLocked) {
 		t.Fatalf("claim ignored the closed shared prerequisite: %v", err)
 	}
 	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (worlds.Snapshot, error) {
@@ -285,7 +286,7 @@ func TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration(t *testing.T) {
 		if err != nil {
 			return worlds.Snapshot{}, err
 		}
-		if _, _, err := recordWorldObjectTx(ctx, tx, saved, layout.Key, cache.RequiresMechanism); err != nil {
+		if _, _, err := exploration.RecordMechanismTx(ctx, tx, saved, layout.Key, cache.RequiresMechanism); err != nil {
 			return worlds.Snapshot{}, err
 		}
 		return worlds.SaveTx(ctx, tx, saved, saved.Data)
@@ -298,7 +299,7 @@ func TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration(t *testing.T) {
 	if view := cacheView(secondWorld, visitor); !view.Locked || view.Ready {
 		t.Fatalf("shared unlock escaped its host's world: %+v", view)
 	}
-	if _, err := claimCache(firstWorld, owner, false); !errors.Is(err, errInteractionOutOfRange) {
+	if _, err := claimCache(firstWorld, owner, false); !errors.Is(err, exploration.ErrInteractionOutOfRange) {
 		t.Fatalf("unlock bypassed authoritative reachability: %v", err)
 	}
 	if _, err := claimCache(firstWorld, visitor, true); !errors.Is(err, identity.ErrForbidden) {

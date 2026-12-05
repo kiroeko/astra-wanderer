@@ -52,7 +52,7 @@ func TestPostgresGroundDropsReopenWithWorldAndMap(t *testing.T) {
 	}
 	stage(10)
 	actor := combat.WithView(netcode.ActorState{X: point.X, Z: point.Z}, &combat.View{Health: 100})
-	visible := func(location lootLocation, profile characters.Profile, count int) []Loot {
+	visible := func(location lootLocation, profile characters.Profile, count int) []exploration.Loot {
 		t.Helper()
 		view, err := s.nearbyLoot(ctx, location, profile, actor, layout.InterestGrid())
 		if err != nil || len(view.Drops) != count {
@@ -66,9 +66,9 @@ func TestPostgresGroundDropsReopenWithWorldAndMap(t *testing.T) {
 	if ownerDrop.ID == guestDrop.ID || ownerDrop.Item != guestDrop.Item {
 		t.Fatalf("seats did not receive individual copies: %+v vs %+v", ownerDrop, guestDrop)
 	}
-	claim := func(location lootLocation, profile characters.Profile, id string, expected error) PickupReceipt {
+	claim := func(location lootLocation, profile characters.Profile, id string, expected error) exploration.PickupReceipt {
 		t.Helper()
-		receipt, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (PickupReceipt, error) {
+		receipt, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (exploration.PickupReceipt, error) {
 			return claimLoot(ctx, tx, location, profile, id)
 		})
 		if !errors.Is(err, expected) {
@@ -126,7 +126,7 @@ func TestPostgresGroundDropsReopenWithWorldAndMap(t *testing.T) {
 		t.Fatal(err)
 	}
 	visible(place, owner, 0)
-	claim(reopened, owner, ownerDrop.ID, errLootExpired)
+	claim(reopened, owner, ownerDrop.ID, exploration.ErrLootExpired)
 	if err := s.PruneExpiredLoot(ctx); err != nil {
 		t.Fatal(err)
 	}

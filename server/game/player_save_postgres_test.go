@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/roles"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
@@ -18,7 +19,7 @@ import (
 
 func TestPostgresTrialAccountAccess(t *testing.T) {
 	store := testStore(t)
-	templates, err := NewTemplateCatalog([]TemplateSpec{{Key: "starter", Name: "Hero", Initial: json.RawMessage(`{"level":1}`)}})
+	templates, err := roles.NewTemplateCatalog([]roles.TemplateSpec{{Key: "starter", Name: "Hero", Initial: json.RawMessage(`{"level":1}`)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +94,7 @@ func TestPostgresTrialAccountAccess(t *testing.T) {
 
 func TestPostgresRegistrationCreatesOneIndependentPlayerSave(t *testing.T) {
 	store := testStore(t)
-	templates, err := NewTemplateCatalog([]TemplateSpec{{Key: "starter", Name: "Hero", Initial: json.RawMessage(`{"level":1}`)}})
+	templates, err := roles.NewTemplateCatalog([]roles.TemplateSpec{{Key: "starter", Name: "Hero", Initial: json.RawMessage(`{"level":1}`)}})
 	if err != nil {
 		t.Fatal(err)
 	}

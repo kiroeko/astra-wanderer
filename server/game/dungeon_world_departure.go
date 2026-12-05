@@ -3,11 +3,11 @@ package game
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/formations"
+	"github.com/kiroeko/astra-wanderer/server/game/scene"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
@@ -18,17 +18,6 @@ type dungeonWorldDeparture struct {
 	caller identity.Identity
 	anchor string
 	seat   admission.WorldSeat
-}
-
-func readDungeonEntryWorld(ctx context.Context, db worldStateReader, activity, character, account, session string) (admission.WorldSeat, error) {
-	var origin admission.WorldSeat
-	var raw []byte
-	err := db.QueryRowContext(ctx, `SELECT source FROM dungeon_entry_worlds
-		WHERE activity_room=$1 AND character_id=$2 AND account_id=$3 AND session_id=$4`, activity, character, account, session).Scan(&raw)
-	if err == nil {
-		err = json.Unmarshal(raw, &origin)
-	}
-	return origin, err
 }
 
 // At solo placement or accepted matchmaking, record the real source before
@@ -68,7 +57,7 @@ func (s *Service) PrepareDungeonWorldDeparture(ctx context.Context, room directo
 			if err := s.requireDungeonQuestProgress(ctx, tx, caller.ID); err != nil {
 				return admission.WorldSeat{}, err
 			}
-			if prior, err := readDungeonEntryWorld(ctx, tx, room.ID, member.Character, caller.ID, caller.SessionID); err == nil {
+			if prior, err := scene.ReadDungeonOrigin(ctx, tx, room.ID, member.Character, caller.ID, caller.SessionID); err == nil {
 				if prior.Room != active.ID {
 					return admission.WorldSeat{}, postgres.ErrConflict
 				}
@@ -83,13 +72,7 @@ func (s *Service) PrepareDungeonWorldDeparture(ctx context.Context, room directo
 			if source.Room != active.ID || source.World != active.WorldID {
 				return admission.WorldSeat{}, postgres.ErrConflict
 			}
-			raw, err := json.Marshal(source)
-			if err != nil {
-				return admission.WorldSeat{}, err
-			}
-			_, err = tx.ExecContext(ctx, `INSERT INTO dungeon_entry_worlds(activity_room,character_id,account_id,session_id,source)
-				VALUES($1,$2,$3,$4,$5::jsonb)`, room.ID, member.Character, caller.ID, caller.SessionID, raw)
-			return source, err
+			return source, scene.RecordDungeonOriginTx(ctx, tx, room.ID, member.Character, caller, source)
 		})
 		if err != nil {
 			return err
@@ -127,14 +110,14 @@ func (s *Service) resumeAfterDungeon(ctx context.Context, user identity.Identity
 		if current.dungeonRoom != save.dungeonRoom {
 			return PlayerSave{}, errDungeonReturnPending
 		}
-		landing, err := s.personalSafeLanding(ctx, tx, current.WorldID, user.ID, user.ID)
+		landing, err := s.landings().PersonalSafeLanding(ctx, tx, current.WorldID, user.ID, user.ID)
 		if err != nil {
 			return PlayerSave{}, err
 		}
 		if err := s.writeVisitReturn(ctx, tx, user.ID, current.WorldID, landing); err != nil {
 			return PlayerSave{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET dungeon_room='' WHERE account_id=$1`, user.ID); err != nil {
+		if err := scene.ClearDungeonBookmarkTx(ctx, tx, user.ID); err != nil {
 			return PlayerSave{}, err
 		}
 		return readPlayerSave(ctx, tx, user.ID)

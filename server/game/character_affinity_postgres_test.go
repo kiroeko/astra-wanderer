@@ -12,6 +12,8 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/profile"
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
+	"github.com/kiroeko/astra-wanderer/server/game/roles"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
@@ -29,12 +31,12 @@ func TestPostgresCharacterAffinityUsesKillRosterAndSurvivesArchive(t *testing.T)
 		t.Fatal(err)
 	}
 	specs := s.templates.Definitions()
-	specs[0].AffinityUnlocks = []AffinityUnlock{
+	specs[0].AffinityUnlocks = []roles.AffinityUnlock{
 		{Level: 2, Kind: "text", Key: "letter", Content: "Letter to the pathfinder"},
 		{Level: 2, Kind: "title", Key: "companion"},
 		{Level: 2, Kind: "quest", Key: "private-test"},
 	}
-	s.templates, err = NewTemplateCatalog(specs)
+	s.templates, err = roles.NewTemplateCatalog(specs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,8 +46,8 @@ func TestPostgresCharacterAffinityUsesKillRosterAndSurvivesArchive(t *testing.T)
 		t.Fatal(err)
 	}
 	s.profiles = start.profiles
-	quest, _ := s.quests.find("private-test")
-	if err := s.requireQuestUnlock(ctx, store.DB(), owner.AccountID, quest); err != errQuestLocked {
+	quest, _ := s.quests.Find("private-test")
+	if err := s.requireQuestUnlock(ctx, store.DB(), owner.AccountID, quest); err != quests.ErrLocked {
 		t.Fatalf("quest was not locked by affinity: %v", err)
 	}
 	check := func(account, id string, want int64) {

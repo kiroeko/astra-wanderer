@@ -46,16 +46,16 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 	id := rewards.DefeatKey(combat.FirstGuardActor)
 	for range 2 {
 		if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
-			return struct{}{}, stageBossRewards(ctx, tx, rewards)
+			return struct{}{}, exploration.RecordBossRewardsTx(ctx, tx, rewards)
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	claim := func(where lootLocation, account string) (BossRewardStation, error) {
-		return postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (BossRewardStation, error) {
+	claim := func(where lootLocation, account string) (exploration.BossRewardStation, error) {
+		return postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (exploration.BossRewardStation, error) {
 			writer, err := backpack.LockTx(ctx, tx, account)
 			if err != nil {
-				return BossRewardStation{}, err
+				return exploration.BossRewardStation{}, err
 			}
 			return s.claimBossRewardTx(ctx, tx, writer, where, account, id)
 		})
@@ -87,7 +87,7 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 		t.Fatalf("insufficient stamina gave a reward: %v", err)
 	}
 	adjust(owner.AccountID, 300)
-	if _, err := claim(place, owner.AccountID); !errors.Is(err, errBossRewardCost) {
+	if _, err := claim(place, owner.AccountID); !errors.Is(err, exploration.ErrBossRewardCost) {
 		t.Fatalf("claim ignored the configured item and currency cost: %v", err)
 	}
 	if balance, err := stamina.ReadSnapshot(ctx, store.DB(), owner.AccountID); err != nil || balance.Balance != 300 {
@@ -135,7 +135,7 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 	rewards.Tick++
 	id = rewards.DefeatKey(combat.FirstGuardActor)
 	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
-		return struct{}{}, stageBossRewards(ctx, tx, rewards)
+		return struct{}{}, exploration.RecordBossRewardsTx(ctx, tx, rewards)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -143,10 +143,10 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 		WHERE id IN ($1,$2)`, claimedID, id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := claim(place, visitor.AccountID); !errors.Is(err, errBossRewardExpired) {
+	if _, err := claim(place, visitor.AccountID); !errors.Is(err, exploration.ErrBossRewardExpired) {
 		t.Fatalf("a closed station still accepted a new claim: %v", err)
 	}
-	if err := s.pruneBossRewards(ctx); err != nil {
+	if err := exploration.PruneBossRewards(ctx, s.Store.DB()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := claim(place, visitor.AccountID); !errors.Is(err, postgres.ErrNotFound) {
@@ -163,7 +163,7 @@ func TestPostgresWorldBossLocksRosterAndRedeemsAtomically(t *testing.T) {
 		rewards.Bosses[0].Reward.Cost = nil
 		rewards.Bosses[0].Reward.StaminaCost = cost
 		if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
-			return struct{}{}, stageBossRewards(ctx, tx, rewards)
+			return struct{}{}, exploration.RecordBossRewardsTx(ctx, tx, rewards)
 		}); err != nil {
 			t.Fatal(err)
 		}

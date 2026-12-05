@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/kiroeko/astra-wanderer/server/game/mail"
+	"github.com/kiroeko/astra-wanderer/server/game/roles"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
@@ -31,10 +32,10 @@ func (start PlayerStart) WithInventory(input *assets.InventoryRules, growth Grow
 	}
 	for _, spec := range growth.Equipment {
 		item, defined := rules.Items[spec.Key]
-		if defined && item.Category != spec.category() {
-			return PlayerStart{}, fmt.Errorf("equipment %q must use category %s", spec.Key, spec.category())
+		if defined && item.Category != spec.Category() {
+			return PlayerStart{}, fmt.Errorf("equipment %q must use category %s", spec.Key, spec.Category())
 		}
-		rules.Items[spec.Key] = spec.assetDefinition()
+		rules.Items[spec.Key] = spec.AssetDefinition()
 	}
 	for _, material := range growth.ExperienceMaterials {
 		if rules.Definition(material.Key).Category != assets.Material {
@@ -45,7 +46,7 @@ func (start PlayerStart) WithInventory(input *assets.InventoryRules, growth Grow
 	return start, nil
 }
 
-func (start PlayerStart) ValidateAcquisitionInventory(templates TemplateCatalog, overflow DuplicateOverflowSpec) error {
+func (start PlayerStart) ValidateAcquisitionInventory(templates roles.TemplateCatalog, overflow roles.DuplicateOverflowSpec) error {
 	rules := start.inventoryRules()
 	check := func(key string) error {
 		definition := rules.Definition(key)
@@ -69,15 +70,15 @@ func (start PlayerStart) ValidateAcquisitionInventory(templates TemplateCatalog,
 			continue
 		}
 		key := quest.Reward.CharacterTemplate
-		template, found := templates.lookup(key)
+		template, found := templates.Lookup(key)
 		if !found {
 			return fmt.Errorf("quest %q names unknown character template %q", quest.Key, key)
 		}
-		for _, conversion := range []acquisitionReceipt{
+		for _, conversion := range []roles.AcquisitionReceipt{
 			{Item: &assets.ItemStack{Key: template.ConstellationMaterial, Quantity: 1}},
 			{Item: &assets.ItemStack{Key: overflow.DrawItem, Quantity: 1}, Currency: overflow.Currency, Points: overflow.Points},
 		} {
-			if err := rules.ValidateReward(quest.Reward.bundleWithAcquisition(conversion)); err != nil {
+			if err := rules.ValidateReward(quest.Reward.BundleWithAcquisition(conversion)); err != nil {
 				return fmt.Errorf("quest %q reward with a repeated character: %w", quest.Key, err)
 			}
 		}

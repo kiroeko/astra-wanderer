@@ -14,6 +14,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
 	"github.com/kiroeko/astra-wanderer/server/game/shop"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -101,14 +102,19 @@ func TestPostgresShopUsesExactBalanceAndAtomicReceipt(t *testing.T) {
 	if _, err := (PlayerStart{}).WithShop([]shop.Offer{oversized}); !errors.Is(err, assets.ErrInvalid) {
 		t.Fatalf("unclaimable offer passed authoring validation: %v", err)
 	}
-	// A valid published offer can become ungrantable after an inventory policy update.
-	liveRules := start.inventoryRules()
-	liveRules.Items["market-voucher"] = assets.ItemDefinition{Category: assets.Material, GrantDisabled: true}
-	if err := assets.ConfigureInventory(ctx, store.DB(), liveRules); err != nil {
+	// Simulate a grant policy change for one test item in the shared fixture.
+	limits, err := json.Marshal(assets.DefaultInventoryRules().Limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB().ExecContext(ctx, `INSERT INTO asset_inventory_settings (limits,items)
+		VALUES ($1::jsonb,'{"market-voucher":{"category":"material","grant_disabled":true}}')
+		ON CONFLICT (singleton) DO UPDATE SET items=asset_inventory_settings.items || EXCLUDED.items`, limits); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := assets.ConfigureInventory(context.Background(), store.DB(), start.inventoryRules()); err != nil {
+		if _, err := store.DB().ExecContext(context.Background(), `UPDATE asset_inventory_settings
+			SET items=items-'market-voucher' WHERE singleton`); err != nil {
 			t.Error(err)
 		}
 	})
@@ -144,19 +150,19 @@ func TestPostgresQuestItemChecksConsumptionAndRetry(t *testing.T) {
 	service, player, save := progressionFixture(t, store)
 	ctx := t.Context()
 	finishFixtureTutorial(t, store, player.AccountID)
-	quest := QuestDefinition{Key: "bridge-supplies", Name: "Bridge supplies", Kind: "side",
-		Reward: &QuestReward{Items: []assets.ItemStack{{Key: "quest-completion-prize", Quantity: 1}}},
-		Steps: []QuestStep{
-			{Key: "present", Mode: save.WorldMode, RequiredItems: []QuestStepItem{
+	quest := quests.Definition{Key: "bridge-supplies", Name: "Bridge supplies", Kind: "side",
+		Reward: &quests.Reward{Items: []assets.ItemStack{{Key: "quest-completion-prize", Quantity: 1}}},
+		Steps: []quests.Step{
+			{Key: "present", Mode: save.WorldMode, RequiredItems: []quests.StepItem{
 				{Key: "quest-rope", Quantity: 2, Consume: true}, {Key: "quest-pass", Quantity: 1}}},
-			{Key: "submit", Mode: save.WorldMode, RequiredItems: []QuestStepItem{{Key: "quest-pass", Quantity: 1, Consume: true}}},
+			{Key: "submit", Mode: save.WorldMode, RequiredItems: []quests.StepItem{{Key: "quest-pass", Quantity: 1, Consume: true}}},
 		}}
 	service.quests = append(service.quests, quest)
 	_, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
-		if err := acceptQuest(ctx, tx, player.AccountID, quest); err != nil {
+		if err := quests.AcceptTx(ctx, tx, player.AccountID, quest); err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, setQuestParticipation(ctx, tx, player.AccountID, quest.Key, true)
+		return struct{}{}, quests.ParticipateTx(ctx, tx, player.AccountID, quest.Key, true)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -165,8 +171,8 @@ func TestPostgresQuestItemChecksConsumptionAndRetry(t *testing.T) {
 	member := RoomObservation{ID: "item-quest-room", WorldID: save.WorldID, Owner: player.AccountID,
 		Mode: save.WorldMode, Personal: true, HasActor: true,
 		Actor: combat.WithView(netcode.ActorState{ID: 1}, &combat.View{Health: 10, MaxHealth: 10})}
-	complete := func(step string, abort error) (QuestView, error) {
-		return postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (QuestView, error) {
+	complete := func(step string, abort error) (quests.View, error) {
+		return postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (quests.View, error) {
 			view, _, err := service.changeRoomQuestTx(ctx, tx, player.AccountID, step, completeQuestStep, member, quest, "", attempt)
 			if err != nil {
 				return view, err
@@ -183,7 +189,7 @@ func TestPostgresQuestItemChecksConsumptionAndRetry(t *testing.T) {
 		}
 	}
 	grantBackpackForTest(t, service, player.AccountID, "rope", assets.RewardBundle{Items: []assets.ItemStack{{Key: "quest-rope", Quantity: 2}}})
-	if _, err := complete("present", nil); !errors.Is(err, errQuestItemsMissing) {
+	if _, err := complete("present", nil); !errors.Is(err, quests.ErrItemsMissing) {
 		t.Fatalf("missing condition item: %v", err)
 	}
 	assertStock(2, 0, 0)

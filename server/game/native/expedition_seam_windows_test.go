@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/game/equipment"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 )
 
@@ -151,7 +152,7 @@ func startSeamPursuitHost(t *testing.T, ctx context.Context, work, dsn, dll stri
 			"enabled_modes":       []string{"expedition", "forest-chamber"},
 			"special_room_modes":  []string{"expedition"},
 			"character_templates": json.RawMessage(seamPursuitTemplates), "starting_character": "seam-alpha",
-			"growth": game.GrowthRules{Equipment: []game.EquipmentSpec{emblem}},
+			"growth": game.GrowthRules{Equipment: []equipment.Spec{emblem}},
 		},
 	})
 	if err != nil {

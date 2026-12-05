@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
 	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
@@ -22,7 +23,7 @@ func (s *Service) formationAdmission(ctx context.Context, db worldStateReader, a
 		if err != nil {
 			return combat.FormationAdmission{}, err
 		}
-		member.Profile.Health, err = readFormationHealth(ctx, db, account, id)
+		member.Profile.Health, err = combat.ReadHealth(ctx, db, account, id)
 		if err != nil {
 			return combat.FormationAdmission{}, err
 		}
@@ -50,16 +51,6 @@ func (s *Service) ownedFormationProfile(ctx context.Context, db worldStateReader
 	}
 	member.Profile.Campaign = true
 	return member, nil
-}
-
-func readFormationHealth(ctx context.Context, db worldStateReader, account, id string) (*int32, error) {
-	var health *int32
-	err := db.QueryRowContext(ctx, `SELECT v.health FROM characters c
-		LEFT JOIN player_character_vitals v ON v.character_id=c.id WHERE c.account_id=$1 AND c.id=$2`, account, id).Scan(&health)
-	if postgres.IsMissing(err) {
-		return nil, postgres.ErrNotFound
-	}
-	return health, err
 }
 
 func chooseLivingFighter(formation *combat.FormationAdmission) {
@@ -107,7 +98,7 @@ func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.
 	if activity, found := s.activity(room.Mode); found && activity.Dungeon != nil {
 		switch {
 		case room.ParentRoom != "":
-			prepared, err = dungeonPartyFormation(ctx, tx, room, anchor)
+			prepared, err = dungeons.PartyFormationTx(ctx, tx, room, anchor)
 		case matchBatch != "":
 			prepared, err = matchmaking.ConfirmedAdmissionTx(ctx, tx, matchBatch, room.Mode, anchor.AccountID)
 			if err == matchmaking.ErrConflict {
@@ -151,7 +142,7 @@ func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.
 		return nil, err
 	}
 	if home {
-		maximizeFormation(&profile, &formation)
+		combat.RestoreFormationHealth(&profile, &formation)
 	} else if _, questDungeon := s.questDungeon(room.Mode); questDungeon {
 		camp := s.layouts[room.Mode].DungeonSpawn()
 		profile.Spawn, profile.SpawnY = &combat.SpawnPosition{X: camp.X, Z: camp.Z}, camp.Y

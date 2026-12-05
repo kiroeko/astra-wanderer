@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
 	"github.com/kiroeko/astra-wanderer/server/platform/application/jobs"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -116,9 +117,7 @@ func (s *Service) finishDungeonRoom(ctx context.Context, room directory.RoomView
 		return err
 	}
 	if room.ParentRoom != "" {
-		_, err = s.Store.DB().ExecContext(ctx, `UPDATE dungeon_parties SET ended_at=statement_timestamp()
-			WHERE activity_room=$1 AND ended_at IS NULL`, room.ID)
-		return err
+		return dungeons.EndPartiesForRoom(ctx, s.Store.DB(), room.ID)
 	}
 	return nil
 }
@@ -126,11 +125,11 @@ func (s *Service) finishDungeonRoom(ctx context.Context, room directory.RoomView
 func (s *Service) returnDungeonMember(ctx context.Context, room directory.RoomView, activity Activity, member admission.ActivitySeat) error {
 	caller := identity.Identity{Account: identity.Account{ID: member.Account}, SessionID: member.Session, Scope: "game"}
 	if room.ParentRoom != "" {
-		party, err := readDungeonPartyForRoom(ctx, s.Store.DB(), room.ID, caller.ID)
+		party, err := dungeons.ReadPartyForRoom(ctx, s.Store.DB(), room.ID, caller.ID)
 		if err != nil && !errors.Is(err, postgres.ErrNotFound) {
 			return err
 		}
-		if _, found := activity.Dungeon.Entrance(party.Entrance); found && party.member(caller.ID).Character == member.Character {
+		if _, found := activity.Dungeon.Entrance(party.Entrance); found && party.Member(caller.ID).Character == member.Character {
 			_, err = s.transferDungeonReturn(ctx, caller, party, member.Character)
 			if !dungeonReturnFallsBack(err) {
 				return err

@@ -1,4 +1,4 @@
-package game
+package quests
 
 import (
 	"fmt"
@@ -12,55 +12,55 @@ import (
 )
 
 const (
-	questEnterOnAccept = "on_accept"
-	questEnterManual   = "manual"
-	questEnterInteract = "interact"
+	EnterOnAccept = "on_accept"
+	EnterManual   = "manual"
+	EnterInteract = "interact"
 )
 
-var errQuestEntry = &httpapi.HTTPError{Status: http.StatusForbidden, Code: "quest_entry_unmet",
+var ErrEntry = &httpapi.HTTPError{Status: http.StatusForbidden, Code: "quest_entry_unmet",
 	Message: "the quest's entry requirements have not been met"}
 
-type QuestEntry struct {
-	Trigger  string              `json:"trigger"`
-	Location *QuestEntryLocation `json:"location,omitempty"`
+type Entry struct {
+	Trigger  string         `json:"trigger"`
+	Location *EntryLocation `json:"location,omitempty"`
 }
 
-type QuestEntryLocation struct {
+type EntryLocation struct {
 	Mode        string                  `json:"mode"`
 	Interaction string                  `json:"interaction_key"`
 	Position    netcode.SpatialPosition `json:"position"`
 	Radius      int32                   `json:"radius"`
 }
 
-func (quest QuestDefinition) entryTrigger() string {
+func (quest Definition) EntryTrigger() string {
 	if quest.Entry != nil {
 		return quest.Entry.Trigger
 	}
 	if quest.Required {
-		return questEnterOnAccept
+		return EnterOnAccept
 	}
-	return questEnterManual
+	return EnterManual
 }
 
-func (quest QuestDefinition) acceptsInLiveWorld() bool {
-	return !quest.Required && quest.entryTrigger() == questEnterOnAccept && quest.RoomVariant == "" && quest.restrictsActivity()
+func (quest Definition) AcceptsInLiveWorld() bool {
+	return !quest.Required && quest.EntryTrigger() == EnterOnAccept && quest.RoomVariant == "" && quest.RestrictsActivity()
 }
 
-func (quest QuestDefinition) validateEntry(layouts map[string]*exploration.Layout) error {
-	trigger := quest.entryTrigger()
-	if quest.Kind == "main" && !quest.Required && trigger != questEnterInteract {
+func (quest Definition) ValidateEntry(layouts map[string]*exploration.Layout) error {
+	trigger := quest.EntryTrigger()
+	if quest.Kind == "main" && !quest.Required && trigger != EnterInteract {
 		return fmt.Errorf("main quest %q needs an interaction in its permanent world", quest.Key)
 	}
-	if quest.Required && trigger != questEnterOnAccept || !quest.Required && quest.AutoAccept &&
-		trigger == questEnterOnAccept && quest.restrictsActivity() {
+	if quest.Required && trigger != EnterOnAccept || !quest.Required && quest.AutoAccept &&
+		trigger == EnterOnAccept && quest.RestrictsActivity() {
 		return fmt.Errorf("quest %q cannot apply these entry rules on registration", quest.Key)
 	}
 	switch trigger {
-	case questEnterOnAccept, questEnterManual:
+	case EnterOnAccept, EnterManual:
 		if quest.Entry == nil || quest.Entry.Location == nil {
 			return nil
 		}
-	case questEnterInteract:
+	case EnterInteract:
 		at := quest.Entry.Location
 		if at == nil || !keys.Valid(at.Interaction, 64) || at.Radius < 1 || at.Radius > 5000 || at.Mode == quest.RoomVariant {
 			break

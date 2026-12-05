@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/game/scene"
 	"github.com/kiroeko/astra-wanderer/server/platform/application/jobs"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/hostlifecycle"
@@ -361,7 +362,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		UpdatePlayerDisplayName: gameService.RenamePlayerTx,
 		DisableAccountSaveSlots: true, DisableCharacterCreation: true, DisableGuestAccounts: true,
 		DisablePersistentWorldGrants: true, GameDeviceTakeover: true,
-		RebindGameDeviceTx:  gameService.RebindGameDeviceTx,
+		RebindGameDeviceTx:  scene.RebindContinuationsTx,
 		WorldVisitApproved:  gameService.QueueApprovedWorldVisitTx,
 		DisableRegistration: !settings.Accounts.PublicRegistration, DisableSelfDeletion: !settings.Accounts.SelfServiceDeletion,
 		DisablePlayerBlocking: true,

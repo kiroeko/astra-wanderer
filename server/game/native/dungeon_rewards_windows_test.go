@@ -23,6 +23,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
@@ -46,7 +47,7 @@ type dungeonRewardFixture struct {
 }
 
 type dungeonRewardSetup struct {
-	schedule   *game.DungeonSchedule
+	schedule   *dungeons.Schedule
 	splitHosts bool
 }
 
@@ -64,18 +65,18 @@ func startDungeonRewardFixture(t *testing.T, ctx context.Context, dsn, dll strin
 	if _, err := exploration.Load(mapFile); err != nil {
 		t.Fatal(err)
 	}
-	free := &game.DungeonReward{
-		Delivery: game.DungeonRewardStation,
-		Point:    &game.DungeonRewardPoint{Position: spatial.Point{X: -1_600}, Radius: 1_500},
-		Grant:    game.DungeonAssets{Item: assets.ItemStack{Key: "free-trophy", Quantity: 2}},
+	free := &dungeons.Reward{
+		Delivery: dungeons.RewardStation,
+		Point:    &dungeons.RewardPoint{Position: spatial.Point{X: -1_600}, Radius: 1_500},
+		Grant:    dungeons.Assets{Item: assets.ItemStack{Key: "free-trophy", Quantity: 2}},
 	}
-	station := &game.DungeonReward{
-		Delivery: game.DungeonRewardStation,
-		Point:    &game.DungeonRewardPoint{Position: spatial.Point{X: 1_800}, Radius: 850},
-		Grant:    game.DungeonAssets{Item: assets.ItemStack{Key: "chosen-trophy", Quantity: 2}, Currencies: assets.WalletAmounts{"gold": 3}},
-		Cost:     &game.DungeonAssets{Item: assets.ItemStack{Key: "trial-token", Quantity: 1}},
+	station := &dungeons.Reward{
+		Delivery: dungeons.RewardStation,
+		Point:    &dungeons.RewardPoint{Position: spatial.Point{X: 1_800}, Radius: 850},
+		Grant:    dungeons.Assets{Item: assets.ItemStack{Key: "chosen-trophy", Quantity: 2}, Currencies: assets.WalletAmounts{"gold": 3}},
+		Cost:     &dungeons.Assets{Item: assets.ItemStack{Key: "trial-token", Quantity: 1}},
 	}
-	entrances := []game.DungeonEntrance{{Key: "camp", Map: "expedition", Radius: 1_000}}
+	entrances := []dungeons.Entrance{{Key: "camp", Map: "expedition", Radius: 1_000}}
 	schedule := setup.schedule
 	if schedule != nil {
 		schedule.OpensAt = time.Now().Add(-time.Minute)
@@ -91,19 +92,19 @@ func startDungeonRewardFixture(t *testing.T, ctx context.Context, dsn, dll strin
 				"initial": map[string]any{"level": 1, "attributes": map[string]int{"max_health": 10_000,
 					"move_units_per_tick": 125, "attack_damage": 250, "attack_range": 1_600}}}},
 			"activities": map[string]game.ActivityRule{
-				"trial-free": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{
+				"trial-free": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &dungeons.Rule{
 					Entrances: entrances, Guards: []string{"warden"}, Reward: free, Schedule: schedule}},
-				"trial-station": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{Entrances: entrances, Guards: []string{"warden"}, Reward: station, Quota: &game.DungeonQuota{Count: 1}}},
-				"trial-combat":  {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{Entrances: entrances, Reward: station}},
-				"trial-story": {Solo: true, Dungeon: &game.DungeonRule{
+				"trial-station": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &dungeons.Rule{Entrances: entrances, Guards: []string{"warden"}, Reward: station, Quota: &dungeons.Quota{Count: 1}}},
+				"trial-combat":  {Solo: true, Multiplayer: true, Players: 2, Dungeon: &dungeons.Rule{Entrances: entrances, Reward: station}},
+				"trial-story": {Solo: true, Dungeon: &dungeons.Rule{
 					Interactions: []exploration.DungeonInteraction{
 						{Key: "inscription", Radius: 1_000}, {Key: "seal", Position: spatial.Point{X: 500}, Radius: 1_000},
 					},
-					Reward: &game.DungeonReward{Delivery: game.DungeonRewardStation, Point: &game.DungeonRewardPoint{Radius: 1_000},
-						Grant: game.DungeonAssets{Item: assets.ItemStack{Key: "story-medal", Quantity: 1}}},
-					Unlock: &game.DungeonUnlock{Cost: &game.DungeonAssets{Item: assets.ItemStack{Key: "story-key", Quantity: 1}}},
-					Quota:  &game.DungeonQuota{Count: 1, Reset: "daily"},
-					Lineup: &game.DungeonLineup{Slots: 1, LockedSlots: []string{"scribe"}, Trials: []game.DungeonTrial{
+					Reward: &dungeons.Reward{Delivery: dungeons.RewardStation, Point: &dungeons.RewardPoint{Radius: 1_000},
+						Grant: dungeons.Assets{Item: assets.ItemStack{Key: "story-medal", Quantity: 1}}},
+					Unlock: &dungeons.Unlock{Cost: &dungeons.Assets{Item: assets.ItemStack{Key: "story-key", Quantity: 1}}},
+					Quota:  &dungeons.Quota{Count: 1, Reset: "daily"},
+					Lineup: &dungeons.Lineup{Slots: 1, LockedSlots: []string{"scribe"}, Trials: []dungeons.Trial{
 						{Key: "scribe", Template: "vanguard", Profile: json.RawMessage(`{"attributes":{"max_health":300}}`)},
 					}},
 				}},
@@ -203,7 +204,7 @@ func TestPostgresDungeonActivityCutoffKeepsIssuedEntry(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	var schedule game.DungeonSchedule
+	var schedule dungeons.Schedule
 	fixture := startDungeonRewardFixture(t, ctx, dsn, dll, dungeonRewardSetup{schedule: &schedule})
 	pilot, queued := fixture.createPilot(t), fixture.createPilot(t)
 	entry := "/v1/activities/trial-free/enter"
@@ -411,7 +412,7 @@ func TestPostgresDungeonRewardsUseCompletionRoster(t *testing.T) {
 				t.Fatal(err)
 			}
 			type result struct {
-				receipt game.DungeonRewardReceipt
+				receipt dungeons.RewardReceipt
 				status  int
 				err     error
 			}
@@ -441,7 +442,7 @@ func TestPostgresDungeonRewardsUseCompletionRoster(t *testing.T) {
 				t.Fatal(err)
 			}
 			moveToDungeonReward(t, ctx, guestLink, guestConnection)
-			var personal game.DungeonRewardReceipt
+			var personal dungeons.RewardReceipt
 			claim(two, &personal, http.StatusOK)
 			if personal.ID == first.receipt.ID {
 				t.Fatal("the resumed player's reward used another player's receipt")

@@ -11,6 +11,8 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
+	"github.com/kiroeko/astra-wanderer/server/game/scene"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
@@ -49,27 +51,27 @@ func (s *Service) revivalPoint(w http.ResponseWriter, r *http.Request, user iden
 		}
 		point, found := layout.Revival(r.PathValue("point"))
 		if !found || point.Hidden || !layout.CanTouchBeacon(point, member.Actor) {
-			return nil, errInteractionOutOfRange
+			return nil, exploration.ErrInteractionOutOfRange
 		}
 		reachable, err := interactionReachability(ctx, tx, layout, member)
 		if err != nil {
 			return nil, err
 		}
 		if !reachable(member.Actor, point.SpatialPoint()) {
-			return nil, errInteractionOutOfRange
+			return nil, exploration.ErrInteractionOutOfRange
 		}
-		world, err := readMainWorld(ctx, tx, user.ID, member.WorldID)
+		world, err := scene.ReadMainWorld(ctx, tx, user.ID, member.WorldID)
 		if postgres.IsMissing(err) {
 			return nil, identity.ErrForbidden
 		}
 		if err != nil {
 			return nil, err
 		}
-		if !s.inMainWorldMap(world.Mode, member.Mode) {
+		if !s.landings().InMainWorld(world.Mode, member.Mode) {
 			return nil, identity.ErrForbidden
 		}
 		now := time.Now()
-		if err := upsertWorldBeacon(ctx, tx, world.ID, user.ID, worldBeaconVisit{Map: layout.Key, Point: point.Key, VisitedAt: now}); err != nil {
+		if err := scene.RecordBeaconUseTx(ctx, tx, world.ID, user.ID, scene.BeaconVisit{Map: layout.Key, Point: point.Key, VisitedAt: now}); err != nil {
 			return nil, err
 		}
 		if point.Automatic {
@@ -185,7 +187,7 @@ func (s *Service) recoveryDestination(ctx context.Context, tx *sql.Tx, account s
 	if !member.Personal {
 		return revivalDestination{}, identity.ErrForbidden
 	}
-	landing, err := s.personalSafeLanding(ctx, tx, member.WorldID, member.Owner, account)
+	landing, err := s.landings().PersonalSafeLanding(ctx, tx, member.WorldID, member.Owner, account)
 	if err != nil {
 		return revivalDestination{}, err
 	}
@@ -212,32 +214,28 @@ func requireDefeatedFormation(actor netcode.ActorState) error {
 }
 
 func (s *Service) revivalDestination(ctx context.Context, tx *sql.Tx, account string, member RoomObservation) (revivalDestination, error) {
-	cursors, err := readQuestCursors(ctx, tx, account)
+	cursors, err := quests.ReadCursors(ctx, tx, account)
 	if err != nil {
 		return revivalDestination{}, err
 	}
-	if quest, playing := s.quests.entered(cursors); playing && questUsesLocalRevival(quest, member.Mode) {
+	if quest, playing := s.quests.Entered(cursors); playing && quests.UsesLocalRevival(quest, member.Mode) {
 		point, found := s.taskRevivalPoint(quest, member.Mode)
 		if !found {
 			return revivalDestination{}, postgres.ErrNotFound
 		}
 		return revivalDestination{mapKey: member.Mode, point: point}, nil
 	}
-	world, err := readMainWorld(ctx, tx, member.Owner, member.WorldID)
+	world, err := scene.ReadMainWorld(ctx, tx, member.Owner, member.WorldID)
 	if err != nil {
 		return revivalDestination{}, err
 	}
-	if !member.Personal || !s.inMainWorldMap(world.Mode, member.Mode) {
+	if !member.Personal || !s.landings().InMainWorld(world.Mode, member.Mode) {
 		return revivalDestination{}, identity.ErrForbidden
 	}
 	return s.worldRevivalDestination(ctx, tx, account, member.Owner, world)
 }
 
-func questUsesLocalRevival(quest QuestDefinition, mode string) bool {
-	return quest.Required || quest.RoomVariant == mode || quest.LockTravel || quest.Area != nil && quest.Area.Mode == mode
-}
-
-func (s *Service) taskRevivalPoint(quest QuestDefinition, mode string) (exploration.RevivalPoint, bool) {
+func (s *Service) taskRevivalPoint(quest quests.Definition, mode string) (exploration.RevivalPoint, bool) {
 	layout := s.layouts[mode]
 	if layout == nil {
 		return exploration.RevivalPoint{}, false
@@ -245,85 +243,12 @@ func (s *Service) taskRevivalPoint(quest QuestDefinition, mode string) (explorat
 	if quest.Required {
 		return layout.StartingBeacon()
 	}
-	return questRevivalBeacon(quest, layout)
+	return quests.RevivalBeacon(quest, layout)
 }
 
-func questRevivalBeacon(quest QuestDefinition, layout *exploration.Layout) (exploration.RevivalPoint, bool) {
-	for _, point := range layout.RevivalPoints {
-		if point.Automatic && (quest.Area == nil || quest.Area.Mode != layout.Key ||
-			quest.Area.Bounds.ContainsPosition(point.Position.X, point.Height, point.Position.Z)) {
-			return point, true
-		}
-	}
-	return exploration.RevivalPoint{}, false
-}
-
-func (s *Service) worldRevivalDestination(ctx context.Context, tx worldStateRows, account, owner string, world MainWorld) (revivalDestination, error) {
-	saved, err := worlds.ReadPersonal(ctx, tx, world.ID)
-	if err != nil {
-		return revivalDestination{}, err
-	}
-	unlocks, err := exploration.ReadRevivalUnlocks(saved.Data)
-	if err != nil {
-		return revivalDestination{}, err
-	}
-	type beaconKey struct{ mode, point string }
-	var visits []beaconKey
-	rows, err := tx.QueryContext(ctx, `SELECT map_key,point_key FROM player_revival_visits
-		WHERE world_id=$1 AND account_id=$2 ORDER BY visited_at DESC,map_key,point_key`, world.ID, account)
-	if err != nil {
-		return revivalDestination{}, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var key beaconKey
-		if err := rows.Scan(&key.mode, &key.point); err != nil {
-			return revivalDestination{}, err
-		}
-		visits = append(visits, key)
-	}
-	if err := rows.Err(); err != nil {
-		return revivalDestination{}, err
-	}
-	if err := rows.Close(); err != nil {
-		return revivalDestination{}, err
-	}
-	if account != owner {
-		var latest beaconKey
-		var unlockedAt time.Time
-		for mode, points := range unlocks {
-			for point, at := range points {
-				if at.After(unlockedAt) || at.Equal(unlockedAt) && (mode < latest.mode || mode == latest.mode && point < latest.point) {
-					latest, unlockedAt = beaconKey{mode, point}, at
-				}
-			}
-		}
-		if latest.mode != "" {
-			visits = append(visits, latest)
-		}
-	}
-	if start := s.layouts[world.Mode]; start != nil {
-		if point, found := start.StartingBeacon(); found {
-			visits = append(visits, beaconKey{world.Mode, point.Key})
-		}
-	}
-	for _, key := range visits {
-		if !s.inMainWorldMap(world.Mode, key.mode) {
-			continue
-		}
-		point, found := s.layouts[key.mode].Revival(key.point)
-		if !found || !point.Unlocked(unlocks[key.mode]) {
-			continue
-		}
-		clear, err := s.worldLandingClear(ctx, tx, world.ID, key.mode, worlds.PersonalPosition(point.SpatialPoint()))
-		if err != nil {
-			return revivalDestination{}, err
-		}
-		if clear {
-			return revivalDestination{mapKey: key.mode, point: point}, nil
-		}
-	}
-	return revivalDestination{}, postgres.ErrNotFound
+func (s *Service) worldRevivalDestination(ctx context.Context, db scene.Reader, account, owner string, world scene.MainWorld) (revivalDestination, error) {
+	landing, err := s.landings().WorldBeacon(ctx, db, account, owner, world)
+	return revivalDestination{mapKey: landing.Mode, point: landing.Point}, err
 }
 
 func (s *Service) writeRevivalGrant(w http.ResponseWriter, ctx context.Context, room string, user identity.Identity,
@@ -364,7 +289,7 @@ func (s *Service) reviveBetweenMaps(ctx context.Context, room string, user ident
 							return nil, errRosterStillAlive
 						}
 					}
-					maximizeFormation(&profile, state.Formation)
+					combat.RestoreFormationHealth(&profile, state.Formation)
 				} else {
 					for i := range state.Formation.Members {
 						member := &state.Formation.Members[i]
@@ -385,20 +310,12 @@ func (s *Service) reviveBetweenMaps(ctx context.Context, room string, user ident
 		})
 }
 
-func formationSavedDefeated(ctx context.Context, db worldStateReader, account string) (bool, error) {
-	var defeated bool
-	err := db.QueryRowContext(ctx, `SELECT count(v.character_id)=count(*) AND count(*)>0 AND COALESCE(bool_and(v.health=0),FALSE)
-		FROM player_formations f CROSS JOIN LATERAL unnest(ARRAY[f.first_character_id,f.second_character_id,f.third_character_id]) AS c(id)
-		LEFT JOIN player_character_vitals v ON v.character_id=c.id WHERE f.account_id=$1 AND f.active AND c.id IS NOT NULL`, account).Scan(&defeated)
-	return defeated, err
-}
-
 func (s *Service) resumeDefeatedWorld(ctx context.Context, account string, save PlayerSave, mode string) (string, error) {
-	if save.questLanding != nil || save.RequiredQuest != nil || save.MainQuest != nil || mode != save.WorldMode && !s.inMainWorldMap(save.WorldMode, mode) {
+	if save.questLanding != nil || save.RequiredQuest != nil || save.MainQuest != nil || mode != save.WorldMode && !s.landings().InMainWorld(save.WorldMode, mode) {
 		return mode, nil
 	}
 	return postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (string, error) {
-		dead, err := formationSavedDefeated(ctx, tx, account)
+		dead, err := combat.SavedFormationWiped(ctx, tx, account)
 		if err != nil || !dead {
 			return mode, err
 		}
@@ -420,7 +337,7 @@ func (s *Service) restoreDefeatedAdmission(ctx context.Context, tx *sql.Tx, room
 			return nil
 		}
 	}
-	if !room.Personal && !slices.ContainsFunc(s.quests, func(quest QuestDefinition) bool { return quest.RoomVariant == room.Mode }) {
+	if !room.Personal && !slices.ContainsFunc(s.quests, func(quest quests.Definition) bool { return quest.RoomVariant == room.Mode }) {
 		return nil
 	}
 	if save.questLanding == nil || room.Owner != account || save.WorldID != room.WorldID || save.questLanding.Mode != room.Mode {
@@ -436,14 +353,6 @@ func (s *Service) restoreDefeatedAdmission(ctx context.Context, tx *sql.Tx, room
 		}
 		profile.Spawn, profile.SpawnY = &target.point.Position, target.point.Height
 	}
-	maximizeFormation(profile, formation)
+	combat.RestoreFormationHealth(profile, formation)
 	return nil
-}
-
-func maximizeFormation(profile *combat.PlayerProfile, formation *combat.FormationAdmission) {
-	profile.Health, profile.Passage = nil, nil
-	for i := range formation.Members {
-		body := &formation.Members[i].Profile
-		body.Health, body.Passage = body.Attributes.Effective().MaxHealth, nil
-	}
 }

@@ -22,7 +22,7 @@ func interactionReachability(ctx context.Context, db worldStateReader, layout *e
 		var opened map[string]bool
 		if member.Personal && layout.HasSpatialDoors() {
 			var err error
-			opened, err = readOpenMechanisms(ctx, db, member.WorldID, layout.Key)
+			opened, err = exploration.ReadOpenMechanisms(ctx, db, member.WorldID, layout.Key)
 			if err != nil {
 				return nil, err
 			}
@@ -37,7 +37,7 @@ func interactionReachability(ctx context.Context, db worldStateReader, layout *e
 	}
 	var opened map[string]bool
 	if member.Personal && catalog.HasPuzzleDoors() {
-		if opened, err = readOpenMechanisms(ctx, db, member.WorldID, layout.Key); err != nil {
+		if opened, err = exploration.ReadOpenMechanisms(ctx, db, member.WorldID, layout.Key); err != nil {
 			return nil, err
 		}
 	}

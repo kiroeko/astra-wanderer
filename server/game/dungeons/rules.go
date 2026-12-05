@@ -1,4 +1,4 @@
-package game
+package dungeons
 
 import (
 	"encoding/json"
@@ -9,15 +9,16 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/roles"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
-// DungeonRule describes a disposable activity. Entrances belong to
+// Rule describes a disposable activity. Entrances belong to
 // permanent maps, while the challenge uses its own independent map layout.
-type DungeonRule struct {
-	Entrances          []DungeonEntrance                   `json:"entrances,omitempty"`
+type Rule struct {
+	Entrances          []Entrance                          `json:"entrances,omitempty"`
 	Guards             []string                            `json:"guards,omitempty"`
 	Interactions       []exploration.DungeonInteraction    `json:"interactions,omitempty"`
 	Mechanisms         []exploration.DungeonMechanism      `json:"mechanisms,omitempty"`
@@ -27,24 +28,24 @@ type DungeonRule struct {
 	TimeLimitSeconds   uint32                              `json:"time_limit_seconds,omitempty"`
 	GuardHealthPercent uint32                              `json:"guard_health_percent,omitempty"`
 	GuardDamagePercent uint32                              `json:"guard_damage_percent,omitempty"`
-	Schedule           *DungeonSchedule                    `json:"schedule,omitempty"`
-	Unlock             *DungeonUnlock                      `json:"unlock,omitempty"`
-	Quota              *DungeonQuota                       `json:"quota,omitempty"`
-	Lineup             *DungeonLineup                      `json:"lineup,omitempty"`
-	Reward             *DungeonReward                      `json:"reward,omitempty"`
+	Schedule           *Schedule                           `json:"schedule,omitempty"`
+	Unlock             *Unlock                             `json:"unlock,omitempty"`
+	Quota              *Quota                              `json:"quota,omitempty"`
+	Lineup             *Lineup                             `json:"lineup,omitempty"`
+	Reward             *Reward                             `json:"reward,omitempty"`
 }
 
-type DungeonSchedule struct {
+type Schedule struct {
 	OpensAt      time.Time `json:"opens_at"`
 	EndsAt       time.Time `json:"ends_at"`
 	GraceSeconds uint32    `json:"grace_seconds,omitempty"`
 }
 
-func (schedule *DungeonSchedule) Allows(at time.Time) bool {
+func (schedule *Schedule) Allows(at time.Time) bool {
 	return schedule == nil || !at.Before(schedule.OpensAt) && at.Before(schedule.EndsAt)
 }
 
-func (schedule *DungeonSchedule) CloseAt() time.Time {
+func (schedule *Schedule) CloseAt() time.Time {
 	if schedule == nil {
 		return time.Time{}
 	}
@@ -55,19 +56,19 @@ func (schedule *DungeonSchedule) CloseAt() time.Time {
 	return schedule.EndsAt.Add(time.Duration(seconds) * time.Second)
 }
 
-type DungeonUnlock struct {
-	Quest     string         `json:"quest,omitempty"`
-	Objective string         `json:"objective,omitempty"`
-	Entrance  string         `json:"entrance,omitempty"`
-	Cost      *DungeonAssets `json:"cost,omitempty"`
+type Unlock struct {
+	Quest     string  `json:"quest,omitempty"`
+	Objective string  `json:"objective,omitempty"`
+	Entrance  string  `json:"entrance,omitempty"`
+	Cost      *Assets `json:"cost,omitempty"`
 }
 
-type DungeonQuota struct {
+type Quota struct {
 	Count uint32 `json:"count"`
 	Reset string `json:"reset,omitempty"`
 }
 
-func (d DungeonRule) LoadTimeout() time.Duration {
+func (d Rule) LoadTimeout() time.Duration {
 	seconds := d.LoadSeconds
 	if seconds == 0 {
 		seconds = exploration.DefaultDungeonLoadSeconds
@@ -75,14 +76,14 @@ func (d DungeonRule) LoadTimeout() time.Duration {
 	return time.Duration(seconds) * time.Second
 }
 
-type DungeonEntrance struct {
+type Entrance struct {
 	Key      string        `json:"key"`
 	Map      string        `json:"map"`
 	Position spatial.Point `json:"position"`
 	Radius   int32         `json:"radius"`
 }
 
-func (d *DungeonRule) clone() *DungeonRule {
+func (d *Rule) Clone() *Rule {
 	if d == nil {
 		return nil
 	}
@@ -119,17 +120,26 @@ func (d *DungeonRule) clone() *DungeonRule {
 	return &copy
 }
 
-func (d DungeonRule) Entrance(key string) (DungeonEntrance, bool) {
+func (d Rule) Entrance(key string) (Entrance, bool) {
 	for _, entrance := range d.Entrances {
 		if entrance.Key == key {
 			return entrance, true
 		}
 	}
-	return DungeonEntrance{}, false
+	return Entrance{}, false
+}
+
+type CompileContent struct {
+	Maps         map[string]*exploration.Layout
+	Templates    roles.TemplateCatalog
+	Inventory    assets.InventoryRules
+	Permanent    func(string) bool
+	QuestExists  func(string) bool
+	HasObjective func(string) bool
 }
 
 // Compile validates the activity and builds its replayable simulation rules.
-func (d DungeonRule) Compile(layout *exploration.Layout, start PlayerStart, layouts map[string]*exploration.Layout, templates TemplateCatalog) (*exploration.Layout, error) {
+func (d Rule) Compile(layout *exploration.Layout, content CompileContent) (*exploration.Layout, error) {
 	if d.Schedule != nil && (d.Schedule.OpensAt.IsZero() || !d.Schedule.EndsAt.After(d.Schedule.OpensAt)) {
 		return nil, fmt.Errorf("a dungeon schedule requires an opening and a later ending time")
 	}
@@ -137,12 +147,12 @@ func (d DungeonRule) Compile(layout *exploration.Layout, start PlayerStart, layo
 		d.Quota.Reset != "weekly" && (d.Quota.Reset != "event" || d.Schedule == nil)) {
 		return nil, fmt.Errorf("invalid dungeon reward quota")
 	}
-	if err := d.Lineup.validate(templates, layout); err != nil {
+	if err := d.Lineup.Validate(content.Templates, layout); err != nil {
 		return nil, err
 	}
 	used := make(map[string]bool, len(d.Entrances))
 	for _, entrance := range d.Entrances {
-		source := layouts[entrance.Map]
+		source := content.Maps[entrance.Map]
 		if !keys.Valid(entrance.Key, 48) || used[entrance.Key] || source == nil ||
 			entrance.Radius < 1 || entrance.Radius > 5_000 || !source.ValidDungeonPosition(entrance.Position) {
 			return nil, fmt.Errorf("invalid dungeon entrance %q on map %q", entrance.Key, entrance.Map)
@@ -152,18 +162,18 @@ func (d DungeonRule) Compile(layout *exploration.Layout, start PlayerStart, layo
 		if source.Parent != "" {
 			root = source.Parent
 		}
-		if policy, exists := start.WorldPolicy(root); !exists || policy.Lifetime != WorldPermanent {
+		if !content.Permanent(root) {
 			return nil, fmt.Errorf("dungeon entrance %q requires a permanent source map", entrance.Key)
 		}
 	}
 	if d.Unlock != nil {
 		unlock := d.Unlock
 		if unlock.Quest != "" {
-			if _, exists := start.quests.find(unlock.Quest); !exists || unlock.Objective != "" || unlock.Entrance != "" || unlock.Cost != nil {
+			if !content.QuestExists(unlock.Quest) || unlock.Objective != "" || unlock.Entrance != "" || unlock.Cost != nil {
 				return nil, fmt.Errorf("invalid dungeon quest unlock %q", unlock.Quest)
 			}
 		} else if unlock.Objective != "" {
-			if !start.objectives.Contains(unlock.Objective) ||
+			if !content.HasObjective(unlock.Objective) ||
 				unlock.Entrance != "" || unlock.Cost != nil {
 				return nil, fmt.Errorf("invalid dungeon objective unlock %q", unlock.Objective)
 			}
@@ -175,11 +185,11 @@ func (d DungeonRule) Compile(layout *exploration.Layout, start PlayerStart, layo
 	if d.Reward == nil {
 		return nil, fmt.Errorf("a dungeon requires a reward point and reward template")
 	}
-	if err := d.Reward.validate(); err != nil {
+	if err := d.Reward.Validate(); err != nil {
 		return nil, err
 	}
 	if grant := d.Reward.Grant.Item; grant.Quantity != 0 {
-		if err := start.inventoryRules().ValidateReward(assets.RewardBundle{Items: []assets.ItemStack{grant}}); err != nil {
+		if err := content.Inventory.ValidateReward(assets.RewardBundle{Items: []assets.ItemStack{grant}}); err != nil {
 			return nil, fmt.Errorf("dungeon reward: %w", err)
 		}
 	}
@@ -190,14 +200,14 @@ func (d DungeonRule) Compile(layout *exploration.Layout, start PlayerStart, layo
 }
 
 // CompileQuestDungeon uses the same challenge rules. The quest owns entry and rewards.
-func (d DungeonRule) CompileQuestDungeon(layout *exploration.Layout) (*exploration.Layout, error) {
+func (d Rule) CompileQuestDungeon(layout *exploration.Layout) (*exploration.Layout, error) {
 	if len(d.Entrances) != 0 || d.Schedule != nil || d.Quota != nil || d.Unlock != nil || d.Lineup != nil || d.Reward != nil {
 		return nil, fmt.Errorf("a quest dungeon takes challenge settings only")
 	}
 	return d.compileChallenge(layout, true)
 }
 
-func (d DungeonRule) compileChallenge(layout *exploration.Layout, quest bool) (*exploration.Layout, error) {
+func (d Rule) compileChallenge(layout *exploration.Layout, quest bool) (*exploration.Layout, error) {
 	if layout == nil || layout.Parent != "" || layout.Home ||
 		layout.HasWorldLoot() || len(layout.CriticalEncounters) != 0 || len(layout.CollectionNodes) != 0 ||
 		len(layout.WorldObjects) != 0 || !quest && len(layout.RevivalPoints) != 0 || len(layout.Portals) != 0 ||
@@ -231,7 +241,7 @@ func (d DungeonRule) compileChallenge(layout *exploration.Layout, quest bool) (*
 	return &compiled, nil
 }
 
-func (d DungeonRule) compileObjectives(layout *exploration.Layout, scenario *exploration.DungeonScenario) error {
+func (d Rule) compileObjectives(layout *exploration.Layout, scenario *exploration.DungeonScenario) error {
 	guardKeys := layout.DungeonGuardKeys()
 	guardIDs := make(map[string]uint32, len(guardKeys))
 	for i, key := range guardKeys {
@@ -278,7 +288,7 @@ func (d DungeonRule) compileObjectives(layout *exploration.Layout, scenario *exp
 	return nil
 }
 
-func (d DungeonRule) validatePuzzle(layout *exploration.Layout) error {
+func (d Rule) validatePuzzle(layout *exploration.Layout) error {
 	if len(d.Guards) != 0 || len(d.Interactions) != 0 && len(d.Mechanisms) != 0 || len(d.Mechanisms) > 32 {
 		return fmt.Errorf("choose one dungeon objective type: guard targets, ordered interactions or a set of at most 32 mechanisms")
 	}
@@ -286,7 +296,7 @@ func (d DungeonRule) validatePuzzle(layout *exploration.Layout) error {
 	valid := func(interaction exploration.DungeonInteraction) bool {
 		if !keys.Valid(interaction.Key, 48) || seen[interaction.Key] || interaction.Radius < 1 ||
 			interaction.Radius > 5_000 || !layout.ValidDungeonPosition(interaction.Position) ||
-			int(interaction.SwitchToSlot) > d.Lineup.size() {
+			int(interaction.SwitchToSlot) > d.Lineup.Size() {
 			return false
 		}
 		seen[interaction.Key] = true
@@ -310,27 +320,27 @@ func (d DungeonRule) validatePuzzle(layout *exploration.Layout) error {
 	return nil
 }
 
-const DungeonRewardStation = "station"
+const RewardStation = "station"
 
-type DungeonReward struct {
-	Delivery    string              `json:"delivery"`
-	Grant       DungeonAssets       `json:"grant"`
-	Cost        *DungeonAssets      `json:"cost,omitempty"`
-	StaminaCost int64               `json:"stamina_cost,omitempty"`
-	Point       *DungeonRewardPoint `json:"point,omitempty"`
+type Reward struct {
+	Delivery    string       `json:"delivery"`
+	Grant       Assets       `json:"grant"`
+	Cost        *Assets      `json:"cost,omitempty"`
+	StaminaCost int64        `json:"stamina_cost,omitempty"`
+	Point       *RewardPoint `json:"point,omitempty"`
 }
 
-type DungeonRewardPoint struct {
+type RewardPoint struct {
 	Position spatial.Point `json:"position"`
 	Radius   int32         `json:"radius"`
 }
 
-type DungeonAssets struct {
+type Assets struct {
 	Currencies assets.WalletAmounts `json:"currencies,omitempty"`
 	Item       assets.ItemStack     `json:"item,omitzero"`
 }
 
-func (d *DungeonAssets) clone() *DungeonAssets {
+func (d *Assets) clone() *Assets {
 	if d == nil {
 		return nil
 	}
@@ -339,7 +349,7 @@ func (d *DungeonAssets) clone() *DungeonAssets {
 	return &copy
 }
 
-func (d *DungeonReward) clone() *DungeonReward {
+func (d *Reward) clone() *Reward {
 	if d == nil {
 		return nil
 	}
@@ -353,37 +363,37 @@ func (d *DungeonReward) clone() *DungeonReward {
 	return &copy
 }
 
-func (d DungeonReward) validate() error {
+func (d Reward) Validate() error {
 	if d.StaminaCost < 0 || !assets.ValidBundle(d.Grant.Currencies, d.Grant.Item) ||
 		d.Cost != nil && !assets.ValidBundle(d.Cost.Currencies, d.Cost.Item) {
 		return fmt.Errorf("invalid dungeon reward or cost bundle")
 	}
-	if d.Delivery != DungeonRewardStation || d.Point == nil || d.Point.Radius < 1 || d.Point.Radius > 5_000 {
+	if d.Delivery != RewardStation || d.Point == nil || d.Point.Radius < 1 || d.Point.Radius > 5_000 {
 		return fmt.Errorf("a dungeon reward requires a station with a radius from 1 to 5000")
 	}
 	return nil
 }
 
-type DungeonLineup struct {
-	Slots       int            `json:"slots,omitempty"`
-	Trials      []DungeonTrial `json:"trials,omitempty"`
-	LockedSlots []string       `json:"locked_slots,omitempty"`
+type Lineup struct {
+	Slots       int      `json:"slots,omitempty"`
+	Trials      []Trial  `json:"trials,omitempty"`
+	LockedSlots []string `json:"locked_slots,omitempty"`
 }
 
-type DungeonTrial struct {
+type Trial struct {
 	Key      string          `json:"key"`
 	Template string          `json:"template"`
 	Profile  json.RawMessage `json:"profile"`
 }
 
-func (l *DungeonLineup) size() int {
+func (l *Lineup) Size() int {
 	if l == nil || l.Slots == 0 {
 		return combat.FormationSize
 	}
 	return l.Slots
 }
 
-func (l *DungeonLineup) clone() *DungeonLineup {
+func (l *Lineup) clone() *Lineup {
 	if l == nil {
 		return nil
 	}
@@ -396,20 +406,20 @@ func (l *DungeonLineup) clone() *DungeonLineup {
 	return &copy
 }
 
-func (l *DungeonLineup) validate(templates TemplateCatalog, layout *exploration.Layout) error {
+func (l *Lineup) Validate(templates roles.TemplateCatalog, layout *exploration.Layout) error {
 	if l == nil {
 		return nil
 	}
-	if l.size() < 1 || l.size() > combat.FormationSize || len(l.LockedSlots) > l.size() {
+	if l.Size() < 1 || l.Size() > combat.FormationSize || len(l.LockedSlots) > l.Size() {
 		return fmt.Errorf("invalid dungeon lineup size")
 	}
 	trials := make(map[string]bool, len(l.Trials))
 	for _, trial := range l.Trials {
-		_, templateKnown := templates.lookup(trial.Template)
+		_, templateKnown := templates.Lookup(trial.Template)
 		if !keys.Valid(trial.Key, 48) || trials[trial.Key] || !templateKnown {
 			return fmt.Errorf("invalid dungeon trial character %q", trial.Key)
 		}
-		profile, err := trial.profile()
+		profile, err := trial.CombatProfile()
 		if err != nil {
 			return err
 		}
@@ -432,13 +442,13 @@ func (l *DungeonLineup) validate(templates TemplateCatalog, layout *exploration.
 	return nil
 }
 
-func (l *DungeonLineup) ProjectileFlightLimit(skills exploration.RangedSkills) (int, error) {
+func (l *Lineup) ProjectileFlightLimit(skills exploration.RangedSkills) (int, error) {
 	if l == nil {
 		return 0, nil
 	}
 	limit := 0
 	for _, trial := range l.Trials {
-		profile, err := trial.profile()
+		profile, err := trial.CombatProfile()
 		if err != nil {
 			return 0, err
 		}
@@ -447,7 +457,7 @@ func (l *DungeonLineup) ProjectileFlightLimit(skills exploration.RangedSkills) (
 	return limit, nil
 }
 
-func (trial DungeonTrial) profile() (combat.PlayerProfile, error) {
+func (trial Trial) CombatProfile() (combat.PlayerProfile, error) {
 	var profile combat.PlayerProfile
 	if err := json.Unmarshal(trial.Profile, &profile); err != nil || profile.Validate() != nil ||
 		profile.Formation != nil || profile.Activity != nil || profile.Passage != nil ||
@@ -456,4 +466,22 @@ func (trial DungeonTrial) profile() (combat.PlayerProfile, error) {
 	}
 	profile.Campaign = true
 	return profile, nil
+}
+
+func (l *Lineup) Trial(key string) (Trial, bool) {
+	if l != nil {
+		for _, trial := range l.Trials {
+			if trial.Key == key {
+				return trial, true
+			}
+		}
+	}
+	return Trial{}, false
+}
+
+func (l *Lineup) LockedTrial(index int) string {
+	if l == nil || index >= len(l.LockedSlots) {
+		return ""
+	}
+	return l.LockedSlots[index]
 }

@@ -2,24 +2,23 @@ package game
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"fmt"
 	"net/http"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
 	"github.com/kiroeko/astra-wanderer/server/game/formations"
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
 var (
 	errDungeonLocked = &httpapi.HTTPError{Status: http.StatusForbidden, Code: "dungeon_locked", Message: "unlock the dungeon before entering"}
-	errDungeonQuota  = &httpapi.HTTPError{Status: http.StatusConflict, Code: "dungeon_reward_quota", Message: "the dungeon reward quota has been used"}
+
 	errDungeonClosed = &httpapi.HTTPError{Status: http.StatusConflict, Code: "activity_closed", Message: "this activity is closed to new entries"}
 )
 
@@ -47,7 +46,7 @@ func (s *Service) ValidateDungeonMatchMember(ctx context.Context, mode string, a
 
 type dungeonReader interface {
 	worldStateReader
-	questReader
+	quests.RowsReader
 }
 
 func (s *Service) checkDungeonMember(ctx context.Context, db dungeonReader, activity Activity, account string, at time.Time) error {
@@ -62,14 +61,12 @@ func (s *Service) checkDungeonMember(ctx context.Context, db dungeonReader, acti
 		return errDungeonLocked
 	}
 	if quota := activity.Dungeon.Quota; quota != nil {
-		var used uint32
-		err := db.QueryRowContext(ctx, `SELECT claims FROM dungeon_reward_usage WHERE account_id=$1 AND activity_key=$2 AND period=$3`,
-			account, activity.Key, activity.dungeonPeriod(at)).Scan(&used)
-		if err != nil && !postgres.IsMissing(err) {
+		used, err := dungeons.ClaimCount(ctx, db, account, activity.Key, activity.Dungeon.ClaimPeriod(at))
+		if err != nil {
 			return err
 		}
 		if used >= quota.Count {
-			return errDungeonQuota
+			return dungeons.ErrQuota
 		}
 	}
 	return nil
@@ -80,47 +77,13 @@ func (s *Service) dungeonUnlocked(ctx context.Context, db dungeonReader, activit
 	if rule == nil {
 		return true, nil
 	}
-	var unlocked bool
 	if rule.Quest != "" {
-		err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM player_quests WHERE account_id=$1 AND quest_key=$2 AND completed)`,
-			account, rule.Quest).Scan(&unlocked)
-		return unlocked, err
+		return quests.Completed(ctx, db, account, rule.Quest)
 	}
 	if rule.Objective != "" {
 		return s.objectives.Completed(ctx, db, account, rule.Objective, s.readObjectiveState)
 	}
-	err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM dungeon_unlocks WHERE account_id=$1 AND activity_key=$2)`,
-		account, activity.Key).Scan(&unlocked)
-	return unlocked, err
-}
-
-func (a Activity) dungeonPeriod(at time.Time) string {
-	at = at.UTC()
-	switch a.Dungeon.Quota.Reset {
-	case "daily":
-		return "daily:" + at.Format(time.DateOnly)
-	case "weekly":
-		year, week := at.ISOWeek()
-		return fmt.Sprintf("weekly:%04d-%02d", year, week)
-	case "event":
-		return "event:" + a.Dungeon.Schedule.OpensAt.UTC().Format(time.RFC3339Nano)
-	default:
-		return "total"
-	}
-}
-
-func (a Activity) spendDungeonClaim(ctx context.Context, tx *sql.Tx, account string, at time.Time) error {
-	if a.Dungeon.Quota == nil {
-		return nil
-	}
-	var claims uint32
-	err := tx.QueryRowContext(ctx, `INSERT INTO dungeon_reward_usage AS usage(account_id,activity_key,period,claims)
-		VALUES ($1,$2,$3,1) ON CONFLICT (account_id,activity_key,period) DO UPDATE SET claims=usage.claims+1
-		WHERE usage.claims<$4 RETURNING claims`, account, a.Key, a.dungeonPeriod(at), a.Dungeon.Quota.Count).Scan(&claims)
-	if postgres.IsMissing(err) {
-		return errDungeonQuota
-	}
-	return err
+	return dungeons.Unlocked(ctx, db, account, activity.Key)
 }
 
 func (s *Service) unlockDungeon(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
@@ -139,25 +102,7 @@ func (s *Service) unlockDungeon(w http.ResponseWriter, r *http.Request, user ide
 		return httpjson.OK(w, map[string]bool{"unlocked": unlocked}, err)
 	}
 	run := func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, `INSERT INTO dungeon_unlocks(account_id,activity_key)
-			VALUES ($1,$2) ON CONFLICT DO NOTHING`, user.ID, activity.Key)
-		if err != nil {
-			return err
-		}
-		rows, err := result.RowsAffected()
-		if rows == 0 || err != nil || rule.Cost == nil {
-			return err
-		}
-		writer, err := assets.LockOwnedActiveCharacterTx(ctx, tx, user.ID, save.ProtagonistID)
-		if err != nil {
-			return err
-		}
-		key := fmt.Sprintf("%x", sha256.Sum256([]byte(user.ID+"/"+activity.Key)))
-		spent, err := writer.Spend(ctx, assets.GoldCurrency, "dungeon-unlock", key, rule.Cost.Currencies, rule.Cost.Item)
-		if err == nil && !spent {
-			err = errDungeonRewardCost
-		}
-		return err
+		return dungeons.UnlockTx(ctx, tx, user.ID, save.ProtagonistID, activity.Key, rule.Cost)
 	}
 	if rule.Entrance != "" {
 		entrance, _ := activity.Dungeon.Entrance(rule.Entrance)

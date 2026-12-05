@@ -8,6 +8,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/formations"
+	"github.com/kiroeko/astra-wanderer/server/game/scene"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -25,7 +26,7 @@ func TestPostgresSpatialSafeReturnUsesAuthorityXYZ(t *testing.T) {
 	bounds := spatial.Between(safe.Add(spatial.Point{X: -100, Y: -100, Z: -100}), safe.Add(spatial.Point{X: 100, Y: 100, Z: 100}))
 	layout.SpatialSafeReturns = []spatial.Box{bounds}
 	saved, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (worlds.Snapshot, error) {
-		return unlockMainWorld(ctx, tx, player.AccountID, layout.Key, mapStart(layout))
+		return scene.UnlockMainWorldTx(ctx, tx, player.AccountID, layout.Key, scene.MapStart(layout))
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +125,7 @@ func TestPostgresFormationCheckpointFencesAnOlderLineup(t *testing.T) {
 	if err != nil || formation.ID != target.ID || !slices.Equal(formation.Characters, []string{alt.ID, player.ID}) {
 		t.Fatalf("an older checkpoint overwrote the accepted lineup: %+v (%v)", formation, err)
 	}
-	health, err := readFormationHealth(ctx, store.DB(), player.AccountID, player.ID)
+	health, err := combat.ReadHealth(ctx, store.DB(), player.AccountID, player.ID)
 	if err != nil || health == nil || *health != 47 {
 		t.Fatalf("an older checkpoint overwrote the accepted vitals: %v", err)
 	}

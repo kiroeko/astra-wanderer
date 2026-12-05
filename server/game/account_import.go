@@ -13,10 +13,15 @@ import (
 	"strconv"
 
 	"github.com/kiroeko/astra-wanderer/server/game/backpack"
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
 	"github.com/kiroeko/astra-wanderer/server/game/formations"
+	"github.com/kiroeko/astra-wanderer/server/game/leveling"
 	"github.com/kiroeko/astra-wanderer/server/game/objectives"
 	"github.com/kiroeko/astra-wanderer/server/game/profile"
+	"github.com/kiroeko/astra-wanderer/server/game/progression"
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
+	"github.com/kiroeko/astra-wanderer/server/game/roles"
 	"github.com/kiroeko/astra-wanderer/server/game/stamina"
 	"github.com/kiroeko/astra-wanderer/server/platform/application/accountrestore"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
@@ -60,9 +65,9 @@ func prepareAccountImportData(raw json.RawMessage, sourceCharacters []string, st
 	if player != nil {
 		if !keys.Valid(player.WorldID, 64) || !keys.Valid(player.WorldMode, 64) || !keys.Valid(player.ResumeMap, 64) ||
 			!slices.Contains(sourceCharacters, player.ProtagonistID) || !slices.Contains(sourceCharacters, player.ResumeCharacterID) ||
-			!validArchivedPlayerRank(player.WorldProgress) || !player.Stamina.Valid() || !player.Backpack.Valid() || player.Health != nil ||
-			player.OverflowExperience < 0 || player.OverflowExperience >= maxPlayerExperience ||
-			player.OverflowExperience > 0 && player.UnlockedWorldLevel != maxWorldLevel ||
+			!player.WorldProgress.ValidArchive() || !player.Stamina.Valid() || !player.Backpack.Valid() || player.Health != nil ||
+			player.OverflowExperience < 0 || player.OverflowExperience >= progression.MaxExperience ||
+			player.OverflowExperience > 0 && player.UnlockedWorldLevel != progression.MaxWorldLevel ||
 			!player.Profile.Valid(sourceCharacters) ||
 			player.RequiredQuest != nil || player.MainQuest != nil || len(player.ActiveQuests) != 0 || player.Dialogue != nil ||
 			!validImportedQuests(start.quests, player.Quests) ||
@@ -148,70 +153,22 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 	if err := stamina.ImportSnapshotTx(ctx, tx, account, archive.Stamina); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET player_experience=$2,world_level=$3,unlocked_world_level=$4,
-		world_change_after=$5,overflow_experience=$6,world_level_revision=world_level_revision+1 WHERE account_id=$1`,
-		account, save.PlayerExperience, save.WorldLevel, save.UnlockedWorldLevel, save.WorldChangeAfter, archive.OverflowExperience); err != nil {
+	if err := progression.ImportTx(ctx, tx, account, save.WorldProgress, archive.OverflowExperience); err != nil {
 		return err
 	}
-	if start.progression.playerLevel(save.PlayerExperience, save.UnlockedWorldLevel) >= multiplayerUnlockLevel {
+	if start.progression.PlayerLevel(save.PlayerExperience, save.UnlockedWorldLevel) >= multiplayerUnlockLevel {
 		if err := worlds.UnlockOwnerVisitsTx(ctx, tx, account); err != nil {
 			return err
 		}
 	}
-	var priorMain string
-	err = tx.QueryRowContext(ctx, `SELECT quest_key FROM player_main_quest_runs
-		WHERE account_id=$1 AND ended_at IS NULL`, account).Scan(&priorMain)
-	if err != nil && !postgres.IsMissing(err) {
+	if err := quests.CloseActiveMainRunTx(ctx, tx, account); err != nil {
 		return err
-	}
-	if priorMain != "" {
-		if err := closeMainQuestRun(ctx, tx, account, priorMain); err != nil {
-			return err
-		}
 	}
 	if err := formations.ImportTx(ctx, tx, account, archive.Formations, mapping); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM player_quests WHERE account_id=$1`, account); err != nil {
+	if err := quests.ImportTx(ctx, tx, catalog, account, active, archive.Quests, questWorlds, mapping); err != nil {
 		return err
-	}
-	for _, cursor := range archive.Quests {
-		var receipt []byte
-		if cursor.RewardReceipt != nil {
-			if claimed := cursor.RewardReceipt.Character; claimed != nil {
-				reward := *cursor.RewardReceipt
-				character := *claimed
-				character.CharacterID = mapping[character.CharacterID]
-				if character.CharacterID == "" {
-					return postgres.ErrInvalid
-				}
-				reward.Character = &character
-				cursor.RewardReceipt = &reward
-			}
-			var err error
-			receipt, err = json.Marshal(cursor.RewardReceipt)
-			if err != nil {
-				return err
-			}
-		}
-		var origin []byte
-		if cursor.Origin != nil {
-			var err error
-			origin, err = json.Marshal(cursor.Origin)
-			if err != nil {
-				return err
-			}
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO player_quests (account_id,quest_key,step_key,entered,completed,playing,objective_count,world_id,entry_authorized,reward_receipt,origin)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,$10::jsonb,$11::jsonb)`, account, cursor.Key, cursor.Step, cursor.Entered,
-			cursor.Completed, cursor.Playing, cursor.Count, questWorlds[cursor.Key], cursor.EntryAuthorized, receipt, origin); err != nil {
-			return err
-		}
-		if quest, _ := catalog.find(cursor.Key); cursor.Entered && quest.Kind == "main" {
-			if err := openMainQuestRun(ctx, tx, account, quest.Key, active); err != nil {
-				return err
-			}
-		}
 	}
 	if err := profile.ImportTx(ctx, tx, account, archive.Profile, mapping); err != nil {
 		return err
@@ -230,7 +187,7 @@ func validateRestoredEquipment(ctx context.Context, tx *sql.Tx, account string, 
 	}
 	equipped := make(map[string]bool)
 	for _, character := range roster {
-		saved, err := readGrowthSave(character)
+		saved, err := roles.Read(character)
 		if err != nil {
 			return errors.Join(postgres.ErrInvalid, err)
 		}
@@ -255,7 +212,7 @@ func validImportedContinuity(archive accountPlayerSaveExport, sourceCharacters [
 		}
 	}
 	for character, experience := range archive.AffinityExperience {
-		if !slices.Contains(sourceCharacters, character) || experience < 0 || experience > maxGrowthXP {
+		if !slices.Contains(sourceCharacters, character) || experience < 0 || experience > leveling.MaxExperience {
 			return false
 		}
 	}
@@ -285,29 +242,16 @@ func validImportedContinuity(archive accountPlayerSaveExport, sourceCharacters [
 }
 
 func restoreAccountContinuity(ctx context.Context, tx *sql.Tx, account string, archive accountPlayerSaveExport, mapping map[string]string) error {
-	for _, query := range []string{
-		`DELETE FROM player_character_vitals v USING characters c WHERE v.character_id=c.id AND c.account_id=$1`,
-		`DELETE FROM player_character_affinity b USING characters c WHERE b.character_id=c.id AND c.account_id=$1`,
-	} {
-		if _, err := tx.ExecContext(ctx, query, account); err != nil {
-			return err
-		}
+	if err := combat.ImportVitalsTx(ctx, tx, account, archive.Vitals, mapping); err != nil {
+		return err
 	}
-	for _, character := range slices.Sorted(maps.Keys(archive.Vitals)) {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO player_character_vitals (character_id,health) VALUES ($1,$2)`, mapping[character], archive.Vitals[character]); err != nil {
-			return err
-		}
-	}
-	for _, character := range slices.Sorted(maps.Keys(archive.AffinityExperience)) {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO player_character_affinity (character_id,experience) VALUES ($1,$2)`,
-			mapping[character], archive.AffinityExperience[character]); err != nil {
-			return err
-		}
+	if err := roles.ImportAffinityTx(ctx, tx, account, archive.AffinityExperience, mapping); err != nil {
+		return err
 	}
 	return objectives.ImportTx(ctx, tx, account, archive.Objectives, archive.Statistics)
 }
 
-func validImportedQuests(catalog questCatalog, cursors []questCursor) bool {
+func validImportedQuests(catalog quests.Catalog, cursors []quests.Cursor) bool {
 	if len(cursors) > len(catalog) {
 		return false
 	}
@@ -315,21 +259,21 @@ func validImportedQuests(catalog questCatalog, cursors []questCursor) bool {
 	entered, main := false, false
 	playing := make(map[string]bool, 2)
 	for _, cursor := range cursors {
-		quest, found := catalog.find(cursor.Key)
-		index := quest.stepIndex(cursor.Step)
+		quest, found := catalog.Find(cursor.Key)
+		index := quest.StepIndex(cursor.Step)
 		if !found || seen[cursor.Key] || index < 0 || cursor.Completed && (cursor.Entered || index != len(quest.Steps)-1) ||
-			quest.entryTrigger() == questEnterInteract && cursor.Entered && !cursor.EntryAuthorized ||
+			quest.EntryTrigger() == quests.EnterInteract && cursor.Entered && !cursor.EntryAuthorized ||
 			cursor.Playing && (playing[quest.Kind] || !cursor.Entered || quest.Steps[index].Dialogue == "") ||
 			cursor.Count < 0 || cursor.Count > quest.Steps[index].Defeats ||
 			cursor.Entered && quest.Kind == "main" && main ||
-			cursor.Entered && quest.Kind != "main" && quest.restrictsActivity() && entered ||
+			cursor.Entered && quest.Kind != "main" && quest.RestrictsActivity() && entered ||
 			quest.Required && !cursor.Entered && !cursor.Completed {
 			return false
 		}
 		if receipt := cursor.RewardReceipt; receipt != nil && (!cursor.Completed || !receipt.Delivery.Valid() || receipt.GrantedAt.IsZero()) {
 			return false
 		}
-		entered = entered || cursor.Entered && quest.Kind != "main" && quest.restrictsActivity()
+		entered = entered || cursor.Entered && quest.Kind != "main" && quest.RestrictsActivity()
 		main = main || cursor.Entered && quest.Kind == "main"
 		playing[quest.Kind] = playing[quest.Kind] || cursor.Playing
 		seen[cursor.Key] = true

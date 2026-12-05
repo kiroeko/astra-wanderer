@@ -76,7 +76,7 @@ func TestPostgresRetiredSettlementRetriesWhenDeletionStartsDuringRecipientQuery(
 	bossRewards.Drops = []exploration.PersonalDrop{{ID: rand.Text(), Character: critical.ID, Reward: reward, Guard: 2, Direct: true}}
 	bossRewards.Defeats = []exploration.GuardDefeat{{Guard: 2, Contributors: []string{critical.ID}}}
 	data, err := json.Marshal(personalExpeditionResult{Source: source, Ordinary: ordinary,
-		Critical: []encounterResult{{Key: encounterKey, Guard: 2, Rewards: bossRewards}}})
+		Critical: []exploration.EncounterResult{{Key: encounterKey, Guard: 2, Rewards: bossRewards}}})
 	if err != nil {
 		t.Fatal(err)
 	}

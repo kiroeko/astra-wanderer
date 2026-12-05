@@ -15,6 +15,9 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
+	"github.com/kiroeko/astra-wanderer/server/game/roles"
+	"github.com/kiroeko/astra-wanderer/server/game/scene"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -23,9 +26,9 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
-func questAttemptForTest(t *testing.T, ctx context.Context, db questRowReader, account, quest string) int64 {
+func questAttemptForTest(t *testing.T, ctx context.Context, db quests.RowReader, account, quest string) int64 {
 	t.Helper()
-	cursor, err := readQuestCursor(ctx, db, account, quest)
+	cursor, err := quests.ReadCursor(ctx, db, account, quest)
 	if err != nil && !postgres.IsMissing(err) {
 		t.Fatal(err)
 	}
@@ -45,13 +48,13 @@ func TestPostgresBoundedWorldQuestKeepsARevivalDestination(t *testing.T) {
 		t.Fatal(err)
 	}
 	spawn := layout.StartPosition()
-	quest := QuestDefinition{Key: "bounded-revival", Kind: "side", Name: "Bounded revival",
-		Entry: &QuestEntry{Trigger: questEnterOnAccept},
-		Area: &QuestArea{Mode: mode, Bounds: combat.ActivityBounds{
+	quest := quests.Definition{Key: "bounded-revival", Kind: "side", Name: "Bounded revival",
+		Entry: &quests.Entry{Trigger: quests.EnterOnAccept},
+		Area: &quests.Area{Mode: mode, Bounds: combat.ActivityBounds{
 			Min: combat.SpawnPosition{X: spawn.X - 300, Z: spawn.Z - 300},
 			Max: combat.SpawnPosition{X: spawn.X + 300, Z: spawn.Z + 300},
 		}},
-		Steps: []QuestStep{{Key: "arrive", Text: "Find camp", Mode: mode, Reach: &QuestReach{Position: spawn, Radius: 100}}},
+		Steps: []quests.Step{{Key: "arrive", Text: "Find camp", Mode: mode, Reach: &quests.Reach{Position: spawn, Radius: 100}}},
 	}
 	content := append(slices.Clone(start.quests), quest)
 	if _, err := start.WithQuests(content, map[string]*exploration.Layout{mode: &layout}); err == nil ||
@@ -103,7 +106,7 @@ func TestPostgresBoundedWorldQuestKeepsARevivalDestination(t *testing.T) {
 			return struct{}{}, err
 		}
 		if fallback, err := s.worldRevivalDestination(ctx, tx, player.AccountID, player.AccountID,
-			MainWorld{ID: save.WorldID, Mode: mode}); err != nil || fallback.mapKey != other.Key {
+			scene.MainWorld{ID: save.WorldID, Mode: mode}); err != nil || fallback.mapKey != other.Key {
 			t.Fatalf("fixture does not have a more recent beacon on the other map: %+v (%v)", fallback, err)
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO player_character_vitals(character_id,health) VALUES($1,0)`, player.ID)
@@ -123,12 +126,12 @@ func TestPostgresQuestCharacterConversionDeliversOneReward(t *testing.T) {
 	s, player, save := progressionFixture(t, store)
 	ctx := t.Context()
 	finishFixtureTutorial(t, store, player.AccountID)
-	template, _ := s.templates.lookup(player.Template)
-	quest := QuestDefinition{Key: "repeat-companion", Kind: "side", Name: "Repeat companion",
-		Entry:  &QuestEntry{Trigger: questEnterOnAccept},
-		Reward: &QuestReward{CharacterTemplate: template.Key, Items: []assets.ItemStack{{Key: "quest-ore", Quantity: 2}}},
-		Steps: []QuestStep{{Key: "arrive", Text: "Arrive at camp", Mode: save.WorldMode,
-			Reach: &QuestReach{Position: spatial.Point(save.Position), Radius: 100}}},
+	template, _ := s.templates.Lookup(player.Template)
+	quest := quests.Definition{Key: "repeat-companion", Kind: "side", Name: "Repeat companion",
+		Entry:  &quests.Entry{Trigger: quests.EnterOnAccept},
+		Reward: &quests.Reward{CharacterTemplate: template.Key, Items: []assets.ItemStack{{Key: "quest-ore", Quantity: 2}}},
+		Steps: []quests.Step{{Key: "arrive", Text: "Arrive at camp", Mode: save.WorldMode,
+			Reach: &quests.Reach{Position: spatial.Point(save.Position), Radius: 100}}},
 	}
 	s.quests = append(s.quests, quest)
 	bag, err := assets.NewRepository(store.DB(), assets.GoldCurrency)
@@ -142,9 +145,9 @@ func TestPostgresQuestCharacterConversionDeliversOneReward(t *testing.T) {
 	member := RoomObservation{ID: "home", WorldID: save.WorldID, Mode: save.WorldMode, Personal: true, Owner: player.AccountID,
 		HasActor: true, Actor: combat.WithView(netcode.ActorState{ID: 1, X: save.Position.X, Y: save.Position.Y, Z: save.Position.Z},
 			&combat.View{Health: 100})}
-	run := func(action questAction, attempt int64) QuestView {
+	run := func(action questAction, attempt int64) quests.View {
 		t.Helper()
-		result, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (QuestView, error) {
+		result, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (quests.View, error) {
 			view, _, err := s.changeRoomQuestTx(ctx, tx, player.AccountID, "arrive", action, member, quest, "", attempt)
 			return view, err
 		})
@@ -203,13 +206,13 @@ func TestPostgresQuestMainExplicitRestart(t *testing.T) {
 	ctx := t.Context()
 	finishFixtureTutorial(t, store, player.AccountID)
 	user := fixtureGameSession(t, store, player.AccountID).Identity
-	quest, _ := s.quests.find("npc-test")
+	quest, _ := s.quests.Find("npc-test")
 	member := RoomObservation{ID: "home", WorldID: save.WorldID, Mode: save.WorldMode, Personal: true,
 		Owner: player.AccountID, HasActor: true, Actor: combat.WithView(netcode.ActorState{ID: 1, X: save.Position.X,
 			Y: save.Position.Y, Z: save.Position.Z}, &combat.View{Health: 100, MaxHealth: 100})}
-	act := func(action questAction, step string, attempt int64, want error) QuestView {
+	act := func(action questAction, step string, attempt int64, want error) quests.View {
 		t.Helper()
-		view, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (QuestView, error) {
+		view, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (quests.View, error) {
 			view, _, err := s.changeRoomQuestTx(ctx, tx, user.ID, step, action, member, quest, "npc-start", attempt)
 			return view, err
 		})
@@ -241,7 +244,7 @@ func TestPostgresQuestMainExplicitRestart(t *testing.T) {
 	act(startQuestDialogue, "first", first.Attempt, errQuestAttempt)
 	act(exitQuest, "", first.Attempt, errQuestAttempt)
 	act(startQuestDialogue, "first", reset.Attempt, nil)
-	if tutorial, err := readQuestCursor(ctx, store.DB(), user.ID, "first-steps"); err != nil || !tutorial.Completed {
+	if tutorial, err := quests.ReadCursor(ctx, store.DB(), user.ID, "first-steps"); err != nil || !tutorial.Completed {
 		t.Fatalf("reset touched an earlier main quest: %+v (%v)", tutorial, err)
 	}
 }
@@ -252,23 +255,23 @@ func TestPostgresQuestRequirementsAndDirectReward(t *testing.T) {
 	ctx := t.Context()
 	finishFixtureTutorial(t, store, player.AccountID)
 	user := fixtureGameSession(t, store, player.AccountID).Identity
-	specs := append(s.templates.Definitions(), TemplateSpec{Key: "quest-companion", Name: "Quest companion",
+	specs := append(s.templates.Definitions(), roles.TemplateSpec{Key: "quest-companion", Name: "Quest companion",
 		RequiresAcquisition: true, Initial: json.RawMessage(`{"level":1}`)})
-	templates, err := NewTemplateCatalog(specs)
+	templates, err := roles.NewTemplateCatalog(specs)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.templates = templates
 	const region, objective = "fixture-region", "giant-stone"
-	quest := QuestDefinition{Key: "region-reward", Kind: "side", Name: "Region reward", Entry: &QuestEntry{Trigger: questEnterOnAccept},
-		Requirements: &QuestRequirements{MinPlayerLevel: 2, Regions: []QuestRegion{{World: region}}},
-		Reward: &QuestReward{Currencies: assets.WalletAmounts{"silver": 7},
+	quest := quests.Definition{Key: "region-reward", Kind: "side", Name: "Region reward", Entry: &quests.Entry{Trigger: quests.EnterOnAccept},
+		Requirements: &quests.Requirements{MinPlayerLevel: 2, Regions: []quests.Region{{World: region}}},
+		Reward: &quests.Reward{Currencies: assets.WalletAmounts{"silver": 7},
 			Items:             []assets.ItemStack{{Key: "quest-page", Quantity: 2}, {Key: "quest-crystal", Quantity: 1}},
 			CharacterTemplate: "quest-companion"},
-		Steps: []QuestStep{{Key: "stone", Text: "Inspect the stone", Mode: save.WorldMode,
+		Steps: []quests.Step{{Key: "stone", Text: "Inspect the stone", Mode: save.WorldMode,
 			Interaction: &exploration.DungeonInteraction{Key: objective, Position: spatial.Point(save.Position), Radius: 400}}}}
 	s.quests = append(s.quests, quest)
-	accept := func(want error) QuestView {
+	accept := func(want error) quests.View {
 		t.Helper()
 		request := httptest.NewRequestWithContext(ctx, http.MethodPut, "/", nil)
 		request.SetPathValue("quest", quest.Key)
@@ -276,20 +279,20 @@ func TestPostgresQuestRequirementsAndDirectReward(t *testing.T) {
 		if err := s.changeQuestAcceptance(response, request, user); !errors.Is(err, want) {
 			t.Fatalf("quest acceptance: %v, want %v", err, want)
 		}
-		var view QuestView
+		var view quests.View
 		if want == nil && json.NewDecoder(response.Body).Decode(&view) != nil {
 			t.Fatal("missing accepted quest view")
 		}
 		return view
 	}
-	accept(errQuestLocked)
+	accept(quests.ErrLocked)
 	if _, err := store.DB().ExecContext(ctx, `UPDATE player_saves SET player_experience=$2 WHERE account_id=$1`,
 		user.ID, s.progression.ExperienceThresholds[1]); err != nil {
 		t.Fatal(err)
 	}
-	accept(errQuestLocked)
+	accept(quests.ErrLocked)
 	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (worlds.Snapshot, error) {
-		return unlockMainWorld(ctx, tx, user.ID, region, save.Position)
+		return scene.UnlockMainWorldTx(ctx, tx, user.ID, region, save.Position)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -300,9 +303,9 @@ func TestPostgresQuestRequirementsAndDirectReward(t *testing.T) {
 	actor := combat.WithView(netcode.ActorState{ID: 1, X: save.Position.X, Y: save.Position.Y, Z: save.Position.Z}, &combat.View{Health: 100})
 	member := RoomObservation{ID: "home", WorldID: save.WorldID, Mode: save.WorldMode, Personal: true, HasActor: true, Actor: actor}
 	abort := errors.New("abort after quest writes")
-	complete := func(key string, rollback bool, want error) QuestView {
+	complete := func(key string, rollback bool, want error) quests.View {
 		t.Helper()
-		view, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (QuestView, error) {
+		view, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (quests.View, error) {
 			view, _, err := s.changeRoomQuestTx(ctx, tx, user.ID, quest.Steps[0].Key, completeQuestStep, member, quest, key, accepted.Attempt)
 			if err == nil && rollback {
 				err = abort
@@ -316,7 +319,7 @@ func TestPostgresQuestRequirementsAndDirectReward(t *testing.T) {
 	}
 	complete("wrong-stone", false, errQuestObjective)
 	complete(objective, true, abort)
-	if cursor, err := readQuestCursor(ctx, store.DB(), user.ID, quest.Key); err != nil || cursor.Completed || cursor.RewardReceipt != nil {
+	if cursor, err := quests.ReadCursor(ctx, store.DB(), user.ID, quest.Key); err != nil || cursor.Completed || cursor.RewardReceipt != nil {
 		t.Fatalf("aborted completion left player progress: %+v (%v)", cursor, err)
 	}
 	bag, err := assets.NewRepository(store.DB(), assets.GoldCurrency)
@@ -380,7 +383,7 @@ func TestPostgresQuestRequirementsAndDirectReward(t *testing.T) {
 	archive, err := store.ExportAccount(ctx, user.ID, ExportAccountData)
 	var data accountGameExport
 	if err != nil || json.Unmarshal(archive.GameData, &data) != nil || data.PlayerSave == nil ||
-		!slices.ContainsFunc(data.PlayerSave.Quests, func(cursor questCursor) bool {
+		!slices.ContainsFunc(data.PlayerSave.Quests, func(cursor quests.Cursor) bool {
 			return cursor.Key == quest.Key && cursor.RewardReceipt != nil && cursor.RewardReceipt.GrantedAt.Equal(first.RewardReceipt.GrantedAt)
 		}) {
 		t.Fatalf("archive lost the saved reward receipt: %v", err)

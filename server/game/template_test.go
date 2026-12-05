@@ -6,18 +6,20 @@ import (
 	"testing"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
+	"github.com/kiroeko/astra-wanderer/server/game/roles"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
 func TestAcquisitionInventoryRequiresRepeatableRewards(t *testing.T) {
-	templates, err := NewTemplateCatalog([]TemplateSpec{{Key: "hero", Name: "Hero", Initial: []byte(`{}`)}})
+	templates, err := roles.NewTemplateCatalog([]roles.TemplateSpec{{Key: "hero", Name: "Hero", Initial: []byte(`{}`)}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	growth := DefaultGrowthRules()
-	template, _ := templates.lookup("hero")
+	template, _ := templates.Lookup("hero")
 	for _, item := range []string{template.ConstellationMaterial, growth.DuplicateOverflow.DrawItem} {
 		start, err := (PlayerStart{}).WithInventory(&assets.InventoryRules{
 			Items: map[string]assets.ItemDefinition{item: {Category: assets.Important}},
@@ -33,8 +35,8 @@ func TestAcquisitionInventoryRequiresRepeatableRewards(t *testing.T) {
 		t.Fatalf("the default stackable materials did not pass validation: %v", err)
 	}
 	for _, item := range []string{template.ConstellationMaterial, growth.DuplicateOverflow.DrawItem} {
-		reward := &QuestReward{CharacterTemplate: template.Key, Items: []assets.ItemStack{{Key: item, Quantity: assets.StackLimit}}}
-		start := PlayerStart{quests: questCatalog{{Key: "reward-with-hero", Reward: reward}}}
+		reward := &quests.Reward{CharacterTemplate: template.Key, Items: []assets.ItemStack{{Key: item, Quantity: assets.StackLimit}}}
+		start := PlayerStart{quests: quests.Catalog{{Key: "reward-with-hero", Reward: reward}}}
 		if err := start.ValidateAcquisitionInventory(templates, growth.DuplicateOverflow); err == nil {
 			t.Fatalf("adding a repeat %q to a full quest stack should be rejected at startup", item)
 		}
@@ -47,10 +49,10 @@ func TestAcquisitionInventoryRequiresRepeatableRewards(t *testing.T) {
 
 func TestTemplateCatalogKeepsIndependentProjections(t *testing.T) {
 	const initial = `{"level":1,"attributes":{"attack_damage":0},"designer":{"note":"kept"}}`
-	specs := []TemplateSpec{{Key: "starter", Name: "Starter", Initial: []byte(`{}`)},
+	specs := []roles.TemplateSpec{{Key: "starter", Name: "Starter", Initial: []byte(`{}`)},
 		{Key: "scout", Name: "Scout", Initial: []byte(initial), ProjectileActions: []uint32{9, 8},
 			UnlockCost: &backend.ItemStack{Key: "mark", Quantity: 2}}}
-	catalog, err := NewTemplateCatalog(specs)
+	catalog, err := roles.NewTemplateCatalog(specs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +78,7 @@ func TestTemplateCatalogKeepsIndependentProjections(t *testing.T) {
 }
 
 func TestCharacterAdmissionsShareEffectiveAttributesAndGrantAuthority(t *testing.T) {
-	templates, err := NewTemplateCatalog([]TemplateSpec{{Key: "hero", Name: "Hero", Initial: []byte(`{}`), ProjectileActions: []uint32{9}}})
+	templates, err := roles.NewTemplateCatalog([]roles.TemplateSpec{{Key: "hero", Name: "Hero", Initial: []byte(`{}`), ProjectileActions: []uint32{9}}})
 	if err != nil {
 		t.Fatal(err)
 	}

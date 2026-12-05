@@ -16,7 +16,6 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
@@ -41,8 +40,8 @@ func PendingPersonalExpeditionResults(journal *outbox.Journal, room string) (boo
 type personalExpeditionResult struct {
 	Source    directory.PersonalResultSource `json:"source"`
 	Ordinary  exploration.GuardRewards       `json:"ordinary"`
-	Critical  []encounterResult              `json:"critical,omitempty"`
-	Refreshes []guardRefresh                 `json:"refreshes,omitempty"`
+	Critical  []exploration.EncounterResult  `json:"critical,omitempty"`
+	Refreshes []exploration.GuardRefresh     `json:"refreshes,omitempty"`
 	Beacons   []combat.BeaconVisit           `json:"beacons,omitempty"`
 	Dungeon   *questDungeonOutcome           `json:"quest_dungeon,omitempty"`
 }
@@ -53,7 +52,7 @@ func (result personalExpeditionResult) ordered() bool {
 }
 
 func stagePersonalResult(ctx context.Context, submit func(context.Context, outbox.Message) error, source directory.PersonalResultSource,
-	layout *exploration.Layout, kind uint32, batch netcode.RoomEvents, critical []encounterResult, refreshes []guardRefresh,
+	layout *exploration.Layout, kind uint32, batch netcode.RoomEvents, critical []exploration.EncounterResult, refreshes []exploration.GuardRefresh,
 	beacons []combat.BeaconVisit, dungeon *questDungeonOutcome, participants func() []string) error {
 	var rewards exploration.GuardRewards
 	var err error
@@ -73,7 +72,7 @@ func stagePersonalResult(ctx context.Context, submit func(context.Context, outbo
 	if !result.ordered() && len(rewards.Defeats) == 0 && len(beacons) == 0 {
 		return nil
 	}
-	if !validGuardRefreshes(refreshes, rewards.MapKey, rewards.OccurredAt) {
+	if !exploration.ValidGuardRefreshes(refreshes, rewards.MapKey, rewards.OccurredAt) {
 		return postgres.ErrInvalid
 	}
 	payload, err := json.Marshal(result)
@@ -102,7 +101,7 @@ func (s *Service) PersistPersonalExpeditionResult(ctx context.Context, message o
 	if ordinary.Room != result.Source.Room || ordinary.WorldID != result.Source.World || ordinary.MapKey != result.Source.Mode ||
 		ordinary.Epoch == 0 || ordinary.Tick == 0 || ordinary.OccurredAt.IsZero() || ordinary.ExpiresAt.IsZero() ||
 		len(ordinary.Drops) == 0 && len(ordinary.Defeats) == 0 && !result.ordered() && len(result.Beacons) == 0 ||
-		!validGuardRefreshes(result.Refreshes, ordinary.MapKey, ordinary.OccurredAt) {
+		!exploration.ValidGuardRefreshes(result.Refreshes, ordinary.MapKey, ordinary.OccurredAt) {
 		return errors.New("invalid personal expedition result")
 	}
 	for _, visit := range result.Beacons {
@@ -158,86 +157,41 @@ func (s *Service) persistExpeditionResult(ctx context.Context, tx *sql.Tx, resul
 func (s *Service) writeExpeditionOutcomes(ctx context.Context, tx *sql.Tx, saved worlds.Snapshot, result personalExpeditionResult) ([]netcode.ActorID, bool, error) {
 	ordinary := result.Ordinary
 	for _, visit := range result.Beacons {
-		if err := s.recordBeaconVisit(ctx, tx, saved, ordinary.MapKey, visit, ordinary.OccurredAt); err != nil {
-			return nil, false, err
-		}
-	}
-	var projection encounterProjection
-	var err error
-	if len(result.Critical) > 0 {
-		projection, err = readEncounterProjection(saved)
-		if err != nil {
+		if err := s.landings().RecordBeaconVisitTx(ctx, tx, saved, ordinary.MapKey, visit, ordinary.OccurredAt); err != nil {
 			return nil, false, err
 		}
 	}
 	batch := netcode.RoomEvents{Room: ordinary.Room, Epoch: ordinary.Epoch, Tick: ordinary.Tick, OccurredAt: ordinary.OccurredAt}
-	var accepted []encounterResult
-	var declined []netcode.ActorID
-	for _, encounter := range result.Critical {
-		projected := slices.Contains(projection.completed[ordinary.MapKey], encounter.Key)
-		prior, err := encounterDeliveryDecision(ctx, tx, saved.ID, ordinary.MapKey, batch, encounter, projected)
-		if err != nil {
-			return nil, false, err
-		}
-		if prior == encounterAlreadyDeclined {
-			declined = append(declined, encounter.Guard)
-			continue
-		}
-		if prior == encounterAlreadyCompleted {
-			continue
-		}
-		recipients, err := eligibleEncounterCharacters(ctx, tx, encounter.Rewards)
-		if err != nil {
-			return nil, false, err
-		}
-		encounter.Rewards.Drops = slices.DeleteFunc(slices.Clone(encounter.Rewards.Drops), func(drop exploration.PersonalDrop) bool {
-			return !recipients[drop.Character]
-		})
-		encounter.Rewards.Defeats = slices.Clone(encounter.Rewards.Defeats)
-		var hasContributors bool
-		for i := range encounter.Rewards.Defeats {
-			defeat := &encounter.Rewards.Defeats[i]
-			defeat.Contributors = slices.DeleteFunc(slices.Clone(defeat.Contributors), func(character string) bool { return !recipients[character] })
-			hasContributors = hasContributors || len(defeat.Contributors) != 0
-		}
-		if hasContributors {
-			accepted = append(accepted, encounter)
-			continue
-		}
-		if err := recordEncounterDecline(ctx, tx, result.Source.World, batch, encounter.Guard); err != nil {
-			return nil, false, err
-		}
-		declined = append(declined, encounter.Guard)
+	accepted, declined, err := exploration.SettleCriticalEncountersTx(ctx, tx, saved, ordinary.MapKey, batch, result.Critical)
+	if err != nil {
+		return nil, false, err
 	}
 	if len(accepted) > 0 {
-		if err := commitCriticalEncounters(ctx, tx, saved, ordinary.MapKey, batch, accepted, projection); err != nil {
-			return nil, false, err
-		}
 		for _, encounter := range accepted {
 			if err := s.recordDefeatProgress(ctx, tx, encounter.Rewards); err != nil {
 				return nil, false, err
 			}
 			for _, defeat := range encounter.Rewards.Defeats {
 				if defeat.Spawn != "" {
-					result.Refreshes = append(result.Refreshes, guardRefresh{
+					result.Refreshes = append(result.Refreshes, exploration.GuardRefresh{
 						Map: ordinary.MapKey, Spawn: defeat.Spawn, DefeatedAt: ordinary.OccurredAt})
 				}
 			}
 		}
 	}
-	if err := insertPersonalEncounterDrops(ctx, tx, pendingGuardDrops(ordinary)); err != nil {
+	if err := exploration.InsertEligibleDropsTx(ctx, tx, pendingGuardDrops(ordinary)); err != nil {
 		return nil, false, err
 	}
-	if err := deliverDirectGuardLoot(ctx, tx, ordinary); err != nil {
+	if err := exploration.DeliverDirectGuardLootTx(ctx, tx, ordinary); err != nil {
 		return nil, false, err
 	}
-	if err := stageBossRewards(ctx, tx, ordinary); err != nil {
+	if err := exploration.RecordBossRewardsTx(ctx, tx, ordinary); err != nil {
 		return nil, false, err
 	}
 	if err := s.recordDefeatProgress(ctx, tx, ordinary); err != nil {
 		return nil, false, err
 	}
-	if err := writeGuardRefreshes(ctx, tx, saved.ID, result.Refreshes); err != nil {
+	if err := exploration.RecordGuardRefreshesTx(ctx, tx, saved.ID, result.Refreshes); err != nil {
 		return nil, false, err
 	}
 	var appliedDungeon bool
@@ -245,134 +199,4 @@ func (s *Service) writeExpeditionOutcomes(ctx context.Context, tx *sql.Tx, saved
 		appliedDungeon, err = s.applyQuestDungeonOutcome(ctx, tx, saved, ordinary, *result.Dungeon)
 	}
 	return declined, appliedDungeon || len(accepted) > 0 || len(ordinary.Defeats) > 0 || len(ordinary.Drops) > 0 || len(result.Refreshes) > 0, err
-}
-
-func deliverDirectGuardLoot(ctx context.Context, tx *sql.Tx, rewards exploration.GuardRewards) error {
-	grants := directGuardGrants(rewards.Drops)
-	if len(grants) == 0 {
-		return nil
-	}
-	eligible, err := eligibleEncounterCharacters(ctx, tx, rewards)
-	if err != nil {
-		return err
-	}
-	recipients := make([]string, 0, len(grants))
-	for _, grant := range grants {
-		if eligible[grant.character] {
-			recipients = append(recipients, grant.character)
-		}
-	}
-	writers, err := assets.LockCharactersTx(ctx, tx, recipients)
-	if err != nil {
-		return err
-	}
-	for _, group := range grants {
-		if eligible[group.character] {
-			if _, err := writers.For(group.character).DeliverReward(ctx, assets.GoldCurrency, "guard-reward",
-				group.receipt, nil, group.items); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-type directGuardGrant struct {
-	character, receipt string
-	items              []assets.ItemStack
-}
-
-func directGuardGrants(drops []exploration.PersonalDrop) []directGuardGrant {
-	type recipient struct {
-		character string
-		guard     netcode.ActorID
-	}
-	indexes := make(map[recipient]int)
-	var grants []directGuardGrant
-	for _, drop := range drops {
-		if !drop.Direct {
-			continue
-		}
-		key := recipient{drop.Character, drop.Guard}
-		index, found := indexes[key]
-		if !found {
-			index = len(grants)
-			indexes[key] = index
-			grants = append(grants, directGuardGrant{character: drop.Character, receipt: drop.ID})
-		}
-		grant := &grants[index]
-		grant.items = append(grant.items, assets.ItemStack{Key: drop.Reward.Item, Quantity: drop.Reward.Quantity})
-	}
-	return grants
-}
-
-type encounterDelivery uint8
-
-const (
-	encounterUndecided encounterDelivery = iota
-	encounterAlreadyDeclined
-	encounterAlreadyCompleted
-)
-
-func encounterDeliveryDecision(ctx context.Context, tx *sql.Tx, world, mapKey string, batch netcode.RoomEvents,
-	encounter encounterResult, projected bool) (encounterDelivery, error) {
-	var declined, completed bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM exploration_encounter_declines
-		WHERE world_id = $1 AND source_room_id = $2 AND source_epoch = $3::numeric AND source_tick = $4::numeric AND guard_actor = $5),
-		EXISTS (SELECT 1 FROM exploration_encounter_completions WHERE world_id = $1 AND map_key = $6 AND encounter_key = $7)`,
-		world, batch.Room, strconv.FormatUint(batch.Epoch, 10), strconv.FormatUint(uint64(batch.Tick), 10), encounter.Guard,
-		mapKey, encounter.Key).Scan(&declined, &completed)
-	if err != nil {
-		return encounterUndecided, err
-	}
-	if completed != projected {
-		return encounterUndecided, encounterProjectionConflict(world, mapKey, encounter.Key)
-	}
-	if declined {
-		return encounterAlreadyDeclined, nil
-	}
-	if completed {
-		return encounterAlreadyCompleted, nil
-	}
-	return encounterUndecided, nil
-}
-
-func recordEncounterDecline(ctx context.Context, tx *sql.Tx, world string, batch netcode.RoomEvents, guard netcode.ActorID) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO exploration_encounter_declines
-		(world_id, source_room_id, source_epoch, source_tick, guard_actor) VALUES ($1, $2, $3::numeric, $4::numeric, $5)`,
-		world, batch.Room, strconv.FormatUint(batch.Epoch, 10), strconv.FormatUint(uint64(batch.Tick), 10), guard)
-	return err
-}
-
-func eligibleEncounterCharacters(ctx context.Context, tx *sql.Tx, rewards exploration.GuardRewards) (map[string]bool, error) {
-	characters := make([]string, 0, len(rewards.Drops))
-	for _, drop := range rewards.Drops {
-		characters = append(characters, drop.Character)
-	}
-	for _, defeat := range rewards.Defeats {
-		characters = append(characters, defeat.Contributors...)
-	}
-	if len(characters) == 0 {
-		return nil, nil
-	}
-	// The fenced result carries the members credited at the defeat tick.
-	// A visit can end while delivery is pending, and the same character may
-	// already have another seat by the time this reward commits.
-	rows, err := tx.QueryContext(ctx, `SELECT c.id FROM characters c
-		JOIN accounts a ON a.id = c.account_id
-		WHERE c.id = ANY($1::varchar[]) AND a.deletion_requested_at IS NULL
-		AND (a.banned_until IS NULL OR a.banned_until <= clock_timestamp())`, characters)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	result := make(map[string]bool, len(characters))
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		result[id] = true
-	}
-	return result, rows.Err()
 }

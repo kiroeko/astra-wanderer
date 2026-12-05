@@ -15,6 +15,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/formations"
+	"github.com/kiroeko/astra-wanderer/server/game/progression"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/sessions"
@@ -253,7 +254,7 @@ func TestPostgresSoloAndPublicDungeonReturnUseTheDepartedWorld(t *testing.T) {
 	}
 	ownGrant, guestWorld := worldEntry(owner), worldEntry(guest)
 	waitForPlayingPresence(t, ctx, fixture.store.DB(), owner.session.ID)
-	giveFixtureVisitAccess(t, ctx, fixture.store, game.DefaultPlayerProgressRules().ExperienceThresholds[4], owner.session.ID, guest.session.ID)
+	giveFixtureVisitAccess(t, ctx, fixture.store, progression.DefaultRules().ExperienceThresholds[4], owner.session.ID, guest.session.ID)
 	fixture.call(t, http.MethodPost, "/v1/social/friends/"+guest.session.ID+"/request", owner.session.AccessToken, nil, nil, http.StatusNoContent)
 	fixture.call(t, http.MethodPost, "/v1/social/friends/"+owner.session.ID+"/accept", guest.session.AccessToken, nil, nil, http.StatusNoContent)
 	world := "/v1/personal-worlds/" + ownGrant.Room.WorldID

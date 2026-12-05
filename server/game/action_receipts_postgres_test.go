@@ -163,7 +163,7 @@ func TestPostgresGameplayReceiptsRollBackAndReplay(t *testing.T) {
 		}}
 		service := Service{Store: store, PersonalWorld: room, layouts: map[string]*exploration.Layout{layout.Key: layout}}
 		key := rand.Text()
-		activate := func(object string) (WorldObjectReceipt, error) {
+		activate := func(object string) (exploration.MechanismReceipt, error) {
 			return service.activateWorldObject(ctx, "expedition-room", caller, character.ID, object, key)
 		}
 		if _, err := activate("lever-a"); !errors.Is(err, backend.ErrConflict) {

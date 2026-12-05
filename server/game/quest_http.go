@@ -10,7 +10,10 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/objectives"
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
+	"github.com/kiroeko/astra-wanderer/server/game/scene"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -39,8 +42,8 @@ func (s *Service) playerSaveView(ctx context.Context, account string) (PlayerSav
 	if err != nil {
 		return PlayerSave{}, err
 	}
-	save.PlayerLevel = s.progression.playerLevel(save.PlayerExperience, save.UnlockedWorldLevel)
-	cursors, err := readQuestCursors(ctx, s.Store.DB(), account)
+	save.PlayerLevel = s.progression.PlayerLevel(save.PlayerExperience, save.UnlockedWorldLevel)
+	cursors, err := quests.ReadCursors(ctx, s.Store.DB(), account)
 	if err != nil {
 		return PlayerSave{}, err
 	}
@@ -49,7 +52,7 @@ func (s *Service) playerSaveView(ctx context.Context, account string) (PlayerSav
 		if !cursor.Entered && (!quest.Required || cursor.Completed) {
 			continue
 		}
-		view, err := s.quests.view(quest, cursors)
+		view, err := s.quests.View(quest, cursors)
 		if err != nil {
 			return PlayerSave{}, err
 		}
@@ -78,25 +81,24 @@ func (s *Service) registerQuests(routes GameplayRoutes) {
 		if err != nil {
 			return err
 		}
-		cursors, err := readQuestCursors(r.Context(), s.Store.DB(), user.ID)
+		cursors, err := quests.ReadCursors(r.Context(), s.Store.DB(), user.ID)
 		if err != nil {
 			return err
 		}
-		views := make([]QuestView, 0, len(s.quests))
-		level := s.progression.playerLevel(save.PlayerExperience, save.UnlockedWorldLevel)
+		views := make([]quests.View, 0, len(s.quests))
+		level := s.progression.PlayerLevel(save.PlayerExperience, save.UnlockedWorldLevel)
 		for _, quest := range s.quests {
-			view, err := s.quests.view(quest, cursors)
+			view, err := s.quests.View(quest, cursors)
 			if err != nil {
 				return err
 			}
-			if rank := s.progression.breakthroughRank(quest.Key); rank > 0 {
-				view.BreakthroughLevel = breakthroughLevels[rank-2]
-				if !s.progression.canStartBreakthrough(save.PlayerExperience, save.UnlockedWorldLevel, rank) {
-					view.Status = "locked"
-				}
+			requiredLevel, ready := s.progression.QuestBreakthrough(quest.Key, save.PlayerExperience, save.UnlockedWorldLevel)
+			view.BreakthroughLevel = requiredLevel
+			if !ready {
+				view.Status = "locked"
 			}
 			if quest.Requirements != nil && view.Status != "completed" {
-				met, err := quest.Requirements.met(r.Context(), s.Store.DB(), user.ID, level)
+				met, err := quest.Requirements.Met(r.Context(), s.Store.DB(), user.ID, level)
 				if err != nil {
 					return err
 				}
@@ -118,11 +120,11 @@ func (s *Service) registerQuests(routes GameplayRoutes) {
 		return httpjson.OK(w, views, nil)
 	})
 	routes.Protect("PUT /v1/quests/{quest}", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
-		quest, found := s.quests.find(r.PathValue("quest"))
+		quest, found := s.quests.Find(r.PathValue("quest"))
 		if !found {
 			return postgres.ErrNotFound
 		}
-		if quest.acceptsInLiveWorld() {
+		if quest.AcceptsInLiveWorld() {
 			return s.acceptInLiveWorld(w, r, user, quest, routes)
 		}
 		return s.changeQuestAcceptance(w, r, user)
@@ -153,15 +155,15 @@ func (s *Service) roomQuestAction(action questAction) httpapi.AccountEndpoint {
 }
 
 func (s *Service) acceptInLiveWorld(w http.ResponseWriter, r *http.Request, user identity.Identity,
-	quest QuestDefinition, routes GameplayRoutes) error {
+	quest quests.Definition, routes GameplayRoutes) error {
 	ctx := r.Context()
-	if _, err := readQuestCursor(ctx, s.Store.DB(), user.ID, quest.Key); err == nil {
+	if _, err := quests.ReadCursor(ctx, s.Store.DB(), user.ID, quest.Key); err == nil {
 		return s.changeQuestAcceptance(w, r, user)
 	} else if !postgres.IsMissing(err) {
 		return err
 	}
 	if s.ActivityRooms == nil || s.Exploration == nil {
-		return errQuestEntry
+		return quests.ErrEntry
 	}
 	var character string
 	if err := s.Store.DB().QueryRowContext(ctx, "SELECT protagonist_id FROM player_saves WHERE account_id=$1", user.ID).Scan(&character); err != nil {
@@ -169,7 +171,7 @@ func (s *Service) acceptInLiveWorld(w http.ResponseWriter, r *http.Request, user
 	}
 	room, err := s.ActivityRooms.CharacterRoom(ctx, character)
 	if dungeonRoomMissing(err) || err == nil && room.ID == "" {
-		return errQuestEntry
+		return quests.ErrEntry
 	}
 	if err != nil {
 		return err
@@ -186,80 +188,80 @@ func (s *Service) acceptInLiveWorld(w http.ResponseWriter, r *http.Request, user
 }
 
 func (s *Service) changeQuestAcceptance(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
-	quest, found := s.quests.find(r.PathValue("quest"))
+	quest, found := s.quests.Find(r.PathValue("quest"))
 	if !found {
 		return postgres.ErrNotFound
 	}
 	ctx := r.Context()
-	view, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (QuestView, error) {
+	view, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (quests.View, error) {
 		if err := identity.LockAccounts(ctx, tx, user.ID); err != nil {
-			return QuestView{}, err
+			return quests.View{}, err
 		}
 		if err := identity.LockGameSession(ctx, tx, user); err != nil {
-			return QuestView{}, err
+			return quests.View{}, err
 		}
-		if err := lockQuestProgress(ctx, tx, user.ID); err != nil {
-			return QuestView{}, err
+		if err := quests.LockProgressTx(ctx, tx, user.ID); err != nil {
+			return quests.View{}, err
 		}
-		if err := s.checkBreakthrough(ctx, tx, user.ID, quest.Key); err != nil {
-			return QuestView{}, err
+		if err := s.progression.CheckQuestEntryTx(ctx, tx, user.ID, quest.Key); err != nil {
+			return quests.View{}, err
 		}
-		cursors, err := readQuestCursors(ctx, tx, user.ID)
+		cursors, err := quests.ReadCursors(ctx, tx, user.ID)
 		if err != nil {
-			return QuestView{}, err
+			return quests.View{}, err
 		}
 		cursor := cursors[quest.Key]
-		if main, active := s.quests.mainQuest(cursors); active && main.Key != quest.Key {
+		if main, active := s.quests.MainQuest(cursors); active && main.Key != quest.Key {
 			if r.Method == http.MethodPut && cursor.Key != "" {
-				return s.quests.view(quest, cursors)
+				return s.quests.View(quest, cursors)
 			}
-			return QuestView{}, errQuestActivity
+			return quests.View{}, errQuestActivity
 		}
 		if r.Method == http.MethodDelete {
 			if !quest.Abandonable || cursor.Completed {
-				return QuestView{}, identity.ErrForbidden
+				return quests.View{}, identity.ErrForbidden
 			}
 			if cursor.Entered {
-				return QuestView{}, postgres.ErrConflict
+				return quests.View{}, postgres.ErrConflict
 			}
 			if err := retireQuestWorld(ctx, tx, user.ID, cursor); err != nil {
-				return QuestView{}, err
+				return quests.View{}, err
 			}
-			_, err := tx.ExecContext(ctx, `DELETE FROM player_quests WHERE account_id=$1 AND quest_key=$2`, user.ID, quest.Key)
-			return QuestView{QuestDefinition: quest, Status: "available"}, err
+			err := quests.AbandonTx(ctx, tx, user.ID, quest.Key)
+			return quests.View{Definition: quest, Status: "available"}, err
 		}
 		if cursor.Key == "" {
 			if err := s.requireQuestUnlock(ctx, tx, user.ID, quest); err != nil {
-				return QuestView{}, err
+				return quests.View{}, err
 			}
-			if quest.entryTrigger() == questEnterOnAccept {
-				if quest.RoomVariant == "" && quest.restrictsActivity() {
-					return QuestView{}, errQuestEntry
+			if quest.EntryTrigger() == quests.EnterOnAccept {
+				if quest.RoomVariant == "" && quest.RestrictsActivity() {
+					return quests.View{}, quests.ErrEntry
 				}
-				if active, entered := s.quests.entered(cursors); entered && (active.Required || quest.restrictsActivity()) {
-					return QuestView{}, errQuestActivity
-				}
-			}
-			if err := acceptQuest(ctx, tx, user.ID, quest); err != nil {
-				return QuestView{}, err
-			}
-			if quest.entryTrigger() == questEnterOnAccept {
-				if err := setQuestParticipation(ctx, tx, user.ID, quest.Key, true); err != nil {
-					return QuestView{}, err
+				if active, entered := s.quests.Entered(cursors); entered && (active.Required || quest.RestrictsActivity()) {
+					return quests.View{}, errQuestActivity
 				}
 			}
-			cursor, err = readQuestCursor(ctx, tx, user.ID, quest.Key)
+			if err := quests.AcceptTx(ctx, tx, user.ID, quest); err != nil {
+				return quests.View{}, err
+			}
+			if quest.EntryTrigger() == quests.EnterOnAccept {
+				if err := quests.ParticipateTx(ctx, tx, user.ID, quest.Key, true); err != nil {
+					return quests.View{}, err
+				}
+			}
+			cursor, err = quests.ReadCursor(ctx, tx, user.ID, quest.Key)
 			if err != nil {
-				return QuestView{}, err
+				return quests.View{}, err
 			}
 		}
-		return quest.view(cursor)
+		return quest.View(cursor)
 	})
 	return httpjson.OK(w, view, err)
 }
 
 func (s *Service) changeRoomQuest(w http.ResponseWriter, r *http.Request, user identity.Identity, action questAction) error {
-	quest, found := s.quests.find(r.PathValue("quest"))
+	quest, found := s.quests.Find(r.PathValue("quest"))
 	if !found {
 		return postgres.ErrNotFound
 	}
@@ -284,11 +286,11 @@ type roomQuestInput struct {
 }
 
 func (s *Service) runRoomQuest(ctx context.Context, user identity.Identity, room, step string,
-	quest QuestDefinition, action questAction, input roomQuestInput) (QuestView, error) {
-	var view QuestView
+	quest quests.Definition, action questAction, input roomQuestInput) (quests.View, error) {
+	var view quests.View
 	err := s.Exploration.WithMember(room, user, input.Character, func(seat ExplorationSeat) error {
 		member := seat.Observation()
-		var projection questRoomProjection
+		var projection quests.RoomProjection
 		apply := func(tx *sql.Tx, observed RoomObservation) error {
 			member = observed
 			if !member.HasActor {
@@ -313,7 +315,7 @@ func (s *Service) runRoomQuest(ctx context.Context, user identity.Identity, room
 			return err
 		}
 		var err error
-		breakthrough := action == enterQuest && s.progression.breakthroughRank(quest.Key) != 0
+		breakthrough := action == enterQuest && s.progression.BreakthroughRank(quest.Key) != 0
 		if member.Personal && (quest.Kind == "main" || breakthrough) {
 			if s.EditableWorld == nil {
 				return errQuestActivity
@@ -321,7 +323,7 @@ func (s *Service) runRoomQuest(ctx context.Context, user identity.Identity, room
 			err = s.EditableWorld.UpdateEditableMemberWorld(ctx, member.ID, user, input.Character,
 				func(tx *sql.Tx, _ worlds.Snapshot, observed RoomObservation) (json.RawMessage, error) {
 					if observed.Owner != user.ID {
-						return nil, errQuestEntry
+						return nil, quests.ErrEntry
 					}
 					return nil, apply(tx, observed)
 				})
@@ -336,12 +338,12 @@ func (s *Service) runRoomQuest(ctx context.Context, user identity.Identity, room
 		if err != nil {
 			return err
 		}
-		if projection.generation == 0 {
+		if projection.Generation == 0 {
 			return nil
 		}
 		return s.applyQuestRoomProjection(ctx, projection)
 	})
-	if err == nil && (quest.PlayerXP > 0 || s.progression.breakthroughRank(quest.Key) != 0) &&
+	if err == nil && (quest.PlayerXP > 0 || s.progression.BreakthroughRank(quest.Key) != 0) &&
 		action == completeQuestStep && view.Status == "completed" {
 		s.publishWorldCombatRank(ctx, user.ID)
 	}
@@ -349,166 +351,165 @@ func (s *Service) runRoomQuest(ctx context.Context, user identity.Identity, room
 }
 
 func (s *Service) changeRoomQuestTx(ctx context.Context, tx *sql.Tx, account, step string, action questAction,
-	member RoomObservation, quest QuestDefinition, interaction string, expectedAttempt int64) (QuestView, combat.ActivityPolicy, error) {
+	member RoomObservation, quest quests.Definition, interaction string, expectedAttempt int64) (quests.View, combat.ActivityPolicy, error) {
 	var policy combat.ActivityPolicy
 	var writer assets.Writer
 	if action == completeQuestStep && s.questUsesBackpack(quest) {
 		var err error
 		writer, err = backpack.LockTx(ctx, tx, account)
 		if err != nil {
-			return QuestView{}, policy, err
+			return quests.View{}, policy, err
 		}
 	}
-	if err := lockQuestProgress(ctx, tx, account); err != nil {
-		return QuestView{}, policy, err
+	if err := quests.LockProgressTx(ctx, tx, account); err != nil {
+		return quests.View{}, policy, err
 	}
-	if err := s.checkBreakthrough(ctx, tx, account, quest.Key); err != nil {
-		return QuestView{}, policy, err
+	if err := s.progression.CheckQuestEntryTx(ctx, tx, account, quest.Key); err != nil {
+		return quests.View{}, policy, err
 	}
-	cursors, err := readQuestCursors(ctx, tx, account)
+	cursors, err := quests.ReadCursors(ctx, tx, account)
 	if err != nil {
-		return QuestView{}, policy, err
+		return quests.View{}, policy, err
 	}
-	active, entered := s.quests.entered(cursors)
-	if entered && active.Key != quest.Key && (active.Kind == "main" || quest.Kind != "main" && quest.restrictsActivity()) {
-		return QuestView{}, policy, errQuestActivity
+	active, entered := s.quests.Entered(cursors)
+	if entered && active.Key != quest.Key && (active.Kind == "main" || quest.Kind != "main" && quest.RestrictsActivity()) {
+		return quests.View{}, policy, errQuestActivity
 	}
 	cursor := cursors[quest.Key]
 	if cursor.Attempt != expectedAttempt {
-		return QuestView{}, policy, errQuestAttempt
+		return quests.View{}, policy, errQuestAttempt
 	}
 	if action == enterQuest && !cursor.Entered && !cursor.Completed {
-		if quest.acceptsInLiveWorld() {
-			world, err := readMainWorld(ctx, tx, member.Owner, member.WorldID)
+		if quest.AcceptsInLiveWorld() {
+			world, err := scene.ReadMainWorld(ctx, tx, member.Owner, member.WorldID)
 			switch {
-			case postgres.IsMissing(err) || err == nil && (!member.Personal || !s.inMainWorldMap(world.Mode, member.Mode)):
-				return QuestView{}, policy, errQuestEntry
+			case postgres.IsMissing(err) || err == nil && (!member.Personal || !s.landings().InMainWorld(world.Mode, member.Mode)):
+				return quests.View{}, policy, quests.ErrEntry
 			case err != nil:
-				return QuestView{}, policy, err
+				return quests.View{}, policy, err
 			}
 		}
 		if err := s.requireQuestUnlock(ctx, tx, account, quest); err != nil {
-			return QuestView{}, policy, err
+			return quests.View{}, policy, err
 		}
-		if s.progression.breakthroughRank(quest.Key) != 0 {
+		if s.progression.BreakthroughRank(quest.Key) != 0 {
 			if err := s.checkBreakthroughWorld(ctx, tx, account, member); err != nil {
-				return QuestView{}, policy, err
+				return quests.View{}, policy, err
 			}
 		}
 	}
 	if member.Mode == quest.RoomVariant && !cursor.Completed && (cursor.Key == "" || member.Personal && cursor.WorldID != member.WorldID) {
-		return QuestView{}, policy, errQuestActivity
+		return quests.View{}, policy, errQuestActivity
 	}
 	if quest.Kind == "main" && cursor.Entered && member.Mode != quest.RoomVariant {
-		world, err := readMainQuestWorld(ctx, tx, account, quest.Key)
+		world, err := quests.ReadMainWorld(ctx, tx, account, quest.Key)
 		if err != nil {
-			return QuestView{}, policy, err
+			return quests.View{}, policy, err
 		}
 		if !member.Personal || member.WorldID != world {
-			return QuestView{}, policy, errQuestActivity
+			return quests.View{}, policy, errQuestActivity
 		}
 	}
-	previousStage := active.guardStage(cursors[active.Key].Step, s.layouts[member.Mode])
+	previousStage := active.GuardStage(cursors[active.Key].Step, s.layouts[member.Mode])
 	if cursor.Key == "" {
-		if action != enterQuest || quest.entryTrigger() == questEnterManual {
-			return QuestView{}, policy, postgres.ErrNotFound
+		if action != enterQuest || quest.EntryTrigger() == quests.EnterManual {
+			return quests.View{}, policy, postgres.ErrNotFound
 		}
-		if err := acceptQuest(ctx, tx, account, quest); err != nil {
-			return QuestView{}, policy, err
+		if err := quests.AcceptTx(ctx, tx, account, quest); err != nil {
+			return quests.View{}, policy, err
 		}
-		cursor, err = readQuestCursor(ctx, tx, account, quest.Key)
+		cursor, err = quests.ReadCursor(ctx, tx, account, quest.Key)
 		if err != nil {
-			return QuestView{}, policy, err
+			return quests.View{}, policy, err
 		}
 	}
-	// Delayed combat results can update this objective independently.
-	if err := tx.QueryRowContext(ctx, `SELECT objective_count FROM player_quests
-		WHERE account_id=$1 AND quest_key=$2 FOR UPDATE`, account, quest.Key).Scan(&cursor.Count); err != nil {
-		return QuestView{}, policy, err
+	cursor.Count, err = quests.LockObjectiveCountTx(ctx, tx, account, quest.Key)
+	if err != nil {
+		return quests.View{}, policy, err
 	}
 	if action == startQuestDialogue {
 		for key, other := range cursors {
-			otherQuest, defined := s.quests.find(key)
+			otherQuest, defined := s.quests.Find(key)
 			if defined && key != quest.Key && other.Playing && otherQuest.Kind == quest.Kind {
-				return QuestView{}, policy, postgres.ErrConflict
+				return quests.View{}, policy, postgres.ErrConflict
 			}
 		}
 	}
 	updated, err := s.advanceQuest(ctx, tx, writer, account, step, action, member, quest, cursor, interaction)
 	if err != nil {
-		return QuestView{}, policy, err
+		return quests.View{}, policy, err
 	}
 	cursors[quest.Key] = updated
-	next, _ := s.quests.entered(cursors)
-	stage := next.guardStage(cursors[next.Key].Step, s.layouts[member.Mode])
+	next, _ := s.quests.Entered(cursors)
+	stage := next.GuardStage(cursors[next.Key].Step, s.layouts[member.Mode])
 	changed := active.Key != next.Key && (active.Area != nil || next.Area != nil)
 	changed = changed || (stage != nil || previousStage != nil) &&
 		(stage == nil || previousStage == nil || !slices.Equal(previousStage.Enabled, stage.Enabled))
 	changed = changed || !cursor.Completed && updated.Completed && quest.CompletionReturn != nil
 	if changed {
-		_, err = tx.ExecContext(ctx, `UPDATE player_saves SET quest_revision=quest_revision+1 WHERE account_id=$1`, account)
+		err = quests.AdvanceRevisionTx(ctx, tx, account)
 	}
 	if err == nil && (changed || quest.Area != nil || stage != nil) {
-		err = tx.QueryRowContext(ctx, `SELECT quest_revision FROM player_saves WHERE account_id=$1`, account).Scan(&policy.Revision)
+		policy.Revision, err = quests.ReadRevision(ctx, tx, account)
 		policy.GuardStage = stage
 		if next.Area != nil && next.Area.Mode == member.Mode {
-			policy.Bounds = next.Area.motionBounds()
+			policy.Bounds = next.Area.MotionBounds()
 			policy.LockCharacterSwitch = next.Required
 		}
 	}
 	if err != nil {
-		return QuestView{}, combat.ActivityPolicy{}, err
+		return quests.View{}, combat.ActivityPolicy{}, err
 	}
-	view, err := s.quests.view(quest, cursors)
+	view, err := s.quests.View(quest, cursors)
 	return view, policy, err
 }
 
 func (s *Service) advanceQuest(ctx context.Context, tx *sql.Tx, writer assets.Writer, account, step string, action questAction,
-	member RoomObservation, quest QuestDefinition, cursor questCursor, interaction string) (questCursor, error) {
+	member RoomObservation, quest quests.Definition, cursor quests.Cursor, interaction string) (quests.Cursor, error) {
 	updated, err := s.applyQuestAction(ctx, tx, writer, account, step, action, member, quest, cursor, interaction)
 	if err != nil {
-		return questCursor{}, err
+		return quests.Cursor{}, err
 	}
 	if quest.Kind == "main" && cursor.Entered != updated.Entered {
 		if updated.Entered {
 			err = s.startMainQuest(ctx, tx, account, quest, member)
 		} else {
-			err = closeMainQuestRun(ctx, tx, account, quest.Key)
+			err = quests.CloseMainRunTx(ctx, tx, account, quest.Key)
 		}
 		if err != nil {
-			return questCursor{}, err
+			return quests.Cursor{}, err
 		}
 	}
 	if !cursor.Completed && updated.Completed {
 		if err := s.finishQuestWorldUnlocks(ctx, tx, account, quest); err != nil {
-			return questCursor{}, err
+			return quests.Cursor{}, err
 		}
-		experience, err := s.applyPlayerExperience(ctx, tx, account, quest.PlayerXP, s.progression.breakthroughRank(quest.Key))
+		experience, err := s.applyPlayerExperience(ctx, tx, account, quest.PlayerXP, s.progression.BreakthroughRank(quest.Key))
 		if err != nil {
-			return questCursor{}, err
+			return quests.Cursor{}, err
 		}
 		if err := s.objectives.RecordTx(ctx, tx, objectives.Event{Kind: objectives.QuestCompleted, Map: member.Mode, Source: quest.Key,
 			Key: quest.Key, At: time.Now().UTC(), Account: account}); err != nil {
-			return questCursor{}, err
+			return quests.Cursor{}, err
 		}
 		updated.RewardReceipt, err = s.grantQuestReward(ctx, tx, writer, account, quest, cursor.Attempt, experience)
 		if err != nil {
-			return questCursor{}, err
+			return quests.Cursor{}, err
 		}
 	}
 	if action == exitQuest || updated.Completed {
 		if cursor.Entered {
 			if err := s.stageQuestLanding(ctx, tx, account, quest, cursor, member, updated.Completed); err != nil {
-				return questCursor{}, err
+				return quests.Cursor{}, err
 			}
 		}
 		if err := retireQuestWorld(ctx, tx, account, cursor); err != nil {
-			return questCursor{}, err
+			return quests.Cursor{}, err
 		}
 		updated.WorldID = ""
 		if cursor.Origin != nil {
-			if _, err := tx.ExecContext(ctx, `UPDATE player_quests SET origin=NULL WHERE account_id=$1 AND quest_key=$2`, account, quest.Key); err != nil {
-				return questCursor{}, err
+			if err := quests.SetOriginTx(ctx, tx, account, quest.Key, nil); err != nil {
+				return quests.Cursor{}, err
 			}
 			updated.Origin = nil
 		}
@@ -516,78 +517,78 @@ func (s *Service) advanceQuest(ctx context.Context, tx *sql.Tx, writer assets.Wr
 	return updated, nil
 }
 
-func (s *Service) questUsesBackpack(quest QuestDefinition) bool {
-	return quest.Reward != nil || quest.PlayerXP > 0 || s.progression.breakthroughRank(quest.Key) != 0 ||
-		slices.ContainsFunc(quest.Steps, func(step QuestStep) bool { return len(step.RequiredItems) != 0 })
+func (s *Service) questUsesBackpack(quest quests.Definition) bool {
+	return quest.Reward != nil || quest.PlayerXP > 0 || s.progression.BreakthroughRank(quest.Key) != 0 ||
+		slices.ContainsFunc(quest.Steps, func(step quests.Step) bool { return len(step.RequiredItems) != 0 })
 }
 
 func (s *Service) applyQuestAction(ctx context.Context, tx *sql.Tx, writer assets.Writer, account, requestedStep string, action questAction,
-	member RoomObservation, quest QuestDefinition, cursor questCursor, interaction string) (questCursor, error) {
+	member RoomObservation, quest quests.Definition, cursor quests.Cursor, interaction string) (quests.Cursor, error) {
 	if action == enterQuest || action == exitQuest {
 		return s.changeQuestParticipation(ctx, tx, account, member, quest, cursor, action == enterQuest, interaction)
 	}
-	index, current := quest.stepIndex(requestedStep), quest.stepIndex(cursor.Step)
+	index, current := quest.StepIndex(requestedStep), quest.StepIndex(cursor.Step)
 	if index < 0 || current < 0 {
-		return questCursor{}, postgres.ErrNotFound
+		return quests.Cursor{}, postgres.ErrNotFound
 	}
 	if cursor.Completed || index < current {
 		return cursor, nil
 	}
 	if !cursor.Entered || index != current {
-		return questCursor{}, postgres.ErrConflict
+		return quests.Cursor{}, postgres.ErrConflict
 	}
 	step := quest.Steps[current]
 	if action == completeQuestDungeon {
 		if !step.DungeonClear || cursor.WorldID == "" || cursor.WorldID != member.WorldID || member.Mode != step.Mode {
-			return questCursor{}, errQuestObjective
+			return quests.Cursor{}, errQuestObjective
 		}
 	} else {
 		if step.DungeonClear {
-			return questCursor{}, errQuestObjective
+			return quests.Cursor{}, errQuestObjective
 		}
 		if err := checkQuestPosition(member, quest, step); err != nil {
-			return questCursor{}, err
+			return quests.Cursor{}, err
 		}
 	}
 	if action == startQuestDialogue {
 		if step.Dialogue == "" {
-			return questCursor{}, httpjson.ErrInvalid
+			return quests.Cursor{}, httpjson.ErrInvalid
 		}
 		cursor.Playing = true
 	} else {
 		if step.Reach != nil {
 			if !s.layouts[step.Mode].CanInteractAt(member.Actor, step.Reach.Position, step.Reach.Radius) {
-				return questCursor{}, errQuestObjective
+				return quests.Cursor{}, errQuestObjective
 			}
 		} else if at := step.Interaction; at != nil {
 			if interaction != at.Key {
-				return questCursor{}, errQuestObjective
+				return quests.Cursor{}, errQuestObjective
 			}
 			if err := s.questInteractionAt(ctx, tx, member, at.Position, at.Radius, errQuestObjective); err != nil {
-				return questCursor{}, err
+				return quests.Cursor{}, err
 			}
 		} else if step.Defeats > 0 {
 			if cursor.Count < step.Defeats {
-				return questCursor{}, errQuestObjective
+				return quests.Cursor{}, errQuestObjective
 			}
 		} else if len(step.WorldObjects) != 0 {
 			if !member.Personal || member.WorldID == "" {
-				return questCursor{}, errQuestObjective
+				return quests.Cursor{}, errQuestObjective
 			}
-			active, err := readOpenMechanisms(ctx, tx, member.WorldID, member.Mode)
+			active, err := exploration.ReadOpenMechanisms(ctx, tx, member.WorldID, member.Mode)
 			if err != nil {
-				return questCursor{}, err
+				return quests.Cursor{}, err
 			}
 			for _, object := range step.WorldObjects {
 				if !active[object] {
-					return questCursor{}, errQuestObjective
+					return quests.Cursor{}, errQuestObjective
 				}
 			}
 		} else if step.Dialogue != "" && !cursor.Playing {
-			return questCursor{}, errQuestObjective
+			return quests.Cursor{}, errQuestObjective
 		}
-		if err := applyQuestStepItems(ctx, writer, quest.Key, cursor.Attempt, step); err != nil {
-			return questCursor{}, err
+		if err := quests.ApplyStepItems(ctx, writer, quest.Key, cursor.Attempt, step); err != nil {
+			return quests.Cursor{}, err
 		}
 		cursor.Playing = false
 		if current+1 == len(quest.Steps) {
@@ -597,61 +598,53 @@ func (s *Service) applyQuestAction(ctx context.Context, tx *sql.Tx, writer asset
 			cursor.Count = 0
 		}
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE player_quests SET step_key=$3::varchar, entered=$4, completed=$5, playing=$6, objective_count=$7, entry_authorized=$9,
-		step_since=CASE WHEN step_key <> $3::varchar THEN $8::timestamptz ELSE step_since END
-		WHERE account_id=$1 AND quest_key=$2`, account, quest.Key, cursor.Step, cursor.Entered, cursor.Completed,
-		cursor.Playing, cursor.Count, time.Now().UTC(), cursor.EntryAuthorized)
+	err := quests.WriteProgressTx(ctx, tx, account, quest.Key, cursor)
 	return cursor, err
 }
 
 func (s *Service) changeQuestParticipation(ctx context.Context, tx *sql.Tx, account string, member RoomObservation,
-	quest QuestDefinition, cursor questCursor, enter bool, interaction string) (questCursor, error) {
+	quest quests.Definition, cursor quests.Cursor, enter bool, interaction string) (quests.Cursor, error) {
 	if cursor.Completed || enter && cursor.Entered {
 		return cursor, nil
 	}
 	if !enter && quest.Required {
-		return questCursor{}, identity.ErrForbidden
+		return quests.Cursor{}, identity.ErrForbidden
 	}
 	if !enter && quest.Kind == "main" && cursor.Entered {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM player_quest_defeats WHERE account_id=$1 AND quest_key=$2`, account, quest.Key); err != nil {
-			return questCursor{}, err
-		}
-		return scanQuestCursor(tx.QueryRowContext(ctx, `UPDATE player_quests SET attempt=DEFAULT,step_key=$3,entered=FALSE,
-			entry_authorized=FALSE,playing=FALSE,objective_count=0,retry_room_id=NULL,step_since=clock_timestamp() WHERE account_id=$1 AND quest_key=$2
-			RETURNING `+questCursorColumns, account, quest.Key, quest.Steps[0].Key))
+		return quests.RestartTx(ctx, tx, account, quest.Key, quest.Steps[0].Key)
 	}
 	if enter {
-		index := quest.stepIndex(cursor.Step)
+		index := quest.StepIndex(cursor.Step)
 		if index < 0 {
-			return questCursor{}, postgres.ErrConflict
+			return quests.Cursor{}, postgres.ErrConflict
 		}
 		var err error
-		if quest.entryTrigger() == questEnterInteract {
+		if quest.EntryTrigger() == quests.EnterInteract {
 			at := quest.Entry.Location
 			if member.Mode != at.Mode || interaction != at.Interaction || combat.ReadView(member.Actor).GetHealth() <= 0 ||
 				quest.Area != nil && quest.Area.Mode == member.Mode && !quest.Area.Bounds.ContainsPosition(member.Actor.X, member.Actor.Y, member.Actor.Z) {
-				return questCursor{}, errQuestEntry
+				return quests.Cursor{}, quests.ErrEntry
 			}
-			err = s.questInteractionAt(ctx, tx, member, spatial.Point(at.Position), at.Radius, errQuestEntry)
+			err = s.questInteractionAt(ctx, tx, member, spatial.Point(at.Position), at.Radius, quests.ErrEntry)
 		} else if quest.Dungeon != nil && quest.Steps[index].DungeonClear && member.Mode != quest.RoomVariant {
 			if !member.HasActor || combat.ReadView(member.Actor).GetHealth() <= 0 {
-				return questCursor{}, errQuestEntry
+				return quests.Cursor{}, quests.ErrEntry
 			}
 		} else {
 			err = checkQuestPosition(member, quest, quest.Steps[index])
 		}
 		if err != nil {
-			return questCursor{}, err
+			return quests.Cursor{}, err
 		}
 	}
-	if err := setQuestParticipation(ctx, tx, account, quest.Key, enter); err != nil {
-		return questCursor{}, err
+	if err := quests.ParticipateTx(ctx, tx, account, quest.Key, enter); err != nil {
+		return quests.Cursor{}, err
 	}
 	cursor.Entered, cursor.EntryAuthorized, cursor.Playing = enter, enter, cursor.Playing && enter
 	return cursor, nil
 }
 
-func checkQuestPosition(member RoomObservation, quest QuestDefinition, step QuestStep) error {
+func checkQuestPosition(member RoomObservation, quest quests.Definition, step quests.Step) error {
 	if member.Mode != step.Mode || combat.ReadView(member.Actor).GetHealth() <= 0 ||
 		quest.Area != nil && quest.Area.Mode == member.Mode && !quest.Area.Bounds.ContainsPosition(member.Actor.X, member.Actor.Y, member.Actor.Z) {
 		return errQuestObjective

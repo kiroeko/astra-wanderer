@@ -1,4 +1,4 @@
-package game
+package home
 
 import (
 	"context"
@@ -8,24 +8,24 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 )
 
-type archivedHomeFurniture struct {
-	FurniturePlacement
+type ArchivedFurniture struct {
+	Placement
 	Map string `json:"map"`
 }
 
-func validArchivedHomeFurniture(start PlayerStart, world accountWorldExport) bool {
+func ValidArchive(items []ArchivedFurniture, mode string, enabled bool) bool {
 	type site struct {
 		Map      string
 		Position exploration.Point
 	}
-	sites := make(map[site]bool, len(world.Furniture))
-	ids := make(map[[2]string]bool, len(world.Furniture))
+	sites := make(map[site]bool, len(items))
+	ids := make(map[[2]string]bool, len(items))
 	counts := make(map[string]int)
-	for _, item := range world.Furniture {
+	for _, item := range items {
 		coordinates := site{item.Map, item.Position}
 		id := [2]string{item.Map, item.ID}
 		counts[item.Map]++
-		if !world.Home || !start.homes[world.Mode] || item.Map != world.Mode || !keys.Valid(item.ID, 64) || !keys.Valid(item.Item, 64) ||
+		if !enabled || item.Map != mode || !keys.Valid(item.ID, 64) || !keys.Valid(item.Item, 64) ||
 			item.Heading < 0 || item.Heading >= 360 || counts[item.Map] > exploration.MaxHomeFurniture || sites[coordinates] || ids[id] {
 			return false
 		}
@@ -34,7 +34,7 @@ func validArchivedHomeFurniture(start PlayerStart, world accountWorldExport) boo
 	return true
 }
 
-func restoreHomeFurniture(ctx context.Context, tx *sql.Tx, world string, saved []archivedHomeFurniture) error {
+func ImportTx(ctx context.Context, tx *sql.Tx, world string, saved []ArchivedFurniture) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM home_furniture WHERE world_id=$1 AND visit_handle IS NULL`, world); err != nil {
 		return err
 	}

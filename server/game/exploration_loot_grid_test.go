@@ -36,9 +36,9 @@ func TestPostgresPersonalLootGridVisibilityAndPickup(t *testing.T) {
 	room := "loot-grid-" + rand.Text()
 	place := lootLocation{room: room, mapKey: "forest"}
 	expiry := time.Now().UTC().Add(lootLifetime)
-	drop := func(label, character string, x, z int32) pendingDrop {
-		return pendingDrop{Loot: Loot{ID: room + "-" + label, Position: exploration.Point{X: x, Z: z}, Item: backend.ItemStack{Key: "ore", Quantity: 2}},
-			room: room, mapKey: place.mapKey, character: character, expiresAt: expiry}
+	drop := func(label, character string, x, z int32) exploration.PendingDrop {
+		return exploration.PendingDrop{Loot: exploration.Loot{ID: room + "-" + label, Position: exploration.Point{X: x, Z: z}, Item: backend.ItemStack{Key: "ore", Quantity: 2}},
+			Room: room, Map: place.mapKey, Character: character, ExpiresAt: expiry}
 	}
 	// The observer is at (-1,-1), the last unit of cell (-1,-1).
 	// (3999,3999) is the last unit of its diagonal neighbor and x=4000 is outside.
@@ -46,7 +46,7 @@ func TestPostgresPersonalLootGridVisibilityAndPickup(t *testing.T) {
 	far := drop("far", player.ID, 4000, -1)
 	edge := drop("edge", player.ID, 0, -1)
 	others := drop("private", other.ID, 0, -1)
-	if err := service.stageDrops(ctx, []pendingDrop{diagonal, far, edge, others}); err != nil {
+	if err := exploration.StageDrops(ctx, service.Store.DB(), []exploration.PendingDrop{diagonal, far, edge, others}); err != nil {
 		t.Fatal(err)
 	}
 	grid := netcode.RecordGrid{CellSize: 4000, Radius: 1}
@@ -65,11 +65,11 @@ func TestPostgresPersonalLootGridVisibilityAndPickup(t *testing.T) {
 			t.Fatalf("listed drops at (%d,%d) in space %d radius %d: got %v, want %v", actor.X, actor.Z, actor.Space, g.Radius, got, want)
 		}
 	}
-	pickUp := func(id string) (PickupReceipt, error) {
-		return backend.InTx(ctx, store, func(tx *sql.Tx) (PickupReceipt, error) {
+	pickUp := func(id string) (exploration.PickupReceipt, error) {
+		return backend.InTx(ctx, store, func(tx *sql.Tx) (exploration.PickupReceipt, error) {
 			profile, err := backend.LockCharacterInTx(ctx, tx, account.ID, player.ID)
 			if err != nil {
-				return PickupReceipt{}, err
+				return exploration.PickupReceipt{}, err
 			}
 			return claimLoot(ctx, tx, place, profile.Profile, id)
 		})

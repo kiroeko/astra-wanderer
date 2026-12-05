@@ -1,4 +1,4 @@
-package game
+package leveling
 
 import (
 	"testing"
@@ -7,7 +7,7 @@ import (
 )
 
 func TestExperienceChangeFitsTheMaterialStacks(t *testing.T) {
-	materials := []ExperienceMaterialSpec{
+	materials := []Material{
 		{Key: "xp-small", Experience: 25},
 		{Key: "xp-large", Experience: 101},
 	}
@@ -20,7 +20,7 @@ func TestExperienceChangeFitsTheMaterialStacks(t *testing.T) {
 		{"unrepresentable remainder rounds down", 26, 25},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			change := makeExperienceChange(materials, tc.input)
+			change := MakeChange(materials, tc.input)
 			denominations := map[string]int64{"xp-small": 25, "xp-large": 101}
 			var total int64
 			for _, item := range change {
@@ -37,7 +37,7 @@ func TestExperienceChangeFitsTheMaterialStacks(t *testing.T) {
 }
 
 func TestBoundedExperienceChangeMatchesExhaustiveSearch(t *testing.T) {
-	coins := []ExperienceMaterialSpec{{Experience: 6}, {Experience: 6}, {Experience: 11}, {Experience: 19}}
+	coins := []Material{{Experience: 6}, {Experience: 6}, {Experience: 11}, {Experience: 19}}
 	const limit = int64(3)
 	for amount := int64(1); amount < 135; amount++ {
 		var best int64

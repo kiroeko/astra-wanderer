@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 )
@@ -19,7 +20,7 @@ var (
 		Message: "leave the dungeon to remove a friend"}
 )
 
-func (s *Service) checkMultiplayerUnlock(ctx context.Context, db questRowReader, account string) (bool, error) {
+func (s *Service) checkMultiplayerUnlock(ctx context.Context, db quests.RowReader, account string) (bool, error) {
 	var xp int64
 	var unlocked int
 	err := db.QueryRowContext(ctx, `SELECT player_experience,unlocked_world_level FROM player_saves
@@ -27,7 +28,7 @@ func (s *Service) checkMultiplayerUnlock(ctx context.Context, db questRowReader,
 	if postgres.IsMissing(err) {
 		return false, nil
 	}
-	return err == nil && s.progression.playerLevel(xp, unlocked) >= multiplayerUnlockLevel, err
+	return err == nil && s.progression.PlayerLevel(xp, unlocked) >= multiplayerUnlockLevel, err
 }
 
 func (s *Service) RequireFriendAccess(ctx context.Context, account string) error {

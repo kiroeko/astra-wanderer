@@ -8,6 +8,8 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/leveling"
+	"github.com/kiroeko/astra-wanderer/server/game/roles"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
@@ -23,7 +25,7 @@ func TestPostgresCharacterSkillsSpendConfirmedMaterialsAndAffectOnlyTheirAction(
 		t.Fatalf("underleveled character could upgrade skill: %v", err)
 	}
 	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (characters.Profile, error) {
-		return writeCharacterLevels(ctx, tx, owner, levelGrowth{Level: 5})
+		return roles.WriteLevelsTx(ctx, tx, owner, leveling.Progress{Level: 5})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -69,12 +71,12 @@ func TestPostgresCharacterSkillsSpendConfirmedMaterialsAndAffectOnlyTheirAction(
 		if err != nil {
 			return characters.Profile{}, err
 		}
-		growth, err := readGrowthSave(saved)
+		growth, err := roles.Read(saved)
 		if err != nil {
 			return characters.Profile{}, err
 		}
 		growth.Growth.Refinement, growth.Growth.DuplicateAcquisitions = 6, 6
-		return writeGrowthSave(ctx, tx, saved, growth.Growth)
+		return roles.WriteGrowthTx(ctx, tx, saved, growth.Growth)
 	})
 	if err != nil {
 		t.Fatal(err)

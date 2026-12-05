@@ -11,7 +11,11 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/backpack"
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/equipment"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/leveling"
+	"github.com/kiroeko/astra-wanderer/server/game/roles"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
@@ -37,20 +41,20 @@ type growthStats struct {
 }
 
 type growthGear struct {
-	Slot       string          `json:"slot"`
-	Item       string          `json:"item"`
-	Name       string          `json:"name"`
-	InstanceID string          `json:"instance_id"`
-	Level      int             `json:"level"`
-	LevelLimit int             `json:"level_limit"`
-	Experience int64           `json:"experience"`
-	Refinement int             `json:"refinement"`
-	Locked     bool            `json:"locked"`
-	Rarity     int             `json:"rarity,omitempty"`
-	Path       string          `json:"path,omitempty"`
-	Set        string          `json:"set,omitempty"`
-	Main       []equippedAffix `json:"main_affixes,omitempty"`
-	Sub        []equippedAffix `json:"sub_affixes,omitempty"`
+	Slot       string                  `json:"slot"`
+	Item       string                  `json:"item"`
+	Name       string                  `json:"name"`
+	InstanceID string                  `json:"instance_id"`
+	Level      int                     `json:"level"`
+	LevelLimit int                     `json:"level_limit"`
+	Experience int64                   `json:"experience"`
+	Refinement int                     `json:"refinement"`
+	Locked     bool                    `json:"locked"`
+	Rarity     int                     `json:"rarity,omitempty"`
+	Path       string                  `json:"path,omitempty"`
+	Set        string                  `json:"set,omitempty"`
+	Main       []equipment.RolledAffix `json:"main_affixes,omitempty"`
+	Sub        []equipment.RolledAffix `json:"sub_affixes,omitempty"`
 }
 
 type growthGearOption struct {
@@ -82,25 +86,25 @@ type growthConstellation struct {
 }
 
 type characterDetails struct {
-	CharacterID      string               `json:"character_id"`
-	Name             string               `json:"name"`
-	Template         string               `json:"template"`
-	Level            int                  `json:"level"`
-	Experience       int64                `json:"experience"`
-	LevelLimit       int                  `json:"level_limit"`
-	Breakthrough     int                  `json:"breakthrough"`
-	Refinement       int                  `json:"constellation_rank"`
-	Rarity           int                  `json:"rarity"`
-	Element          string               `json:"element"`
-	Path             string               `json:"path"`
-	WeaponAppearance string               `json:"weapon_appearance"`
-	ExplorationSkill ExplorationSkillSpec `json:"exploration_skill"`
-	Affinity         affinityView         `json:"affinity"`
-	CopiesReceived   int64                `json:"copies_received"`
-	Skills           []growthSkill        `json:"skills"`
-	Equipment        []growthGear         `json:"equipment"`
-	Stats            growthStats          `json:"stats"`
-	ChargedBow       bool                 `json:"charged_bow"`
+	CharacterID      string                     `json:"character_id"`
+	Name             string                     `json:"name"`
+	Template         string                     `json:"template"`
+	Level            int                        `json:"level"`
+	Experience       int64                      `json:"experience"`
+	LevelLimit       int                        `json:"level_limit"`
+	Breakthrough     int                        `json:"breakthrough"`
+	Refinement       int                        `json:"constellation_rank"`
+	Rarity           int                        `json:"rarity"`
+	Element          string                     `json:"element"`
+	Path             string                     `json:"path"`
+	WeaponAppearance string                     `json:"weapon_appearance"`
+	ExplorationSkill roles.ExplorationSkillSpec `json:"exploration_skill"`
+	Affinity         roles.AffinityView         `json:"affinity"`
+	CopiesReceived   int64                      `json:"copies_received"`
+	Skills           []roles.SkillView          `json:"skills"`
+	Equipment        []growthGear               `json:"equipment"`
+	Stats            growthStats                `json:"stats"`
+	ChargedBow       bool                       `json:"charged_bow"`
 }
 
 type growthView struct {
@@ -109,7 +113,7 @@ type growthView struct {
 	Options             []growthGearOption      `json:"options"`
 	Acquisitions        []growthAcquisition     `json:"acquisitions"`
 	ExperienceMaterials []growthMaterial        `json:"experience_materials"`
-	NextLevel           *LevelPrice             `json:"next_level,omitempty"`
+	NextLevel           *leveling.LevelPrice    `json:"next_level,omitempty"`
 	NextBreakthrough    *growthBreakthroughView `json:"next_breakthrough,omitempty"`
 	Change              *assets.Delivery        `json:"change,omitempty"`
 }
@@ -122,7 +126,7 @@ type growthBreakthroughView struct {
 }
 
 type growthMaterial struct {
-	ExperienceMaterialSpec
+	leveling.Material
 	Quantity int64 `json:"quantity"`
 }
 
@@ -235,10 +239,10 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characte
 	if err != nil {
 		return growthView{}, err
 	}
-	template, _ := s.templates.lookup(character.Template)
+	template, _ := s.templates.Lookup(character.Template)
 	view := growthView{characterDetails: detail,
 		Options:             make([]growthGearOption, 0, len(s.growth.Equipment)),
-		Acquisitions:        make([]growthAcquisition, 0, len(s.templates.entries)),
+		Acquisitions:        make([]growthAcquisition, 0, s.templates.Len()),
 		ExperienceMaterials: make([]growthMaterial, 0, len(s.growth.ExperienceMaterials))}
 	backpack, err := playerBackpack(ctx, tx, character)
 	if err != nil {
@@ -255,10 +259,10 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characte
 	if material := template.ConstellationMaterial; material != "" {
 		quantity := materials[material]
 		view.Constellation = &growthConstellation{Material: material, Quantity: quantity, Available: quantity > 0 &&
-			saved.Growth.Refinement < maxRefinement && int64(saved.Growth.Refinement) < saved.Growth.DuplicateAcquisitions}
+			saved.Growth.Refinement < roles.MaxConstellations && int64(saved.Growth.Refinement) < saved.Growth.DuplicateAcquisitions}
 	}
 	for _, material := range s.growth.ExperienceMaterials {
-		view.ExperienceMaterials = append(view.ExperienceMaterials, growthMaterial{ExperienceMaterialSpec: material, Quantity: materials[material.Key]})
+		view.ExperienceMaterials = append(view.ExperienceMaterials, growthMaterial{Material: material, Quantity: materials[material.Key]})
 	}
 	if err := s.growth.projectEquipmentOptions(&view, saved.Growth, template, materials); err != nil {
 		return growthView{}, err
@@ -268,16 +272,16 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characte
 		return growthView{}, err
 	}
 	prices := s.growth.CharacterPrices[template.Rarity]
-	progress := saved.progress()
-	if progress.Level < progress.limit() {
+	progress := saved.Progress()
+	if progress.Level < progress.Limit() {
 		view.NextLevel = &prices.Levels[progress.Level-1]
 	}
-	if progress.Breakthrough < growthStages {
-		view.NextBreakthrough = &growthBreakthroughView{Level: progress.limit(), PlayerLevel: s.growth.BreakthroughPlayerLevels[progress.Breakthrough],
+	if progress.Breakthrough < leveling.Stages {
+		view.NextBreakthrough = &growthBreakthroughView{Level: progress.Limit(), PlayerLevel: s.growth.BreakthroughPlayerLevels[progress.Breakthrough],
 			Materials: template.Breakthroughs[progress.Breakthrough], Gold: prices.BreakthroughGold[progress.Breakthrough]}
 	}
-	view.Skills = template.skillGrowthView(saved, materials, wallet[assets.GoldCurrency])
-	for _, spec := range s.templates.entries {
+	view.Skills = template.SkillViews(saved, materials, wallet[assets.GoldCurrency])
+	for _, spec := range s.templates.Definitions() {
 		if spec.UnlockCost == nil {
 			continue
 		}
@@ -287,11 +291,11 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characte
 		}
 		var copies int64
 		if owned.ID != "" {
-			ownedSave, err := readGrowthSave(owned)
+			ownedSave, err := roles.Read(owned)
 			if err != nil {
 				return growthView{}, err
 			}
-			copies = ownedSave.Growth.copiesReceived()
+			copies = ownedSave.Growth.CopiesReceived()
 		}
 		view.Acquisitions = append(view.Acquisitions, growthAcquisition{Template: spec.Key, Name: spec.Name,
 			Material: spec.UnlockCost.Key, Quantity: spec.UnlockCost.Quantity, CopiesReceived: copies,
@@ -300,8 +304,8 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character characte
 	return view, nil
 }
 
-func (s *Service) describeCharacter(ctx context.Context, db worldStateReader, character characters.Profile, saved growthSave) (characterDetails, error) {
-	template, _ := s.templates.lookup(character.Template)
+func (s *Service) describeCharacter(ctx context.Context, db worldStateReader, character characters.Profile, saved roles.Save) (characterDetails, error) {
+	template, _ := s.templates.Lookup(character.Template)
 	profile, err := s.growth.profile(saved, template)
 	if err != nil {
 		return characterDetails{}, err
@@ -310,15 +314,15 @@ func (s *Service) describeCharacter(ctx context.Context, db worldStateReader, ch
 	if err != nil {
 		return characterDetails{}, err
 	}
-	affinity, err := s.affinityView(ctx, db, template, character.ID)
+	affinity, err := s.growth.Affinity.View(ctx, db, template, character.ID)
 	if err != nil {
 		return characterDetails{}, err
 	}
 	detail := characterDetails{CharacterID: character.ID, Name: character.Name, Template: character.Template,
-		Level: saved.level(), Experience: saved.Experience, Refinement: saved.Growth.Refinement, CopiesReceived: saved.Growth.copiesReceived(),
-		Breakthrough: saved.Breakthrough, LevelLimit: saved.progress().limit(), Rarity: template.Rarity, Element: template.Element, Path: template.Path,
+		Level: saved.CurrentLevel(), Experience: saved.Experience, Refinement: saved.Growth.Refinement, CopiesReceived: saved.Growth.CopiesReceived(),
+		Breakthrough: saved.Breakthrough, LevelLimit: saved.Progress().Limit(), Rarity: template.Rarity, Element: template.Element, Path: template.Path,
 		WeaponAppearance: template.WeaponAppearance, ExplorationSkill: template.ExplorationSkill, Affinity: affinity,
-		Skills: template.skillGrowthView(saved, nil, 0), Equipment: equipment,
+		Skills: template.SkillViews(saved, nil, 0), Equipment: equipment,
 		ChargedBow: slices.Contains(template.ProjectileActions, exploration.ChargedArrowAction),
 		Stats: growthStats{MaxHealth: *profile.Attributes.MaxHealth, AttackDamage: *profile.Attributes.Damage,
 			AttackRange: *profile.Attributes.Range, MoveSpeed: *profile.Attributes.MoveSpeed, RangedDamageBonus: profile.RangedDamageBonus}}
@@ -339,7 +343,7 @@ func (s *Service) executeGrowth(ctx context.Context, account, key string, reques
 		return nil, postgres.ErrInvalid
 	}
 	var err error
-	request.Materials, err = normalizedCosts(request.Materials)
+	request.Materials, err = leveling.NormalizeCosts(request.Materials)
 	if err != nil || len(request.Sources) > 32 {
 		return nil, postgres.ErrInvalid
 	}
@@ -538,24 +542,24 @@ func growthReceipt(request string, index int) string {
 }
 
 func (s *Service) applyExperienceMaterials(ctx context.Context, tx *sql.Tx, character characters.Profile, request string, costs []assets.ItemStack) (growthView, error) {
-	materials := s.growth.materials(characterXPTrack)
-	added, err := experienceFrom(materials, costs)
+	materials := s.growth.materials(leveling.CharacterTrack)
+	added, err := leveling.ExperienceFrom(materials, costs)
 	if err != nil || added == 0 {
 		return growthView{}, postgres.ErrInvalid
 	}
-	saved, err := readGrowthSave(character)
+	saved, err := roles.Read(character)
 	if err != nil {
 		return growthView{}, err
 	}
-	progress := saved.progress()
-	if progress.Level >= progress.limit() {
+	progress := saved.Progress()
+	if progress.Level >= progress.Limit() {
 		return growthView{}, errMaxCharacterLevel
 	}
 	if err := requireLivingGrowth(ctx, tx, character); err != nil {
 		return growthView{}, err
 	}
-	template, _ := s.templates.lookup(character.Template)
-	next, gold, overflow := progress.advance(s.growth.CharacterPrices[template.Rarity], progress.limit(), added)
+	template, _ := s.templates.Lookup(character.Template)
+	next, gold, overflow := progress.Advance(s.growth.CharacterPrices[template.Rarity], progress.Limit(), added)
 	if next.Level == progress.Level {
 		return growthView{}, errNoLevelGain
 	}
@@ -563,7 +567,7 @@ func (s *Service) applyExperienceMaterials(ctx context.Context, tx *sql.Tx, char
 	if err != nil {
 		return growthView{}, err
 	}
-	updated, err := writeCharacterLevels(ctx, tx, character, next)
+	updated, err := roles.WriteLevelsTx(ctx, tx, character, next)
 	if err != nil {
 		return growthView{}, err
 	}
@@ -571,10 +575,10 @@ func (s *Service) applyExperienceMaterials(ctx context.Context, tx *sql.Tx, char
 	if err != nil {
 		return growthView{}, err
 	}
-	if err := saveCharacterHealth(ctx, tx, character.AccountID, character.ID, view.Stats.MaxHealth); err != nil {
+	if err := combat.WriteHealthTx(ctx, tx, character.AccountID, character.ID, view.Stats.MaxHealth); err != nil {
 		return growthView{}, err
 	}
-	if change := makeExperienceChange(materials, overflow); len(change) > 0 {
+	if change := leveling.MakeChange(materials, overflow); len(change) > 0 {
 		delivery, err := writer.DeliverReward(ctx, assets.GoldCurrency, "growth-change", request, nil, change)
 		if err != nil {
 			return growthView{}, err
@@ -589,15 +593,15 @@ func (s *Service) applyExperienceMaterials(ctx context.Context, tx *sql.Tx, char
 }
 
 func requireLivingGrowth(ctx context.Context, tx *sql.Tx, character characters.Profile) error {
-	health, err := readFormationHealth(ctx, tx, character.AccountID, character.ID)
+	health, err := combat.ReadHealth(ctx, tx, character.AccountID, character.ID)
 	if err == nil && health != nil && *health == 0 {
 		return errGrowthDefeated
 	}
 	return err
 }
 
-func (s *Service) checkGrowthBreakthrough(ctx context.Context, tx *sql.Tx, account string, state levelGrowth) error {
-	if state.Breakthrough >= growthStages || state.Level != state.limit() {
+func (s *Service) checkGrowthBreakthrough(ctx context.Context, tx *sql.Tx, account string, state leveling.Progress) error {
+	if state.Breakthrough >= leveling.Stages || state.Level != state.Limit() {
 		return errGrowthBreakthrough
 	}
 	var experience int64
@@ -606,69 +610,33 @@ func (s *Service) checkGrowthBreakthrough(ctx context.Context, tx *sql.Tx, accou
 		Scan(&experience, &unlocked); err != nil {
 		return err
 	}
-	if s.progression.playerLevel(experience, unlocked) < s.growth.BreakthroughPlayerLevels[state.Breakthrough] {
+	if s.progression.PlayerLevel(experience, unlocked) < s.growth.BreakthroughPlayerLevels[state.Breakthrough] {
 		return errGrowthBreakthrough
 	}
 	return nil
 }
 
 func (s *Service) breakCharacterLimit(ctx context.Context, tx *sql.Tx, character characters.Profile, request string) (growthView, error) {
-	saved, err := readGrowthSave(character)
+	saved, err := roles.Read(character)
 	if err != nil {
 		return growthView{}, err
 	}
 	if err := requireLivingGrowth(ctx, tx, character); err != nil {
 		return growthView{}, err
 	}
-	state := saved.progress()
+	state := saved.Progress()
 	if err := s.checkGrowthBreakthrough(ctx, tx, character.AccountID, state); err != nil {
 		return growthView{}, err
 	}
-	template, _ := s.templates.lookup(character.Template)
+	template, _ := s.templates.Lookup(character.Template)
 	price := s.growth.CharacterPrices[template.Rarity].BreakthroughGold[state.Breakthrough]
 	if _, err := spendGrowthBundle(ctx, tx, character, request, price, template.Breakthroughs[state.Breakthrough]); err != nil {
 		return growthView{}, err
 	}
 	state.Breakthrough++
-	updated, err := writeCharacterLevels(ctx, tx, character, state)
+	updated, err := roles.WriteLevelsTx(ctx, tx, character, state)
 	if err != nil {
 		return growthView{}, err
 	}
 	return s.growthView(ctx, tx, updated)
-}
-
-func writeCharacterLevels(ctx context.Context, tx *sql.Tx, character characters.Profile, state levelGrowth) (characters.Profile, error) {
-	var document map[string]json.RawMessage
-	if err := json.Unmarshal(character.Save.Data, &document); err != nil {
-		return characters.Profile{}, err
-	}
-	document["level"] = json.RawMessage(fmt.Sprint(state.Level))
-	document["experience"] = json.RawMessage(fmt.Sprint(state.Experience))
-	document["breakthrough"] = json.RawMessage(fmt.Sprint(state.Breakthrough))
-	data, err := json.Marshal(document)
-	if err != nil {
-		return characters.Profile{}, err
-	}
-	return characters.SaveLocked(ctx, tx, character.ID, data)
-}
-
-func writeGrowthSave(ctx context.Context, tx *sql.Tx, character characters.Profile, growth characterGrowth) (characters.Profile, error) {
-	var document map[string]json.RawMessage
-	if err := json.Unmarshal(character.Save.Data, &document); err != nil {
-		return characters.Profile{}, err
-	}
-	encoded, err := json.Marshal(growth)
-	if err != nil {
-		return characters.Profile{}, err
-	}
-	document["growth"] = encoded
-	data, err := json.Marshal(document)
-	if err != nil {
-		return characters.Profile{}, err
-	}
-	updated, err := characters.SaveLocked(ctx, tx, character.ID, data)
-	if err == postgres.ErrInvalid {
-		return characters.Profile{}, fmt.Errorf("encode growth save: %w", err)
-	}
-	return updated, err
 }

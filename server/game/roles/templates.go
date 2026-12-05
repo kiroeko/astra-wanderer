@@ -1,4 +1,4 @@
-package game
+package roles
 
 import (
 	"encoding/json"
@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/leveling"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
@@ -21,13 +22,13 @@ type TemplateSpec struct {
 	Path                  string                     `json:"path"`
 	WeaponAppearance      string                     `json:"weapon_appearance"`
 	LevelAttributes       []combat.FighterAttributes `json:"level_attributes,omitempty"`
-	LevelGrowth           GrowthBonus                `json:"level_growth,omitzero"`
+	LevelGrowth           combat.GrowthBonus         `json:"level_growth,omitzero"`
 	Breakthroughs         [][]assets.ItemStack       `json:"breakthroughs,omitempty"`
 	ProjectileActions     []uint32                   `json:"projectile_actions,omitempty"`
 	UnlockCost            *assets.ItemStack          `json:"unlock_cost,omitempty"`
 	RequiresAcquisition   bool                       `json:"requires_acquisition,omitempty"`
 	ConstellationMaterial string                     `json:"constellation_material,omitempty"`
-	Constellations        []GrowthEffect             `json:"constellations,omitempty"`
+	Constellations        []combat.GrowthEffect      `json:"constellations,omitempty"`
 	ExplorationSkill      ExplorationSkillSpec       `json:"exploration_skill"`
 	SkillGrowth           []SkillGrowthSpec          `json:"skill_growth,omitempty"`
 	SkillCosts            []SkillUpgradePrice        `json:"skill_costs,omitempty"`
@@ -41,6 +42,8 @@ type TemplateCatalog struct {
 	byKey   map[string]int
 }
 
+func (c TemplateCatalog) Len() int { return len(c.entries) }
+
 func NewTemplateCatalog(specs []TemplateSpec) (TemplateCatalog, error) {
 	if len(specs) == 0 {
 		return TemplateCatalog{}, errors.New("must offer at least one template")
@@ -49,14 +52,14 @@ func NewTemplateCatalog(specs []TemplateSpec) (TemplateCatalog, error) {
 	materials := make(map[string]bool, len(specs))
 	starter := false
 	for i, spec := range specs {
-		if err := spec.public().Validate(); err != nil {
+		if err := spec.PlatformTemplate().Validate(); err != nil {
 			return TemplateCatalog{}, fmt.Errorf("[%d]: %w", i, err)
 		}
-		initial, err := parseCharacterSave(spec.Initial)
+		initial, err := Decode(spec.Initial)
 		if err != nil {
 			return TemplateCatalog{}, fmt.Errorf("[%d].initial: %w", i, err)
 		}
-		if initial.level() != 1 || initial.Experience != 0 || initial.Breakthrough != 0 ||
+		if initial.CurrentLevel() != 1 || initial.Experience != 0 || initial.Breakthrough != 0 ||
 			initial.Growth.DuplicateAcquisitions != 0 || len(initial.Growth.SkillLevels) > 0 || len(initial.Growth.Equipment) != 0 {
 			return TemplateCatalog{}, fmt.Errorf("[%d].initial: a newly acquired character and its skills start at level 1 with no experience or duplicates", i)
 		}
@@ -77,14 +80,14 @@ func NewTemplateCatalog(specs []TemplateSpec) (TemplateCatalog, error) {
 			spec.WeaponAppearance = spec.Key
 		}
 		if spec.Breakthroughs == nil {
-			spec.Breakthroughs = defaultBreakthroughCosts("character-promotion")
+			spec.Breakthroughs = leveling.DefaultBreakthroughCosts("character-promotion")
 		}
-		if spec.LevelAttributes == nil && spec.LevelGrowth == (GrowthBonus{}) {
-			spec.LevelGrowth = GrowthBonus{Health: 5, Damage: 1}
+		if spec.LevelAttributes == nil && spec.LevelGrowth == (combat.GrowthBonus{}) {
+			spec.LevelGrowth = combat.GrowthBonus{Health: 5, Damage: 1}
 		}
-		if !validGrowthRarity(spec.Rarity) || combat.ElementFromName(spec.Element) == 0 || !keys.Valid(spec.Path, 64) || !keys.Valid(spec.WeaponAppearance, 64) ||
-			!spec.LevelGrowth.valid() || !validBreakthroughCosts(spec.Breakthroughs) ||
-			spec.LevelAttributes != nil && len(spec.LevelAttributes) != maxGrowthLevel {
+		if !leveling.ValidRarity(spec.Rarity) || combat.ElementFromName(spec.Element) == 0 || !keys.Valid(spec.Path, 64) || !keys.Valid(spec.WeaponAppearance, 64) ||
+			!spec.LevelGrowth.Valid() || !leveling.ValidBreakthroughCosts(spec.Breakthroughs) ||
+			spec.LevelAttributes != nil && len(spec.LevelAttributes) != leveling.MaxLevel {
 			return TemplateCatalog{}, fmt.Errorf("[%d]: invalid rarity, element, path, weapon appearance or level tables", i)
 		}
 		for _, attributes := range spec.LevelAttributes {
@@ -95,11 +98,11 @@ func NewTemplateCatalog(specs []TemplateSpec) (TemplateCatalog, error) {
 		if err := spec.prepareSkills(); err != nil {
 			return TemplateCatalog{}, fmt.Errorf("[%d].skill_growth: %w", i, err)
 		}
-		if len(spec.Constellations) > maxRefinement || slices.ContainsFunc(spec.Constellations, func(effect GrowthEffect) bool { return !effect.valid() }) ||
+		if len(spec.Constellations) > MaxConstellations || slices.ContainsFunc(spec.Constellations, func(effect combat.GrowthEffect) bool { return !effect.Valid() }) ||
 			!validAffinityUnlocks(spec.AffinityUnlocks) {
 			return TemplateCatalog{}, fmt.Errorf("[%d]: invalid constellation effects or affinity unlocks", i)
 		}
-		if spec.UnlockCost != nil && !validGrowthCost(*spec.UnlockCost) {
+		if spec.UnlockCost != nil && !leveling.ValidCost(*spec.UnlockCost) {
 			return TemplateCatalog{}, fmt.Errorf("[%d].unlock_cost: invalid material cost", i)
 		}
 		if spec.ConstellationMaterial == "" {
@@ -111,7 +114,7 @@ func NewTemplateCatalog(specs []TemplateSpec) (TemplateCatalog, error) {
 			}
 			materials[material] = true
 		}
-		starter = starter || !spec.public().RequiresAcquisition
+		starter = starter || !spec.PlatformTemplate().RequiresAcquisition
 		result.byKey[spec.Key] = len(result.entries)
 		result.entries = append(result.entries, spec)
 	}
@@ -151,7 +154,7 @@ func (s TemplateSpec) clone() TemplateSpec {
 	}
 	s.Constellations = slices.Clone(s.Constellations)
 	for i := range s.Constellations {
-		s.Constellations[i] = cloneGrowthEffect(s.Constellations[i])
+		s.Constellations[i] = combat.CloneGrowthEffect(s.Constellations[i])
 	}
 	s.AffinityUnlocks = slices.Clone(s.AffinityUnlocks)
 	if s.UnlockCost != nil {
@@ -161,7 +164,7 @@ func (s TemplateSpec) clone() TemplateSpec {
 	return s
 }
 
-func (s TemplateSpec) public() characters.Template {
+func (s TemplateSpec) PlatformTemplate() characters.Template {
 	return characters.Template{Key: s.Key, Name: s.Name, Initial: s.Initial, RequiresAcquisition: s.RequiresAcquisition || s.UnlockCost != nil}
 }
 
@@ -169,7 +172,7 @@ func (c TemplateCatalog) Public() []characters.Template {
 	result := make([]characters.Template, 0, len(c.entries))
 	for _, spec := range c.entries {
 		spec.Initial = slices.Clone(spec.Initial)
-		result = append(result, spec.public())
+		result = append(result, spec.PlatformTemplate())
 	}
 	return result
 }
@@ -182,10 +185,10 @@ func (c TemplateCatalog) Definitions() []TemplateSpec {
 	return result
 }
 
-func (c TemplateCatalog) lookup(key string) (TemplateSpec, bool) {
+func (c TemplateCatalog) Lookup(key string) (TemplateSpec, bool) {
 	index, found := c.byKey[key]
 	if !found {
 		return TemplateSpec{}, false
 	}
-	return c.entries[index], true
+	return c.entries[index].clone(), true
 }

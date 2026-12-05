@@ -3,24 +3,17 @@ package game
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
-	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
-	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
-
-var errInteractionOutOfRange = &httpapi.HTTPError{
-	Status: http.StatusConflict, Code: "interaction_out_of_range",
-	Message: "exploration interaction is unavailable at the current position",
-}
 
 func (s *Service) lootInteraction(seat ExplorationSeat) (lootLocation, netcode.RecordGrid, error) {
 	member := seat.Observation()
@@ -63,10 +56,10 @@ func (s *Service) explorationStatus(ctx context.Context, room string, caller ide
 		if err != nil {
 			return ExplorationStatus{}, err
 		}
-		status := ExplorationStatus{Progress: progress, Drops: []Loot{}, Nodes: []CollectionNodeView{},
+		status := ExplorationStatus{Progress: progress, Drops: []exploration.Loot{}, Nodes: []exploration.CollectionNodeView{},
 			DungeonRun: dungeonRunFromActor(place.member.Actor)}
 		if rule.Reward != nil && status.DungeonRun != nil && status.DungeonRun.Phase == combat.DungeonCleared {
-			status.Dungeon, err = readDungeonCompletion(ctx, s.Store.DB(), place.room, place.mapKey, place.epoch, profile.ID)
+			status.Dungeon, err = dungeons.ReadCompletion(ctx, s.Store.DB(), place.room, place.mapKey, place.epoch, profile.ID)
 		}
 		return status, err
 	}
@@ -78,7 +71,7 @@ func (s *Service) explorationStatus(ctx context.Context, room string, caller ide
 		status.Home, err = s.readHomeDecorations(ctx, place, profile)
 	}
 	if err == nil && place.worldID != "" && len(s.layouts[place.mapKey].BossRewards) != 0 {
-		status.BossRewards, err = s.nearbyBossRewards(ctx, place, caller.ID, grid)
+		status.BossRewards, err = exploration.VisibleBossRewards(ctx, s.Store.DB(), place.dropScope(), s.layouts[place.mapKey], caller.ID, place.member.Actor, grid)
 	}
 	layout := s.layouts[place.mapKey]
 	if err == nil && place.worldID != "" && len(layout.RevivalPoints) != 0 {
@@ -99,12 +92,7 @@ func (s *Service) explorationStatus(ctx context.Context, room string, caller ide
 	return status, err
 }
 
-func withinExplorationHeightView(layout *exploration.Layout, actor netcode.ActorState, point spatial.Point) bool {
-	return layout == nil || layout.Spatial == nil || layout.Spatial.Network.Includes(
-		spatial.Point{X: actor.X, Y: actor.Y, Z: actor.Z}, point)
-}
-
-func (s *Service) collect(ctx context.Context, room string, caller identity.Identity, character, drop string) (PickupReceipt, error) {
+func (s *Service) collect(ctx context.Context, room string, caller identity.Identity, character, drop string) (exploration.PickupReceipt, error) {
 	var place lootLocation
 	err := s.Exploration.WithMember(room, caller, character, func(member ExplorationSeat) error {
 		var err error
@@ -112,7 +100,7 @@ func (s *Service) collect(ctx context.Context, room string, caller identity.Iden
 		return err
 	})
 	if err != nil {
-		return PickupReceipt{}, err
+		return exploration.PickupReceipt{}, err
 	}
 	return s.pickUp(ctx, place, drop)
 }
@@ -131,18 +119,18 @@ func (s *Service) traverse(ctx context.Context, from string, caller identity.Ide
 			return admission.LinkedTransfer{}, postgres.ErrNotFound
 		}
 		if !layout.CanEnter(portal, member.Actor) {
-			return admission.LinkedTransfer{}, errInteractionOutOfRange
+			return admission.LinkedTransfer{}, exploration.ErrInteractionOutOfRange
 		}
 		reachable, err := interactionReachability(ctx, s.Store.DB(), layout, member)
 		if err != nil {
 			return admission.LinkedTransfer{}, err
 		}
 		if !reachable(member.Actor, portal.SpatialPoint()) {
-			return admission.LinkedTransfer{}, errInteractionOutOfRange
+			return admission.LinkedTransfer{}, exploration.ErrInteractionOutOfRange
 		}
 		return admission.LinkedTransfer{Mode: portal.Destination, PrepareAdmission: func(actor netcode.ActorState, transfer, data []byte) ([]byte, error) {
 			if !layout.CanEnter(portal, actor) || !reachable(actor, portal.SpatialPoint()) {
-				return nil, errInteractionOutOfRange
+				return nil, exploration.ErrInteractionOutOfRange
 			}
 			var vitals combat.FormationPassage
 			if err := json.Unmarshal(transfer, &vitals); err != nil {

@@ -13,6 +13,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/roles"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
@@ -125,7 +126,7 @@ func (c *Catalog) RealtimeFingerprints(release string) (map[string]string, error
 		}
 		templates[i].Initial = canonical
 	}
-	slices.SortFunc(templates, func(a, b game.TemplateSpec) int { return cmp.Compare(a.Key, b.Key) })
+	slices.SortFunc(templates, func(a, b roles.TemplateSpec) int { return cmp.Compare(a.Key, b.Key) })
 	fingerprints := make(map[string]string, len(families))
 	for root, modes := range families {
 		slices.SortFunc(modes, func(a, b releaseMode) int { return cmp.Compare(a.Key, b.Key) })
@@ -133,7 +134,7 @@ func (c *Catalog) RealtimeFingerprints(release string) (map[string]string, error
 			Protocol    uint32
 			Release     string
 			Modes       []releaseMode
-			Templates   []game.TemplateSpec
+			Templates   []roles.TemplateSpec
 			PlayerStart game.PlayerStartDefinition
 			Growth      game.GrowthRules
 			Attributes  combat.FighterAttributes

@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
 	"github.com/kiroeko/astra-wanderer/server/game/objectives"
+	"github.com/kiroeko/astra-wanderer/server/game/progression"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
@@ -25,7 +27,7 @@ func TestAchievementCatalogRequiresOneConditionAndReward(t *testing.T) {
 		func(rule *objectives.Definition) { rule.Stat = "" },
 		func(rule *objectives.Definition) { rule.Reward = nil },
 		func(rule *objectives.Definition) { rule.Reward = append(slices.Clone(reward), reward[0]) },
-		func(rule *objectives.Definition) { rule.Target = maxPlayerLevel + 1 },
+		func(rule *objectives.Definition) { rule.Target = progression.MaxPlayerLevel + 1 },
 	} {
 		rule := valid
 		change(&rule)
@@ -94,7 +96,7 @@ func TestPostgresAchievementClaimsAreAtomicAndReplayable(t *testing.T) {
 	assertProgress(user.ID, "party", objectives.Claimable, 2)
 	assertProgress(user.ID, "rank-two", objectives.InProgress, 1)
 	assertProgress(other.ID, "patrol", objectives.InProgress, 0)
-	activity := Activity{ActivityRule: ActivityRule{Dungeon: &DungeonRule{Unlock: &DungeonUnlock{Objective: "patrol"}}}}
+	activity := Activity{ActivityRule: ActivityRule{Dungeon: &dungeons.Rule{Unlock: &dungeons.Unlock{Objective: "patrol"}}}}
 	if allowed, err := s.dungeonUnlocked(ctx, store.DB(), activity, user.ID); err != nil || !allowed {
 		t.Fatalf("a retrospective achievement did not unlock its dungeon: %t (%v)", allowed, err)
 	}

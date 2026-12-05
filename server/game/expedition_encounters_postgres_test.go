@@ -113,18 +113,16 @@ func TestPostgresDirectGuardRewardsGroupByKill(t *testing.T) {
 			}
 			commit := func(tx *sql.Tx) error {
 				if !critical {
-					return deliverDirectGuardLoot(ctx, tx, rewards)
+					return exploration.DeliverDirectGuardLootTx(ctx, tx, rewards)
 				}
 				saved, err := worlds.LockPersonalTx(ctx, tx, save.WorldID)
 				if err != nil {
 					return err
 				}
-				projection, err := readEncounterProjection(saved)
-				if err != nil {
-					return err
-				}
-				entry := encounterResult{Key: "fixture-encounter", Guard: combat.FirstGuardActor, Rewards: rewards}
-				return commitCriticalEncounters(ctx, tx, saved, save.WorldMode, batch, []encounterResult{entry}, projection)
+				rewards.Defeats = []exploration.GuardDefeat{{Contributors: []string{player.ID, teammate.ID}}}
+				entry := exploration.EncounterResult{Key: "fixture-encounter", Guard: combat.FirstGuardActor, Rewards: rewards}
+				_, _, err = exploration.SettleCriticalEncountersTx(ctx, tx, saved, save.WorldMode, batch, []exploration.EncounterResult{entry})
+				return err
 			}
 			for range 2 {
 				if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
@@ -186,7 +184,7 @@ func TestPostgresSpawnActivationUsesCommittedConditionAndReopens(t *testing.T) {
 	place := lootLocation{worldID: save.WorldID, mapKey: layout.Key,
 		member: RoomObservation{Actor: combat.WithView(netcode.ActorState{}, &combat.View{Health: 100})}}
 	chest := exploration.CollectionNode{Key: "chest", Kind: exploration.CollectionChest, Reward: exploration.Drop{Item: "fixture-item", Quantity: 1}}
-	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (CollectionReceipt, error) {
+	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (exploration.CollectionReceipt, error) {
 		return s.claimCollectionTx(ctx, tx, place, owner, chest, 1, true, nil)
 	}); err != nil {
 		t.Fatal(err)
@@ -199,7 +197,7 @@ func TestPostgresSpawnActivationUsesCommittedConditionAndReopens(t *testing.T) {
 		if err != nil {
 			return struct{}{}, err
 		}
-		_, _, err = recordWorldObjectTx(ctx, tx, saved, layout.Key, "switch")
+		_, _, err = exploration.RecordMechanismTx(ctx, tx, saved, layout.Key, "switch")
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -222,7 +220,7 @@ func TestPostgresSpawnActivationUsesCommittedConditionAndReopens(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
-		return struct{}{}, writeGuardRefreshes(ctx, tx, save.WorldID, []guardRefresh{
+		return struct{}{}, exploration.RecordGuardRefreshesTx(ctx, tx, save.WorldID, []exploration.GuardRefresh{
 			{Map: layout.Key, Spawn: spawn, DefeatedAt: time.Now().UTC()},
 		})
 	}); err != nil {
@@ -266,7 +264,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 			exploration.Point{X: 300, Z: 500}, 1, []netcode.ActorID{1}, 1)}}
 	ordinary := batch
 	ordinary.Events = nil
-	critical, err := resolveCriticalEncounter(source.World, exploration.CriticalEncounter{Key: "first-guard"}, kind, &layout, batch)
+	critical, err := exploration.ResolveCriticalEncounter(source.World, exploration.CriticalEncounter{Key: "first-guard"}, kind, &layout, batch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +283,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 		t.Fatal(err)
 	}
 	stageCtx, cancel := context.WithTimeout(ctx, time.Second)
-	err = stagePersonalResult(stageCtx, journal.Submit, source, &layout, kind, ordinary, []encounterResult{critical}, nil, nil, nil, nil)
+	err = stagePersonalResult(stageCtx, journal.Submit, source, &layout, kind, ordinary, []exploration.EncounterResult{critical}, nil, nil, nil, nil)
 	cancel()
 	if err != nil || !journal.PendingScope(source.Room) {
 		t.Fatalf("combat loop must accept the result while the durable world row is locked: %v", err)
@@ -316,13 +314,13 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 		t.Fatal(err)
 	}
 	batch.Tick++
-	declined, err := resolveCriticalEncounter(source.World, exploration.CriticalEncounter{Key: "second-guard"}, kind, &layout, batch)
+	declined, err := exploration.ResolveCriticalEncounter(source.World, exploration.CriticalEncounter{Key: "second-guard"}, kind, &layout, batch)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rewards := exploration.GuardRewards{Room: batch.Room, MapKey: mapKey, WorldID: source.World,
 		Epoch: batch.Epoch, Tick: batch.Tick, OccurredAt: batch.OccurredAt, ExpiresAt: batch.OccurredAt.Add(time.Minute)}
-	result := personalExpeditionResult{Source: source, Ordinary: rewards, Critical: []encounterResult{declined}}
+	result := personalExpeditionResult{Source: source, Ordinary: rewards, Critical: []exploration.EncounterResult{declined}}
 	verifyDecline := func() {
 		t.Helper()
 		denied, err := backend.InTx(ctx, store, func(tx *sql.Tx) ([]netcode.ActorID, error) { return service.persistExpeditionResult(ctx, tx, result) })
@@ -345,7 +343,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 	batch.Tick++
 	rewards.Tick = batch.Tick
 	source.Incarnation, source.Recoverable = rand.Text(), true
-	last, err := resolveCriticalEncounter(source.World, exploration.CriticalEncounter{Key: "retired-guard"}, kind, &layout, batch)
+	last, err := exploration.ResolveCriticalEncounter(source.World, exploration.CriticalEncounter{Key: "retired-guard"}, kind, &layout, batch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +353,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 		source.Incarnation, strconv.FormatUint(batch.Epoch, 10), batch.Tick); err != nil {
 		t.Fatal(err)
 	}
-	result = personalExpeditionResult{Source: source, Ordinary: rewards, Critical: []encounterResult{last}}
+	result = personalExpeditionResult{Source: source, Ordinary: rewards, Critical: []exploration.EncounterResult{last}}
 	for range 2 {
 		if denied, err := backend.InTx(ctx, store, func(tx *sql.Tx) ([]netcode.ActorID, error) { return service.persistExpeditionResult(ctx, tx, result) }); err != nil || len(denied) != 0 {
 			t.Fatalf("publish retired encounter without a live room: %v (%v)", denied, err)
@@ -473,7 +471,7 @@ func TestPostgresCriticalEncounterCompletionAndDirectRewards(t *testing.T) {
 		Events:  []netcode.WorldEvent{exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: defeat, Target: guard}, position, 1, []netcode.ActorID{1}, 1)}}
 	commit := func(batch netcode.RoomEvents) error {
 		t.Helper()
-		result, err := resolveCriticalEncounter(world, encounter, defeat, loot, batch)
+		result, err := exploration.ResolveCriticalEncounter(world, encounter, defeat, loot, batch)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -481,7 +479,7 @@ func TestPostgresCriticalEncounterCompletionAndDirectRewards(t *testing.T) {
 			Source: directory.PersonalResultSource{World: world, Room: batch.Room, Host: "testhost", Mode: mapKey},
 			Ordinary: exploration.GuardRewards{Room: batch.Room, MapKey: mapKey, WorldID: world,
 				Epoch: batch.Epoch, Tick: batch.Tick, OccurredAt: batch.OccurredAt, ExpiresAt: batch.OccurredAt.Add(time.Minute)},
-			Critical: []encounterResult{result},
+			Critical: []exploration.EncounterResult{result},
 		}
 		_, err = backend.InTx(ctx, store, func(tx *sql.Tx) ([]netcode.ActorID, error) {
 			return service.persistExpeditionResult(ctx, tx, deliver)

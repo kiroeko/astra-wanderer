@@ -13,6 +13,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
@@ -76,7 +77,7 @@ func TestPostgresQuestGuardStageFollowsPersistedNodeAndFiltersDefeats(t *testing
 		transact(func(tx *sql.Tx) error { return s.recordDefeatProgress(ctx, tx, reward) })
 	}
 	defeat(combat.FirstGuardActor, "opening-guard")
-	cursors, err := readQuestCursors(ctx, s.Store.DB(), owner.AccountID)
+	cursors, err := quests.ReadCursors(ctx, s.Store.DB(), owner.AccountID)
 	if err != nil || cursors[quest.Key].Count != 0 {
 		t.Fatalf("a guard from the prior stage credited the new objective: %+v (%v)", cursors[quest.Key], err)
 	}
@@ -95,7 +96,7 @@ func TestPostgresQuestRoomProjectionRecoversAfterInterruptedDelivery(t *testing.
 	if _, err := s.PreparePlayerAdmission(ctx, room, owner, []byte(`{}`)); err != nil {
 		t.Fatal(err)
 	}
-	cursor, err := readQuestCursor(ctx, s.Store.DB(), owner.AccountID, quest.Key)
+	cursor, err := quests.ReadCursor(ctx, s.Store.DB(), owner.AccountID, quest.Key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +138,7 @@ func TestPostgresQuestRoomProjectionRecoversAfterInterruptedDelivery(t *testing.
 	if err := call(request, completeQuestStep, "intro"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected disconnect during projection: %v", err)
 	}
-	cursors, err := readQuestCursors(ctx, s.Store.DB(), owner.AccountID)
+	cursors, err := quests.ReadCursors(ctx, s.Store.DB(), owner.AccountID)
 	if err != nil || cursors[quest.Key].Step != "fight" {
 		t.Fatalf("the saved node should already be advanced: %+v (%v)", cursors[quest.Key], err)
 	}
@@ -158,7 +159,7 @@ func TestPostgresQuestRoomProjectionRecoversAfterInterruptedDelivery(t *testing.
 	// original host acknowledged this revision.
 	replacement := NewService(s.Store, s.Configs, s.layouts, s.growth, s.templates, PlayerStart{})
 	replacement.SignalRoom = signal
-	pending, err := replacement.pendingQuestRoomProjections(ctx, rooms)
+	pending, err := quests.PendingProjections(ctx, replacement.Store.DB(), rooms, replacement.questHost)
 	if err != nil || len(pending) != 1 {
 		t.Fatalf("saved room policy was unavailable to the replacement host: %v, %v", pending, err)
 	}
@@ -193,7 +194,7 @@ func TestPostgresQuestRoomProjectionRecoversAfterInterruptedDelivery(t *testing.
 	}
 }
 
-func stageQuestFixture(t *testing.T) (*Service, characters.Profile, QuestDefinition) {
+func stageQuestFixture(t *testing.T) (*Service, characters.Profile, quests.Definition) {
 	t.Helper()
 	store := testStore(t)
 	s, owner, save := progressionFixture(t, store)
@@ -205,12 +206,12 @@ func stageQuestFixture(t *testing.T) (*Service, characters.Profile, QuestDefinit
 	variant.GuardSpawnKeys = []string{"opening-guard", "next-guard"}
 	variant.Guards = variant.Guards[:2]
 	s.layouts[mode] = &variant
-	quest := QuestDefinition{Key: "test-stages", Name: "Stage fixture", Kind: "side", RoomVariant: mode,
-		Steps: []QuestStep{{Key: "intro", Mode: mode, Text: "intro", Scene: "intro", Dialogue: "intro-line", StageGuards: []string{"opening-guard"}},
+	quest := quests.Definition{Key: "test-stages", Name: "Stage fixture", Kind: "side", RoomVariant: mode,
+		Steps: []quests.Step{{Key: "intro", Mode: mode, Text: "intro", Scene: "intro", Dialogue: "intro-line", StageGuards: []string{"opening-guard"}},
 			{Key: "fight", Mode: mode, Text: "defeat the next guard", Defeats: 1, StageGuards: []string{"next-guard"}},
 			{Key: "end", Mode: mode, Text: "empty scene", Scene: "end", Dialogue: "end-line"}}}
 	start := PlayerStart{mode: save.WorldMode, position: save.Position, quests: s.quests}
-	start, err := start.WithQuests(append(cloneQuests(s.quests), quest), s.layouts)
+	start, err := start.WithQuests(append(quests.Clone(s.quests), quest), s.layouts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +225,7 @@ func stageQuestFixture(t *testing.T) (*Service, characters.Profile, QuestDefinit
 	}
 	s.quests, s.worldPolicies = start.quests, start.worldPolicies
 	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
-		return struct{}{}, acceptQuest(ctx, tx, owner.AccountID, quest)
+		return struct{}{}, quests.AcceptTx(ctx, tx, owner.AccountID, quest)
 	}); err != nil {
 		t.Fatal(err)
 	}

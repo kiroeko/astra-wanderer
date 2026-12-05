@@ -16,6 +16,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/roles"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
@@ -49,7 +50,7 @@ func TestPostgresGameOperationsReadEffectiveRules(t *testing.T) {
 	service := game.NewService(store, store.Configs, map[string]*exploration.Layout{
 		"overland": {Key: "overland", Name: "Overland"},
 		"vault":    {Key: "vault", Name: "Vault", Parent: "overland"},
-	}, game.GrowthRules{}, game.TemplateCatalog{}, game.PlayerStart{})
+	}, game.GrowthRules{}, roles.TemplateCatalog{}, game.PlayerStart{})
 	scrapeToken := rand.Text() + rand.Text()
 	newHost := func(farmEnabled bool) *httptest.Server {
 		var metrics backend.ApplicationMetrics

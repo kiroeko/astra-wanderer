@@ -7,6 +7,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/scene"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
@@ -36,7 +37,7 @@ func TestPostgresWorldBeaconsUseAuthoritativeVisitOrder(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			return s.recordBeaconVisit(ctx, tx, world, mapKey, combat.BeaconVisit{Principal: character, Point: point},
+			return s.landings().RecordBeaconVisitTx(ctx, tx, world, mapKey, combat.BeaconVisit{Principal: character, Point: point},
 				start.Add(time.Duration(seconds)*time.Second))
 		})
 	}
@@ -64,14 +65,14 @@ func TestPostgresWorldBeaconsUseAuthoritativeVisitOrder(t *testing.T) {
 		if _, err := worlds.SaveTx(ctx, tx, world, data); err != nil {
 			return err
 		}
-		return upsertWorldBeacon(ctx, tx, world.ID, owner.AccountID, worldBeaconVisit{Map: root, Point: lookout, VisitedAt: at})
+		return scene.RecordBeaconUseTx(ctx, tx, world.ID, owner.AccountID, scene.BeaconVisit{Map: root, Point: lookout, VisitedAt: at})
 	})
 	check(root, lookout)
 	visit(owner.ID, child, camp, 3)
 	check(child, camp)
 	visit(owner.ID, root, camp, 2)
 	write(func(tx *sql.Tx) error {
-		world, err := readMainWorld(ctx, tx, owner.AccountID, saved.WorldID)
+		world, err := scene.ReadMainWorld(ctx, tx, owner.AccountID, saved.WorldID)
 		if err != nil {
 			return err
 		}
@@ -83,7 +84,7 @@ func TestPostgresWorldBeaconsUseAuthoritativeVisitOrder(t *testing.T) {
 	})
 	visit(visitor.ID, child, camp, 2)
 	write(func(tx *sql.Tx) error {
-		world, err := readMainWorld(ctx, tx, owner.AccountID, saved.WorldID)
+		world, err := scene.ReadMainWorld(ctx, tx, owner.AccountID, saved.WorldID)
 		if err != nil {
 			return err
 		}
@@ -108,13 +109,13 @@ func TestPostgresWorldBeaconsUseAuthoritativeVisitOrder(t *testing.T) {
 			t.Fatalf("invalid beacon data in the account archive: %+v", worlds)
 		}
 		for _, point := range worlds[0].RevivalVisits {
-			if err := upsertWorldBeacon(ctx, tx, other.WorldID, visitor.AccountID, point); err != nil {
+			if err := scene.RecordBeaconUseTx(ctx, tx, other.WorldID, visitor.AccountID, point); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
-	restored, err := readMainWorld(ctx, store.DB(), visitor.AccountID, other.WorldID)
+	restored, err := scene.ReadMainWorld(ctx, store.DB(), visitor.AccountID, other.WorldID)
 	if err != nil || restored.RevivalMap != root || restored.RevivalPoint != lookout {
 		t.Fatalf("account restore lost the latest scoped beacon: %+v (%v)", restored, err)
 	}

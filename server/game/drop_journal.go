@@ -23,7 +23,7 @@ func (s *Service) PersistGuardDrops(ctx context.Context, m outbox.Message) error
 }
 
 func (s *Service) PersistGuardDropBatch(ctx context.Context, messages []outbox.Message) error {
-	var pending []pendingDrop
+	var pending []exploration.PendingDrop
 	var defeats []exploration.GuardRewards
 	for _, m := range messages {
 		if m.Kind != GuardDropKind || m.Version != 1 {
@@ -42,7 +42,7 @@ func (s *Service) PersistGuardDropBatch(ctx context.Context, messages []outbox.M
 			defeats = append(defeats, rewards)
 		}
 	}
-	if err := s.stageDrops(ctx, pending); err != nil || len(defeats) == 0 {
+	if err := exploration.StageDrops(ctx, s.Store.DB(), pending); err != nil || len(defeats) == 0 {
 		return err
 	}
 	_, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
@@ -56,19 +56,19 @@ func (s *Service) PersistGuardDropBatch(ctx context.Context, messages []outbox.M
 	return err
 }
 
-func pendingGuardDrops(rewards exploration.GuardRewards) []pendingDrop {
+func pendingGuardDrops(rewards exploration.GuardRewards) []exploration.PendingDrop {
 	if !rewards.ExpiresAt.After(time.Now()) {
 		return nil
 	}
-	drops := make([]pendingDrop, 0, len(rewards.Drops))
+	drops := make([]exploration.PendingDrop, 0, len(rewards.Drops))
 	for _, d := range rewards.Drops {
 		if d.Direct {
 			continue
 		}
-		drops = append(drops, pendingDrop{Loot: Loot{ID: d.ID, Position: d.Position, Height: d.Height, Space: d.Space,
+		drops = append(drops, exploration.PendingDrop{Loot: exploration.Loot{ID: d.ID, Position: d.Position, Height: d.Height, Space: d.Space,
 			Item:       assets.ItemStack{Key: d.Reward.Item, Quantity: d.Reward.Quantity},
 			SourceRoom: rewards.Room, RoomEpoch: rewards.Epoch, DefeatTick: rewards.Tick, GuardActor: d.Guard},
-			room: rewards.Room, character: d.Character, mapKey: rewards.MapKey, worldID: rewards.WorldID, expiresAt: rewards.ExpiresAt})
+			Room: rewards.Room, Character: d.Character, Map: rewards.MapKey, WorldID: rewards.WorldID, ExpiresAt: rewards.ExpiresAt})
 	}
 	return drops
 }

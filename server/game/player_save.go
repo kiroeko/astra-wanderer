@@ -14,6 +14,10 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/game/objectives"
 	"github.com/kiroeko/astra-wanderer/server/game/profile"
+	"github.com/kiroeko/astra-wanderer/server/game/progression"
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
+	"github.com/kiroeko/astra-wanderer/server/game/roles"
+	"github.com/kiroeko/astra-wanderer/server/game/scene"
 	"github.com/kiroeko/astra-wanderer/server/game/shop"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/game/stamina"
@@ -29,7 +33,7 @@ import (
 // PlayerSave identifies the player's campaign, protagonist and last permanent
 // world. Character growth, assets and social links stay in their own stores.
 type PlayerSave struct {
-	WorldProgress
+	progression.WorldProgress
 	ProtagonistID     string                  `json:"protagonist_id"`
 	WorldID           string                  `json:"world_id"`
 	WorldMode         string                  `json:"world_mode"`
@@ -42,13 +46,13 @@ type PlayerSave struct {
 	Health            *int32                  `json:"health,omitempty"`
 	RevivalMap        string                  `json:"revival_map,omitempty"`
 	RevivalPoint      string                  `json:"revival_point,omitempty"`
-	RequiredQuest     *QuestView              `json:"required_quest,omitempty"`
-	MainQuest         *QuestView              `json:"main_quest,omitempty"`
-	ActiveQuests      []QuestView             `json:"active_quests,omitempty"`
+	RequiredQuest     *quests.View            `json:"required_quest,omitempty"`
+	MainQuest         *quests.View            `json:"main_quest,omitempty"`
+	ActiveQuests      []quests.View           `json:"active_quests,omitempty"`
 	Dialogue          *QuestDialogue          `json:"dialogue,omitempty"`
-	questLanding      *questLandingReceipt
-	visitOrigin       *visitOrigin
-	homeLanding       *visitOrigin
+	questLanding      *scene.LandingReceipt
+	visitOrigin       *scene.VisitOrigin
+	homeLanding       *scene.VisitOrigin
 	dungeonRoom       string
 }
 
@@ -65,12 +69,12 @@ type PlayerStart struct {
 	template        characters.Template
 	mode            string
 	position        worlds.PersonalPosition
-	quests          questCatalog
+	quests          quests.Catalog
 	objectives      objectives.Catalog
-	progression     PlayerProgressRules
+	progression     progression.Rules
 	stamina         stamina.Rules
 	profiles        profile.Rules
-	initialAffinity []AffinityUnlock
+	initialAffinity []roles.AffinityUnlock
 	inventory       assets.InventoryRules
 	shop            shop.Catalog
 	worldPolicies   map[string]WorldPolicy
@@ -81,9 +85,9 @@ type PlayerStartDefinition struct {
 	Template      string                  `json:"character_template"`
 	World         string                  `json:"world"`
 	Position      worlds.PersonalPosition `json:"position"`
-	Quests        []QuestDefinition       `json:"quests"`
+	Quests        []quests.Definition     `json:"quests"`
 	Objectives    []objectives.Definition `json:"objectives,omitempty"`
-	Progression   PlayerProgressRules     `json:"player_progression"`
+	Progression   progression.Rules       `json:"player_progression"`
 	Stamina       stamina.Rules           `json:"stamina"`
 	Profiles      profile.Rules           `json:"profiles"`
 	Inventory     assets.InventoryRules   `json:"inventory"`
@@ -93,22 +97,22 @@ type PlayerStartDefinition struct {
 
 func (start PlayerStart) Definition() PlayerStartDefinition {
 	return PlayerStartDefinition{Template: start.template.Key, World: start.mode, Position: start.position,
-		Quests: cloneQuests(start.quests), Objectives: start.objectives.Definitions(), Progression: start.progression.clone(),
+		Quests: quests.Clone(start.quests), Objectives: start.objectives.Definitions(), Progression: start.progression.Clone(),
 		Stamina: start.stamina.Clone(), Profiles: start.profiles.Clone(), Inventory: start.inventoryRules(),
 		Shop: start.shop.Definitions(), WorldPolicies: maps.Clone(start.worldPolicies)}
 }
 
-func NewPlayerStart(templates TemplateCatalog, templateKey string, layout exploration.Layout) (PlayerStart, error) {
-	spec, found := templates.lookup(templateKey)
-	if !found || spec.public().RequiresAcquisition {
+func NewPlayerStart(templates roles.TemplateCatalog, templateKey string, layout exploration.Layout) (PlayerStart, error) {
+	spec, found := templates.Lookup(templateKey)
+	if !found || spec.PlatformTemplate().RequiresAcquisition {
 		return PlayerStart{}, fmt.Errorf("gameplay.starting_character %q must name an available starter template", templateKey)
 	}
-	spawn := mapStart(&layout)
+	spawn := scene.MapStart(&layout)
 	if layout.Parent != "" || layout.Home || !layout.ValidDungeonPosition(spatial.Point(spawn)) {
 		return PlayerStart{}, fmt.Errorf("starting world %q must be a personal map with a walkable starting point", layout.Key)
 	}
-	start := PlayerStart{template: spec.public(), mode: layout.Key,
-		position: spawn, quests: defaultQuests(layout, spatial.Point(spawn)),
+	start := PlayerStart{template: spec.PlatformTemplate(), mode: layout.Key,
+		position: spawn, quests: quests.Default(layout, spatial.Point(spawn)),
 		stamina: stamina.DefaultRules(), profiles: profile.DefaultRules()}
 	return start.WithProgression(nil)
 }
@@ -118,7 +122,7 @@ func (start PlayerStart) Initialize(ctx context.Context, tx *sql.Tx, account ide
 	if err != nil {
 		return characters.Profile{}, err
 	}
-	world, err := unlockMainWorld(ctx, tx, account.ID, start.mode, start.position)
+	world, err := scene.UnlockMainWorldTx(ctx, tx, account.ID, start.mode, start.position)
 	if err != nil {
 		return characters.Profile{}, worlds.StateError(err)
 	}
@@ -152,15 +156,15 @@ func (start PlayerStart) Initialize(ctx context.Context, tx *sql.Tx, account ide
 	}
 	for _, quest := range start.quests {
 		if quest.AutoAccept {
-			if err := acceptQuest(ctx, tx, account.ID, quest); err != nil {
+			if err := quests.AcceptTx(ctx, tx, account.ID, quest); err != nil {
 				return characters.Profile{}, err
 			}
-			if quest.entryTrigger() == questEnterOnAccept {
-				if err := setQuestParticipation(ctx, tx, account.ID, quest.Key, true); err != nil {
+			if quest.EntryTrigger() == quests.EnterOnAccept {
+				if err := quests.ParticipateTx(ctx, tx, account.ID, quest.Key, true); err != nil {
 					return characters.Profile{}, err
 				}
 				if quest.Kind == "main" {
-					if err := openMainQuestRun(ctx, tx, account.ID, quest.Key, world.ID); err != nil {
+					if err := quests.OpenMainRunTx(ctx, tx, account.ID, quest.Key, world.ID); err != nil {
 						return characters.Profile{}, err
 					}
 				}
@@ -171,16 +175,8 @@ func (start PlayerStart) Initialize(ctx context.Context, tx *sql.Tx, account ide
 }
 
 func writePlayerSave(ctx context.Context, tx *sql.Tx, account string, save PlayerSave) error {
-	result, err := tx.ExecContext(ctx, `INSERT INTO player_saves (account_id,protagonist_id,world_id,resume_character_id,away,resume_map_key)
-		SELECT c.account_id,c.id,w.id,resume.id,$5,$6 FROM characters c JOIN world_states w ON w.owner_id=c.account_id
-		JOIN player_main_worlds home ON home.world_id=w.id
-		JOIN characters resume ON resume.account_id=c.account_id AND resume.id=$4
-		WHERE c.id=$2 AND c.account_id=$1 AND w.id=$3 AND w.personal
-		ON CONFLICT (account_id) DO UPDATE
-		SET protagonist_id=EXCLUDED.protagonist_id, world_id=EXCLUDED.world_id,
-		    resume_character_id=EXCLUDED.resume_character_id,away=EXCLUDED.away,resume_map_key=EXCLUDED.resume_map_key`,
-		account, save.ProtagonistID, save.WorldID, save.ResumeCharacterID, save.Away, save.ResumeMap)
-	return postgres.ChangedRevision(result, err)
+	return scene.WriteBookmarkTx(ctx, tx, account, save.ProtagonistID, scene.Bookmark{World: save.WorldID, Map: save.ResumeMap,
+		Character: save.ResumeCharacterID, Away: save.Away})
 }
 
 func readPlayerSave(ctx context.Context, db interface {
@@ -198,7 +194,7 @@ func readPlayerSave(ctx context.Context, db interface {
 		FROM player_saves s JOIN world_states w ON w.id=s.world_id
 		JOIN player_world_safe_points safe ON safe.world_id=w.id AND safe.account_id=s.account_id
 		LEFT JOIN personal_world_positions p ON p.world_id=w.id AND p.mode_key=s.resume_map_key AND p.character_id=COALESCE(s.resume_character_id,s.protagonist_id)
-		LEFT JOIN player_character_vitals v ON v.character_id=COALESCE(s.resume_character_id,s.protagonist_id)`+latestBeaconJoin+`
+		LEFT JOIN player_character_vitals v ON v.character_id=COALESCE(s.resume_character_id,s.protagonist_id)`+scene.LatestOwnerBeaconJoin+`
 		WHERE s.account_id=$1`, account).Scan(&save.ProtagonistID, &save.WorldID, &save.WorldMode, &save.ResumeMap,
 		&save.WorldLevel, &save.PlayerExperience, &save.UnlockedWorldLevel, &save.WorldChangeAfter,
 		&save.ResumeCharacterID, &save.Away, &save.SafeMap, &save.SafePosition.X, &save.SafePosition.Y,
@@ -241,7 +237,7 @@ func (s *Service) continuePlayer(w http.ResponseWriter, r *http.Request, user id
 	if err != nil {
 		return err
 	}
-	if grant, err := s.readRevivalGrant(ctx, user); err == nil {
+	if grant, err := scene.ReadRevivalGrant(ctx, s.Store.DB(), user); err == nil {
 		return httpjson.OK(w, struct {
 			Grant admission.Grant `json:"grant"`
 		}{Grant: grant}, nil)
@@ -276,7 +272,7 @@ func (s *Service) continuePlayer(w http.ResponseWriter, r *http.Request, user id
 	if save.RequiredQuest == nil {
 		active := save.MainQuest
 		if active == nil {
-			index := slices.IndexFunc(save.ActiveQuests, func(quest QuestView) bool { return quest.restrictsActivity() })
+			index := slices.IndexFunc(save.ActiveQuests, func(quest quests.View) bool { return quest.RestrictsActivity() })
 			if index >= 0 {
 				active = &save.ActiveQuests[index]
 			}
@@ -287,8 +283,8 @@ func (s *Service) continuePlayer(w http.ResponseWriter, r *http.Request, user id
 			mode = save.Dialogue.Mode
 		} else {
 			clear := false
-			if !save.Away && s.inMainWorldMap(save.WorldMode, save.ResumeMap) {
-				clear, err = s.worldLandingClear(ctx, s.Store.DB(), save.WorldID, save.ResumeMap, save.Position)
+			if !save.Away && s.landings().InMainWorld(save.WorldMode, save.ResumeMap) {
+				clear, err = s.landings().LandingClear(ctx, s.Store.DB(), save.WorldID, save.ResumeMap, save.Position)
 				if err != nil {
 					return err
 				}
@@ -296,7 +292,7 @@ func (s *Service) continuePlayer(w http.ResponseWriter, r *http.Request, user id
 			if clear {
 				mode = save.ResumeMap
 			} else {
-				landing, err := s.safeWorldLanding(ctx, s.Store.DB(), MainWorld{ID: save.WorldID, Mode: save.WorldMode,
+				landing, err := s.landings().SafeWorldLanding(ctx, s.Store.DB(), scene.MainWorld{ID: save.WorldID, Mode: save.WorldMode,
 					SafeMap: save.SafeMap, SafePosition: save.SafePosition, RevivalMap: save.RevivalMap, RevivalPoint: save.RevivalPoint})
 				if err != nil {
 					return err

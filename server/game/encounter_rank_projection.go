@@ -25,13 +25,13 @@ func LoadExpeditionRoomStart(ctx context.Context, tx *sql.Tx, world string, layo
 	var cooldowns []exploration.GuardCooldown
 	if persistRefreshes {
 		var err error
-		cooldowns, err = loadGuardCooldowns(ctx, tx, world, layout, rate)
+		cooldowns, err = exploration.LoadGuardCooldowns(ctx, tx, world, layout, rate)
 		if err != nil {
 			return nil, err
 		}
 	}
 	if layout.HasGuardActivations() {
-		activated, err := loadGuardActivations(ctx, tx, world, layout)
+		activated, err := exploration.LoadGuardActivationsTx(ctx, tx, world, layout)
 		if err != nil {
 			return nil, err
 		}

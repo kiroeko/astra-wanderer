@@ -6,6 +6,9 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/kiroeko/astra-wanderer/server/game/scene"
+
+	"github.com/kiroeko/astra-wanderer/server/game/home"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -77,7 +80,7 @@ func (s *Service) enterPlayerWorld(w http.ResponseWriter, r *http.Request, user 
 			if _, err := s.visitSource(ctx, tx, user, save.ProtagonistID); err != nil {
 				return "", err
 			}
-			home, err := openHomeWorldTx(ctx, tx, user.ID, mapKey)
+			home, err := home.OpenWorldTx(ctx, tx, user.ID, mapKey)
 			return home.ID, err
 		})
 	} else {
@@ -97,16 +100,16 @@ func (s *Service) movePlayerWorld(w http.ResponseWriter, r *http.Request, user i
 		return postgres.ErrNotFound
 	}
 	ctx := r.Context()
-	move, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (worldVisitMove, error) {
+	move, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (scene.VisitMove, error) {
 		return s.stageWorldVisitTx(ctx, tx, user, world, returning)
 	})
 	if err != nil {
 		return err
 	}
-	if move.grant != nil {
-		return httpjson.OK(w, move.grant, nil)
+	if move.Grant != nil {
+		return httpjson.OK(w, move.Grant, nil)
 	}
-	grant, err := s.runVisitMove(ctx, move.id, user.SessionID)
+	grant, err := s.runVisitMove(ctx, move.ID, user.SessionID)
 	if err != nil && !errors.Is(err, identity.ErrUnauthorized) && !errors.Is(err, identity.ErrForbidden) &&
 		!errors.Is(err, admission.ErrForbidden) && !errors.Is(err, admission.ErrVisitsClosed) && !errors.Is(err, admission.ErrWorldOwnerOffline) {
 		err = errVisitMoving

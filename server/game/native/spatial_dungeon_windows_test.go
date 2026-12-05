@@ -17,8 +17,12 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/objectives"
+	"github.com/kiroeko/astra-wanderer/server/game/progression"
+	gamequests "github.com/kiroeko/astra-wanderer/server/game/quests"
+	"github.com/kiroeko/astra-wanderer/server/game/scene"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
@@ -79,35 +83,35 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 		t.Fatal(err)
 	}
 	health, damage, off := int32(20), int32(0), false
-	reward := &game.DungeonReward{Delivery: game.DungeonRewardStation, Point: &game.DungeonRewardPoint{Position: upper, Radius: 800},
-		Grant: game.DungeonAssets{Item: assets.ItemStack{Key: "skyway-medal", Quantity: 1}}}
+	reward := &dungeons.Reward{Delivery: dungeons.RewardStation, Point: &dungeons.RewardPoint{Position: upper, Radius: 800},
+		Grant: dungeons.Assets{Item: assets.ItemStack{Key: "skyway-medal", Quantity: 1}}}
 	questRewards := []assets.ItemStack{{Key: "bridge-quest-keepsake", Quantity: 1}}
 	const questKey = "bridge-quest"
 	const dialogueQuest = "bridge-dialogue"
 	const questPass = "bridge-quest-pass"
 	returnPoint := netcode.SpatialPosition{X: -1500, Z: -10800}
-	quests := []game.QuestDefinition{
+	quests := []gamequests.Definition{
 		{Key: "first-steps", Name: "Tutorial", Kind: "main", AutoAccept: true, Required: true,
-			Area: &game.QuestArea{Mode: "expedition", Bounds: combat.ActivityBounds{
+			Area: &gamequests.Area{Mode: "expedition", Bounds: combat.ActivityBounds{
 				Min: exploration.Point{X: -2000, Z: -11000}, Max: exploration.Point{X: -1000, Z: -10000}}},
-			CompletionReturn: &game.QuestLanding{Mode: "expedition", Position: returnPoint},
-			Steps:            []game.QuestStep{{Key: "waypoint", Text: "Arrive", Mode: "expedition", Scene: "arrival", Dialogue: "greeting"}}},
+			CompletionReturn: &scene.Landing{Mode: "expedition", Position: returnPoint},
+			Steps:            []gamequests.Step{{Key: "waypoint", Text: "Arrive", Mode: "expedition", Scene: "arrival", Dialogue: "greeting"}}},
 		{Key: questKey, Name: "The upper bridge", Kind: "main", RoomVariant: questMap.Key,
-			Entry: &game.QuestEntry{Trigger: "interact", Location: &game.QuestEntryLocation{Mode: "expedition",
+			Entry: &gamequests.Entry{Trigger: "interact", Location: &gamequests.EntryLocation{Mode: "expedition",
 				Interaction: "start-bridge", Position: netcode.SpatialPosition{X: -1500, Z: -10600}, Radius: 800}},
-			CompletionReturn: &game.QuestLanding{Mode: "expedition", Position: returnPoint},
-			Reward:           &game.QuestReward{Items: questRewards},
-			Area: &game.QuestArea{Mode: questMap.Key, Bounds: combat.ActivityBounds{
+			CompletionReturn: &scene.Landing{Mode: "expedition", Position: returnPoint},
+			Reward:           &gamequests.Reward{Items: questRewards},
+			Area: &gamequests.Area{Mode: questMap.Key, Bounds: combat.ActivityBounds{
 				Min: combat.SpawnPosition{X: -2000, Z: -1000}, Max: combat.SpawnPosition{X: 1000, Z: 1000}, MinY: 3500, MaxY: 4500}},
-			Dungeon: &game.DungeonRule{TimeLimitSeconds: 4,
+			Dungeon: &dungeons.Rule{TimeLimitSeconds: 4,
 				Interactions: []exploration.DungeonInteraction{{Key: "bridge", Position: upper, Radius: 800}}},
-			Steps: []game.QuestStep{
-				{Key: "meet", Text: "Meet by camp", Mode: "expedition", Reach: &game.QuestReach{Position: spatial.Point{X: -1500, Z: -10600}, Radius: 800}},
+			Steps: []gamequests.Step{
+				{Key: "meet", Text: "Meet by camp", Mode: "expedition", Reach: &gamequests.Reach{Position: spatial.Point{X: -1500, Z: -10600}, Radius: 800}},
 				{Key: "solve", Text: "Inspect the upper bridge", Mode: questMap.Key, DungeonClear: true,
-					RequiredItems: []game.QuestStepItem{{Key: questPass, Quantity: 1, Consume: true}}},
+					RequiredItems: []gamequests.StepItem{{Key: questPass, Quantity: 1, Consume: true}}},
 			}},
 		{Key: dialogueQuest, Name: "Bridge memories", Kind: "side", RoomVariant: dialogueMap.Key,
-			Steps: []game.QuestStep{{Key: "memory", Text: "Listen", Mode: dialogueMap.Key, Scene: "bridge", Dialogue: "memory-start"}}},
+			Steps: []gamequests.Step{{Key: "memory", Text: "Listen", Mode: dialogueMap.Key, Scene: "bridge", Dialogue: "memory-start"}}},
 	}
 	settings, err := json.Marshal(map[string]any{"format_version": 1, "database": map[string]string{"dsn": dsn},
 		"host": map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true, "dll": dll,
@@ -124,16 +128,16 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 					Map: trial.Key, Target: 1, Reward: []assets.ItemStack{{Key: "bridge-achievement", Quantity: 1}}},
 			},
 			"activities": map[string]game.ActivityRule{
-				trial.Key: {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{
-					Entrances: []game.DungeonEntrance{{Key: "bridge", Map: sourceLayout.Key, Position: upper, Radius: 800}},
+				trial.Key: {Solo: true, Multiplayer: true, Players: 2, Dungeon: &dungeons.Rule{
+					Entrances: []dungeons.Entrance{{Key: "bridge", Map: sourceLayout.Key, Position: upper, Radius: 800}},
 					Guards:    []string{"bridge-warden"}, Reward: reward,
 					GuardProfiles: map[string]combat.FighterAttributes{"bridge-warden": {MaxHealth: &health, Damage: &damage}},
-					Lineup: &game.DungeonLineup{Slots: 1, LockedSlots: []string{"cloud-trial"}, Trials: []game.DungeonTrial{
+					Lineup: &dungeons.Lineup{Slots: 1, LockedSlots: []string{"cloud-trial"}, Trials: []dungeons.Trial{
 						{Key: "cloud-trial", Template: "vanguard", Profile: json.RawMessage(`{"attributes":{"max_health":123,"attack_damage":17}}`)},
 					}},
 				}},
-				puzzle.Key: {Solo: true, Dungeon: &game.DungeonRule{StreamMap: true, Reward: reward,
-					Lineup: &game.DungeonLineup{Slots: 2, LockedSlots: []string{"", "puzzle-trial"}, Trials: []game.DungeonTrial{
+				puzzle.Key: {Solo: true, Dungeon: &dungeons.Rule{StreamMap: true, Reward: reward,
+					Lineup: &dungeons.Lineup{Slots: 2, LockedSlots: []string{"", "puzzle-trial"}, Trials: []dungeons.Trial{
 						{Key: "puzzle-trial", Template: "vanguard", Profile: json.RawMessage(`{"attributes":{"max_health":123}}`)},
 					}},
 					Mechanisms: []exploration.DungeonMechanism{
@@ -184,7 +188,7 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 	})
 	t.Run("linked_combat", func(t *testing.T) {
 		owner, guest := fixture.createPilot(t), fixture.createPilot(t)
-		giveFixtureVisitAccess(t, ctx, store, game.DefaultPlayerProgressRules().ExperienceThresholds[4], owner.session.ID, guest.session.ID)
+		giveFixtureVisitAccess(t, ctx, store, progression.DefaultRules().ExperienceThresholds[4], owner.session.ID, guest.session.ID)
 		world, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (worlds.Snapshot, error) {
 			world, err := worlds.OpenTx(ctx, tx, owner.session.ID, sourceLayout.Key, true, []byte("{}"))
 			if err != nil {
@@ -231,7 +235,7 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 		fixture.call(t, http.MethodPost, parties, owner.session.AccessToken, invite, nil, http.StatusConflict, "wrong-floor")
 		moveDungeonSpatial(t, ctx, ownerLink, ownerConn, ownerWelcome, 2, upper)
 		moveDungeonSpatial(t, ctx, guestLink, guestConn, guestWelcome, 1, upper)
-		var party game.DungeonParty
+		var party dungeons.Party
 		fixture.call(t, http.MethodPost, parties, owner.session.AccessToken, invite, &party, http.StatusOK, "bridge-invite")
 		fixture.call(t, http.MethodPost, "/v1/dungeon-parties/"+party.ID+"/accept", guest.session.AccessToken, nil, nil, http.StatusOK)
 		path := parties + "/" + party.ID
@@ -364,7 +368,7 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 		pilot := fixture.createPilot(t)
 		token := pilot.session.AccessToken
 		const questPath = "/v1/quests/" + questKey
-		var quest game.QuestView
+		var quest gamequests.View
 		fixture.call(t, http.MethodPut, questPath, token, nil, &quest, http.StatusOK)
 		character := map[string]any{"character_id": pilot.character, "attempt": quest.Attempt}
 		fixture.call(t, http.MethodPost, questPath+"/enter-world", token, character, nil, http.StatusForbidden)
@@ -408,10 +412,10 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 			actor := controlledFixtureActor(snapshot)
 			return actor != nil && snapshot.LastMoveSequence == 1 && actor.Y == upper.Y
 		})
-		readQuest := func() game.QuestView {
-			var quests []game.QuestView
+		readQuest := func() gamequests.View {
+			var quests []gamequests.View
 			fixture.call(t, http.MethodGet, "/v1/quests", token, nil, &quests, http.StatusOK)
-			index := slices.IndexFunc(quests, func(view game.QuestView) bool { return view.Key == questKey })
+			index := slices.IndexFunc(quests, func(view gamequests.View) bool { return view.Key == questKey })
 			if index < 0 {
 				t.Fatal("task dungeon quest missing from the quest list")
 			}
@@ -498,7 +502,7 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 			t.Fatal("no departure position was captured in the main map")
 		}
 		questPath := "/v1/quests/" + dialogueQuest
-		var quest game.QuestView
+		var quest gamequests.View
 		fixture.call(t, http.MethodPut, questPath, token, nil, &quest, http.StatusOK)
 		character := map[string]any{"character_id": pilot.character, "attempt": quest.Attempt}
 		var grant admission.Grant

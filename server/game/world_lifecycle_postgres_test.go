@@ -9,6 +9,9 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/home"
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
+	"github.com/kiroeko/astra-wanderer/server/game/scene"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -27,11 +30,11 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 	s.layouts[island] = &exploration.Layout{Key: island, Camp: exploration.Point{X: 2000, Z: 1000}, WorldObjects: []exploration.WorldObject{gate}}
 	s.layouts[islandHome] = &exploration.Layout{Key: islandHome, Home: true}
 	s.layouts[dream] = &exploration.Layout{Key: dream, WorldObjects: []exploration.WorldObject{{Key: "dream-gate"}}}
-	quest := QuestDefinition{Key: "world-scope", Name: "Dream passage", Kind: "main", RoomVariant: dream, Abandonable: true,
-		Entry: &QuestEntry{Trigger: questEnterInteract, Location: &QuestEntryLocation{Mode: initial.WorldMode,
+	quest := quests.Definition{Key: "world-scope", Name: "Dream passage", Kind: "main", RoomVariant: dream, Abandonable: true,
+		Entry: &quests.Entry{Trigger: quests.EnterInteract, Location: &quests.EntryLocation{Mode: initial.WorldMode,
 			Position: netcode.SpatialPosition{X: initial.Position.X, Z: initial.Position.Z}, Radius: 200, Interaction: "dream-guide"}},
-		Steps:        []QuestStep{{Key: "farewell", Text: "Farewell", Mode: dream, Scene: "dream", Dialogue: "farewell"}},
-		UnlockWorlds: []string{island}, UnlockGates: []QuestGateUnlock{{World: island, Map: island, Gate: gate.Key}}}
+		Steps:        []quests.Step{{Key: "farewell", Text: "Farewell", Mode: dream, Scene: "dream", Dialogue: "farewell"}},
+		UnlockWorlds: []string{island}, UnlockGates: []quests.GateUnlock{{World: island, Map: island, Gate: gate.Key}}}
 	start := PlayerStart{mode: initial.WorldMode, quests: append(s.quests, quest)}
 	knownModes := make(map[string]bool, len(s.layouts))
 	for key := range s.layouts {
@@ -51,12 +54,12 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 		}
 	}
 	finishFixtureTutorial(t, store, account)
-	transact(func(tx *sql.Tx) error { return acceptQuest(ctx, tx, account, quest) })
+	transact(func(tx *sql.Tx) error { return quests.AcceptTx(ctx, tx, account, quest) })
 	if _, err := worlds.ReadOwned(ctx, store.DB(), account, island, true); !postgres.IsMissing(err) {
 		t.Fatalf("new world was available before its quest: %v", err)
 	}
 	attempt := questAttemptForTest(t, ctx, store.DB(), account, quest.Key)
-	if _, err := s.prepareQuestVariant(ctx, account, quest.Key, attempt, false); !errors.Is(err, errQuestEntry) {
+	if _, err := s.prepareQuestVariant(ctx, account, quest.Key, attempt, false); !errors.Is(err, quests.ErrEntry) {
 		t.Fatalf("opened the variant before its main-world interaction: %v", err)
 	}
 	transact(func(tx *sql.Tx) error {
@@ -75,7 +78,7 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		_, _, err = recordWorldObjectTx(ctx, tx, state, dream, "dream-gate")
+		_, _, err = exploration.RecordMechanismTx(ctx, tx, state, dream, "dream-gate")
 		if err != nil {
 			return err
 		}
@@ -91,7 +94,7 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 	transact(func(tx *sql.Tx) error { return s.SavePlayerActor(ctx, tx, dreamRoom, profile, actor, true) })
 	reopened, err := s.prepareQuestVariant(ctx, account, quest.Key, cursors[quest.Key].Attempt, true)
 	saved, loadErr := worlds.ReadPersonal(ctx, store.DB(), dreamID)
-	active, stateErr := readOpenMechanisms(ctx, store.DB(), dreamID, dream)
+	active, stateErr := exploration.ReadOpenMechanisms(ctx, store.DB(), dreamID, dream)
 	if err != nil || loadErr != nil || stateErr != nil || reopened[quest.Key].WorldID != dreamID || !active["dream-gate"] {
 		t.Fatalf("room shutdown reset a live quest world: %v %v %v %+v", err, loadErr, stateErr, active)
 	}
@@ -128,9 +131,9 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 		})
 	}
 	importArchive()
-	imported, err := readQuestCursors(ctx, store.DB(), copyAccount.ID)
+	imported, err := quests.ReadCursors(ctx, store.DB(), copyAccount.ID)
 	copyWorld, copyErr := worlds.ReadPersonal(ctx, store.DB(), imported[quest.Key].WorldID)
-	copiedMechanisms, mechanismErr := readOpenMechanisms(ctx, store.DB(), copyWorld.ID, dream)
+	copiedMechanisms, mechanismErr := exploration.ReadOpenMechanisms(ctx, store.DB(), copyWorld.ID, dream)
 	if err != nil || copyErr != nil || mechanismErr != nil || !copiedMechanisms["dream-gate"] ||
 		copyWorld.ID == dreamID || string(copyWorld.Data) != string(saved.Data) || !imported[quest.Key].Playing {
 		t.Fatalf("import lost the cursor or used another player's quest world: %v %v %+v", err, copyErr, imported)
@@ -160,7 +163,7 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 	}
 	dreamID = cursors[quest.Key].WorldID
 	observation.WorldID = dreamID
-	if fresh, err := readOpenMechanisms(ctx, store.DB(), dreamID, dream); err != nil || fresh["dream-gate"] {
+	if fresh, err := exploration.ReadOpenMechanisms(ctx, store.DB(), dreamID, dream); err != nil || fresh["dream-gate"] {
 		t.Fatalf("new attempt inherited a former scene change: %+v (%v)", fresh, err)
 	}
 	advance(startQuestDialogue)
@@ -170,7 +173,7 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 		t.Fatalf("completed quest still allowed reads of its prior instance: %v", err)
 	}
 	unlocked, err := worlds.ReadOwned(ctx, store.DB(), account, island, true)
-	permanentGates, gateErr := readOpenMechanisms(ctx, store.DB(), unlocked.ID, island)
+	permanentGates, gateErr := exploration.ReadOpenMechanisms(ctx, store.DB(), unlocked.ID, island)
 	if err != nil || gateErr != nil || unlocked.Revision != 2 || !permanentGates[gate.Key] {
 		t.Fatalf("permanent world and gate did not unlock exactly once: %+v, %v / %v", unlocked, err, gateErr)
 	}
@@ -189,7 +192,7 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 		if err := worlds.WritePersonalPosition(ctx, tx, unlocked.ID, profile.ID, island, safe); err != nil {
 			return err
 		}
-		if err := writeWorldSafePoint(ctx, tx, unlocked.ID, account, island, safe); err != nil {
+		if err := scene.WriteSafePointTx(ctx, tx, unlocked.ID, account, island, safe); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO exploration_collection_states (world_id,map_key,node_key,generation,available_at)
@@ -200,7 +203,7 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 			VALUES ($1,$2,'shore-guard',statement_timestamp(),statement_timestamp()+interval '5 minute')`, unlocked.ID, island); err != nil {
 			return err
 		}
-		home, err := openHomeWorldTx(ctx, tx, account, islandHome)
+		home, err := home.OpenWorldTx(ctx, tx, account, islandHome)
 		if err != nil {
 			return err
 		}
@@ -237,7 +240,7 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 	}
 	importArchive()
 	loaded, err := readPlayerSave(ctx, store.DB(), copyAccount.ID)
-	copiedGates, copiedGateErr := readOpenMechanisms(ctx, store.DB(), loaded.WorldID, island)
+	copiedGates, copiedGateErr := exploration.ReadOpenMechanisms(ctx, store.DB(), loaded.WorldID, island)
 	var roots, collections, cooldowns int
 	countErr := store.DB().QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM player_main_worlds h JOIN world_states w ON w.id=h.world_id WHERE w.owner_id=$1),

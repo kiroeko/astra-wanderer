@@ -14,6 +14,8 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/game/objectives"
 	"github.com/kiroeko/astra-wanderer/server/game/profile"
+	"github.com/kiroeko/astra-wanderer/server/game/progression"
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
 	"github.com/kiroeko/astra-wanderer/server/game/stamina"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -35,7 +37,7 @@ type accountPlayerSaveExport struct {
 	OverflowExperience int64                  `json:"overflow_experience,omitempty"`
 	Stamina            stamina.Snapshot       `json:"stamina"`
 	Worlds             []accountWorldExport   `json:"worlds"`
-	Quests             []questCursor          `json:"quests"`
+	Quests             []quests.Cursor        `json:"quests"`
 	Objectives         []objectives.Tally     `json:"objectives,omitempty"`
 	Statistics         []objectives.Statistic `json:"statistics,omitempty"`
 	Vitals             map[string]int32       `json:"vitals"`
@@ -67,11 +69,11 @@ func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.Ra
 		if err != nil {
 			return nil, fmt.Errorf("export player worlds: %w", err)
 		}
-		cursors, err := readQuestCursors(ctx, tx, account)
+		cursors, err := quests.ReadCursors(ctx, tx, account)
 		if err != nil {
 			return nil, fmt.Errorf("export quest progress: %w", err)
 		}
-		quests := make([]questCursor, 0, len(cursors))
+		quests := make([]quests.Cursor, 0, len(cursors))
 		for _, key := range slices.Sorted(maps.Keys(cursors)) {
 			quests = append(quests, cursors[key])
 		}
@@ -85,8 +87,8 @@ func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.Ra
 		if err != nil {
 			return nil, fmt.Errorf("export player stamina: %w", err)
 		}
-		if err := tx.QueryRowContext(ctx, "SELECT overflow_experience FROM player_saves WHERE account_id=$1", account).
-			Scan(&archive.PlayerSave.OverflowExperience); err != nil {
+		archive.PlayerSave.OverflowExperience, err = progression.ReadOverflow(ctx, tx, account)
+		if err != nil {
 			return nil, fmt.Errorf("export overflow experience: %w", err)
 		}
 		archive.PlayerSave.Formations, err = formations.List(ctx, tx, account)

@@ -21,6 +21,8 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/progression"
+	gamequests "github.com/kiroeko/astra-wanderer/server/game/quests"
 	"github.com/kiroeko/astra-wanderer/server/game/stamina"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
@@ -67,7 +69,7 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 			Radius: 500, RequiresGuard: "watch", Reward: exploration.Drop{Item: "cliffs-prize", Quantity: 1}}},
 		Portals: []exploration.Portal{{Key: "to-forest", Name: "Forest", Destination: layout.Key, Radius: 900}}}
 	mapFile := filepath.Join(work, "ranked-forest.json")
-	progression := game.DefaultPlayerProgressRules()
+	progression := progression.DefaultRules()
 	for i := range progression.ExperienceThresholds {
 		progression.ExperienceThresholds[i] = int64(i)
 	}
@@ -214,6 +216,9 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 		t.Helper()
 		var own gameEntry
 		call(second, "/v1/player-save/continue", visitor.AccessToken, struct{}{}, &own, http.StatusOK)
+		if own.Grant.Room.Owner != visitor.ID {
+			t.Fatalf("continuing after a visit did not open the visitor's own world: %+v", own.Grant.Room)
+		}
 		join(own.Grant)
 		waitForEnteredVisitSeat(t, ctx, store.DB(), visitorCharacter, own.Grant.Room.ID)
 	}
@@ -232,9 +237,9 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 		map[string]any{"character_id": protagonist, "generation": 1}, nil, http.StatusOK)
 	gate := "/quests/" + progression.BreakthroughQuests[10]
 	change(origin, http.MethodPut, "/v1"+gate, player.AccessToken, "", http.StatusOK)
-	var quests []game.QuestView
+	var quests []gamequests.View
 	call(second, "/v1/quests", player.AccessToken, nil, &quests, http.StatusOK)
-	index := slices.IndexFunc(quests, func(quest game.QuestView) bool { return quest.Key == progression.BreakthroughQuests[10] })
+	index := slices.IndexFunc(quests, func(quest gamequests.View) bool { return quest.Key == progression.BreakthroughQuests[10] })
 	if index < 0 {
 		t.Fatal("missing breakthrough quest")
 	}
@@ -468,7 +473,7 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 	body := map[string]string{"character_id": protagonist}
 	call(origin, pickup(guestDrop), player.AccessToken, body, nil, http.StatusNotFound)
 	for range 2 {
-		var receipt game.PickupReceipt
+		var receipt exploration.PickupReceipt
 		call(origin, pickup(ownDrop), player.AccessToken, body, &receipt, http.StatusOK)
 		if receipt.ID != ownDrop || receipt.Position.X == fighter.X || receipt.Item.Quantity != 2 {
 			t.Fatalf("personal pickup from the other end of the map failed: %+v", receipt)

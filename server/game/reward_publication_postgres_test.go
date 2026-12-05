@@ -318,7 +318,7 @@ func TestPostgresGuardDropsCommitAsOneBatch(t *testing.T) {
 
 	// The same logical drop cannot change position within one defeat tick.
 	batch.Events = nil
-	for i := range dropRowsPerInsert {
+	for i := range exploration.MaxDropInsertRows {
 		batch.Events = append(batch.Events, defeat(netcode.ActorID(1000+i), 1))
 	}
 	batch.Events = append(batch.Events, defeat(1000, 2))
@@ -326,7 +326,7 @@ func TestPostgresGuardDropsCommitAsOneBatch(t *testing.T) {
 		t.Fatalf("cross-chunk conflict: %v", err)
 	}
 	check(3)
-	batch.Events[dropRowsPerInsert] = defeat(1000+dropRowsPerInsert, 1)
+	batch.Events[exploration.MaxDropInsertRows] = defeat(1000+exploration.MaxDropInsertRows, 1)
 	// The persistence worker can combine enough messages to need multiple
 	// SQL statements. A constraint failure after the first statement must
 	// leave no partial drops visible, so individual messages can be retried.
@@ -335,15 +335,15 @@ func TestPostgresGuardDropsCommitAsOneBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := pendingGuardDrops(resolved)
-	rows[dropRowsPerInsert].ID = strings.Repeat("z", 65)
-	if err := service.stageDrops(ctx, rows); err == nil {
+	rows[exploration.MaxDropInsertRows].ID = strings.Repeat("z", 65)
+	if err := exploration.StageDrops(ctx, service.Store.DB(), rows); err == nil {
 		t.Fatal("invalid drop ID in the second INSERT was accepted")
 	}
 	check(3)
 	if err := commit(ctx, batch); err != nil {
 		t.Fatal(err)
 	}
-	check(3 + dropRowsPerInsert + 1)
+	check(3 + exploration.MaxDropInsertRows + 1)
 
 	// A retry racing the original write must observe the same committed drops.
 	batch.Events = []netcode.WorldEvent{defeat(2000, 1), defeat(2001, 1)}
@@ -361,7 +361,7 @@ func TestPostgresGuardDropsCommitAsOneBatch(t *testing.T) {
 			t.Fatalf("concurrent replay: %v", err)
 		}
 	}
-	check(3 + dropRowsPerInsert + 1 + 2)
+	check(3 + exploration.MaxDropInsertRows + 1 + 2)
 }
 
 func TestPostgresGuardDropsReplayForDeletedCharacter(t *testing.T) {
@@ -384,13 +384,13 @@ func TestPostgresGuardDropsReplayForDeletedCharacter(t *testing.T) {
 		t.Fatal(err)
 	}
 	room := "loot-" + rand.Text()
-	drops := []pendingDrop{
-		{Loot: Loot{ID: rand.Text(), Item: backend.ItemStack{Key: "ore", Quantity: 2}}, room: room, character: character.ID, expiresAt: time.Now().Add(time.Hour)},
-		{Loot: Loot{ID: rand.Text(), Item: backend.ItemStack{Key: "ore", Quantity: 2}}, room: room, character: deleted, expiresAt: time.Now().Add(time.Hour)},
+	drops := []exploration.PendingDrop{
+		{Loot: exploration.Loot{ID: rand.Text(), Item: backend.ItemStack{Key: "ore", Quantity: 2}}, Room: room, Character: character.ID, ExpiresAt: time.Now().Add(time.Hour)},
+		{Loot: exploration.Loot{ID: rand.Text(), Item: backend.ItemStack{Key: "ore", Quantity: 2}}, Room: room, Character: deleted, ExpiresAt: time.Now().Add(time.Hour)},
 	}
 	service := &Service{Store: store}
 	for range 2 {
-		if err := service.stageDrops(ctx, drops); err != nil {
+		if err := exploration.StageDrops(ctx, service.Store.DB(), drops); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -416,6 +416,6 @@ func (s *Service) synchronousGuardDefeat(defeated uint32, drop exploration.Drop)
 			return err
 		}
 		pending := pendingGuardDrops(rewards)
-		return backend.CommitIdempotent(ctx, backend.DefaultRewardCommitTimeout, func(ctx context.Context) error { return s.stageDrops(ctx, pending) })
+		return backend.CommitIdempotent(ctx, backend.DefaultRewardCommitTimeout, func(ctx context.Context) error { return exploration.StageDrops(ctx, s.Store.DB(), pending) })
 	}
 }

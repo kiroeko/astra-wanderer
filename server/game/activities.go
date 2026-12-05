@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
 	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
@@ -18,14 +19,14 @@ import (
 )
 
 type ActivityRule struct {
-	Dungeon     *DungeonRule `json:"dungeon,omitempty"`
-	Solo        bool         `json:"solo"`
-	Multiplayer bool         `json:"multiplayer"`
-	Players     int          `json:"players,omitempty"`
+	Dungeon     *dungeons.Rule `json:"dungeon,omitempty"`
+	Solo        bool           `json:"solo"`
+	Multiplayer bool           `json:"multiplayer"`
+	Players     int            `json:"players,omitempty"`
 }
 
 func (rule ActivityRule) CloneDefinition() ActivityRule {
-	rule.Dungeon = rule.Dungeon.clone()
+	rule.Dungeon = rule.Dungeon.Clone()
 	return rule
 }
 

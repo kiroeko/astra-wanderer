@@ -22,6 +22,9 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/formations"
+	gamehome "github.com/kiroeko/astra-wanderer/server/game/home"
+	"github.com/kiroeko/astra-wanderer/server/game/progression"
+	gamequests "github.com/kiroeko/astra-wanderer/server/game/quests"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -72,21 +75,21 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 	if err := os.WriteFile(layoutPath, layoutData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	quests := []game.QuestDefinition{
+	quests := []gamequests.Definition{
 		{Key: "first-steps", Name: "Tutorial", Kind: "main", AutoAccept: true, Required: true,
-			Area: &game.QuestArea{Mode: "expedition", Bounds: combat.ActivityBounds{
+			Area: &gamequests.Area{Mode: "expedition", Bounds: combat.ActivityBounds{
 				Min: exploration.Point{X: -2000, Z: -11000}, Max: exploration.Point{X: -1000, Z: -10000}}},
-			Steps: []game.QuestStep{{Key: "waypoint", Text: "Arrive", Mode: "expedition", Scene: "arrival", Dialogue: "greeting"}}},
+			Steps: []gamequests.Step{{Key: "waypoint", Text: "Arrive", Mode: "expedition", Scene: "arrival", Dialogue: "greeting"}}},
 		{Key: "stone-story", Name: "Stone story", Kind: "main", PlayerXP: 2,
-			Entry: &game.QuestEntry{Trigger: "interact", Location: &game.QuestEntryLocation{Mode: "expedition",
+			Entry: &gamequests.Entry{Trigger: "interact", Location: &gamequests.EntryLocation{Mode: "expedition",
 				Position: netcode.SpatialPosition{X: -1500, Z: -11000}, Radius: 500, Interaction: "stone-guide"}},
-			Steps: []game.QuestStep{{Key: "return", Text: "Resume", Mode: "forest-chamber", Scene: "chamber", Dialogue: "second"}}},
-		{Key: stageQuest, Name: "Guard stages", Kind: "side", RoomVariant: stageMap, Steps: []game.QuestStep{
+			Steps: []gamequests.Step{{Key: "return", Text: "Resume", Mode: "forest-chamber", Scene: "chamber", Dialogue: "second"}}},
+		{Key: stageQuest, Name: "Guard stages", Kind: "side", RoomVariant: stageMap, Steps: []gamequests.Step{
 			{Key: "before", Text: "First scene", Mode: stageMap, Scene: "scene", Dialogue: "before", StageGuards: []string{"before"}},
 			{Key: "after", Text: "Second scene", Mode: stageMap, Scene: "scene", Dialogue: "after", StageGuards: []string{"after"}},
 		}},
 	}
-	progression := game.DefaultPlayerProgressRules()
+	progression := progression.DefaultRules()
 	for i := range progression.ExperienceThresholds {
 		progression.ExperienceThresholds[i] = int64(i)
 	}
@@ -728,9 +731,9 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		stagePlayer, stageSave := player()
 		questPath := "/v1/quests/" + stageQuest
 		put(questPath, stagePlayer.AccessToken, "", http.StatusOK)
-		var questList []game.QuestView
+		var questList []gamequests.View
 		call("/v1/quests", stagePlayer.AccessToken, nil, &questList, http.StatusOK)
-		index := slices.IndexFunc(questList, func(quest game.QuestView) bool { return quest.Key == stageQuest })
+		index := slices.IndexFunc(questList, func(quest gamequests.View) bool { return quest.Key == stageQuest })
 		if index < 0 {
 			t.Fatal("stage quest missing from its owner's list")
 		}
@@ -897,7 +900,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 				t.Fatalf("home edit returned HTTP %d, wanted %d", response.StatusCode, want)
 			}
 			if want == http.StatusOK {
-				var receipt game.WorldObjectReceipt
+				var receipt exploration.MechanismReceipt
 				if err := json.NewDecoder(response.Body).Decode(&receipt); err != nil ||
 					receipt.WorldID != home.Room.WorldID || receipt.MapKey != homeMap || !receipt.Active {
 					t.Fatalf("house edit did not write to the host's map: %+v (%v)", receipt, err)
@@ -1032,7 +1035,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		guestGrant, guestLink, guestWelcome := enterSeat(guest)
 		defer guestLink.Close()
 
-		change := func(grant admission.Grant, session backend.Session, key, body string, want int) game.HomeFurnitureReceipt {
+		change := func(grant admission.Grant, session backend.Session, key, body string, want int) gamehome.Receipt {
 			t.Helper()
 			req, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+"/v1/rooms/"+grant.Room.ID+"/home-furniture", strings.NewReader(body))
 			if err != nil {
@@ -1051,7 +1054,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 				_ = json.NewDecoder(resp.Body).Decode(&failure)
 				t.Fatalf("furniture %s got HTTP %d, want %d (%v)", key, resp.StatusCode, want, failure)
 			}
-			var result game.HomeFurnitureReceipt
+			var result gamehome.Receipt
 			if want == http.StatusOK {
 				if err := json.NewDecoder(resp.Body).Decode(&result); err != nil || result.ID == "" || result.Furniture.ID == "" {
 					t.Fatalf("missing furniture receipt: %+v (%v)", result, err)
@@ -1094,7 +1097,7 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 		call("/v1/sessions", "", logins[owner.ID], &owner, http.StatusCreated)
 		ownerGrant, ownerLink = ownHome(t, owner, home.ProtagonistID)
 		defer ownerLink.Close()
-		visibles := func(grant admission.Grant, session backend.Session, character string) *game.HomeDecorations {
+		visibles := func(grant admission.Grant, session backend.Session, character string) *gamehome.Decorations {
 			t.Helper()
 			var view game.ExplorationStatus
 			call("/v1/rooms/"+grant.Room.ID+"/exploration?character_id="+character, session.AccessToken, nil, &view, http.StatusOK)
@@ -1103,8 +1106,8 @@ func TestPostgresProductionWorldLifecycles(t *testing.T) {
 			}
 			return view.Home
 		}
-		visible := func(items *game.HomeDecorations, item string, reclaimable bool) bool {
-			return slices.ContainsFunc(items.Furniture, func(f game.HomeFurnitureView) bool { return f.ID == item && f.Reclaimable == reclaimable })
+		visible := func(items *gamehome.Decorations, item string, reclaimable bool) bool {
+			return slices.ContainsFunc(items.Furniture, func(f gamehome.FurnitureView) bool { return f.ID == item && f.Reclaimable == reclaimable })
 		}
 		if !visible(visibles(ownerGrant, owner, home.ProtagonistID), second.ID, false) ||
 			!visible(visibles(guestGrant, guest, visiting.ProtagonistID), second.ID, true) {

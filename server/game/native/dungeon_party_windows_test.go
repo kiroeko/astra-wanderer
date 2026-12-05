@@ -17,7 +17,9 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/progression"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -72,10 +74,10 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves, fromHome bool) {
 		"host": map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true, "dll": dll,
 			"cluster_key": rand.Text() + rand.Text(), "exploration_config": mapFile, "effect_journal_directory": filepath.Join(work, "effects")},
 		"gameplay": map[string]any{"enabled_modes": modes,
-			"activities": map[string]game.ActivityRule{"trial": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{
-				Entrances: []game.DungeonEntrance{{Key: "stone-arch", Map: "entry-hall", Position: spatial.Point{X: 200}, Radius: 600}},
-				Reward: &game.DungeonReward{Delivery: game.DungeonRewardStation, Point: &game.DungeonRewardPoint{
-					Position: spatial.Point{X: -1600}, Radius: 900}, Grant: game.DungeonAssets{Item: assets.ItemStack{Key: "trial-medal", Quantity: 1}}},
+			"activities": map[string]game.ActivityRule{"trial": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &dungeons.Rule{
+				Entrances: []dungeons.Entrance{{Key: "stone-arch", Map: "entry-hall", Position: spatial.Point{X: 200}, Radius: 600}},
+				Reward: &dungeons.Reward{Delivery: dungeons.RewardStation, Point: &dungeons.RewardPoint{
+					Position: spatial.Point{X: -1600}, Radius: 900}, Grant: dungeons.Assets{Item: assets.ItemStack{Key: "trial-medal", Quantity: 1}}},
 			}}}}})
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +135,7 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves, fromHome bool) {
 	owner, ownerSave := player("Dungeon host")
 	guest, guestSave := player("Dungeon visitor")
 	outsider, outsiderSave := player("Dungeon outsider")
-	giveFixtureVisitAccess(t, ctx, store, game.DefaultPlayerProgressRules().ExperienceThresholds[4], owner.ID, guest.ID, outsider.ID)
+	giveFixtureVisitAccess(t, ctx, store, progression.DefaultRules().ExperienceThresholds[4], owner.ID, guest.ID, outsider.ID)
 	if lateEntry {
 		if _, err := store.DB().ExecContext(ctx, "INSERT INTO player_character_vitals(character_id,health) VALUES($1,1)", ownerSave.ProtagonistID); err != nil {
 			t.Fatal(err)
@@ -237,10 +239,10 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves, fromHome bool) {
 
 	parties := "/v1/rooms/" + hall.Room.ID + "/dungeon-parties"
 	invite := map[string]any{"activity": "trial", "entrance": "stone-arch", "guests": []string{guest.ID}, "character_id": ownerSave.ProtagonistID}
-	var cancelled game.DungeonParty
+	var cancelled dungeons.Party
 	request(http.MethodPost, parties, owner.AccessToken, "removed-visit", invite, &cancelled, http.StatusOK)
 	request(http.MethodDelete, parties+"/"+cancelled.ID+"/members/"+guest.ID, owner.AccessToken, "", nil, &cancelled, http.StatusOK)
-	var retryInvite game.DungeonParty
+	var retryInvite dungeons.Party
 	request(http.MethodPost, parties, owner.AccessToken, "removed-visit", invite, &retryInvite, http.StatusOK)
 	if len(cancelled.Members) != 1 || retryInvite.ID != cancelled.ID || len(retryInvite.Members) != 1 {
 		t.Fatal("the preparation roster changed after the original invitation was replayed")
@@ -249,11 +251,11 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves, fromHome bool) {
 	var resumeOwner func()
 	var homeID string
 	var homeX, homeZ int32
-	start := func(key string) (game.DungeonParty, admission.Grant, admission.Grant) {
+	start := func(key string) (dungeons.Party, admission.Grant, admission.Grant) {
 		t.Helper()
-		var party game.DungeonParty
+		var party dungeons.Party
 		request(http.MethodPost, parties, owner.AccessToken, key, invite, &party, http.StatusOK)
-		var duplicate game.DungeonParty
+		var duplicate dungeons.Party
 		request(http.MethodPost, parties, owner.AccessToken, key, invite, &duplicate, http.StatusOK)
 		if duplicate.ID != party.ID || len(party.Members) != 2 || party.Started {
 			t.Fatalf("unexpected invitation or retry: %+v / %+v", party, duplicate)

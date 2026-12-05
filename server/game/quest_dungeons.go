@@ -7,8 +7,10 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/objectives"
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
@@ -21,16 +23,16 @@ type questDungeonOutcome struct {
 	Character string `json:"character,omitempty"`
 }
 
-func (s *Service) questDungeon(mode string) (QuestDefinition, bool) {
+func (s *Service) questDungeon(mode string) (quests.Definition, bool) {
 	for _, quest := range s.quests {
 		if quest.Dungeon != nil && quest.RoomVariant == mode {
 			return quest, true
 		}
 	}
-	return QuestDefinition{}, false
+	return quests.Definition{}, false
 }
 
-func (s *Service) dungeonRule(mode string) *DungeonRule {
+func (s *Service) dungeonRule(mode string) *dungeons.Rule {
 	if activity, found := s.activity(mode); found && activity.Dungeon != nil {
 		return activity.Dungeon
 	}
@@ -74,32 +76,32 @@ func (s *Service) applyQuestDungeonOutcome(ctx context.Context, tx *sql.Tx, save
 			}
 		}
 	}
-	if err := lockQuestProgress(ctx, tx, owner); err != nil {
+	if err := quests.LockProgressTx(ctx, tx, owner); err != nil {
 		return false, err
 	}
-	cursor, err := readQuestCursor(ctx, tx, owner, quest.Key)
+	cursor, err := quests.ReadCursor(ctx, tx, owner, quest.Key)
 	if postgres.IsMissing(err) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	index := quest.stepIndex(cursor.Step)
+	index := quest.StepIndex(cursor.Step)
 	if !cursor.Entered || cursor.Completed || cursor.WorldID != saved.ID || index < 0 || !quest.Steps[index].DungeonClear {
 		return false, nil
 	}
 	member := RoomObservation{ID: event.Room, Mode: event.MapKey, WorldID: saved.ID, Owner: owner, Personal: true}
 	if result.Character != "" {
 		_, err = s.advanceQuest(ctx, tx, writer, owner, cursor.Step, completeQuestDungeon, member, quest, cursor, "")
-		if err != nil && !errors.Is(err, errQuestItemsMissing) {
+		if err != nil && !errors.Is(err, quests.ErrItemsMissing) {
 			return false, err
 		}
 	}
-	if result.Character == "" || errors.Is(err, errQuestItemsMissing) {
+	if result.Character == "" || errors.Is(err, quests.ErrItemsMissing) {
 		if err := retireQuestWorld(ctx, tx, owner, cursor); err != nil {
 			return false, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE player_quests SET retry_room_id=$3 WHERE account_id=$1 AND quest_key=$2`, owner, quest.Key, event.Room); err != nil {
+		if err := quests.KeepDungeonForRetryTx(ctx, tx, owner, quest.Key, event.Room); err != nil {
 			return false, err
 		}
 	} else {

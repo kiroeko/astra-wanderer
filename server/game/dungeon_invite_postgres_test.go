@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 )
@@ -25,17 +26,17 @@ func TestPostgresDungeonInviteChecksQualificationBeforePreparation(t *testing.T)
 	service.registerDungeonParties(api)
 	ctx := t.Context()
 	activity := Activity{Key: "trial-qualification", WorldPartyCapacity: 2,
-		ActivityRule: ActivityRule{Dungeon: &DungeonRule{
-			Unlock: &DungeonUnlock{Entrance: "gate"}, Quota: &DungeonQuota{Count: 1},
+		ActivityRule: ActivityRule{Dungeon: &dungeons.Rule{
+			Unlock: &dungeons.Unlock{Entrance: "gate"}, Quota: &dungeons.Quota{Count: 1},
 		}}}
 	service.SetActivities([]Activity{activity})
-	openParty := func() DungeonParty {
+	openParty := func() dungeons.Party {
 		t.Helper()
-		result, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (DungeonParty, error) {
-			return insertDungeonParty(ctx, tx, DungeonParty{
+		result, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (dungeons.Party, error) {
+			return dungeons.CreatePartyTx(ctx, tx, dungeons.Party{
 				ID: rand.Text(), Owner: host.AccountID, World: save.WorldID, SourceRoom: rand.Text(),
 				SourceMap: save.WorldMode, SourceEpoch: epochKey(1), Activity: activity.Key, Entrance: "gate",
-				Members: []DungeonPartyMember{{Account: host.AccountID}, {Account: guest.AccountID}},
+				Members: []dungeons.PartyMember{{Account: host.AccountID}, {Account: guest.AccountID}},
 			}, rand.Text())
 		})
 		if err != nil {
@@ -53,8 +54,8 @@ func TestPostgresDungeonInviteChecksQualificationBeforePreparation(t *testing.T)
 		if out.Code != want {
 			t.Fatalf("accept invitation = %d, want %d: %s", out.Code, want, out.Body)
 		}
-		current, err := readDungeonParty(ctx, store.DB(), id, guest.AccountID)
-		if err != nil || current.member(guest.AccountID).Accepted != accepted {
+		current, err := dungeons.ReadParty(ctx, store.DB(), id, guest.AccountID)
+		if err != nil || current.Member(guest.AccountID).Accepted != accepted {
 			t.Fatalf("unexpected persisted member: %+v (%v)", current, err)
 		}
 	}
@@ -67,10 +68,10 @@ func TestPostgresDungeonInviteChecksQualificationBeforePreparation(t *testing.T)
 	accept(party.ID, http.StatusForbidden, false)
 	write("INSERT INTO dungeon_unlocks(account_id,activity_key) VALUES($1,$2)", guest.AccountID, activity.Key)
 	write("INSERT INTO dungeon_reward_usage(account_id,activity_key,period,claims) VALUES($1,$2,$3,1)",
-		guest.AccountID, activity.Key, activity.dungeonPeriod(time.Now()))
+		guest.AccountID, activity.Key, activity.Dungeon.ClaimPeriod(time.Now()))
 	accept(party.ID, http.StatusConflict, false)
 	write("DELETE FROM dungeon_reward_usage WHERE account_id=$1", guest.AccountID)
-	activity.Dungeon.Schedule = &DungeonSchedule{OpensAt: time.Now().Add(time.Hour), EndsAt: time.Now().Add(2 * time.Hour)}
+	activity.Dungeon.Schedule = &dungeons.Schedule{OpensAt: time.Now().Add(time.Hour), EndsAt: time.Now().Add(2 * time.Hour)}
 	service.SetActivities([]Activity{activity})
 	accept(party.ID, http.StatusConflict, false)
 	activity.Dungeon.Schedule = nil

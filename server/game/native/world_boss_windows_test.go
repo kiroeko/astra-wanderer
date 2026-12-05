@@ -18,6 +18,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/progression"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -74,7 +75,7 @@ func TestPostgresWorldBossReentryUsesOwnerAndNearbyAllies(t *testing.T) {
 	var save game.PlayerSave
 	fixture.call(t, http.MethodGet, "/v1/player-save", owner.AccessToken, nil, &save, http.StatusOK)
 	guest := fixture.createPilot(t)
-	giveFixtureVisitAccess(t, ctx, store, game.DefaultPlayerProgressRules().ExperienceThresholds[4], owner.ID, guest.session.ID)
+	giveFixtureVisitAccess(t, ctx, store, progression.DefaultRules().ExperienceThresholds[4], owner.ID, guest.session.ID)
 	client := testSockets(t)
 	enter := func(session backend.Session) admission.Grant {
 		var result gameEntry

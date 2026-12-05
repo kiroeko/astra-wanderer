@@ -8,14 +8,10 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
+	"github.com/kiroeko/astra-wanderer/server/game/scene"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
-
-type QuestGateUnlock struct {
-	World string `json:"world"`
-	Map   string `json:"map"`
-	Gate  string `json:"gate"`
-}
 
 func (start PlayerStart) validateQuestWorldUnlocks(layouts map[string]*exploration.Layout) error {
 	for _, quest := range start.quests {
@@ -62,9 +58,9 @@ func (start PlayerStart) validateQuestWorldUnlocks(layouts map[string]*explorati
 
 // finishQuestWorldUnlocks runs inside the quest completion transaction. Older
 // checkpoints see the committed world revision through the existing projection.
-func (s *Service) finishQuestWorldUnlocks(ctx context.Context, tx *sql.Tx, account string, quest QuestDefinition) error {
+func (s *Service) finishQuestWorldUnlocks(ctx context.Context, tx *sql.Tx, account string, quest quests.Definition) error {
 	for _, mode := range quest.UnlockWorlds {
-		if _, err := unlockMainWorld(ctx, tx, account, mode, mapStart(s.layouts[mode])); err != nil {
+		if _, err := scene.UnlockMainWorldTx(ctx, tx, account, mode, scene.MapStart(s.layouts[mode])); err != nil {
 			return err
 		}
 	}
@@ -80,7 +76,7 @@ func (s *Service) finishQuestWorldUnlocks(ctx context.Context, tx *sql.Tx, accou
 		}
 	}
 	gates := slices.Clone(quest.UnlockGates)
-	slices.SortStableFunc(gates, func(a, b QuestGateUnlock) int {
+	slices.SortStableFunc(gates, func(a, b quests.GateUnlock) int {
 		return cmp.Compare(a.World, b.World)
 	})
 	for _, unlock := range gates {
@@ -88,7 +84,7 @@ func (s *Service) finishQuestWorldUnlocks(ctx context.Context, tx *sql.Tx, accou
 		if err != nil {
 			return worlds.StateError(err)
 		}
-		_, changed, err := recordWorldObjectTx(ctx, tx, saved, unlock.Map, unlock.Gate)
+		_, changed, err := exploration.RecordMechanismTx(ctx, tx, saved, unlock.Map, unlock.Gate)
 		if err != nil {
 			return err
 		}

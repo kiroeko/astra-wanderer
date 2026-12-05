@@ -9,6 +9,8 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/formations"
+	gamehome "github.com/kiroeko/astra-wanderer/server/game/home"
+	"github.com/kiroeko/astra-wanderer/server/game/roles"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -95,15 +97,15 @@ func TestPostgresHomeAffinityDeviceUsesAuthoritativeRangeAndCooldown(t *testing.
 		ID: "home-affinity", Mode: home.Key, WorldID: save.WorldID, Personal: true, HasActor: true, Actor: netcode.ActorState{X: 1000},
 	}}
 	request := growthRequest{Character: owner.ID, Operation: "affinity-device", Item: device.Key}
-	call := func(key string) (affinityView, error) {
+	call := func(key string) (roles.AffinityView, error) {
 		raw, err := s.executeGrowth(ctx, owner.AccountID, key, request, growthAuthority{seat: seat})
-		var view affinityView
+		var view roles.AffinityView
 		if err == nil {
 			err = json.Unmarshal(raw, &view)
 		}
 		return view, err
 	}
-	if _, err := call("device-use"); !errors.Is(err, errInteractionOutOfRange) {
+	if _, err := call("device-use"); !errors.Is(err, exploration.ErrInteractionOutOfRange) {
 		t.Fatalf("distant player used the device: %v", err)
 	}
 	seat.member.Actor.X = 0
@@ -113,7 +115,7 @@ func TestPostgresHomeAffinityDeviceUsesAuthoritativeRangeAndCooldown(t *testing.
 			t.Fatalf("home affinity grant did not apply exactly once: %+v (%v)", view, err)
 		}
 	}
-	if _, err := call("device-again"); !errors.Is(err, errAffinityDeviceCooldown) {
+	if _, err := call("device-again"); !errors.Is(err, gamehome.ErrAffinityDeviceCooldown) {
 		t.Fatalf("second use escaped the cooldown: %v", err)
 	}
 }

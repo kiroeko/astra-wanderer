@@ -10,6 +10,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/formations"
+	"github.com/kiroeko/astra-wanderer/server/game/scene"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -31,18 +32,16 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 	profile characters.Profile, actor netcode.ActorState, departing bool) error {
 	layout := s.layouts[room.Mode]
 	if layout != nil && layout.Home {
-		if departing || !room.Personal {
+		if !room.Personal {
 			return nil
+		}
+		if departing {
+			return scene.ConfirmVisitArrivalTx(ctx, tx, profile.AccountID, room.WorldID, room.ID)
 		}
 		if err := admission.MarkVisitEnteredTx(ctx, tx, room.WorldID, room.ID, profile.ID, room.Mode); err != nil {
 			return err
 		}
-		if err := recordWorldVisitArrival(ctx, tx, profile.AccountID, room.WorldID, room.ID); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE player_saves SET home_landing=NULL WHERE account_id=$1
-			AND home_landing->>'world'=$2`, profile.AccountID, room.WorldID)
-		return err
+		return scene.ConfirmHomeArrivalTx(ctx, tx, profile.AccountID, room.WorldID, room.ID)
 	}
 	save, err := readPlayerSave(ctx, tx, profile.AccountID)
 	if postgres.IsMissing(err) {
@@ -60,7 +59,7 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 	if err != nil {
 		return err
 	}
-	home, err := readMainWorld(ctx, tx, room.Owner, room.WorldID)
+	home, err := scene.ReadMainWorld(ctx, tx, room.Owner, room.WorldID)
 	if err != nil && !postgres.IsMissing(err) {
 		return err
 	}
@@ -70,22 +69,17 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 	}
 	permanent := room.Personal && layout != nil && !layout.Home && home.ID != "" && (room.Mode == home.Mode || layout.Parent == home.Mode)
 	ownPermanent := permanent && room.Owner == profile.AccountID
-	if permanent {
-		if !departing {
-			if err := admission.MarkVisitEnteredTx(ctx, tx, home.ID, room.ID, profile.ID, room.Mode); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM player_revival_passages
-				WHERE character_id=$1 AND grant_data->'room'->>'id'=$2`, profile.ID, room.ID); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE dungeon_returns SET completed_at=statement_timestamp(),next_attempt=NULL
-				WHERE character_id=$1 AND world_id=$2 AND target_room=$3 AND completed_at IS NULL`, profile.ID, room.WorldID, room.ID); err != nil {
-				return err
-			}
-			if err := recordWorldVisitArrival(ctx, tx, profile.AccountID, home.ID, room.ID); err != nil {
-				return err
-			}
+	if permanent && !departing {
+		if err := admission.MarkVisitEnteredTx(ctx, tx, home.ID, room.ID, profile.ID, room.Mode); err != nil {
+			return err
+		}
+		if err := scene.ConfirmCampaignArrivalTx(ctx, tx, profile.AccountID, profile.ID, room.WorldID, room.ID); err != nil {
+			return err
+		}
+	} else if permanent {
+		// A quick departure can be the first durable sample after admission.
+		if err := scene.ConfirmVisitArrivalTx(ctx, tx, profile.AccountID, room.WorldID, room.ID); err != nil {
+			return err
 		}
 	}
 	resumeMap := save.WorldMode
@@ -120,7 +114,7 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 					if formation.Accident != "" && character == formation.Active {
 						health = combat.AccidentRecoveryHealth(fighter.GetMaxHealth())
 					}
-					if err := saveCharacterHealth(ctx, tx, profile.AccountID, character, health); err != nil {
+					if err := combat.WriteHealthTx(ctx, tx, profile.AccountID, character, health); err != nil {
 						return err
 					}
 				}
@@ -131,7 +125,7 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 					return err
 				}
 			}
-		} else if err := saveCharacterHealth(ctx, tx, profile.AccountID, active, fighter.GetHealth()); err != nil {
+		} else if err := combat.WriteHealthTx(ctx, tx, profile.AccountID, active, fighter.GetHealth()); err != nil {
 			return err
 		}
 		if permanent && save.questLanding == nil && fighter.GetHealth() > 0 && !formation.Threatened {
@@ -139,12 +133,12 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 			knownSafe := formation.ID != "" || layout.Spatial == nil && layout.SafeToReturn(point) ||
 				layout.Spatial != nil && layout.SafeToReturnSpatial(spatial.Point(position))
 			if knownSafe {
-				clear, err := s.worldLandingClear(ctx, tx, home.ID, room.Mode, position)
+				clear, err := s.landings().LandingClear(ctx, tx, home.ID, room.Mode, position)
 				if err != nil {
 					return err
 				}
 				if clear {
-					if err := writeWorldSafePoint(ctx, tx, home.ID, profile.AccountID, room.Mode, position); err != nil {
+					if err := scene.WriteSafePointTx(ctx, tx, home.ID, profile.AccountID, room.Mode, position); err != nil {
 						return err
 					}
 				}
@@ -155,7 +149,7 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 		if !ownPermanent || room.Mode != landing.Mode || room.ID == landing.SourceRoom && actor.MotionRevision <= landing.SourceRevision {
 			return nil
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET quest_landing=NULL WHERE account_id=$1`, profile.AccountID); err != nil {
+		if err := scene.ClearQuestLandingTx(ctx, tx, profile.AccountID); err != nil {
 			return err
 		}
 	}
@@ -171,26 +165,8 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 	if activity, found := s.activity(room.Mode); !room.Personal && found && activity.Dungeon != nil {
 		dungeonRoom = room.ID
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE player_saves SET resume_character_id=$2::varchar,away=$3,world_id=$4::varchar,
-		resume_map_key=$5::varchar,dungeon_room=$6::varchar,home_landing=CASE WHEN $7 THEN NULL ELSE home_landing END
-		WHERE account_id=$1 AND ((resume_character_id,away,world_id,resume_map_key,dungeon_room)
-			IS DISTINCT FROM ($2::varchar,$3,$4::varchar,$5::varchar,$6::varchar) OR ($7 AND home_landing IS NOT NULL))`,
-		profile.AccountID, active, away, save.WorldID, resumeMap, dungeonRoom, ownPermanent)
-	return err
-}
-
-func recordWorldVisitArrival(ctx context.Context, tx *sql.Tx, account, world, room string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE player_world_visit_moves SET arrived=TRUE WHERE account_id=$1
-		AND target_world=$2 AND target_room=$3 AND NOT arrived`, account, world, room)
-	return err
-}
-
-func saveCharacterHealth(ctx context.Context, tx *sql.Tx, account, character string, health int32) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO player_character_vitals (character_id,health)
-		SELECT id,$3 FROM characters WHERE account_id=$1 AND id=$2
-		ON CONFLICT (character_id) DO UPDATE SET health=EXCLUDED.health
-		WHERE player_character_vitals.health<>EXCLUDED.health`, account, character, health)
-	return err
+	return scene.CheckpointBookmarkTx(ctx, tx, profile.AccountID, scene.Bookmark{World: save.WorldID, Map: resumeMap,
+		Character: active, DungeonRoom: dungeonRoom, Away: away}, ownPermanent)
 }
 
 func (s *Service) restorePlayerActor(ctx context.Context, room directory.RoomView, profile characters.Profile, raw []byte) ([]byte, error) {
@@ -209,7 +185,7 @@ func (s *Service) restorePlayerActor(ctx context.Context, room directory.RoomVie
 		if err := json.Unmarshal(raw, &current); err != nil {
 			return nil, err
 		}
-		template, _ := s.templates.lookup(profile.Template)
+		template, _ := s.templates.Lookup(profile.Template)
 		withEquipment, err := s.growth.profile(saved, template)
 		if err != nil {
 			return nil, err
@@ -225,18 +201,18 @@ func (s *Service) restorePlayerActor(ctx context.Context, room directory.RoomVie
 		return nil, err
 	}
 	restore.Campaign = true
-	var health int32
-	err := s.Store.DB().QueryRowContext(ctx, `SELECT health FROM player_character_vitals WHERE character_id=$1`, profile.ID).Scan(&health)
-	if err == nil {
-		restore.Health = &health
-	} else if !postgres.IsMissing(err) {
+	health, err := combat.ReadHealth(ctx, s.Store.DB(), profile.AccountID, profile.ID)
+	if err != nil && !postgres.IsMissing(err) {
 		return nil, err
+	}
+	if health != nil {
+		restore.Health = health
 	}
 	save, err := readPlayerSave(ctx, s.Store.DB(), profile.AccountID)
 	if err != nil && !postgres.IsMissing(err) {
 		return nil, err
 	}
-	home, err := readMainWorld(ctx, s.Store.DB(), profile.AccountID, room.WorldID)
+	home, err := scene.ReadMainWorld(ctx, s.Store.DB(), profile.AccountID, room.WorldID)
 	if err != nil && !postgres.IsMissing(err) {
 		return nil, err
 	}
@@ -249,14 +225,14 @@ func (s *Service) restorePlayerActor(ctx context.Context, room directory.RoomVie
 		clear := false
 		if restore.Spawn != nil {
 			position := worlds.PersonalPosition{X: restore.Spawn.X, Y: restore.SpawnY, Z: restore.Spawn.Z}
-			clear, err = s.worldLandingClear(ctx, s.Store.DB(), room.WorldID, room.Mode, position)
+			clear, err = s.landings().LandingClear(ctx, s.Store.DB(), room.WorldID, room.Mode, position)
 			if err != nil {
 				return nil, err
 			}
 		}
 		returning := home.ID == save.WorldID && (save.Away || save.ResumeMap != room.Mode) && save.questLanding == nil
 		if !clear || returning {
-			landing, err := s.personalSafeLanding(ctx, s.Store.DB(), home.ID, room.Owner, profile.AccountID)
+			landing, err := s.landings().PersonalSafeLanding(ctx, s.Store.DB(), home.ID, room.Owner, profile.AccountID)
 			if err != nil {
 				return nil, err
 			}
@@ -264,7 +240,7 @@ func (s *Service) restorePlayerActor(ctx context.Context, room directory.RoomVie
 				restore.Spawn = &combat.SpawnPosition{X: landing.Position.X, Z: landing.Position.Z}
 				restore.SpawnY = landing.Position.Y
 			} else if !clear {
-				start := mapStart(layout)
+				start := scene.MapStart(layout)
 				restore.Spawn = &combat.SpawnPosition{X: start.X, Z: start.Z}
 				restore.SpawnY = start.Y
 			}

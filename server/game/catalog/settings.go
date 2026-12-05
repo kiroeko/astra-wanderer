@@ -16,6 +16,9 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/native"
 	"github.com/kiroeko/astra-wanderer/server/game/objectives"
 	"github.com/kiroeko/astra-wanderer/server/game/profile"
+	"github.com/kiroeko/astra-wanderer/server/game/progression"
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
+	"github.com/kiroeko/astra-wanderer/server/game/roles"
 	"github.com/kiroeko/astra-wanderer/server/game/shop"
 	"github.com/kiroeko/astra-wanderer/server/game/stamina"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
@@ -56,9 +59,9 @@ type Settings struct {
 	CharacterTemplates  []CharacterTemplate           `json:"character_templates"`
 	StartingCharacter   string                        `json:"starting_character,omitempty"`
 	StartingWorld       string                        `json:"starting_world,omitempty"`
-	Quests              []game.QuestDefinition        `json:"quests,omitempty"`
+	Quests              []quests.Definition           `json:"quests,omitempty"`
 	Objectives          []objectives.Definition       `json:"objectives,omitempty"`
-	PlayerProgression   *game.PlayerProgressRules     `json:"player_progression,omitempty"`
+	PlayerProgression   *progression.Rules            `json:"player_progression,omitempty"`
 	Stamina             *stamina.Rules                `json:"stamina,omitempty"`
 	Profiles            *profile.Rules                `json:"profiles,omitempty"`
 	Inventory           *assets.InventoryRules        `json:"inventory,omitempty"`
@@ -72,7 +75,7 @@ type Settings struct {
 	CombatAttributeView []string                      `json:"combat_attribute_view,omitempty"`
 }
 
-type CharacterTemplate = game.TemplateSpec
+type CharacterTemplate = roles.TemplateSpec
 
 func (g Settings) victory() backend.Payout {
 	if g.ArenaVictory != nil {
@@ -81,10 +84,10 @@ func (g Settings) victory() backend.Payout {
 	return backend.Payout{Gold: 25, Item: backend.ItemStack{Key: "arena-medal", Quantity: 1}}
 }
 
-func (g Settings) templates() (game.TemplateCatalog, game.GrowthRules, error) {
+func (g Settings) templates() (roles.TemplateCatalog, game.GrowthRules, error) {
 	growth, err := game.ResolveGrowthRules(g.Growth)
 	if err != nil {
-		return game.TemplateCatalog{}, game.GrowthRules{}, fmt.Errorf("gameplay.growth: %w", err)
+		return roles.TemplateCatalog{}, game.GrowthRules{}, fmt.Errorf("gameplay.growth: %w", err)
 	}
 	input := g.CharacterTemplates
 	if input == nil {
@@ -93,7 +96,7 @@ func (g Settings) templates() (game.TemplateCatalog, game.GrowthRules, error) {
 			Attributes combat.FighterAttributes `json:"attributes"`
 		}{Level: 1, Attributes: (combat.FighterAttributes{}).Effective()})
 		if err != nil {
-			return game.TemplateCatalog{}, game.GrowthRules{}, err
+			return roles.TemplateCatalog{}, game.GrowthRules{}, err
 		}
 		input = []CharacterTemplate{
 			{Key: "vanguard", Name: "海军先锋", Rarity: 4, Element: "ice", Path: "vanguard", Initial: initial},
@@ -101,12 +104,12 @@ func (g Settings) templates() (game.TemplateCatalog, game.GrowthRules, error) {
 				UnlockCost: &backend.ItemStack{Key: "forest-mark", Quantity: 2}, Initial: initial},
 		}
 	}
-	templates, err := game.NewTemplateCatalog(input)
+	templates, err := roles.NewTemplateCatalog(input)
 	if err != nil {
-		return game.TemplateCatalog{}, game.GrowthRules{}, fmt.Errorf("gameplay.character_templates: %w", err)
+		return roles.TemplateCatalog{}, game.GrowthRules{}, fmt.Errorf("gameplay.character_templates: %w", err)
 	}
 	if err := templates.ValidateAcquisitionRewards(growth.DuplicateOverflow); err != nil {
-		return game.TemplateCatalog{}, game.GrowthRules{}, fmt.Errorf("gameplay.character_templates: %w", err)
+		return roles.TemplateCatalog{}, game.GrowthRules{}, fmt.Errorf("gameplay.character_templates: %w", err)
 	}
 	return templates, growth, nil
 }

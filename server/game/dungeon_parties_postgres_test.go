@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 )
 
@@ -17,12 +18,12 @@ func TestPostgresDungeonPartyReadsReadinessAfterLock(t *testing.T) {
 	_, guest, _ := progressionFixture(t, store)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	party, err := postgres.InTx(ctx, db, func(tx *sql.Tx) (DungeonParty, error) {
-		party, err := insertDungeonParty(ctx, tx, DungeonParty{ID: rand.Text(), Owner: host.AccountID, World: save.WorldID,
+	party, err := postgres.InTx(ctx, db, func(tx *sql.Tx) (dungeons.Party, error) {
+		party, err := dungeons.CreatePartyTx(ctx, tx, dungeons.Party{ID: rand.Text(), Owner: host.AccountID, World: save.WorldID,
 			SourceRoom: "fixture-room", SourceMap: "expedition", SourceEpoch: epochKey(1), Activity: "forest-trial", Entrance: "camp",
-			Members: []DungeonPartyMember{{Account: host.AccountID}, {Account: guest.AccountID}}}, "party-readiness")
+			Members: []dungeons.PartyMember{{Account: host.AccountID}, {Account: guest.AccountID}}}, "party-readiness")
 		if err != nil {
-			return DungeonParty{}, err
+			return dungeons.Party{}, err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE dungeon_party_members SET accepted_at=statement_timestamp(),character_id=$3,ready_formation='{}'
 			WHERE party_id=$1 AND account_id=$2`, party.ID, guest.AccountID, guest.ID)
@@ -45,13 +46,13 @@ func TestPostgresDungeonPartyReadsReadinessAfterLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	type startResult struct {
-		party DungeonParty
+		party dungeons.Party
 		err   error
 	}
 	observed := make(chan startResult, 1)
 	go func() {
-		current, err := postgres.InTx(ctx, db, func(tx *sql.Tx) (DungeonParty, error) {
-			return lockDungeonParty(ctx, tx, party.ID, host.AccountID)
+		current, err := postgres.InTx(ctx, db, func(tx *sql.Tx) (dungeons.Party, error) {
+			return dungeons.LockPartyTx(ctx, tx, party.ID, host.AccountID)
 		})
 		observed <- startResult{current, err}
 	}()
@@ -74,7 +75,7 @@ func TestPostgresDungeonPartyReadsReadinessAfterLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	latest := <-observed
-	if member := latest.party.member(guest.AccountID); latest.err != nil || member.Account != guest.AccountID || member.Character != "" {
+	if member := latest.party.Member(guest.AccountID); latest.err != nil || member.Account != guest.AccountID || member.Character != "" {
 		t.Fatalf("start read the old ready member after waiting for withdrawal: %+v (%v)", member, latest.err)
 	}
 }

@@ -2,7 +2,6 @@ package game
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -16,15 +15,6 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
-
-type WorldObjectReceipt struct {
-	ID        string `json:"id"`
-	WorldID   string `json:"world_id"`
-	MapKey    string `json:"map_key"`
-	ObjectKey string `json:"object_key"`
-	Active    bool   `json:"active"`
-	Revision  uint64 `json:"revision"`
-}
 
 func (s *Service) RegisterWorldObjectRoutes(a RoomRoutes) {
 	a.ProtectRoom("POST /v1/rooms/{room}/world-objects/{object}", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
@@ -40,14 +30,14 @@ func (s *Service) RegisterWorldObjectRoutes(a RoomRoutes) {
 	})
 }
 
-func (s *Service) activateWorldObject(ctx context.Context, room string, caller identity.Identity, character, objectKey, request string) (WorldObjectReceipt, error) {
+func (s *Service) activateWorldObject(ctx context.Context, room string, caller identity.Identity, character, objectKey, request string) (exploration.MechanismReceipt, error) {
 	if !keys.Valid(character, 64) || !keys.Valid(objectKey, 64) || !keys.Valid(request, 96) {
-		return WorldObjectReceipt{}, postgres.ErrInvalid
+		return exploration.MechanismReceipt{}, postgres.ErrInvalid
 	}
-	var receipt WorldObjectReceipt
+	var receipt exploration.MechanismReceipt
 	var rewardAccount string
 	if s.PersonalWorld == nil {
-		return WorldObjectReceipt{}, postgres.ErrNotFound
+		return exploration.MechanismReceipt{}, postgres.ErrNotFound
 	}
 	err := s.PersonalWorld.UpdatePersonalMemberWorld(ctx, room, caller, character, func(tx *sql.Tx,
 		world worlds.Snapshot, member RoomObservation, access worlds.MemberAccess) (json.RawMessage, error) {
@@ -62,7 +52,7 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller i
 		if object.QuestOnly || !object.AllowsInteraction(member.Owner == caller.ID, access.CanEdit) {
 			return nil, identity.ErrForbidden
 		}
-		prior, err := previousWorldObjectAction(ctx, tx, world.ID, character, request)
+		prior, err := exploration.ReadMechanismReceipt(ctx, tx, world.ID, character, request)
 		if err != nil {
 			return nil, err
 		}
@@ -74,28 +64,16 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller i
 			return nil, nil
 		}
 		if !member.HasActor || !layout.CanActivate(object, member.Actor) {
-			return nil, errInteractionOutOfRange
+			return nil, exploration.ErrInteractionOutOfRange
 		}
 		reachable, err := interactionReachability(ctx, tx, layout, member)
 		if err != nil {
 			return nil, err
 		}
 		if !reachable(member.Actor, object.SpatialPoint()) {
-			return nil, errInteractionOutOfRange
+			return nil, exploration.ErrInteractionOutOfRange
 		}
-		revision, changed, err := recordWorldObjectTx(ctx, tx, world, layout.Key, object.Key)
-		if err != nil {
-			return nil, err
-		}
-		if !changed {
-			return nil, postgres.ErrConflict
-		}
-		receipt = WorldObjectReceipt{ID: rand.Text(), WorldID: world.ID, MapKey: layout.Key, ObjectKey: object.Key,
-			Active: true, Revision: revision}
-		_, err = tx.ExecContext(ctx, `INSERT INTO expedition_object_actions
-			(id, world_id, character_id, request_id, map_key, object_key, revision)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-			receipt.ID, world.ID, character, request, layout.Key, object.Key, receipt.Revision)
+		receipt, err = exploration.ActivateMechanismTx(ctx, tx, world, layout.Key, object.Key, character, request)
 		if err != nil {
 			return nil, err
 		}
@@ -112,21 +90,10 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller i
 			Key: receipt.ID, At: time.Now().UTC(), Account: caller.ID})
 	})
 	if err != nil {
-		return WorldObjectReceipt{}, err
+		return exploration.MechanismReceipt{}, err
 	}
 	if rewardAccount != "" {
 		s.publishWorldCombatRank(ctx, rewardAccount)
 	}
 	return receipt, nil
-}
-
-func previousWorldObjectAction(ctx context.Context, tx *sql.Tx, world, character, request string) (WorldObjectReceipt, error) {
-	receipt := WorldObjectReceipt{WorldID: world, Active: true}
-	err := tx.QueryRowContext(ctx, `SELECT id, map_key, object_key, revision FROM expedition_object_actions
-		WHERE world_id = $1 AND character_id = $2 AND request_id = $3`, world, character, request).
-		Scan(&receipt.ID, &receipt.MapKey, &receipt.ObjectKey, &receipt.Revision)
-	if postgres.IsMissing(err) {
-		return WorldObjectReceipt{}, nil
-	}
-	return receipt, err
 }

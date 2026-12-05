@@ -7,6 +7,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/backpack"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
@@ -36,7 +37,7 @@ func (s *Service) PreparePlayerAdmission(ctx context.Context, room directory.Roo
 	if root != s.startingWorld && s.worldPolicies[root].Lifetime == WorldPermanent && !room.Personal {
 		return nil, errQuestActivity
 	}
-	cursors, err := readQuestCursors(ctx, s.Store.DB(), profile.AccountID)
+	cursors, err := quests.ReadCursors(ctx, s.Store.DB(), profile.AccountID)
 	if err != nil {
 		return nil, err
 	}
@@ -47,8 +48,8 @@ func (s *Service) PreparePlayerAdmission(ctx context.Context, room directory.Roo
 				return nil, err
 			}
 			records := s.worldPolicies[room.Mode].RecordChanges
-			if cursor.Key == "" || cursor.Completed || !quest.isVariantStep(cursor) || room.Personal != records || !room.Unlisted || room.Owner != profile.AccountID ||
-				quest.entryTrigger() == questEnterInteract && !cursor.EntryAuthorized || quest.Kind == "main" && !cursor.Entered ||
+			if cursor.Key == "" || cursor.Completed || !quest.IsVariantStep(cursor) || room.Personal != records || !room.Unlisted || room.Owner != profile.AccountID ||
+				quest.EntryTrigger() == quests.EnterInteract && !cursor.EntryAuthorized || quest.Kind == "main" && !cursor.Entered ||
 				records && (cursor.WorldID == "" || cursor.WorldID != room.WorldID) {
 				return nil, errQuestActivity
 			}
@@ -66,7 +67,7 @@ func (s *Service) PreparePlayerAdmission(ctx context.Context, room directory.Roo
 			return nil, errQuestActivity
 		}
 	}
-	quest, entered := s.quests.entered(cursors)
+	quest, entered := s.quests.Entered(cursors)
 	raw, err = s.restorePlayerActor(ctx, room, profile, raw)
 	if err != nil {
 		return nil, err
@@ -75,12 +76,12 @@ func (s *Service) PreparePlayerAdmission(ctx context.Context, room directory.Roo
 		return raw, nil
 	}
 	cursor := cursors[quest.Key]
-	index := quest.stepIndex(cursor.Step)
+	index := quest.StepIndex(cursor.Step)
 	if index < 0 {
 		return nil, postgres.ErrConflict
 	}
 	if quest.Kind == "main" {
-		world, err := readMainQuestWorld(ctx, s.Store.DB(), profile.AccountID, quest.Key)
+		world, err := quests.ReadMainWorld(ctx, s.Store.DB(), profile.AccountID, quest.Key)
 		if err != nil {
 			return nil, err
 		}
@@ -102,7 +103,7 @@ func (s *Service) PreparePlayerAdmission(ctx context.Context, room directory.Roo
 			return nil, errQuestActivity
 		}
 	}
-	stage := quest.guardStage(cursor.Step, s.layouts[room.Mode])
+	stage := quest.GuardStage(cursor.Step, s.layouts[room.Mode])
 	bounded := quest.Area != nil && quest.Area.Mode == room.Mode
 	if !bounded && stage == nil {
 		return raw, nil
@@ -113,9 +114,10 @@ func (s *Service) PreparePlayerAdmission(ctx context.Context, room directory.Roo
 	}
 	policy := &combat.ActivityPolicy{LockCharacterSwitch: quest.Required, GuardStage: stage}
 	if bounded {
-		policy.Bounds = quest.Area.motionBounds()
+		policy.Bounds = quest.Area.MotionBounds()
 	}
-	if err := s.Store.DB().QueryRowContext(ctx, `SELECT quest_revision FROM player_saves WHERE account_id=$1`, profile.AccountID).Scan(&policy.Revision); err != nil {
+	policy.Revision, err = quests.ReadRevision(ctx, s.Store.DB(), profile.AccountID)
+	if err != nil {
 		return nil, err
 	}
 	if policy.Bounds != nil && (restore.Spawn == nil || !policy.Bounds.ContainsPosition(restore.Spawn.X, restore.SpawnY, restore.Spawn.Z)) {
@@ -142,43 +144,43 @@ func (s *Service) PreparePlayerAdmission(ctx context.Context, room directory.Roo
 	return json.Marshal(restore)
 }
 
-func (s *Service) prepareQuestVariant(ctx context.Context, account, key string, attempt int64, enter bool) (map[string]questCursor, error) {
-	return postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (map[string]questCursor, error) {
+func (s *Service) prepareQuestVariant(ctx context.Context, account, key string, attempt int64, enter bool) (map[string]quests.Cursor, error) {
+	return postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (map[string]quests.Cursor, error) {
 		if err := identity.LockAccounts(ctx, tx, account); err != nil {
 			return nil, err
 		}
-		if err := lockQuestProgress(ctx, tx, account); err != nil {
+		if err := quests.LockProgressTx(ctx, tx, account); err != nil {
 			return nil, err
 		}
-		if err := s.checkBreakthrough(ctx, tx, account, key); err != nil {
+		if err := s.progression.CheckQuestEntryTx(ctx, tx, account, key); err != nil {
 			return nil, err
 		}
-		cursors, err := readQuestCursors(ctx, tx, account)
+		cursors, err := quests.ReadCursors(ctx, tx, account)
 		if err != nil {
 			return nil, err
 		}
 		cursor := cursors[key]
-		active, entered := s.quests.entered(cursors)
+		active, entered := s.quests.Entered(cursors)
 		if cursor.Key == "" || cursor.Completed || entered && active.Key != key {
 			return nil, errQuestActivity
 		}
 		if cursor.Attempt != attempt {
 			return nil, errQuestAttempt
 		}
-		quest, found := s.quests.find(key)
+		quest, found := s.quests.Find(key)
 		if !found || quest.RoomVariant == "" {
 			return nil, postgres.ErrNotFound
 		}
-		if !quest.isVariantStep(cursor) || quest.entryTrigger() == questEnterInteract && !cursor.EntryAuthorized ||
+		if !quest.IsVariantStep(cursor) || quest.EntryTrigger() == quests.EnterInteract && !cursor.EntryAuthorized ||
 			(quest.Kind == "main" || quest.Dungeon != nil) && !cursor.Entered {
-			return nil, errQuestEntry
+			return nil, quests.ErrEntry
 		}
-		if step := quest.Steps[quest.stepIndex(cursor.Step)]; step.DungeonClear && len(step.RequiredItems) != 0 {
+		if step := quest.Steps[quest.StepIndex(cursor.Step)]; step.DungeonClear && len(step.RequiredItems) != 0 {
 			writer, err := backpack.LockTx(ctx, tx, account)
 			if err != nil {
 				return nil, err
 			}
-			if err := checkQuestStepItems(ctx, writer, step.RequiredItems); err != nil {
+			if err := quests.CheckStepItems(ctx, writer, step.RequiredItems); err != nil {
 				return nil, err
 			}
 		}
@@ -193,10 +195,10 @@ func (s *Service) prepareQuestVariant(ctx context.Context, account, key string, 
 			}
 		}
 		if enter && !cursor.Entered {
-			if err := setQuestParticipation(ctx, tx, account, key, true); err != nil {
+			if err := quests.ParticipateTx(ctx, tx, account, key, true); err != nil {
 				return nil, err
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET quest_revision=quest_revision+1 WHERE account_id=$1`, account); err != nil {
+			if err := quests.AdvanceRevisionTx(ctx, tx, account); err != nil {
 				return nil, err
 			}
 			cursor.Entered, cursor.EntryAuthorized = true, true

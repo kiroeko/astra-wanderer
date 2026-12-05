@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
 	"github.com/kiroeko/astra-wanderer/server/game/native"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
@@ -93,7 +94,7 @@ func (r *roomRuntime) open(settings *serveSettings, address netip.AddrPort, stor
 	r.rewards = backend.NewRewardQueue(store, time.Duration(host.RewardCommitTimeout))
 	r.effects, err = outbox.Open(host.effectJournalPath(), map[string]outbox.Handler{
 		game.GuardDropKind:                       service.PersistGuardDrops,
-		game.DungeonClearKind:                    service.PersistDungeonClear,
+		dungeons.ClearKind:                       service.PersistDungeonClear,
 		game.PersonalExpeditionResultKind:        service.PersistPersonalExpeditionResult,
 		game.PersonalExpeditionOrderedResultKind: service.PersistPersonalExpeditionResult,
 	}, time.Duration(host.RewardCommitTimeout), host.EffectJournalMaxPending,

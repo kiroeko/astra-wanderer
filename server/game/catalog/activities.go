@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -19,11 +20,11 @@ func activityRules(settings Settings) (map[string]game.ActivityRule, bool) {
 	return map[string]game.ActivityRule{
 		"arena":  {Solo: true, Multiplayer: true, Players: 2},
 		"skyway": {Solo: true, Multiplayer: true, Players: 2},
-		"forest-trial": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{
-			Entrances: []game.DungeonEntrance{{Key: "camp", Map: "expedition", Radius: 1_000}},
-			Reward: &game.DungeonReward{Delivery: game.DungeonRewardStation,
-				Point: &game.DungeonRewardPoint{Position: spatial.Point{X: -3_300}, Radius: 1_500},
-				Grant: game.DungeonAssets{Item: assets.ItemStack{Key: "forest-cache", Quantity: 1}}},
+		"forest-trial": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &dungeons.Rule{
+			Entrances: []dungeons.Entrance{{Key: "camp", Map: "expedition", Radius: 1_000}},
+			Reward: &dungeons.Reward{Delivery: dungeons.RewardStation,
+				Point: &dungeons.RewardPoint{Position: spatial.Point{X: -3_300}, Radius: 1_500},
+				Grant: dungeons.Assets{Item: assets.ItemStack{Key: "forest-cache", Quantity: 1}}},
 		}},
 	}, true
 }

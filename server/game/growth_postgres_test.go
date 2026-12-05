@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/leveling"
+	"github.com/kiroeko/astra-wanderer/server/game/roles"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
@@ -31,7 +33,7 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 			RequiresAcquisition: required}
 	}
 	starter, archer := template("vanguard", "Vanguard", false), template("farshot", "Farshot", true)
-	templates, err := NewTemplateCatalog([]TemplateSpec{
+	templates, err := roles.NewTemplateCatalog([]roles.TemplateSpec{
 		{Key: starter.Key, Name: starter.Name, Initial: starter.Initial},
 		{Key: archer.Key, Name: archer.Name, Initial: archer.Initial,
 			ProjectileActions: []uint32{exploration.ChargedArrowAction}, UnlockCost: &backend.ItemStack{Key: "forest-mark", Quantity: 2}},
@@ -40,7 +42,7 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 		t.Fatal(err)
 	}
 	rules := DefaultGrowthRules()
-	rules.ExperienceMaterials = append(rules.ExperienceMaterials, ExperienceMaterialSpec{Key: "forest-mark", Track: characterXPTrack, Experience: 125})
+	rules.ExperienceMaterials = append(rules.ExperienceMaterials, leveling.Material{Key: "forest-mark", Track: leveling.CharacterTrack, Experience: 125})
 	service := &Service{Store: store, growth: rules, templates: templates}
 	api, err := backend.NewAPI(store, &backend.Rooms{}, backend.APIOptions{Templates: templates.Public()})
 	if err != nil {
@@ -107,10 +109,10 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 		{Key: "supplies", Kind: "chest", Reward: exploration.Drop{Item: "forest-supply", Quantity: 1}},
 		{Key: "marks", Kind: "chest", Reward: exploration.Drop{Item: "forest-mark", Quantity: 5}},
 	} {
-		if _, err := backend.InTx(ctx, store, func(tx *sql.Tx) (CollectionReceipt, error) {
+		if _, err := backend.InTx(ctx, store, func(tx *sql.Tx) (exploration.CollectionReceipt, error) {
 			profile, err := backend.LockCharacterInTx(ctx, tx, account, character.ID)
 			if err != nil {
-				return CollectionReceipt{}, err
+				return exploration.CollectionReceipt{}, err
 			}
 			return service.claimCollectionTx(ctx, tx, lootLocation{worldID: world, mapKey: "expedition"}, profile.Profile, node, 1, true, nil)
 		}); err != nil {
@@ -207,7 +209,7 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 	if len(grown.Equipment) != 1 || grown.Equipment[0].InstanceID != replayed.Equipment[0].InstanceID {
 		t.Fatalf("equipping the owned item did not preserve its instance: %+v", grown)
 	}
-	var first, retry, duplicate acquisitionReceipt
+	var first, retry, duplicate roles.AcquisitionReceipt
 	request("POST", path+"/acquire", token, "acquire", `{"template":"farshot"}`, 200, &first)
 	request("POST", path+"/acquire", token, "acquire", `{"template":"farshot"}`, 200, &retry)
 	request("POST", path+"/acquire", token, "duplicate", `{"template":"farshot"}`, 200, &duplicate)
@@ -230,14 +232,14 @@ func TestPostgresCharacterCopiesGrantMaterialsThenOverflow(t *testing.T) {
 	s, protagonist, _ := progressionFixture(t, store)
 	ctx := t.Context()
 	const catalyst, cost, draw, currency = "sky-echo", "role-invitation", "role-draw", "wish-points"
-	specs := append(s.templates.Definitions(), TemplateSpec{Key: "scout", Name: "Scout", Initial: json.RawMessage(`{"level":1}`),
+	specs := append(s.templates.Definitions(), roles.TemplateSpec{Key: "scout", Name: "Scout", Initial: json.RawMessage(`{"level":1}`),
 		UnlockCost: &assets.ItemStack{Key: cost, Quantity: 1}, ConstellationMaterial: catalyst})
-	templates, err := NewTemplateCatalog(specs)
+	templates, err := roles.NewTemplateCatalog(specs)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.templates = templates
-	s.growth.DuplicateOverflow = DuplicateOverflowSpec{DrawItem: draw, Currency: currency, Points: 3}
+	s.growth.DuplicateOverflow = roles.DuplicateOverflowSpec{DrawItem: draw, Currency: currency, Points: 3}
 	bag, err := assets.NewRepository(store.DB(), assets.GoldCurrency)
 	if err != nil {
 		t.Fatal(err)
@@ -257,7 +259,7 @@ func TestPostgresCharacterCopiesGrantMaterialsThenOverflow(t *testing.T) {
 			t.Fatalf("%s: %v", key, err)
 		}
 	}
-	var first acquisitionReceipt
+	var first roles.AcquisitionReceipt
 	mutate("copy-1", acquire, &first)
 	if !first.Created || first.CopiesReceived != 1 || first.Item != nil {
 		t.Fatalf("first copy did not create exactly one character: %+v", first)
@@ -267,7 +269,7 @@ func TestPostgresCharacterCopiesGrantMaterialsThenOverflow(t *testing.T) {
 		t.Fatalf("constellation increased without entitlement: %v", err)
 	}
 	for copy := int64(2); copy <= 7; copy++ {
-		var receipt acquisitionReceipt
+		var receipt roles.AcquisitionReceipt
 		mutate(fmt.Sprintf("copy-%d", copy), acquire, &receipt)
 		if receipt.Created || receipt.CharacterID != first.CharacterID || receipt.CopiesReceived != copy || receipt.Points != 0 ||
 			receipt.Item == nil || *receipt.Item != (assets.ItemStack{Key: catalyst, Quantity: 1}) {
@@ -296,7 +298,7 @@ func TestPostgresCharacterCopiesGrantMaterialsThenOverflow(t *testing.T) {
 		if err != nil || view.Level != 1 || view.CopiesReceived != copies || view.Refinement != rank ||
 			view.Stats.AttackDamage != 10 || len(view.Skills) != 3 || view.Skills[0].EffectiveLevel != 1+(rank/2)*2 ||
 			view.Constellation == nil || view.Constellation.Quantity != materials ||
-			view.Constellation.Available != (materials > 0 && rank < maxRefinement) {
+			view.Constellation.Available != (materials > 0 && rank < roles.MaxConstellations) {
 			t.Fatalf("growth view = %+v, constellation = %+v (%v)", view, view.Constellation, err)
 		}
 	}
@@ -328,7 +330,7 @@ func TestPostgresCharacterCopiesGrantMaterialsThenOverflow(t *testing.T) {
 		}()
 	}
 	a, b := <-replies, <-replies
-	var overflow, replay acquisitionReceipt
+	var overflow, replay roles.AcquisitionReceipt
 	if a.err != nil || b.err != nil || json.Unmarshal(a.data, &overflow) != nil || json.Unmarshal(b.data, &replay) != nil ||
 		!reflect.DeepEqual(overflow, replay) ||
 		overflow.CopiesReceived != 8 || overflow.Currency != currency || overflow.Points != 3 || overflow.Item == nil ||
@@ -340,7 +342,7 @@ func TestPostgresCharacterCopiesGrantMaterialsThenOverflow(t *testing.T) {
 	}
 	assertGrowth(8, 0, 6)
 	assertInventory(map[string]int64{cost: 1, catalyst: 6, draw: 1}, 3)
-	for rank := 1; rank <= maxRefinement; rank++ {
+	for rank := 1; rank <= roles.MaxConstellations; rank++ {
 		key := fmt.Sprintf("rank-%d", rank)
 		for range 2 {
 			var grown growthView
@@ -353,7 +355,7 @@ func TestPostgresCharacterCopiesGrantMaterialsThenOverflow(t *testing.T) {
 	if _, err := s.mutateGrowth(ctx, account, "too-high", refine); !errors.Is(err, errMaxRefinement) {
 		t.Fatalf("a seventh constellation was permitted: %v", err)
 	}
-	var ninth acquisitionReceipt
+	var ninth roles.AcquisitionReceipt
 	mutate("copy-9", acquire, &ninth)
 	assertGrowth(9, 6, 0)
 	assertInventory(map[string]int64{draw: 2}, 6)
@@ -382,7 +384,7 @@ func TestPostgresExperienceMaterialUsesCampaignBackpack(t *testing.T) {
 		t.Fatal("missing forest supplies")
 	}
 	node.Reward = exploration.Drop{Item: "character-exp-large", Quantity: 1}
-	_, err = backend.InTx(ctx, store, func(tx *sql.Tx) (CollectionReceipt, error) {
+	_, err = backend.InTx(ctx, store, func(tx *sql.Tx) (exploration.CollectionReceipt, error) {
 		return s.claimCollectionTx(ctx, tx, lootLocation{worldID: save.WorldID, mapKey: save.WorldMode}, owner, node, 1, true, nil)
 	})
 	if err != nil {

@@ -77,7 +77,7 @@
 | 09 | Astra 仅挂载账号初始化与受控获取。平台仍可按应用配置挂载通用创角。 | `TestPostgresTrialAccountAccess` 验证运营开通后仅有一名主角，玩家用已登录会话调用通用创角返回 HTTP 405。 [账号回归](../../server/game/player_save_postgres_test.go) |
 | 10 | 目录拒绝把唯一物品等不可累积的道具配为命座材料或抽取返还。 | `TestAcquisitionInventoryRequiresRepeatableRewards` 核对无效配置诊断。`TestPostgresCharacterCopiesGrantMaterialsThenOverflow` 验证第 2 至第 9 次、失败回滚、并发同键和账本。 [配置回归](../../server/game/template_test.go) · [成长回归](../../server/game/growth_postgres_test.go) |
 | 11 | 发奖和运营邮件都检查每封附件能否装进空背包。商城拒绝不可领取的配置，在交易中再次检查，失败时保留余额。 | `TestPostgresShopUsesExactBalanceAndAtomicReceipt` 和 `TestPostgresSharedBackpackAndMail` 检查 999 与 1,000、暂时满仓、出错回滚、币种溢出、运营邮件和整封领取。 [商城回归](../../server/game/shop_quest_items_postgres_test.go) · [背包和邮件回归](../../server/game/inventory_postgres_test.go) |
-| 12 | 养成找零尊重每种材料的堆叠上限，返回能交付的最大经验值，余数向下舍。 | `TestExperienceChangeFitsTheMaterialStacks` 复验 25、101 面额和 100,829 经验，穷举小组合对照最大值。真实 PostgreSQL 跑角色、光锥和圣物养成回归。 [找零回归](../../server/game/growth_change_test.go) · [成长回归](../../server/game/growth_postgres_test.go) |
+| 12 | 养成找零尊重每种材料的堆叠上限，返回能交付的最大经验值，余数向下舍。 | `TestExperienceChangeFitsTheMaterialStacks` 复验 25、101 面额和 100,829 经验，穷举小组合对照最大值。真实 PostgreSQL 跑角色、光锥和圣物养成回归。 [找零回归](../../server/game/leveling/levels_test.go) · [成长回归](../../server/game/growth_postgres_test.go) |
 | 13 | 权威拾取结果带着当时的进度一并持久化。原掉落重试读原结果。 | `TestPostgresGroundDropsReopenWithWorldAndMap` 用新房间重新打开原地图。玩家进度随后改变，重复拾取仍返回原进度且背包只增加一次。 [掉落回归](../../server/game/exploration_loot_instance_postgres_test.go) |
 | 14 | 同一次击杀按受领者合并其直接奖励，关键遭遇完成回执和整份发奖继续共用事务。 | `TestPostgresDirectGuardRewardsGroupByKill` 验证两名受领者各自发放，同 tick 两次击杀分别结算。`TestPostgresCriticalEncounterCompletionAndDirectRewards` 检查失败回滚、关键遭遇重放和账本对账。 [击杀结算回归](../../server/game/expedition_encounters_postgres_test.go) |
 | 15 | Compose 初始化取明确的首发模式清单，发布包携带同一配置。当前首发模板开放 `expedition`、`forest-chamber`、`forest-trial`。 | `TestPostgresLaunchConfigurationExposesItsWorldAndDungeon` 用仓库首发配置启服后实际登录、进入主地图、附属地图与秘境，关闭的活动和家园直接取票也被拒绝。另复验 Compose 初始化和 `check-config`。 [首发配置](../../server/configs/config.launch.json) · [生产入口联测](../../server/game/native/launch_config_windows_test.go) |
@@ -120,7 +120,7 @@
 
 ### 06 带活动区的接取即进入任务可以通过配置却无法接取
 
-任务的参与规则可以配置为接取即进入，活动区由任务配置决定。**已在 PostgreSQL 上调用接取处理器复现。** 共享主世界中的支线配置 `on_accept` 和活动区，目录校验通过。接取时，处理器遇到没有专用地图的受限任务就拒绝进入，因此玩家也无法接取。[任务进入和活动区](../requirements/QUESTS.md#任务与参与) · [进入条件校验](../../server/game/quest_entry.go#L45) · [接取处理器](../../server/game/quest_http.go#L145)
+任务的参与规则可以配置为接取即进入，活动区由任务配置决定。**已在 PostgreSQL 上调用接取处理器复现。** 共享主世界中的支线配置 `on_accept` 和活动区，目录校验通过。接取时，处理器遇到没有专用地图的受限任务就拒绝进入，因此玩家也无法接取。[任务进入和活动区](../requirements/QUESTS.md#任务与参与) · [进入条件校验](../../server/game/quests/entry.go#L49) · [接取处理器](../../server/game/quest_http.go#L145)
 
 验收时在目标主世界用实际接取入口触发参与，检查入场资格、状态投影和活动区限制。条件不满足时，拒绝后不留下半个任务状态。若某类组合在规则中明确闭合，启动校验应直接指出冲突的任务和字段。
 
@@ -144,7 +144,7 @@
 
 ### 10 唯一物品可被配置成重复获得的命座材料或抽取返还
 
-角色第 2 至第 7 次获得，应每次给一份命座材料。第 8 次起，应每次返还一份抽取道具并给积分。**源码确认。** 角色模板的关联校验检查奖励键是否冲突，未限制这些周期性奖励的背包类型。若奖励定义为唯一重要物品，第二份会按背包规则静默跳过，获取次数仍推进。[重复获得](../requirements/CHARACTERS.md#重复获得) · [唯一物品规则](../requirements/INVENTORY.md#重要物品) · [模板校验](../../server/game/template.go#L124) · [重复次数与发奖](../../server/game/growth_acquisition.go#L37) · [唯一物品去重](../../server/platform/services/economy/assets/delivery.go#L132)
+角色第 2 至第 7 次获得，应每次给一份命座材料。第 8 次起，应每次返还一份抽取道具并给积分。**源码确认。** 角色模板的关联校验检查奖励键是否冲突，未限制这些周期性奖励的背包类型。若奖励定义为唯一重要物品，第二份会按背包规则静默跳过，获取次数仍推进。[重复获得](../requirements/CHARACTERS.md#重复获得) · [唯一物品规则](../requirements/INVENTORY.md#重要物品) · [模板校验](../../server/game/roles/templates.go#L127) · [重复次数与发奖](../../server/game/growth_acquisition.go#L37) · [唯一物品去重](../../server/platform/services/economy/assets/delivery.go#L132)
 
 验收时用一份唯一物品的错误配置检查启动拒绝及诊断。再用可累积的材料和抽取道具，从第 2 次至第 9 次连续验证实际到账、邮件溢出、积分及重试。
 
@@ -156,7 +156,7 @@
 
 ### 12 养成经验可以算出本来能避免的超限找零
 
-升级结算要按允许的经验材料面额找零，余数向下舍去。**Go 计算用例已复现。** 面额为 25 和 101，找回 100,829 经验时，当前函数给 4,017 个小面额和 4 个大面额。用 78 个小面额与 979 个大面额可给出同等经验，且每种都在 999 内。当前找零只对能整除最小面额的较大面额做进一步兑换。多出的同种材料进入上述不可领取的附件路径，完整养成结算仍需复验。[升级经验与找零](../requirements/CHARACTERS.md#升级经验结算) · [背包容量](../requirements/INVENTORY.md#分类与格数) · [共享找零函数](../../server/game/growth_levels.go#L162)
+升级结算要按允许的经验材料面额找零，余数向下舍去。**Go 计算用例已复现。** 面额为 25 和 101，找回 100,829 经验时，当前函数给 4,017 个小面额和 4 个大面额。用 78 个小面额与 979 个大面额可给出同等经验，且每种都在 999 内。当前找零只对能整除最小面额的较大面额做进一步兑换。多出的同种材料进入上述不可领取的附件路径，完整养成结算仍需复验。[升级经验与找零](../requirements/CHARACTERS.md#升级经验结算) · [背包容量](../requirements/INVENTORY.md#分类与格数) · [共享找零函数](../../server/game/leveling/levels.go#L162)
 
 验收时覆盖角色、光锥和圣物升级。可精确找零且不超限时，应返回可交付的面额组合。只能向下舍时，核对合法组合的经验总值和收据，并用真实养成操作验证金币、素材、等级及背包容量一同结算。
 

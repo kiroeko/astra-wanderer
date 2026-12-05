@@ -17,6 +17,9 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/progression"
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
@@ -47,7 +50,7 @@ func TestPostgresWorldVisitApprovalMovesAcrossHostsAndPreservesOrigin(t *testing
 	front := dungeonRewardFixture{ctx: ctx, store: store, origin: a}
 	second := dungeonRewardFixture{ctx: ctx, store: store, origin: b}
 	owner, guest, other := front.createPilot(t), front.createPilot(t), front.createPilot(t)
-	giveFixtureVisitAccess(t, ctx, store, game.DefaultPlayerProgressRules().ExperienceThresholds[4], owner.session.ID, guest.session.ID, other.session.ID)
+	giveFixtureVisitAccess(t, ctx, store, progression.DefaultRules().ExperienceThresholds[4], owner.session.ID, guest.session.ID, other.session.ID)
 	client := testSockets(t)
 	enter := func(pilot dungeonRewardPilot) admission.Grant {
 		t.Helper()
@@ -318,7 +321,7 @@ func TestPostgresRecoverVisitedWorldUsesEachPlayersSafePoint(t *testing.T) {
 		owner.session.ID, coldMechanisms); err != nil {
 		t.Fatal(err)
 	}
-	giveFixtureVisitAccess(t, ctx, store, game.DefaultPlayerProgressRules().ExperienceThresholds[4], owner.session.ID, guest.session.ID)
+	giveFixtureVisitAccess(t, ctx, store, progression.DefaultRules().ExperienceThresholds[4], owner.session.ID, guest.session.ID)
 	sockets := testSockets(t)
 	enter := func(pilot dungeonRewardPilot) (admission.Grant, *wire.Welcome) {
 		var entry gameEntry
@@ -354,7 +357,7 @@ func TestPostgresRecoverVisitedWorldUsesEachPlayersSafePoint(t *testing.T) {
 	action := "/v1/rooms/" + visit.Room.ID + "/world-objects/"
 	input := map[string]string{"character_id": guest.character}
 	front.call(t, http.MethodPost, action+"survey-beacon", guest.session.AccessToken, input, nil, http.StatusForbidden, "closed-mechanism")
-	var activated game.WorldObjectReceipt
+	var activated exploration.MechanismReceipt
 	front.call(t, http.MethodPost, action+"guest-beacon", guest.session.AccessToken, input, &activated, http.StatusOK, "shared-mechanism")
 	if activated.Revision == 0 || experience(owner) != ownerXP+17 || experience(guest) != guestXP {
 		t.Fatalf("shared mechanism credited the wrong player: %+v", activated)
@@ -368,7 +371,7 @@ func TestPostgresRecoverVisitedWorldUsesEachPlayersSafePoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	enter(returning)
-	var returningQuest game.QuestView
+	var returningQuest quests.View
 	front.call(t, http.MethodPut, "/v1/quests/bounded-side", returning.session.AccessToken, nil, &returningQuest, http.StatusOK)
 
 	replacement, _ := startProductionRecoveryHost(t, ctx, binary, config, work, rand.Text())
@@ -441,7 +444,7 @@ func TestPostgresRecoverVisitedWorldUsesEachPlayersSafePoint(t *testing.T) {
 		t.Fatalf("the world did not retain all %d cold mechanisms: %d (%v)", coldMechanisms, savedCold, err)
 	}
 	target.call(t, http.MethodPut, "/v1/quests/bounded-side", owner.session.AccessToken, nil, nil, http.StatusConflict)
-	var view game.QuestView
+	var view quests.View
 	target.call(t, http.MethodPut, "/v1/quests/bounded-side", guest.session.AccessToken, nil, &view, http.StatusOK)
 	if view.Status != "entered" || view.Attempt == 0 {
 		t.Fatalf("accepting from the live activity area did not start the quest: %+v", view)

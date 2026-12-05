@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
@@ -18,7 +19,7 @@ import (
 )
 
 func (s *Service) enterQuestWorld(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
-	quest, found := s.quests.find(r.PathValue("quest"))
+	quest, found := s.quests.Find(r.PathValue("quest"))
 	if !found || quest.RoomVariant == "" {
 		return postgres.ErrNotFound
 	}
@@ -88,7 +89,7 @@ func (s *Service) openQuestWorld(ctx context.Context, user identity.Identity, ch
 	return grant, err
 }
 
-func createQuestWorld(ctx context.Context, tx *sql.Tx, account string, quest QuestDefinition, cursor *questCursor) error {
+func createQuestWorld(ctx context.Context, tx *sql.Tx, account string, quest quests.Definition, cursor *quests.Cursor) error {
 	if cursor.WorldID != "" {
 		return nil
 	}
@@ -96,20 +97,19 @@ func createQuestWorld(ctx context.Context, tx *sql.Tx, account string, quest Que
 	if err != nil {
 		return worlds.StateError(err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE player_quests SET world_id=$3 WHERE account_id=$1 AND quest_key=$2`, account, quest.Key, world.ID); err != nil {
+	if err := quests.BindWorldTx(ctx, tx, account, quest.Key, world.ID); err != nil {
 		return err
 	}
 	cursor.WorldID = world.ID
 	return nil
 }
 
-func retireQuestWorld(ctx context.Context, tx *sql.Tx, account string, cursor questCursor) error {
+func retireQuestWorld(ctx context.Context, tx *sql.Tx, account string, cursor quests.Cursor) error {
 	if cursor.WorldID == "" {
 		return nil
 	}
 	if err := worlds.RetireTemporaryTx(ctx, tx, account, cursor.WorldID); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE player_quests SET world_id=NULL WHERE account_id=$1 AND quest_key=$2`, account, cursor.Key)
-	return err
+	return quests.BindWorldTx(ctx, tx, account, cursor.Key, "")
 }

@@ -10,6 +10,9 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/home"
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
+	"github.com/kiroeko/astra-wanderer/server/game/scene"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -18,37 +21,24 @@ import (
 )
 
 type accountWorldExport struct {
-	MainWorld
-	Quest          string                        `json:"quest,omitempty"`
-	Home           bool                          `json:"home,omitempty"`
-	State          json.RawMessage               `json:"state"`
-	VisitPolicy    worlds.VisitPolicy            `json:"visit_policy"`
-	MapVisits      map[string]worlds.VisitPolicy `json:"map_visits,omitempty"`
-	Furniture      []archivedHomeFurniture       `json:"furniture,omitempty"`
-	RevivalVisits  []worldBeaconVisit            `json:"revival_visits"`
-	Positions      []accountWorldPosition        `json:"positions"`
-	Collections    []accountCollectionState      `json:"collections"`
-	Mechanisms     []accountMechanismState       `json:"mechanisms,omitempty"`
-	GuardRefreshes []guardRefresh                `json:"guard_refreshes"`
+	scene.MainWorld
+	Quest          string                           `json:"quest,omitempty"`
+	Home           bool                             `json:"home,omitempty"`
+	State          json.RawMessage                  `json:"state"`
+	VisitPolicy    worlds.VisitPolicy               `json:"visit_policy"`
+	MapVisits      map[string]worlds.VisitPolicy    `json:"map_visits,omitempty"`
+	Furniture      []home.ArchivedFurniture         `json:"furniture,omitempty"`
+	RevivalVisits  []scene.BeaconVisit              `json:"revival_visits"`
+	Positions      []accountWorldPosition           `json:"positions"`
+	Collections    []exploration.CollectionSnapshot `json:"collections"`
+	Mechanisms     []exploration.MechanismSnapshot  `json:"mechanisms,omitempty"`
+	GuardRefreshes []exploration.GuardRefresh       `json:"guard_refreshes"`
 }
 
 type accountWorldPosition struct {
 	Character string                  `json:"character"`
 	Map       string                  `json:"map"`
 	Position  worlds.PersonalPosition `json:"position"`
-}
-
-type accountCollectionState struct {
-	Map         string     `json:"map"`
-	Node        string     `json:"node"`
-	Generation  int64      `json:"generation"`
-	AvailableAt *time.Time `json:"available_at"`
-}
-
-type accountMechanismState struct {
-	Map         string    `json:"map"`
-	Object      string    `json:"object"`
-	ActivatedAt time.Time `json:"activated_at"`
 }
 
 func exportAccountWorlds(ctx context.Context, tx *sql.Tx, account string, rows, bytesLeft *int) ([]accountWorldExport, error) {
@@ -78,7 +68,7 @@ func exportAccountWorlds(ctx context.Context, tx *sql.Tx, account string, rows, 
 			FROM exploration_guard_refreshes g WHERE g.world_id=w.id AND g.ready_at > statement_timestamp()),'[]') AS guard_refreshes
 		FROM world_states w LEFT JOIN player_main_worlds h ON h.world_id=w.id
 		LEFT JOIN player_home_worlds home ON home.world_id=w.id
-		LEFT JOIN player_world_safe_points safe ON safe.world_id=w.id AND safe.account_id=$1`+latestBeaconJoin+`
+		LEFT JOIN player_world_safe_points safe ON safe.world_id=w.id AND safe.account_id=$1`+scene.LatestOwnerBeaconJoin+`
 		LEFT JOIN player_quests q ON q.world_id=w.id AND q.account_id=$1
 		WHERE w.owner_id=$1 AND w.retired_at IS NULL AND (h.world_id IS NOT NULL OR q.world_id IS NOT NULL OR home.world_id IS NOT NULL)
 		ORDER BY w.mode_key`)
@@ -93,7 +83,7 @@ func exportAccountWorlds(ctx context.Context, tx *sql.Tx, account string, rows, 
 func validImportedWorlds(start PlayerStart, archive accountPlayerSaveExport, characters []string) bool {
 	modes := make(map[string]bool, len(archive.Worlds))
 	ids := make(map[string]bool, len(archive.Worlds))
-	cursors := make(map[string]questCursor, len(archive.Quests))
+	cursors := make(map[string]quests.Cursor, len(archive.Quests))
 	for _, quest := range archive.Quests {
 		cursors[quest.Key] = quest
 	}
@@ -121,7 +111,7 @@ func validImportedWorlds(start PlayerStart, archive accountPlayerSaveExport, cha
 			active = active || world.ID == archive.WorldID && world.Mode == archive.WorldMode &&
 				world.SafeMap == archive.SafeMap && world.SafePosition == archive.SafePosition && world.RevivalMap == archive.RevivalMap && world.RevivalPoint == archive.RevivalPoint
 		} else {
-			quest, known := start.quests.find(world.Quest)
+			quest, known := start.quests.Find(world.Quest)
 			policy := start.worldPolicies[world.Mode]
 			cursor, accepted := cursors[world.Quest]
 			if !known || !accepted || cursor.Completed || quest.RoomVariant != world.Mode ||
@@ -137,7 +127,7 @@ func validImportedWorlds(start PlayerStart, archive accountPlayerSaveExport, cha
 				return false
 			}
 		}
-		if !validArchivedHomeFurniture(start, world) {
+		if !home.ValidArchive(world.Furniture, world.Mode, world.Home && start.homes[world.Mode]) {
 			return false
 		}
 	}
@@ -150,7 +140,7 @@ func validArchivedWorldProgress(world accountWorldExport, characters []string) b
 	}
 	points := make(map[[2]string]bool, len(world.RevivalVisits))
 	mapCounts := make(map[string]int)
-	var last worldBeaconVisit
+	var last scene.BeaconVisit
 	for _, point := range world.RevivalVisits {
 		key := [2]string{point.Map, point.Point}
 		mapCounts[point.Map]++
@@ -192,22 +182,22 @@ func validArchivedWorldProgress(world accountWorldExport, characters []string) b
 		}
 		mechanisms[key] = true
 	}
-	return validGuardRefreshes(world.GuardRefreshes, "", time.Time{})
+	return exploration.ValidGuardRefreshes(world.GuardRefreshes, "", time.Time{})
 }
 
 func restoreAccountWorlds(ctx context.Context, tx *sql.Tx, account string, archive accountPlayerSaveExport, mapping map[string]string) (string, map[string]string, error) {
 	var active string
-	quests := make(map[string]string)
+	questWorlds := make(map[string]string)
 	for _, previous := range archive.Worlds {
 		var saved worlds.Snapshot
 		var err error
 		if previous.Home {
-			saved, err = openHomeWorldTx(ctx, tx, account, previous.Mode)
+			saved, err = home.OpenWorldTx(ctx, tx, account, previous.Mode)
 			if err == nil {
 				saved, err = worlds.LockPersonalTx(ctx, tx, saved.ID)
 			}
 		} else if previous.Quest == "" {
-			saved, err = unlockMainWorld(ctx, tx, account, previous.Mode, previous.SafePosition)
+			saved, err = scene.UnlockMainWorldTx(ctx, tx, account, previous.Mode, previous.SafePosition)
 			if err == nil {
 				saved, err = worlds.LockPersonalTx(ctx, tx, saved.ID)
 			}
@@ -220,7 +210,7 @@ func restoreAccountWorlds(ctx context.Context, tx *sql.Tx, account string, archi
 		if err != nil {
 			return "", nil, worlds.StateError(err)
 		}
-		mechanismsChanged, err := restoreMechanismsTx(ctx, tx, saved, previous.Mechanisms)
+		mechanismsChanged, err := exploration.RestoreMechanismsTx(ctx, tx, saved, previous.Mechanisms)
 		if err != nil {
 			return "", nil, err
 		}
@@ -236,21 +226,21 @@ func restoreAccountWorlds(ctx context.Context, tx *sql.Tx, account string, archi
 			active = saved.ID
 		}
 		if previous.Quest != "" {
-			quests[previous.Quest] = saved.ID
+			questWorlds[previous.Quest] = saved.ID
 		}
 	}
-	old, err := readQuestCursors(ctx, tx, account)
+	old, err := quests.ReadCursors(ctx, tx, account)
 	if err != nil {
 		return "", nil, err
 	}
 	for _, cursor := range old {
-		if cursor.WorldID != "" && cursor.WorldID != quests[cursor.Key] {
+		if cursor.WorldID != "" && cursor.WorldID != questWorlds[cursor.Key] {
 			if err := retireQuestWorld(ctx, tx, account, cursor); err != nil {
 				return "", nil, err
 			}
 		}
 	}
-	return active, quests, nil
+	return active, questWorlds, nil
 }
 
 func restoreArchivedWorldProgress(ctx context.Context, tx *sql.Tx, account, world string, previous accountWorldExport, mapping map[string]string) error {
@@ -258,18 +248,18 @@ func restoreArchivedWorldProgress(ctx context.Context, tx *sql.Tx, account, worl
 		if err := restoreMapVisitPolicies(ctx, tx, world, account, previous.MapVisits); err != nil {
 			return err
 		}
-		if err := restoreHomeFurniture(ctx, tx, world, previous.Furniture); err != nil {
+		if err := home.ImportTx(ctx, tx, world, previous.Furniture); err != nil {
 			return err
 		}
 	} else if previous.Quest == "" {
 		if _, err := admission.SetVisitPolicyTx(ctx, tx, world, account, previous.VisitPolicy); err != nil {
 			return err
 		}
-		if err := writeWorldSafePoint(ctx, tx, world, account, previous.SafeMap, previous.SafePosition); err != nil {
+		if err := scene.WriteSafePointTx(ctx, tx, world, account, previous.SafeMap, previous.SafePosition); err != nil {
 			return err
 		}
 		for _, point := range previous.RevivalVisits {
-			if err := upsertWorldBeacon(ctx, tx, world, account, point); err != nil {
+			if err := scene.RecordBeaconUseTx(ctx, tx, world, account, point); err != nil {
 				return err
 			}
 		}
@@ -283,17 +273,10 @@ func restoreArchivedWorldProgress(ctx context.Context, tx *sql.Tx, account, worl
 			return err
 		}
 	}
-	for _, node := range previous.Collections {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO exploration_collection_states AS site
-			(world_id,map_key,node_key,generation,available_at) VALUES ($1,$2,$3,$4,$5)
-			ON CONFLICT (world_id,map_key,node_key) DO UPDATE SET generation=EXCLUDED.generation, available_at=EXCLUDED.available_at
-			WHERE site.available_at IS NOT NULL AND EXCLUDED.available_at IS NOT NULL
-			  AND (site.generation,site.available_at) < (EXCLUDED.generation,EXCLUDED.available_at)`,
-			world, node.Map, node.Node, node.Generation, node.AvailableAt); err != nil {
-			return err
-		}
+	if err := exploration.ImportCollectionsTx(ctx, tx, world, previous.Collections); err != nil {
+		return err
 	}
-	return writeGuardRefreshes(ctx, tx, world, previous.GuardRefreshes)
+	return exploration.RecordGuardRefreshesTx(ctx, tx, world, previous.GuardRefreshes)
 }
 
 func restoreMapVisitPolicies(ctx context.Context, tx *sql.Tx, world, account string, saved map[string]worlds.VisitPolicy) error {

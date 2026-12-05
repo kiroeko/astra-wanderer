@@ -11,6 +11,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/formations"
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
@@ -141,7 +142,7 @@ func (s *Service) checkCampaignFormation(ctx context.Context, tx *sql.Tx, accoun
 		return formations.ErrEmpty
 	}
 	if !slices.Contains(formation.Characters, protagonist) {
-		cursors, err := readQuestCursors(ctx, tx, account)
+		cursors, err := quests.ReadCursors(ctx, tx, account)
 		if err != nil {
 			return err
 		}

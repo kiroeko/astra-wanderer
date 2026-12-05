@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
 	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -109,14 +110,14 @@ func TestPostgresDungeonChoosesOneRunLineupAndKeepsLockedTrial(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lineup := &DungeonLineup{Slots: 3, LockedSlots: []string{"", "guide"}, Trials: []DungeonTrial{
+	lineup := &dungeons.Lineup{Slots: 3, LockedSlots: []string{"", "guide"}, Trials: []dungeons.Trial{
 		{Key: "guide", Template: owner.Template, Profile: json.RawMessage(`{"attributes":{"attack_damage":87}}`)},
 		{Key: "visitor", Template: owner.Template, Profile: json.RawMessage(`{}`)},
 	}}
-	if err := lineup.validate(s.templates, s.layouts["forest-trial"]); err != nil {
+	if err := lineup.Validate(s.templates, s.layouts["forest-trial"]); err != nil {
 		t.Fatal(err)
 	}
-	activity := Activity{Key: "forest-trial", ActivityRule: ActivityRule{Dungeon: &DungeonRule{Lineup: lineup}}}
+	activity := Activity{Key: "forest-trial", ActivityRule: ActivityRule{Dungeon: &dungeons.Rule{Lineup: lineup}}}
 	check := func(choice *DungeonSelection, active string, members ...string) {
 		t.Helper()
 		result, err := s.resolveDungeonFormation(ctx, store.DB(), activity, owner.AccountID, choice)

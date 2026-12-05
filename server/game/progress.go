@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/roles"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
@@ -12,21 +13,21 @@ import (
 )
 
 func CharacterLevel(character characters.Profile) int {
-	saved, err := readGrowthSave(character)
+	saved, err := roles.Read(character)
 	if err != nil {
 		return 1
 	}
-	return saved.level()
+	return saved.CurrentLevel()
 }
 
-func PersonalPositionAdmission(templates TemplateCatalog, growth GrowthRules) func(characters.Profile, *worlds.PersonalPosition) ([]byte, error) {
+func PersonalPositionAdmission(templates roles.TemplateCatalog, growth GrowthRules) func(characters.Profile, *worlds.PersonalPosition) ([]byte, error) {
 	return func(character characters.Profile, point *worlds.PersonalPosition) ([]byte, error) {
 		return characterAdmission(character, templates, growth, "", point)
 	}
 }
 
-func characterAdmission(character characters.Profile, templates TemplateCatalog, growth GrowthRules, mapID string, spawn *netcode.SpatialPosition) ([]byte, error) {
-	saved, err := readGrowthSave(character)
+func characterAdmission(character characters.Profile, templates roles.TemplateCatalog, growth GrowthRules, mapID string, spawn *netcode.SpatialPosition) ([]byte, error) {
+	saved, err := roles.Read(character)
 	if err != nil {
 		return nil, errors.Join(postgres.ErrInvalid, err)
 	}
@@ -36,8 +37,8 @@ func characterAdmission(character characters.Profile, templates TemplateCatalog,
 	return encodeCharacterAdmission(character, templates, growth, saved, mapID, spawn)
 }
 
-func encodeCharacterAdmission(character characters.Profile, templates TemplateCatalog, growth GrowthRules, saved growthSave, mapID string, spawn *netcode.SpatialPosition) ([]byte, error) {
-	spec, _ := templates.lookup(character.Template)
+func encodeCharacterAdmission(character characters.Profile, templates roles.TemplateCatalog, growth GrowthRules, saved roles.Save, mapID string, spawn *netcode.SpatialPosition) ([]byte, error) {
+	spec, _ := templates.Lookup(character.Template)
 	profile, err := growth.profile(saved, spec)
 	if err != nil {
 		return nil, err
@@ -59,7 +60,7 @@ func encodeCharacterAdmission(character characters.Profile, templates TemplateCa
 // PositionProgress adapts a persistent character profile to a named map.
 // The arena, for example, restores position and base attributes while the
 // simulation owns current health, timed buffs and attack cooldowns.
-func PositionProgress(mapID string, templates TemplateCatalog, growth GrowthRules) (func(characters.Profile) ([]byte, error), func(characters.Profile, netcode.ActorState) (json.RawMessage, error)) {
+func PositionProgress(mapID string, templates roles.TemplateCatalog, growth GrowthRules) (func(characters.Profile) ([]byte, error), func(characters.Profile, netcode.ActorState) (json.RawMessage, error)) {
 	admission := func(character characters.Profile) ([]byte, error) {
 		return characterAdmission(character, templates, growth, mapID, nil)
 	}

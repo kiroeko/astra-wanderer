@@ -11,6 +11,9 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/objectives"
 	"github.com/kiroeko/astra-wanderer/server/game/profile"
+	"github.com/kiroeko/astra-wanderer/server/game/progression"
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
+	"github.com/kiroeko/astra-wanderer/server/game/roles"
 	"github.com/kiroeko/astra-wanderer/server/game/shop"
 	"github.com/kiroeko/astra-wanderer/server/game/stamina"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -106,10 +109,10 @@ type Service struct {
 	ActivityRooms      ActivityRooms
 	layouts            map[string]*exploration.Layout
 	growth             GrowthRules
-	templates          TemplateCatalog
-	quests             questCatalog
+	templates          roles.TemplateCatalog
+	quests             quests.Catalog
 	objectives         objectives.Catalog
-	progression        PlayerProgressRules
+	progression        progression.Rules
 	stamina            stamina.Rules
 	profiles           profile.Rules
 	shop               shop.Catalog
@@ -138,7 +141,7 @@ type Service struct {
 // NewService receives validated authored layouts from the release catalog.
 // The simulation and the gameplay service treat those compiled maps as immutable.
 func NewService(store GameplayPersistence, configs GameplayConfigs, layouts map[string]*exploration.Layout,
-	growth GrowthRules, templates TemplateCatalog, start PlayerStart) *Service {
+	growth GrowthRules, templates roles.TemplateCatalog, start PlayerStart) *Service {
 	return &Service{Store: store, Configs: configs, layouts: layouts, growth: growth, templates: templates,
 		quests: start.quests, objectives: start.objectives, progression: start.progression, stamina: start.stamina, profiles: start.profiles, shop: start.shop,
 		worldPolicies: start.worldPolicies, startingWorld: start.mode, questHost: rand.Text()}

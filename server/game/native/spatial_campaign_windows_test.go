@@ -18,6 +18,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/formations"
+	"github.com/kiroeko/astra-wanderer/server/game/progression"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
@@ -144,7 +145,7 @@ func TestPostgresSpatialCampaignTravelFormationAndBeacon(t *testing.T) {
 	moveDungeonSpatial(t, ctx, link, conn, welcome, 3, mechanism)
 
 	world := "/v1/personal-worlds/" + worldID
-	giveFixtureVisitAccess(t, ctx, store, game.DefaultPlayerProgressRules().ExperienceThresholds[4], owner.session.ID, guest.session.ID)
+	giveFixtureVisitAccess(t, ctx, store, progression.DefaultRules().ExperienceThresholds[4], owner.session.ID, guest.session.ID)
 	var guestEntry gameEntry
 	fixture.call(t, http.MethodPost, "/v1/player-save/continue", guest.session.AccessToken, struct{}{}, &guestEntry, http.StatusOK)
 	joinCampaignFixture(t, ctx, client, guestEntry.Grant, nil)
@@ -168,7 +169,7 @@ func TestPostgresSpatialCampaignTravelFormationAndBeacon(t *testing.T) {
 	if actor := controlledFixtureActor(blocked); actor == nil || actor.X != mechanism.X || actor.Y != mechanism.Y {
 		t.Fatal("the guest moved through the closed shared mechanism")
 	}
-	var opened game.WorldObjectReceipt
+	var opened exploration.MechanismReceipt
 	fixture.call(t, http.MethodPost, base+"/world-objects/bridge-gate", token, ownerInput, &opened, http.StatusOK, "open-bridge")
 	if !opened.Active || opened.WorldID != worldID || opened.Revision < 2 {
 		t.Fatalf("wrong shared mechanism receipt: %+v", opened)

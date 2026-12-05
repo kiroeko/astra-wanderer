@@ -13,6 +13,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/objectives"
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
@@ -37,13 +38,13 @@ func TestPostgresStableDefeatAndPassiveObjectives(t *testing.T) {
 	layout.Drop = nil // Authored combat objectives must work in reward-free encounters.
 	spawn, otherSpawn := layout.GuardSpawnKeys[0], layout.GuardSpawnKeys[1]
 	s.layouts[layout.Key] = &layout
-	side := QuestDefinition{Key: "scoped-patrol", Kind: "side", Name: "Targeted patrol",
-		Steps: []QuestStep{{Key: "guards", Text: "Defeat a specific guard", Mode: layout.Key, Defeats: 2, GuardSpawns: []string{spawn}}}}
-	puzzle := QuestDefinition{Key: "scoped-puzzle", Kind: "side", Name: "Targeted puzzle",
-		Steps: []QuestStep{{Key: "mechanisms", Text: "Activate both mechanisms", Mode: layout.Key,
+	side := quests.Definition{Key: "scoped-patrol", Kind: "side", Name: "Targeted patrol",
+		Steps: []quests.Step{{Key: "guards", Text: "Defeat a specific guard", Mode: layout.Key, Defeats: 2, GuardSpawns: []string{spawn}}}}
+	puzzle := quests.Definition{Key: "scoped-puzzle", Kind: "side", Name: "Targeted puzzle",
+		Steps: []quests.Step{{Key: "mechanisms", Text: "Activate both mechanisms", Mode: layout.Key,
 			WorldObjects: []string{"survey-beacon", "ruins-gate-switch"}}}}
 	start := PlayerStart{mode: layout.Key, position: netcode.SpatialPosition{X: save.Position.X, Z: save.Position.Z}}
-	start, err = start.WithQuests(append(cloneQuests(s.quests), side, puzzle), s.layouts)
+	start, err = start.WithQuests(append(quests.Clone(s.quests), side, puzzle), s.layouts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,13 +70,13 @@ func TestPostgresStableDefeatAndPassiveObjectives(t *testing.T) {
 		}
 	}
 	commit(func(tx *sql.Tx) error {
-		if err := acceptQuest(ctx, tx, owner.AccountID, side); err != nil {
+		if err := quests.AcceptTx(ctx, tx, owner.AccountID, side); err != nil {
 			return err
 		}
-		if err := acceptQuest(ctx, tx, guest.AccountID, side); err != nil {
+		if err := quests.AcceptTx(ctx, tx, guest.AccountID, side); err != nil {
 			return err
 		}
-		return setQuestParticipation(ctx, tx, owner.AccountID, side.Key, true)
+		return quests.ParticipateTx(ctx, tx, owner.AccountID, side.Key, true)
 	})
 	const room, kind = "objective-room", 4
 	source := directory.PersonalResultSource{World: save.WorldID, Room: room, Host: "testhost", Mode: layout.Key}
@@ -105,7 +106,7 @@ func TestPostgresStableDefeatAndPassiveObjectives(t *testing.T) {
 	deliver(4, 0, time.Now(), 1, 3)          // Several contributors on the same account give one count.
 	member := RoomObservation{ID: room, WorldID: save.WorldID, Owner: owner.AccountID, Mode: layout.Key, Personal: true, HasActor: true,
 		Actor: combat.WithView(netcode.ActorState{X: save.Position.X, Z: save.Position.Z}, &combat.View{Health: 200})}
-	story, _ := s.quests.find("npc-test")
+	story, _ := s.quests.Find("npc-test")
 	action := func(step string, op questAction) {
 		t.Helper()
 		commit(func(tx *sql.Tx) error {
@@ -132,10 +133,10 @@ func TestPostgresStableDefeatAndPassiveObjectives(t *testing.T) {
 		})
 	}
 	commit(func(tx *sql.Tx) error {
-		if err := acceptQuest(ctx, tx, owner.AccountID, puzzle); err != nil {
+		if err := quests.AcceptTx(ctx, tx, owner.AccountID, puzzle); err != nil {
 			return err
 		}
-		return setQuestParticipation(ctx, tx, owner.AccountID, puzzle.Key, true)
+		return quests.ParticipateTx(ctx, tx, owner.AccountID, puzzle.Key, true)
 	})
 	worldRoom := &receiptWorld{store: store, id: save.WorldID, member: member}
 	s.PersonalWorld = worldRoom
@@ -155,7 +156,7 @@ func TestPostgresStableDefeatAndPassiveObjectives(t *testing.T) {
 	}
 	finishPuzzle := func(expected error) {
 		t.Helper()
-		_, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (QuestView, error) {
+		_, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (quests.View, error) {
 			attempt := questAttemptForTest(t, ctx, tx, owner.AccountID, puzzle.Key)
 			view, _, err := s.changeRoomQuestTx(ctx, tx, owner.AccountID, "mechanisms", completeQuestStep, member, puzzle, "", attempt)
 			return view, err
@@ -172,7 +173,7 @@ func TestPostgresStableDefeatAndPassiveObjectives(t *testing.T) {
 		account string
 		count   int
 	}{{owner.AccountID, 1}, {guest.AccountID, 0}} {
-		cursors, err := readQuestCursors(ctx, store.DB(), sample.account)
+		cursors, err := quests.ReadCursors(ctx, store.DB(), sample.account)
 		if err != nil || cursors[side.Key].Count != sample.count {
 			t.Fatalf("incorrect target, entry, replay or pause credit: %v instead of %d (%v)", cursors[side.Key], sample.count, err)
 		}

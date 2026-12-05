@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/scene"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
@@ -129,10 +130,10 @@ func TestPostgresReleasedVisitReturnsHomeWhenTargetCloses(t *testing.T) {
 	ctx := t.Context()
 	finishFixtureTutorial(t, store, guest.AccountID)
 	session := fixtureGameSession(t, store, guest.AccountID)
-	origin := visitOrigin{World: own.WorldID, QuestLanding: QuestLanding{Mode: own.WorldMode, Position: own.Position}}
+	origin := scene.VisitOrigin{World: own.WorldID, Landing: scene.Landing{Mode: own.WorldMode, Position: own.Position}}
 	rawOrigin, _ := json.Marshal(origin)
 	rawSource, _ := json.Marshal(admission.WorldSeat{World: previous.WorldID, Owner: outside.AccountID, Room: "lost-source"})
-	rawTarget, _ := json.Marshal(QuestLanding{Mode: destination.WorldMode, Position: destination.Position})
+	rawTarget, _ := json.Marshal(scene.Landing{Mode: destination.WorldMode, Position: destination.Position})
 	if _, err := store.DB().ExecContext(ctx, `UPDATE player_saves SET visit_origin=$2::jsonb,away=TRUE WHERE account_id=$1`,
 		guest.AccountID, rawOrigin); err != nil {
 		t.Fatal(err)
@@ -164,10 +165,10 @@ func TestPostgresReleasedVisitReturnsHomeWhenTargetCloses(t *testing.T) {
 	if calls != 2 {
 		t.Fatalf("repeated operation allocated an extra seat: %d calls including the failure", calls)
 	}
-	resumed, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (worldVisitMove, error) {
+	resumed, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (scene.VisitMove, error) {
 		return s.stageWorldVisitTx(ctx, tx, session.Identity, destination.WorldID, false)
 	})
-	if err != nil || resumed.id != moveID || resumed.grant == nil || resumed.grant.Room.WorldID != own.WorldID {
+	if err != nil || resumed.ID != moveID || resumed.Grant == nil || resumed.Grant.Room.WorldID != own.WorldID {
 		t.Fatalf("retrying the original destination lost its safe return: %+v (%v)", resumed, err)
 	}
 	current, err := readPlayerSave(ctx, store.DB(), guest.AccountID)

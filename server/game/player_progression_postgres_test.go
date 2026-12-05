@@ -13,6 +13,8 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/formations"
+	"github.com/kiroeko/astra-wanderer/server/game/quests"
+	"github.com/kiroeko/astra-wanderer/server/game/roles"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -25,7 +27,7 @@ import (
 func progressionFixture(t *testing.T, store *backend.Store) (*Service, characters.Profile, PlayerSave) {
 	t.Helper()
 	ctx := t.Context()
-	templates, err := NewTemplateCatalog([]TemplateSpec{{Key: "starter", Name: "Hero", Initial: json.RawMessage(`{"level":1}`)}})
+	templates, err := roles.NewTemplateCatalog([]roles.TemplateSpec{{Key: "starter", Name: "Hero", Initial: json.RawMessage(`{"level":1}`)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,13 +48,13 @@ func progressionFixture(t *testing.T, store *backend.Store) (*Service, character
 	if err != nil {
 		t.Fatal(err)
 	}
-	definitions := append(cloneQuests(start.quests), QuestDefinition{Key: "npc-test", Name: "NPC test", Kind: "main",
-		Entry: &QuestEntry{Trigger: questEnterInteract, Location: &QuestEntryLocation{Mode: "expedition",
+	definitions := append(quests.Clone(start.quests), quests.Definition{Key: "npc-test", Name: "NPC test", Kind: "main",
+		Entry: &quests.Entry{Trigger: quests.EnterInteract, Location: &quests.EntryLocation{Mode: "expedition",
 			Position: start.position, Radius: 450, Interaction: "npc-start"}},
-		Steps: []QuestStep{{Key: "first", Text: "First line", Mode: "expedition", Scene: "npc", Dialogue: "first"},
+		Steps: []quests.Step{{Key: "first", Text: "First line", Mode: "expedition", Scene: "npc", Dialogue: "first"},
 			{Key: "second", Text: "Second line", Mode: "expedition", Scene: "npc", Dialogue: "second"}}},
-		QuestDefinition{Key: "private-test", Name: "Private test", Kind: "side", Abandonable: true, RoomVariant: "skyway",
-			Steps: []QuestStep{{Key: "line", Text: "Private line", Mode: "skyway", Scene: "private", Dialogue: "line"}}})
+		quests.Definition{Key: "private-test", Name: "Private test", Kind: "side", Abandonable: true, RoomVariant: "skyway",
+			Steps: []quests.Step{{Key: "line", Text: "Private line", Mode: "skyway", Scene: "private", Dialogue: "line"}}})
 	start, err = start.WithQuests(definitions, byKey)
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +88,7 @@ func finishFixtureTutorial(t *testing.T, store *backend.Store, account string) {
 			WHERE account_id=$1 AND quest_key='first-steps'`, account); err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, closeMainQuestRun(ctx, tx, account, "first-steps")
+		return struct{}{}, quests.CloseMainRunTx(ctx, tx, account, "first-steps")
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -101,10 +103,10 @@ func TestPostgresQuestNodesAndDefeatsSurviveReentry(t *testing.T) {
 	observation := RoomObservation{ID: "home", WorldID: save.WorldID, Mode: save.WorldMode, Personal: true, Actor: actor, HasActor: true}
 	action := func(quest, step string, op questAction, expected error) {
 		t.Helper()
-		definition, _ := s.quests.find(quest)
+		definition, _ := s.quests.Find(quest)
 		_, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
 			var interaction string
-			if op == enterQuest && definition.entryTrigger() == questEnterInteract {
+			if op == enterQuest && definition.EntryTrigger() == quests.EnterInteract {
 				interaction = definition.Entry.Location.Interaction
 			}
 			attempt := questAttemptForTest(t, ctx, tx, profile.AccountID, quest)
@@ -144,9 +146,9 @@ func TestPostgresQuestNodesAndDefeatsSurviveReentry(t *testing.T) {
 	}
 	accept := func(key string) {
 		t.Helper()
-		definition, _ := s.quests.find(key)
+		definition, _ := s.quests.Find(key)
 		_, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
-			return struct{}{}, acceptQuest(ctx, tx, profile.AccountID, definition)
+			return struct{}{}, quests.AcceptTx(ctx, tx, profile.AccountID, definition)
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -161,7 +163,7 @@ func TestPostgresQuestNodesAndDefeatsSurviveReentry(t *testing.T) {
 	countDefeat := func(tick netcode.Tick, occurredAt time.Time) {
 		t.Helper()
 		_, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
-			return struct{}{}, s.quests.recordDefeats(ctx, tx, exploration.GuardRewards{Room: "home", MapKey: save.WorldMode,
+			return struct{}{}, s.quests.RecordDefeatsTx(ctx, tx, exploration.GuardRewards{Room: "home", MapKey: save.WorldMode,
 				Epoch: 1, Tick: tick, OccurredAt: occurredAt, Defeats: []exploration.GuardDefeat{{Contributors: []string{profile.ID}, Guard: 20}}})
 		})
 		if err != nil {
@@ -187,12 +189,12 @@ func TestPostgresQuestNodesAndDefeatsSurviveReentry(t *testing.T) {
 	}
 	duringMain := time.Now().UTC()
 	countDefeat(20, duringMain)
-	cursors, err := readQuestCursors(ctx, store.DB(), profile.AccountID)
+	cursors, err := quests.ReadCursors(ctx, store.DB(), profile.AccountID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	patrol, _ := s.quests.find("local-patrol")
-	view, err := s.quests.view(patrol, cursors)
+	patrol, _ := s.quests.Find("local-patrol")
+	view, err := s.quests.View(patrol, cursors)
 	if err != nil || view.Status != "paused" || view.Count != 6 {
 		t.Fatalf("the paused side quest changed or lost its progress: %+v %v", view, err)
 	}

@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/native"
+	"github.com/kiroeko/astra-wanderer/server/game/roles"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
@@ -20,7 +22,7 @@ import (
 // Catalog is the validated content shared by check-config and the live host.
 type Catalog struct {
 	configs      map[string]netcode.RoomConfig
-	templates    game.TemplateCatalog
+	templates    roles.TemplateCatalog
 	growth       game.GrowthRules
 	start        game.PlayerStart
 	layouts      map[string]*exploration.Layout
@@ -121,7 +123,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	if defaultActivities {
 		delete(activities, startMode)
 	}
-	questDungeons := make(map[string]*game.DungeonRule)
+	questDungeons := make(map[string]*dungeons.Rule)
 	questMaps := make(map[string]bool)
 	for _, quest := range start.Definition().Quests {
 		if quest.RoomVariant != "" {
@@ -184,7 +186,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 		}
 		if activity := activities[declaration.key]; activity.Dungeon != nil {
 			rule := activity.CloneDefinition().Dungeon
-			compiled, err := rule.Compile(declaration.layout, start, questLayouts, templates)
+			compiled, err := start.CompileDungeon(*rule, declaration.layout, questLayouts, templates)
 			if err != nil {
 				return nil, fmt.Errorf("gameplay.activities.%s.dungeon: %w", declaration.key, err)
 			}
@@ -356,7 +358,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 // RoomConfigs returns independent rate and capacity values for diagnostics.
 func (c *Catalog) RoomConfigs() map[string]netcode.RoomConfig { return maps.Clone(c.configs) }
 
-func (c *Catalog) Templates() game.TemplateCatalog { return c.templates }
+func (c *Catalog) Templates() roles.TemplateCatalog { return c.templates }
 
 func (c *Catalog) PlayerStart() game.PlayerStart { return c.start }
 
