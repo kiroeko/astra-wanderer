@@ -124,6 +124,7 @@ typedef struct AstraExpeditionCommand {
     AstraPlayerCommand input;
     uint32_t target; // Nonzero native NPC code carries a server-validated historical aim.
     int32_t player_view_x, player_view_z, target_view_x, target_view_z;
+    uint32_t move_percent;
 } AstraExpeditionCommand;
 
 typedef struct AstraExpeditionFrame {

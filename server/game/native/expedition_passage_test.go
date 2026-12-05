@@ -100,7 +100,8 @@ func TestExpeditionPassageKeepsChargedCooldownWithoutTransferringFlight(t *testi
 	}
 	residencyStep(t, source, sourceInput)
 	sourceInput.Seats = nil
-	sourceInput.Commands = []netcode.Command{{Actor: sourceActor, Kind: ExpeditionChargedBow, Sequence: 1, Payload: passageTestBow(source.revisions[0])}}
+	sourceInput.Commands = []netcode.Command{{Actor: sourceActor, Kind: ExpeditionChargedBow, Sequence: 1,
+		Payload: append(passageTestBow(source.revisions[0]), combat.ChargePress)}}
 	if !residencyStep(t, source, sourceInput).CommandApplied[0] {
 		t.Fatal("the source actor could not start charging")
 	}
@@ -115,6 +116,14 @@ func TestExpeditionPassageKeepsChargedCooldownWithoutTransferringFlight(t *testi
 	sourceInput.Commands = nil
 	for range source.TickRate() {
 		residencyStep(t, source, sourceInput)
+	}
+	if len(source.projectiles.flights) != 0 {
+		t.Fatal("the source released while the button was held")
+	}
+	sourceInput.Commands = []netcode.Command{{Actor: sourceActor, Kind: ExpeditionChargedBow, Sequence: 2,
+		Payload: append(passageTestBow(source.revisions[0]), combat.ChargeRelease)}}
+	if !residencyStep(t, source, sourceInput).CommandApplied[0] {
+		t.Fatal("the source could not release its held cast")
 	}
 	if len(source.projectiles.flights) != 1 {
 		t.Fatal("the source actor did not release its charge")
@@ -143,7 +152,7 @@ func TestExpeditionPassageKeepsChargedCooldownWithoutTransferringFlight(t *testi
 	arrival := residencyStep(t, destination, destinationInput)
 	view := combat.ReadView(residencyActor(t, arrival, targetActor))
 	if len(view.ProjectileSkills) != 2 || view.ProjectileSkills[1].Action != ExpeditionChargedBow ||
-		view.ProjectileSkills[1].ReadyTick != 251 || view.ProjectileSkills[1].ReleaseTick != 0 || len(destination.projectiles.flights) != 0 {
+		view.ProjectileSkills[1].ReadyTick != 251 || len(view.Charges) != 0 || len(destination.projectiles.flights) != 0 {
 		t.Fatalf("destination did not restore only the charged cooldown: %+v", view)
 	}
 	destinationInput.Seats = nil

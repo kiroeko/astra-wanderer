@@ -37,7 +37,7 @@ func ExpeditionActions(skills exploration.RangedSkills) []netcode.ActionRegistra
 	}
 	for _, action := range slices.Sorted(maps.Keys(skills)) {
 		actions = append(actions, netcode.ActionRegistration{Kind: action, Name: skills[action].Key,
-			PayloadBytes: []int{projectileCastBytes}, BufferTime: attackBufferTime})
+			PayloadBytes: actionPayloads(projectileCastBytes, skills[action].Hold), BufferTime: attackBufferTime})
 	}
 	return actions
 }

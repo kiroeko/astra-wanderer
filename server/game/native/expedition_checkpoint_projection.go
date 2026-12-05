@@ -265,15 +265,8 @@ type expeditionFlightImage struct {
 type expeditionSkillImage struct {
 	Seat   int
 	Action uint32
-	Ready  netcode.Tick           `json:",omitempty"`
-	Charge *expeditionChargeImage `json:",omitempty"`
-}
-
-type expeditionChargeImage struct {
-	Revision    uint32
-	Sequence    uint64
-	ReleaseTick netcode.Tick
-	Velocity    projectile.Point
+	Ready  netcode.Tick        `json:",omitempty"`
+	Charge *combat.ChargeState `json:",omitempty"`
 }
 
 func (p *expeditionProjectiles) checkpoint() expeditionProjectileImage {
@@ -289,8 +282,8 @@ func (p *expeditionProjectiles) checkpoint() expeditionProjectileImage {
 				continue
 			}
 			item := expeditionSkillImage{Seat: seat, Action: action, Ready: state.ready}
-			if charge := state.charge; charge.releaseTick != 0 {
-				item.Charge = &expeditionChargeImage{charge.revision, charge.sequence, charge.releaseTick, charge.velocity}
+			if state.charge.Started != 0 {
+				item.Charge = &state.charge
 			}
 			saved.Skills = append(saved.Skills, item)
 		}
@@ -319,9 +312,9 @@ func (e *expedition) restoreProjectiles(saved expeditionProjectileImage) error {
 		if !known || flight.ID <= previous || flight.ID > p.nextID ||
 			flight.Owner == 0 || flight.Owner >= ArenaNPC || shot.OwnerSeat == 0 || shot.OwnerSeat >= firstFormationActor ||
 			shot.Principal != "" && !keys.Valid(shot.Principal, 64) || !shot.Element.Valid() ||
-			shot.Damage < skill.Damage || shot.Damage > 1_000_000 || speed <= 0 || speed > int64(limit+2)*int64(limit+2) ||
+			shot.Damage <= 0 || shot.Damage > 1_000_000 || speed <= 0 || speed > int64(limit+2)*int64(limit+2) ||
 			shot.BasisTick == 0 || shot.BasisTick > e.tick || flight.ExpiresAt <= e.tick ||
-			flight.ExpiresAt-shot.BasisTick != skill.LifetimeTicks(e.rate) ||
+			!skill.HasLifetime(flight.ExpiresAt-shot.BasisTick, e.rate) ||
 			flight.Velocity == (projectile.Point{}) || cell != published || !e.ChunkExists(cell) ||
 			!e.layout.Bounds.Contains(position) || !e.layout.Bounds.Contains(origin) || !e.layout.Bounds.Contains(placement) {
 			return errors.New("invalid projectile in expedition checkpoint")
@@ -336,7 +329,6 @@ func (e *expedition) restoreProjectiles(saved expeditionProjectileImage) error {
 			sequence: shot.Sequence, basisTick: shot.BasisTick, origin: shot.Origin, published: shot.Published, action: shot.Action})
 		previous = flight.ID
 	}
-	pending := len(saved.Flights)
 	for _, item := range saved.Skills {
 		seat := item.Seat
 		if seat < 0 || seat >= len(e.players) || e.players[seat] == 0 || !p.canUse(item.Action, e.projectileGrants[seat]) ||
@@ -346,18 +338,14 @@ func (e *expedition) restoreProjectiles(saved expeditionProjectileImage) error {
 		}
 		state := projectileSkillState{ready: item.Ready}
 		if charge := item.Charge; charge != nil {
-			pending++
 			skill := p.skills[item.Action]
-			if charge.Revision != e.revisions[seat] || charge.ReleaseTick <= e.tick ||
-				charge.ReleaseTick-e.tick > skill.ChargeTicks(e.rate) || charge.Velocity == (projectile.Point{}) || item.Ready > e.tick {
+			_, hasAim := expeditionProjectileVelocity(e.rate, skill.Speed, charge.Aim[:8])
+			if skill.Hold == nil || charge.Started == 0 || charge.Started > e.tick || !hasAim || item.Ready > charge.Started {
 				return errors.New("invalid charge in expedition checkpoint")
 			}
-			state.charge = expeditionCharge{charge.Revision, charge.Sequence, charge.ReleaseTick, charge.Velocity}
+			state.charge = *charge
 		}
 		p.states[item.Action][seat] = state
-	}
-	if pending > p.skills.ProjectileCapacity(len(e.players)) {
-		return errors.New("expedition checkpoint exceeds pending projectile capacity")
 	}
 	return nil
 }

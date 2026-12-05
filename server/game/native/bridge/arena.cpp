@@ -12,7 +12,7 @@ static_assert(sizeof(AstraFighterView) == 56);
 static_assert(sizeof(AstraPlayerCommand) == 12);
 static_assert(sizeof(AstraPlayerProfile) == 28);
 static_assert(sizeof(AstraArenaFrame) == 376);
-static_assert(sizeof(AstraExpeditionCommand) == 32);
+static_assert(sizeof(AstraExpeditionCommand) == 36);
 static_assert(sizeof(AstraExpeditionFrame) == 12);
 static_assert(sizeof(AstraExpeditionNPC) == 64);
 static_assert(sizeof(AstraSafeZone) == 12);
@@ -147,7 +147,7 @@ int32_t copy_frame(const Arena& arena, AstraExpeditionFrame& frame, std::span<As
 } // namespace
 
 uint32_t astra_sim_abi_version() {
-    return 6;
+    return 7;
 }
 
 uint32_t astra_arena_attack_buff_type() {
@@ -533,6 +533,7 @@ int32_t astra_expedition_step_frame(void* handle, const AstraExpeditionCommand* 
             const bool buff = (command.input.actions & 2U) && fighter && fighter->health > 0;
             auto& input = inputs[i];
             input = {{command.input.x, command.input.z}, (command.input.actions & 1U) != 0, buff};
+            input.move_percent = command.move_percent == 0 ? 100 : std::min(command.move_percent, 100U);
             if (command.target != 0) {
                 input.historical_aim = MeleeAim{static_cast<Combatant>(command.target),
                     {command.player_view_x, command.player_view_z}, {command.target_view_x, command.target_view_z}};

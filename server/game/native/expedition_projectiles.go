@@ -22,7 +22,6 @@ const (
 	projectileCastBytes        = roundRevisionBytes + 8 // Revision followed by integer X/Z aim.
 	ExpeditionProjectileEvent  = 40
 	ExpeditionProjectileResult = 41
-	ExpeditionChargeCanceled   = 42
 	expeditionProjectileRadius = 180
 	projectileAimLimit         = 2_000_000
 	// Native combat applies the damage. The world still owns the cast identity.
@@ -44,14 +43,7 @@ type expeditionProjectile struct {
 
 type projectileSkillState struct {
 	ready  netcode.Tick
-	charge expeditionCharge
-}
-
-type expeditionCharge struct {
-	revision    uint32
-	sequence    uint64
-	releaseTick netcode.Tick
-	velocity    projectile.Point
+	charge combat.ChargeState
 }
 
 type expeditionProjectiles struct {
@@ -146,70 +138,63 @@ func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, app
 	}
 	p.flights = remaining
 
-	charging := 0
-	for _, action := range p.actions {
-		if p.skills[action].ChargeMS == 0 {
-			continue
-		}
-		for seat, state := range p.states[action] {
-			charge := state.charge
-			if charge.releaseTick == 0 {
-				continue
-			}
-			if e.revisions[seat] != charge.revision || e.fighters[seat].health <= 0 {
-				p.states[action][seat].charge = expeditionCharge{}
-				events = append(events, charge.canceled(e.players[seat]))
-				continue
-			}
-			if input.Tick >= charge.releaseTick {
-				p.states[action][seat].charge = expeditionCharge{}
-				changes = append(changes, p.launch(e, seat, charge.sequence, input.Tick, charge.velocity, action))
-			} else {
-				charging++
-			}
-		}
-	}
-
 	for index, command := range input.Commands {
 		skill, found := p.skills[command.Kind]
-		if !found || len(command.Payload) != projectileCastBytes {
+		if !found || len(command.Payload) != projectileCastBytes && (skill.Hold == nil || len(command.Payload) != projectileCastBytes+1) {
 			continue
 		}
 		seat := slices.Index(e.players, command.Actor)
 		if command.Actor == 0 || seat < 0 || e.fighters[seat].health <= 0 ||
 			binary.LittleEndian.Uint32(command.Payload) != e.revisions[seat] ||
-			!p.canUse(command.Kind, e.projectileGrants[seat]) ||
-			len(p.flights)+charging >= p.skills.ProjectileCapacity(len(e.players)) {
+			!p.canUse(command.Kind, e.projectileGrants[seat]) {
 			continue
 		}
-		velocity, valid := expeditionProjectileVelocity(e.rate, skill.Speed, command.Payload[roundRevisionBytes:])
+		aim := command.Payload[roundRevisionBytes:projectileCastBytes]
+		velocity, valid := expeditionProjectileVelocity(e.rate, skill.Speed, aim)
 		if !valid {
 			continue
 		}
 		state := &p.states[command.Kind][seat]
-		ready := state.ready
-		if state.charge.releaseTick != 0 {
-			ready = state.charge.releaseTick + skill.CooldownTicks(e.rate)
+		tier := 0
+		if len(command.Payload) == projectileCastBytes+1 {
+			phase := command.Payload[projectileCastBytes]
+			if phase == combat.ChargePress && input.Tick < state.ready {
+				continue
+			}
+			var accepted bool
+			tier, accepted = state.charge.Input(skill.Hold, input.Tick, e.rate, command.Sequence, phase, aim)
+			if !accepted {
+				continue
+			}
+			if phase != combat.ChargeRelease {
+				applied[index] = true
+				continue
+			}
+			velocity, _ = expeditionProjectileVelocity(e.rate, skill.Speed, state.charge.Aim[:8])
+			state.charge = combat.ChargeState{}
+		} else if state.charge.Started != 0 {
+			continue
 		}
-		if input.Tick < ready {
-			if command.CanDefer(input.Tick, ready) {
-				deferCombatCommand(deferred, len(input.Commands), index, ready)
+		if input.Tick < state.ready {
+			if len(command.Payload) == projectileCastBytes && command.CanDefer(input.Tick, state.ready) {
+				deferCombatCommand(deferred, len(input.Commands), index, state.ready)
 			}
 			continue
 		}
-		if skill.ChargeMS != 0 {
-			state.charge = expeditionCharge{revision: e.revisions[seat], sequence: command.Sequence,
-				releaseTick: input.Tick + skill.ChargeTicks(e.rate), velocity: velocity}
-			charging++
-		} else {
-			changes = append(changes, p.launch(e, seat, command.Sequence, input.Tick, velocity, command.Kind))
+		if len(p.flights) >= p.skills.ProjectileCapacity(len(e.players)) {
+			continue
 		}
+		wait, damage := chargedTiming(skill.Hold, tier, skill.CooldownMS, e.projectileDamage(seat, command.Kind))
+		changes = append(changes, p.launch(e, seat, command.Sequence, input.Tick, velocity, command.Kind, damage, tier > 0))
+		state.ready = input.Tick + combat.ChargeTicks(wait, e.rate)
 		applied[index] = true
 	}
 	return changes, events, damaged, nil
 }
 
-func (p *expeditionProjectiles) launch(e *expedition, seat int, sequence uint64, tick netcode.Tick, velocity projectile.Point, action uint32) netcode.RegionChange {
+func (p *expeditionProjectiles) launch(e *expedition, seat int, sequence uint64, tick netcode.Tick, velocity projectile.Point, action uint32,
+	damage int32, held bool,
+) netcode.RegionChange {
 	p.nextID++
 	fighter := e.fighters[seat]
 	position := projectile.Point{X: fighter.x, Z: fighter.z}
@@ -221,13 +206,12 @@ func (p *expeditionProjectiles) launch(e *expedition, seat int, sequence uint64,
 	}
 	arrow := expeditionProjectile{
 		Flight: projectile.Flight{ID: p.nextID, Owner: owner, Position: position, Velocity: velocity,
-			ExpiresAt: tick + skill.LifetimeTicks(e.rate)},
-		ownerSeat: ownerSeat, principal: e.projectilePrincipals[ownerSeat], damage: e.projectileDamage(seat, action),
+			ExpiresAt: tick + skill.LifetimeTicks(e.rate, held)},
+		ownerSeat: ownerSeat, principal: e.projectilePrincipals[ownerSeat], damage: damage,
 		element: e.elements[seat], sequence: sequence,
 		basisTick: tick, origin: position, published: position, action: action,
 	}
 	p.flights = append(p.flights, arrow)
-	p.states[action][seat].ready = tick + skill.CooldownTicks(e.rate)
 	return arrow.regionRecord()
 }
 
@@ -238,10 +222,29 @@ func (e *expedition) projectileOwnerPresent(shot expeditionProjectile) bool {
 	return shot.principal == "" && shot.Owner == shot.ownerSeat && slices.Contains(e.players, shot.Owner)
 }
 
-func (charge expeditionCharge) canceled(owner netcode.ActorID) netcode.WorldEvent {
-	command := netcode.Command{Actor: owner, Sequence: charge.sequence}
-	return netcode.WorldEvent{Kind: ExpeditionChargeCanceled, Origin: command.PredictionOrigin(0),
-		Recipients: &netcode.EventRecipients{Only: []netcode.ActorID{owner}}}
+func (e *expedition) cancelPlanarCharges(index int, force bool, events *[]netcode.WorldEvent) {
+	body := e.players[index]
+	for _, action := range e.projectiles.actions {
+		state := &e.projectiles.states[action][index]
+		hold := state.charge
+		if hold.Started != 0 && (force || hold.Interrupted(e.projectiles.skills[action].Hold, e.tick, e.rate, e.fighters[index].health, false)) {
+			state.charge = combat.ChargeState{}
+			*events = append(*events, hold.Canceled(body, body, action))
+		}
+	}
+}
+
+func (e *expedition) planarChargeMovement(seat int) uint32 {
+	move := uint32(100)
+	for _, action := range e.projectiles.actions {
+		rules, state := e.projectiles.skills[action].Hold, e.projectiles.states[action][seat]
+		if state.charge.Started != 0 {
+			if tier, _ := state.charge.Tier(rules, e.tick, e.rate); tier != 0 {
+				move = min(move, rules.Movement())
+			}
+		}
+	}
+	return move
 }
 
 func expeditionProjectileVelocity(rate uint32, speed int32, packed []byte) (projectile.Point, bool) {

@@ -46,6 +46,8 @@ func (w *spatialExpedition) applySpatialSignals(input netcode.TickInput) []netco
 		switch signal.Name {
 		case combat.GrowthSignal:
 			results[i] = w.updateSpatialGrowth(signal.Payload)
+		case combat.ChargeResistanceSignal:
+			results[i].Rejected = !w.updateChargeResistance(signal.Payload)
 		case combat.ActivitySignal:
 			results[i].Rejected = !w.updateSpatialActivity(signal.Payload)
 		case exploration.WorldRankSignal:
@@ -188,5 +190,6 @@ func (w *spatialExpedition) strikeSpatialGuards(frame *netcode.Frame) {
 		w.state.GuardReady[id] = w.state.Tick + w.residencyTicks(tuning.CooldownMS)
 		frame.Events = append(frame.Events, netcode.WorldEvent{Kind: ArenaHitEvent, Source: spatialGuardBase + netcode.ActorID(id),
 			Target: target.body.Actor, Value: damage})
+		w.interruptSpatialCharges(target.accountSeat, target.body, false, frame)
 	}
 }

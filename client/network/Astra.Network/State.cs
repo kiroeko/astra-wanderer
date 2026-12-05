@@ -22,7 +22,8 @@ public readonly record struct ActorStatus(uint Id, ulong ExpiresAtTick)
 }
 
 /// <summary>A projectile skill available to the actor, with its authoritative activation and cooldown timing.</summary>
-public readonly record struct ProjectileSkillState(uint Action, ulong ReadyTick, ulong ReleaseTick, int Damage);
+public readonly record struct ProjectileSkillState(uint Action, ulong ReadyTick, int Damage);
+public readonly record struct HeldChargeState(uint Action, ulong StartedTick, uint Tier, ulong NextTierTick, uint MovePercent);
 
 public readonly record struct ActorState(
     uint Id,
@@ -42,6 +43,7 @@ public readonly record struct ActorState(
     public uint AttackWindupTicks { get; init; }
     public int RangedDamageBonus { get; init; }
     public ReadOnlyMemory<ProjectileSkillState> ProjectileSkills { get; init; }
+    public ReadOnlyMemory<HeldChargeState> Charges { get; init; }
     public string? CharacterId { get; init; }
     public string? CharacterTemplate { get; init; }
     public bool Withdrawing { get; init; }
@@ -75,6 +77,20 @@ public readonly record struct ActorState(
             }
         }
         skill = default;
+        return false;
+    }
+
+    public bool TryGetCharge(uint action, out HeldChargeState charge)
+    {
+        foreach (var state in Charges.Span)
+        {
+            if (state.Action == action)
+            {
+                charge = state;
+                return true;
+            }
+        }
+        charge = default;
         return false;
     }
 
@@ -219,6 +235,7 @@ internal sealed class SnapshotFrame(ulong tick, ActorState[] actors)
                 AttackRange = fighter.AttackRange, AttackWindupTicks = fighter.AttackWindupTicks,
                 RangedDamageBonus = fighter.RangedDamageBonus,
                 ProjectileSkills = ReadProjectileSkills(fighter),
+                Charges = ReadCharges(fighter, snapshot.Tick),
                 CharacterId = fighter.CharacterId.Length == 0 ? null : fighter.CharacterId,
                 CharacterTemplate = fighter.CharacterTemplate.Length == 0 ? null : fighter.CharacterTemplate,
                 Withdrawing = fighter.Withdrawing,
@@ -240,13 +257,31 @@ internal sealed class SnapshotFrame(ulong tick, ActorState[] actors)
         for (var index = 0; index < skills.Length; index++)
         {
             var skill = view.ProjectileSkills[index];
-            if (skill.Action <= previous || skill.ReadyTick >= (1UL << 52) || skill.ReleaseTick >= (1UL << 52) ||
+            if (skill.Action <= previous || skill.ReadyTick >= (1UL << 52) ||
                 skill.Damage is < 1 or > 1_000_000)
                 throw new InvalidDataException("Invalid or unordered projectile skill state.");
             previous = skill.Action;
-            skills[index] = new(skill.Action, skill.ReadyTick, skill.ReleaseTick, skill.Damage);
+            skills[index] = new(skill.Action, skill.ReadyTick, skill.Damage);
         }
         return skills;
+    }
+
+    private static ReadOnlyMemory<HeldChargeState> ReadCharges(Gameplay.View view, ulong tick)
+    {
+        if (view.Charges.Count == 0)
+            return default;
+        var charges = new HeldChargeState[view.Charges.Count];
+        uint previous = 0;
+        for (var index = 0; index < charges.Length; index++)
+        {
+            var hold = view.Charges[index];
+            if (hold.Action <= previous || hold.StartedTick == 0 || hold.StartedTick > tick || hold.Tier > 8 ||
+                hold.NextTierTick != 0 && hold.NextTierTick <= tick || hold.MovePercent is 0 or > 100)
+                throw new InvalidDataException("Invalid or unordered charge state.");
+            previous = hold.Action;
+            charges[index] = new(hold.Action, hold.StartedTick, hold.Tier, hold.NextTierTick, hold.MovePercent);
+        }
+        return charges;
     }
 
     private static ReadOnlyMemory<ActorStatus> ReadStatuses(Actor actor, ulong tick)

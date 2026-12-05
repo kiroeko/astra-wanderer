@@ -23,7 +23,7 @@ public sealed record BackendSceneIndex(string Revision, BackendTerrainPolicy Ter
 public sealed record BackendSpatialBody(int Radius, int Height);
 public sealed record BackendSpatialVault(SceneBox Volume, ScenePoint Key, ScenePoint Chest);
 public sealed record BackendSpatialMap(string Scenes, SceneBox Bounds, ScenePoint Camp, BackendSpatialBody Body,
-    uint PrimaryAttack, BackendSpatialVault[]? Vaults);
+    uint PrimaryAttack, BackendSpatialVault[]? Vaults, uint[]? ChargeActions = null);
 
 /// <summary>Indexed scene bounds. Each query borrows a result buffer until the next query.</summary>
 public sealed class SpatialOctree : IDisposable

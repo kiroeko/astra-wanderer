@@ -203,25 +203,37 @@ func checkExpeditionArrowCorridor(t *testing.T, lib *Library, sockets *gns.Libra
 		t.Fatalf("an ungranted player queued a charged shot: %v", observer.receipt)
 	}
 	packed := expeditionArrowPayload(shooter.MotionRevision, projectile.Point{X: 1})
-	sendUDP(t, source.endpoint, source.connection, &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
-		Epoch: room.Epoch(), Sequence: 1, Kind: kind, IssuedTick: source.snapshot.Tick, Payload: packed,
-	}}})
-	wait("accepted launch and the source's own initial anchor", func() bool {
-		return source.receipt != nil && len(source.anchors) != 0
-	})
-	if source.receipt.GetSequence() != 1 || source.receipt.GetCode() != wire.ResultCode_RESULT_CODE_APPLIED {
-		t.Fatalf("the shot was not accepted: %v", source.receipt)
-	}
-	var windupTicks uint64
+	sequence := uint64(1)
 	lifeTicks := uint64(roomConfig.TicksPerSecond / 2)
 	if kind == ExpeditionChargedBow {
-		windupTicks = uint64(roomConfig.TicksPerSecond)
+		sendUDP(t, source.endpoint, source.connection, &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
+			Epoch: room.Epoch(), Sequence: sequence, Kind: kind, IssuedTick: source.snapshot.Tick,
+			Payload: append(slices.Clone(packed), combat.ChargePress),
+		}}})
+		wait("server-confirmed held charge", func() bool {
+			return source.receipt.GetSequence() == 1 && source.receipt.GetCode() == wire.ResultCode_RESULT_CODE_APPLIED &&
+				source.snapshot.Tick >= source.receipt.Tick+uint64(roomConfig.TicksPerSecond)+2
+		})
+		if len(source.anchors) != 0 {
+			t.Fatal("a fully held charge launched before release")
+		}
+		sequence++
+		packed = append(packed, combat.ChargeRelease)
 		lifeTicks = 6 * uint64(roomConfig.TicksPerSecond)
 	}
+	sendUDP(t, source.endpoint, source.connection, &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
+		Epoch: room.Epoch(), Sequence: sequence, Kind: kind, IssuedTick: source.snapshot.Tick, Payload: packed,
+	}}})
+	wait("accepted launch and the source's own initial anchor", func() bool {
+		return source.receipt.GetSequence() == sequence && len(source.anchors) != 0
+	})
+	if source.receipt.GetCode() != wire.ResultCode_RESULT_CODE_APPLIED {
+		t.Fatalf("the shot was not accepted: %v", source.receipt)
+	}
 	launch := source.anchors[0].GetData()
-	if len(launch) != projectile.RecordBytes || binary.LittleEndian.Uint64(launch) != source.receipt.Tick+windupTicks ||
-		binary.LittleEndian.Uint64(launch[8:]) != source.receipt.Tick+windupTicks+lifeTicks ||
-		binary.LittleEndian.Uint32(launch[32:]) != shooter.Id || binary.LittleEndian.Uint64(launch[36:]) != 1 ||
+	if len(launch) != projectile.RecordBytes || binary.LittleEndian.Uint64(launch) != source.receipt.Tick ||
+		binary.LittleEndian.Uint64(launch[8:]) != source.receipt.Tick+lifeTicks ||
+		binary.LittleEndian.Uint32(launch[32:]) != shooter.Id || binary.LittleEndian.Uint64(launch[36:]) != sequence ||
 		binary.LittleEndian.Uint32(launch[44:]) != kind {
 		t.Fatalf("launch time, lifetime or command identity differs from receipt %v: %x", source.receipt, launch)
 	}
@@ -268,7 +280,7 @@ func checkExpeditionArrowCorridor(t *testing.T, lib *Library, sockets *gns.Libra
 		stepX := int32(binary.LittleEndian.Uint32(first[24:]))
 		arrivalX := int64(originX) + int64(stepX)*int64(observer.firstAnchorTick-launchTick)
 		if binary.LittleEndian.Uint32(terminal[8:]) != targetID ||
-			binary.LittleEndian.Uint32(first[32:]) != shooter.Id || binary.LittleEndian.Uint64(first[36:]) != 1 ||
+			binary.LittleEndian.Uint32(first[32:]) != shooter.Id || binary.LittleEndian.Uint64(first[36:]) != sequence ||
 			arrivalX < 16000 || arrivalX >= targetX || projectile.StopReason(effect[24]) != projectile.Hit ||
 			int32(binary.LittleEndian.Uint32(effect[16:])) != targetX-expeditionProjectileRadius {
 			t.Fatalf("the far observer saw the flight outside its AOI or disagreed with the hit: result=%x arrival x=%d effect=%x", terminal, arrivalX, effect)

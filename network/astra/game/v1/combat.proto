@@ -48,13 +48,20 @@ message View {
   // Authored fall or drowning volume awaiting the authority's safe return.
   string recovery_accident = 19;
   AttackElement element = 20;
+  repeated ChargeView charges = 21;
 }
 
 message ProjectileSkillView {
   uint32 action = 1;
   uint64 ready_tick = 2;
-  // Room tick at which an active windup releases, or zero without a windup.
-  uint64 release_tick = 3;
   // Effective damage for this admission, including character progression.
-  sint32 damage = 4;
+  sint32 damage = 3;
+}
+
+message ChargeView {
+  uint32 action = 1;
+  uint64 started_tick = 2;
+  uint32 tier = 3;
+  uint64 next_tier_tick = 4;
+  uint32 move_percent = 5;
 }

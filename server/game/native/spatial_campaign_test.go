@@ -141,7 +141,7 @@ func TestSpatialProjectileSweepsHeightBlockerAndKeepsOriginalCaster(t *testing.T
 				layout.Spatial = &definition
 			}
 			skill := layout.RangedSkills[exploration.ChargedArrowAction]
-			skill.ChargeMS = 50
+			skill.Hold = &combat.ChargeRules{Tiers: []combat.ChargeTier{{HoldMS: 50, CooldownMS: 8000, PowerPercent: 100}}}
 			layout.RangedSkills[exploration.ChargedArrowAction] = skill
 			world := openSpatialCampaign(t, layout)
 			arrow := combat.FormationMember{ID: "archer", Template: "archer",
@@ -153,19 +153,14 @@ func TestSpatialProjectileSweepsHeightBlockerAndKeepsOriginalCaster(t *testing.T
 			actor := dungeonFighter(t, frame, 1)
 			aim := binary.LittleEndian.AppendUint32(nil, 1000)
 			aim = binary.LittleEndian.AppendUint64(aim, 0)
-			shot := netcode.Command{Actor: 1, ControlledActor: actor.ID, Sequence: 1, Kind: exploration.ChargedArrowAction, Payload: aim}
+			shot := netcode.Command{Actor: 1, ControlledActor: actor.ID, Sequence: 1, Kind: exploration.ChargedArrowAction,
+				Payload: append(slices.Clone(aim), combat.ChargePress)}
 			frame = stepSpatialCampaign(t, world, netcode.TickInput{Tick: 2, Players: []netcode.PlayerInput{player}, Commands: []netcode.Command{shot}})
 			if !frame.CommandApplied[0] || len(frame.RegionChanges) != 0 {
 				t.Fatal("the accepted charge must wait for its release tick")
 			}
-			leave := netcode.Command{Actor: 1, ControlledActor: actor.ID, Kind: combat.SwitchFighterAction, Payload: []byte{1}}
-			frame = stepSpatialCampaign(t, world, netcode.TickInput{Tick: 3, Players: []netcode.PlayerInput{player}, Commands: []netcode.Command{leave}})
-			shot.ControlledActor = dungeonFighter(t, frame, 1).ID
-			shot.Sequence = 2
-			frame = stepSpatialCampaign(t, world, netcode.TickInput{Tick: 4, Players: []netcode.PlayerInput{player}, Commands: []netcode.Command{shot}})
-			if frame.CommandApplied[0] {
-				t.Fatal("switching to the trial role transferred the charge grant")
-			}
+			stepSpatialCampaign(t, world, netcode.TickInput{Tick: 3, Players: []netcode.PlayerInput{player}})
+			stepSpatialCampaign(t, world, netcode.TickInput{Tick: 4, Players: []netcode.PlayerInput{player}})
 			checkpoint, err := world.SaveReplayState()
 			if err != nil {
 				t.Fatal(err)
@@ -174,7 +169,13 @@ func TestSpatialProjectileSweepsHeightBlockerAndKeepsOriginalCaster(t *testing.T
 			if err := world.RestoreReplayState(checkpoint); err != nil {
 				t.Fatal(err)
 			}
-			frame = stepSpatialCampaign(t, world, netcode.TickInput{Tick: 5, Players: []netcode.PlayerInput{player}})
+			shot.Sequence, shot.Payload = 2, append(slices.Clone(aim), combat.ChargeRelease)
+			leave := netcode.Command{Actor: 1, ControlledActor: actor.ID, Kind: combat.SwitchFighterAction, Payload: []byte{1}}
+			frame = stepSpatialCampaign(t, world, netcode.TickInput{Tick: 5, Players: []netcode.PlayerInput{player},
+				Commands: []netcode.Command{shot, leave}})
+			if !frame.CommandApplied[0] || !frame.CommandApplied[1] {
+				t.Fatal("the original caster did not release and switch")
+			}
 			record := frame.RegionChanges[0].Record
 			if record.Collection != spatial.ProjectileCollection || len(record.Data) != spatial.ProjectileRecordBytes ||
 				netcode.ActorID(binary.LittleEndian.Uint32(record.Data[44:])) != actor.ID || world.state.Flights[0].Damage != 70 {
@@ -200,7 +201,7 @@ func TestSpatialProjectileSweepsHeightBlockerAndKeepsOriginalCaster(t *testing.T
 					}
 					stop := projectile.StopReason(event.Payload[len(event.Payload)-2])
 					if blocked && (stop != projectile.Blocked || world.health(1) != 45) ||
-						!blocked && (stop != projectile.Hit || world.health(1) != 0 || event.Origin.Sequence != 1) ||
+						!blocked && (stop != projectile.Hit || world.health(1) != 0 || event.Origin.Sequence != 2) ||
 						world.health(0) != 45 {
 						t.Fatalf("wrong swept impact: %+v, health %d/%d", event, world.health(0), world.health(1))
 					}

@@ -17,7 +17,9 @@ type spatialFighter struct {
 	Actor             netcode.ActorID
 	Health, MaxHealth int32
 	Speed             int32
-	Ready             map[uint32]netcode.Tick `json:",omitempty"`
+	Ready             map[uint32]netcode.Tick       `json:",omitempty"`
+	Holds             map[uint32]combat.ChargeState `json:",omitempty"`
+	ResistChargeUntil netcode.Tick                  `json:",omitempty"`
 }
 
 type spatialFormationBody struct {
@@ -52,8 +54,13 @@ func SpatialExpeditionEventBudget(seats, actors int, layout *exploration.Layout)
 	events := fighters*len(layout.Spatial.Attacks)*groups + guards +
 		layout.RangedSkills.ProjectileCapacity(fighters)
 	for _, skill := range layout.RangedSkills {
-		if skill.ChargeMS != 0 {
+		if skill.Hold != nil {
 			events += fighters // One possible cancellation per fighter and action.
+		}
+	}
+	for _, attack := range layout.Spatial.Attacks {
+		if attack.Hold != nil {
+			events += fighters
 		}
 	}
 	if len(layout.RevivalPoints) != 0 {
@@ -183,7 +190,7 @@ func (w *spatialExpedition) appendSeatActors(actors []netcode.ActorState, id net
 		body := seat.fighter()
 		actor := spatialActor(id, seat.Position, seat.Space, body.Speed)
 		actor.MotionRevision = seat.DefaultMotion
-		return append(actors, combat.WithView(actor, w.fighterView(body, seat.DefaultProfile)))
+		return append(actors, w.projectSpatialFighter(actor, body, seat.DefaultProfile))
 	}
 	progress := combat.FormationProgress{ID: f.ID, Revision: f.Revision, Active: f.Bodies[f.Active].ID,
 		Slots: make([]string, 0, len(f.Bodies)), Health: make(map[string]int32, len(f.Bodies)+len(f.Benched)),
@@ -226,16 +233,22 @@ func (w *spatialExpedition) spatialBodyActor(body *spatialFormationBody, point s
 	}
 	actor := spatialActor(body.Actor, point, space, speed)
 	actor.MotionRevision = body.Motion
-	view := w.fighterView(&body.spatialFighter, body.Profile)
+	actor = w.projectSpatialFighter(actor, &body.spatialFighter, body.Profile)
+	view := combat.ReadView(actor)
 	view.CharacterId, view.CharacterTemplate, view.Withdrawing = body.ID, body.Template, withdrawing
 	return combat.WithView(actor, view)
 }
 
-func (w *spatialExpedition) fighterView(body *spatialFighter, profile combat.PlayerProfile) *combat.View {
-	return &combat.View{Health: body.Health, MaxHealth: body.MaxHealth,
+func (w *spatialExpedition) projectSpatialFighter(actor netcode.ActorState, body *spatialFighter, profile combat.PlayerProfile) netcode.ActorState {
+	charges, movement := w.spatialChargeView(body)
+	actor.MoveUnitsPerTick = int32(int64(actor.MoveUnitsPerTick) * int64(movement) / 100)
+	if body.Health > 0 && body.ResistChargeUntil > w.state.Tick {
+		actor.Statuses = []netcode.ActorStatus{{ID: combat.ChargeResistanceStatus, ExpiresAtTick: body.ResistChargeUntil}}
+	}
+	return combat.WithView(actor, &combat.View{Health: body.Health, MaxHealth: body.MaxHealth,
 		AttackReadyTick:   uint64(body.Ready[w.mapDef.Attacks[0].Kind]),
 		RangedDamageBonus: profile.RangedDamageBonus, ProjectileSkills: w.spatialSkillViews(body, profile),
-		HitRadius: uint32(w.mapDef.Body.Radius), Element: profile.Element}
+		HitRadius: uint32(w.mapDef.Body.Radius), Element: profile.Element, Charges: charges})
 }
 
 func (w *spatialExpedition) CaptureSeatTransfer(id netcode.ActorID) ([]byte, error) {

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -93,7 +94,8 @@ func TestRangedSkillActionsSurviveRoomInitialAndAdmission(t *testing.T) {
 				t.Fatal(err)
 			}
 			view, err := layout.View()
-			if err != nil || restored.RangedSkills == nil || !maps.Equal(restored.ProjectileSkills(), want) || !maps.Equal(view.RangedSkills, want) {
+			same := func(a, b RangedSkill) bool { return reflect.DeepEqual(a, b) }
+			if err != nil || restored.RangedSkills == nil || !maps.EqualFunc(restored.ProjectileSkills(), want, same) || !maps.EqualFunc(view.RangedSkills, want, same) {
 				t.Fatalf("projectile definitions were changed in room initial or admission: %v / %v, want %v: %v", restored.RangedSkills, view.RangedSkills, want, err)
 			}
 		})

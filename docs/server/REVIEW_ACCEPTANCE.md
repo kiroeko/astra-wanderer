@@ -76,7 +76,7 @@
 | [怪物脱战后的恢复与重新定档](../requirements/REVIEW.md#怪物脱战后的恢复与重新定档) | 已修正。`TestSpatialGuardRanksOnEffectiveHitAndResetsAfterLosingFocus` 验证最后目标离开后立即恢复初始生命，世界调档只影响下一次有效命中创建的遭遇。 |
 | [近战静态攻击体积的遮挡判定](../requirements/REVIEW.md#近战静态攻击体积的遮挡判定) | 已修正。原生 `TestSpatialMeleeSamplesOnlyOverlappingUnobstructedTargets` 覆盖整墙遮挡、不经遮挡的交叠边缘，以及同一次出招对两个命中目标分别结算。 |
 | [跨地图传送时保留已射出的箭](../requirements/REVIEW.md#跨地图传送时保留已射出的箭) | 已修正。源房按发射时的归属与数值继续推进，最后一席离开后仍完成有限飞行。随离席取消未释放蓄力。真实 GNS 传送后由原图访客收到原施放者的命中 `TestPostgresSpatialCampaignTravelFormationAndBeacon`。平面地图回放及席位复用 `TestExpeditionDetachedArrowHitsAfterRestoreAndSeatReuse`。 |
-| [蓄力普攻和蓄力技能](../requirements/REVIEW.md#蓄力普攻和蓄力技能) | 待核对。 |
+| [蓄力普攻和蓄力技能](../requirements/REVIEW.md#蓄力普攻和蓄力技能) | 已实现。三维普攻和技能、平面投射物使用松手结算与同动作冷却，协议和 C# SDK 同步。跨图取消、实战时序与恢复见 `TestPostgresSpatialCampaignTravelFormationAndBeacon`、`TestSpatialHoldTiersUseReleasePoseAndSharedCooldown`、`TestExpeditionLongbowThroughColdCorridorOverUDP`。 |
 
 ### 阵亡与复活
 
@@ -167,7 +167,7 @@
 
 | 子单元 | 验收状态与证据 |
 | --- | --- |
-| [抗打断状态与蓄力受击](../requirements/REVIEW.md#抗打断状态与蓄力受击) | 待核对。 |
+| [抗打断状态与蓄力受击](../requirements/REVIEW.md#抗打断状态与蓄力受击) | 已实现，首版配置没有授予途径。后续开启的地图允许受信逻辑授予角色限时状态。实战覆盖首版拒绝授予、存活时继续保持、致命受击和状态到期时取消 `TestSpatialChargeInterruptionAndResistance`。 |
 
 ### 家园
 

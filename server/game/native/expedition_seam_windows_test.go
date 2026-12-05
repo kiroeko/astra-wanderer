@@ -209,9 +209,10 @@ const seamPursuitMap = `{
       "blockers": [{"min": {"x": 7150, "z": 240}, "max": {"x": 7580, "z": 310}}],
       "guards": [{"x": 8600, "z": 40}], "detection_range": 1100,
       "ranged_skills": {
-        "8": {"key": "ordinary-bow", "speed": 24000, "lifetime_ms": 500, "cooldown_ms": 1000, "charge_ms": 0, "damage": 24},
-        "9": {"key": "charged-bow", "requires_grant": true, "speed": 24000, "lifetime_ms": 6000, "cooldown_ms": 8000, "charge_ms": 1000, "damage": 55},
-        "12": {"key": "test-bolt", "speed": 6000, "lifetime_ms": 500, "cooldown_ms": 1000, "charge_ms": 0, "damage": 6}
+        "8": {"key": "ordinary-bow", "speed": 24000, "lifetime_ms": 500, "cooldown_ms": 1000, "damage": 24},
+        "9": {"key": "charged-bow", "requires_grant": true, "speed": 24000, "lifetime_ms": 500, "held_flight_ms": 6000, "cooldown_ms": 8000, "damage": 55,
+          "hold":{"tiers":[{"hold_ms":1000,"cooldown_ms":8000,"power_percent":150}]}},
+        "12": {"key": "test-bolt", "speed": 6000, "lifetime_ms": 500, "cooldown_ms": 1000, "damage": 6}
       },
       "portals": [
         {"key": "west-marker", "name": "West marker", "position": {"x": -3000, "z": 0},

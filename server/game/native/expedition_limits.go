@@ -26,7 +26,7 @@ func ExpeditionEventBudget(seats, maxActors int, layout *exploration.Layout) (in
 	// and one area effect. Each charged skill can also cancel on every seat.
 	charged := 0
 	for _, skill := range skills {
-		if skill.ChargeMS != 0 {
+		if skill.Hold != nil {
 			charged++
 		}
 	}

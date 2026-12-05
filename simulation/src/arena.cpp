@@ -48,6 +48,7 @@ struct Intent {
     std::optional<Position> destination;
     std::optional<Combatant> target;
     std::optional<MeleeAim> historical_aim;
+    std::uint32_t move_percent{100};
 };
 
 struct ActiveNpc {
@@ -887,7 +888,7 @@ struct Arena::State {
             clamp_health(entity);
             const auto& input = i < inputs.size() ? inputs[i] : idle;
             auto& intent = registry.get<Intent>(entity);
-            intent = {.move = input.move, .attack = input.attack};
+            intent = {.move = input.move, .attack = input.attack, .move_percent = input.move_percent};
             if (input.attack) {
                 if (input.historical_aim) {
                     if (active_npcs.contains(input.historical_aim->target)) {
@@ -945,7 +946,8 @@ struct Arena::State {
                 continue;
             }
 
-            const auto speed = std::get<std::int32_t>(buffs.effective(fields.movement).value());
+            const auto base_speed = std::get<std::int32_t>(buffs.effective(fields.movement).value());
+            const auto speed = static_cast<std::int32_t>(std::int64_t{base_speed} * intent.move_percent / 100);
             Position next = step_move(position, intent.move, speed);
             if (intent.destination) {
                 const auto& goal = *intent.destination;

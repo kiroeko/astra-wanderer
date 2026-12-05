@@ -391,6 +391,9 @@ func TestExpeditionRangedSkillsKeepEightSeatsIndependentAcrossCheckpoint(t *test
 		return len(seen)
 	}
 	input.Commands = commands(ExpeditionChargedBow, 1)
+	for i := range input.Commands {
+		input.Commands[i].Payload = append(input.Commands[i].Payload, combat.ChargePress)
+	}
 	frame := residencyStep(t, world, input)
 	assertAccepted(frame, true)
 	start := world.tick
@@ -420,24 +423,29 @@ func TestExpeditionRangedSkillsKeepEightSeatsIndependentAcrossCheckpoint(t *test
 	}
 	var view combat.View
 	actor := residencyActor(t, baseline, input.Players[0].Actor)
-	if err := proto.Unmarshal(actor.Data, &view); err != nil || !slices.ContainsFunc(view.ProjectileSkills, func(skill *combat.ProjectileSkillView) bool {
-		return skill.Action == ExpeditionChargedBow && skill.ReleaseTick == uint64(start+rate)
+	if err := proto.Unmarshal(actor.Data, &view); err != nil || !slices.ContainsFunc(view.Charges, func(hold *combat.ChargeView) bool {
+		return hold.Action == ExpeditionChargedBow && hold.NextTierTick == uint64(start+rate)
 	}) {
 		t.Fatalf("restored actor lost access to its charged skill: %v", err)
 	}
-	release := start + rate
-	for world.tick < release {
+	release := start + rate + 5
+	for world.tick < release-1 {
 		frame = residencyStep(t, world, input)
 		if got := residencyStep(t, restored, input); !reflect.DeepEqual(frame, got) {
 			t.Fatalf("restored charge diverged from original at tick %d", world.tick)
 		}
-		want := 0
-		if world.tick == release {
-			want = seats
+		if len(world.projectiles.flights) != 0 {
+			t.Fatalf("a held projectile launched at tick %d", world.tick)
 		}
-		if got := launches(frame, world.tick, 6*rate, 1); got != want {
-			t.Fatalf("authoritative launches at tick %d: got %d, want %d", world.tick, got, want)
-		}
+	}
+	input.Commands = commands(ExpeditionChargedBow, 8)
+	for i := range input.Commands {
+		input.Commands[i].Payload = append(input.Commands[i].Payload, combat.ChargeRelease)
+	}
+	frame = residencyStep(t, world, input)
+	assertAccepted(frame, true)
+	if got := residencyStep(t, restored, input); !reflect.DeepEqual(frame, got) || launches(frame, world.tick, 6*rate, 8) != seats {
+		t.Fatal("the recovered held arrows did not launch on the explicit release")
 	}
 	if got := len(world.projectiles.flights); got != seats {
 		t.Fatalf("concurrent charged arrows: got %d, want %d", got, seats)

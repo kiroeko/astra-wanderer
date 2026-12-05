@@ -28,14 +28,6 @@ type spatialShot struct {
 	Principal     string `json:",omitempty"`
 }
 
-type spatialCharge struct {
-	spatialShot
-	Member  string
-	Release netcode.Tick
-	Origin  spatial.Point
-	Space   uint32
-}
-
 type spatialFlight struct {
 	spatialShot
 	ID                          uint64
@@ -58,45 +50,36 @@ func (w *spatialExpedition) spatialSkillViews(body *spatialFighter, profile comb
 		if !w.canUseSpatialProjectile(action, profile) {
 			continue
 		}
-		view := &combat.ProjectileSkillView{Action: action, ReadyTick: uint64(body.Ready[action]),
-			Damage: w.spatialProjectileDamage(action, profile)}
-		for _, charge := range w.state.Charges {
-			if charge.Source == body.Actor && charge.Action == action {
-				view.ReleaseTick = uint64(charge.Release)
-				break
-			}
-		}
-		views = append(views, view)
+		views = append(views, &combat.ProjectileSkillView{Action: action, ReadyTick: uint64(body.Ready[action]),
+			Damage: w.spatialProjectileDamage(action, profile)})
 	}
 	return views
 }
 
 func (w *spatialExpedition) castSpatialProjectile(command netcode.Command, seat *spatialSeat, index int, frame *netcode.Frame) bool {
 	profile := seat.profile()
-	if !w.canUseSpatialProjectile(command.Kind, profile) || len(command.Payload) != spatialProjectileCastBytes ||
-		len(w.state.Flights)+len(w.state.Charges) >= w.spatialFlightBudget() {
+	if !w.canUseSpatialProjectile(command.Kind, profile) || len(command.Payload) < spatialProjectileCastBytes {
 		return false
 	}
 	skill := w.layout.RangedSkills[command.Kind]
-	velocity, ok := spatialProjectileVelocity(skill.Speed, w.config.TicksPerSecond, command.Payload)
-	if !ok || !w.actionReady(command, seat, index, frame) {
+	rate := w.config.TicksPerSecond
+	if _, valid := spatialProjectileVelocity(skill.Speed, rate, command.Payload[:spatialProjectileCastBytes]); !valid {
 		return false
 	}
 	body := seat.fighter()
+	aim, tier, release, applied := w.spatialChargeInput(command, body, spatialProjectileCastBytes)
+	if !release {
+		return applied
+	}
+	if len(w.state.Flights) >= w.spatialFlightBudget() || !w.actionReady(command, seat, index, frame) {
+		return false
+	}
+	velocity, _ := spatialProjectileVelocity(skill.Speed, rate, aim)
+	wait, damage := chargedTiming(skill.Hold, tier, skill.CooldownMS, w.spatialProjectileDamage(command.Kind, profile))
 	shot := spatialShot{Owner: command.Actor, Source: body.Actor, Action: command.Kind, Sequence: command.Sequence,
-		Velocity: velocity, Damage: w.spatialProjectileDamage(command.Kind, profile), Element: profile.Element, Principal: seat.CampaignPrincipal}
-	rate := w.config.TicksPerSecond
-	release := w.state.Tick + skill.ChargeTicks(rate)
-	body.setReady(command.Kind, release+skill.CooldownTicks(rate))
-	charge := spatialCharge{spatialShot: shot, Release: release, Origin: seat.Position, Space: seat.Space}
-	if seat.Formation != nil {
-		charge.Member = seat.Formation.Bodies[seat.Formation.Active].ID
-	}
-	if release == w.state.Tick {
-		w.launchSpatialProjectile(charge, frame)
-	} else {
-		w.state.Charges = append(w.state.Charges, charge)
-	}
+		Velocity: velocity, Damage: damage, Element: profile.Element, Principal: seat.CampaignPrincipal}
+	body.setReady(command.Kind, w.state.Tick+combat.ChargeTicks(wait, rate))
+	w.launchSpatialProjectile(shot, seat.Position, seat.Space, skill.LifetimeTicks(rate, tier > 0), frame)
 	return true
 }
 
@@ -122,15 +105,14 @@ func spatialProjectileVelocity(speed int32, rate uint32, payload []byte) (spatia
 	return spatial.Point{X: int32(x * step / length), Y: int32(y * step / length), Z: int32(z * step / length)}, true
 }
 
-func (w *spatialExpedition) launchSpatialProjectile(charge spatialCharge, frame *netcode.Frame) {
+func (w *spatialExpedition) launchSpatialProjectile(shot spatialShot, feet spatial.Point, space uint32, life netcode.Tick, frame *netcode.Frame) {
 	w.state.NextShot++
-	origin := charge.Origin.Add(spatial.Point{Y: w.mapDef.Body.Height / 2})
-	if w.spaceAt(origin) != charge.Space {
-		origin = charge.Origin
+	origin := feet.Add(spatial.Point{Y: w.mapDef.Body.Height / 2})
+	if w.spaceAt(origin) != space {
+		origin = feet
 	}
-	skill := w.layout.RangedSkills[charge.Action]
-	flight := spatialFlight{spatialShot: charge.spatialShot, ID: w.state.NextShot, Space: charge.Space,
-		Launch: w.state.Tick, Expires: w.state.Tick + skill.LifetimeTicks(w.config.TicksPerSecond),
+	flight := spatialFlight{spatialShot: shot, ID: w.state.NextShot, Space: space,
+		Launch: w.state.Tick, Expires: w.state.Tick + life,
 		Origin: origin, Position: origin, Published: origin}
 	w.state.Flights = append(w.state.Flights, flight)
 	frame.RegionChanges = append(frame.RegionChanges, flight.region())
@@ -178,50 +160,6 @@ func (w *spatialExpedition) advanceSpatialProjectiles(tick netcode.Tick, frame *
 		flights = append(flights, flight)
 	}
 	w.state.Flights = flights
-
-	charges := w.state.Charges[:0]
-	for _, charge := range w.state.Charges {
-		seat := w.state.Seats[charge.Owner]
-		if !fighting || !charge.followFighter(seat) {
-			if seat != nil {
-				event := netcode.WorldEvent{Kind: ExpeditionChargeCanceled,
-					Recipients: &netcode.EventRecipients{Only: []netcode.ActorID{charge.Owner}}}
-				if charge.Sequence != 0 {
-					event.Origin = (netcode.Command{Actor: charge.Owner, Sequence: charge.Sequence}).PredictionOrigin(0)
-				}
-				frame.Events = append(frame.Events, event)
-			}
-			continue
-		}
-		if charge.Release <= tick {
-			w.launchSpatialProjectile(charge, frame)
-		} else {
-			charges = append(charges, charge)
-		}
-	}
-	w.state.Charges = charges
-}
-
-func (charge *spatialCharge) followFighter(seat *spatialSeat) bool {
-	if seat == nil {
-		return false
-	}
-	if seat.Formation == nil {
-		charge.Origin, charge.Space = seat.Position, seat.Space
-		return seat.DefaultFighter.Health > 0
-	}
-	for i, body := range seat.Formation.Bodies {
-		if body.ID != charge.Member {
-			continue
-		}
-		if i == seat.Formation.Active && body.Actor == charge.Source {
-			charge.Origin, charge.Space = seat.Position, seat.Space
-		} else if body.Actor == charge.Source || body.Actor == 0 {
-			charge.Origin, charge.Space = body.LastPosition, body.LastSpace
-		}
-		return body.Health > 0
-	}
-	return false
 }
 
 func (w *spatialExpedition) sweepSpatialFlight(flight spatialFlight) (spatial.Point, projectile.StopReason, netcode.ActorID) {
@@ -335,40 +273,25 @@ func (w *spatialExpedition) spatialProjectileImpact(flight spatialFlight, to spa
 }
 
 func (w *spatialExpedition) validateSpatialProjectiles(state spatialState) error {
-	if len(state.Flights)+len(state.Charges) > w.spatialFlightBudget() {
+	if len(state.Flights) > w.spatialFlightBudget() {
 		return errors.New("too many spatial projectiles in checkpoint")
 	}
 	valid := func(shot spatialShot) bool {
 		skill, exists := w.layout.RangedSkills[shot.Action]
 		return exists && shot.Owner > 0 && shot.Owner < firstFormationActor && shot.Source != 0 && shot.Source < spatialGuardBase &&
 			shot.Element.Valid() && (shot.Principal == "" || keys.Valid(shot.Principal, 64)) &&
-			shot.Damage >= skill.Damage && shot.Damage <= 1_000_000 &&
+			shot.Damage > 0 && shot.Damage <= 1_000_000 &&
 			shot.Velocity != (spatial.Point{}) && shot.Velocity.Near(spatial.Point{}, skill.Speed/int32(w.config.TicksPerSecond)+2)
 	}
 	var last uint64
 	for _, flight := range state.Flights {
 		if !valid(flight.spatialShot) || flight.ID <= last || flight.ID > state.NextShot || flight.Launch > state.Tick ||
-			flight.Expires <= state.Tick || flight.Expires-flight.Launch != w.layout.RangedSkills[flight.Action].LifetimeTicks(w.config.TicksPerSecond) ||
+			flight.Expires <= state.Tick || !w.layout.RangedSkills[flight.Action].HasLifetime(flight.Expires-flight.Launch, w.config.TicksPerSecond) ||
 			!w.mapDef.Bounds.Contains(flight.Origin) || !w.mapDef.Bounds.Contains(flight.Position) ||
 			!w.mapDef.Bounds.Contains(flight.Published) || flight.Space > uint32(len(w.mapDef.Simulation.Areas)) {
 			return errors.New("invalid spatial flight checkpoint")
 		}
 		last = flight.ID
-	}
-	type chargeKey struct {
-		seat   netcode.ActorID
-		member string
-		action uint32
-	}
-	seen := make(map[chargeKey]bool, len(state.Charges))
-	for _, charge := range state.Charges {
-		key := chargeKey{charge.Owner, charge.Member, charge.Action}
-		if !valid(charge.spatialShot) || state.Seats[charge.Owner] == nil || charge.Release <= state.Tick ||
-			charge.Release-state.Tick > w.layout.RangedSkills[charge.Action].ChargeTicks(w.config.TicksPerSecond) ||
-			!w.mapDef.ValidPosition(charge.Origin) || w.spaceAt(charge.Origin) != charge.Space || seen[key] {
-			return errors.New("invalid spatial charge checkpoint")
-		}
-		seen[key] = true
 	}
 	for _, seat := range state.Seats {
 		check := func(fighter spatialFighter, profile combat.PlayerProfile) bool {

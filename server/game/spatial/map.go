@@ -24,6 +24,7 @@ type Definition struct {
 	Vaults             []Vault              `json:"vaults,omitempty"`
 	ProjectileBlockers []Box                `json:"projectile_blockers,omitempty"`
 	MeleeBlockers      []Box                `json:"melee_blockers,omitempty"`
+	ChargeResistance   bool                 `json:"charge_resistance,omitempty"`
 	Attacks            []Attack             `json:"attacks"`
 }
 
@@ -61,12 +62,13 @@ type Vault struct {
 }
 
 type Attack struct {
-	Kind       uint32 `json:"kind"`
-	Name       string `json:"name"`
-	Damage     int32  `json:"damage"`
-	CooldownMS uint32 `json:"cooldown_ms"`
-	Boxes      []Box  `json:"boxes"` // Local axes, positive Z is forward.
-	Origin     *Point `json:"origin,omitempty"`
+	Kind       uint32              `json:"kind"`
+	Name       string              `json:"name"`
+	Damage     int32               `json:"damage"`
+	CooldownMS uint32              `json:"cooldown_ms"`
+	Boxes      []Box               `json:"boxes"` // Local axes, positive Z is forward.
+	Origin     *Point              `json:"origin,omitempty"`
+	Hold       *combat.ChargeRules `json:"hold,omitempty"`
 }
 
 const InspectVaultAction uint32 = 2
@@ -77,12 +79,19 @@ type View struct {
 	Camp          Point    `json:"camp"`
 	Body          Cylinder `json:"body"`
 	PrimaryAttack uint32   `json:"primary_attack"`
+	ChargeActions []uint32 `json:"charge_actions,omitempty"`
 	Vaults        []Vault  `json:"vaults,omitempty"`
 }
 
 func (d Definition) View() View {
-	return View{Scenes: d.Scenes, Bounds: d.Bounds, Camp: d.Camp, Body: d.Body,
+	result := View{Scenes: d.Scenes, Bounds: d.Bounds, Camp: d.Camp, Body: d.Body,
 		PrimaryAttack: d.Attacks[0].Kind, Vaults: slices.Clone(d.Vaults)}
+	for _, attack := range d.Attacks {
+		if attack.Hold != nil {
+			result.ChargeActions = append(result.ChargeActions, attack.Kind)
+		}
+	}
+	return result
 }
 
 func (d Definition) Revision() string {
@@ -130,6 +139,9 @@ func (d Definition) Validate() error {
 			return fmt.Errorf("invalid spatial attack %q", attack.Name)
 		}
 		attacks[attack.Kind] = true
+		if err := attack.Hold.Validate(); err != nil {
+			return fmt.Errorf("spatial attack %q: %w", attack.Name, err)
+		}
 		if p := attack.Origin; p != nil && (p.X < -d.Body.Radius || p.X > d.Body.Radius || p.Y < 0 || p.Y > d.Body.Height ||
 			p.Z < -d.Body.Radius || p.Z > d.Body.Radius) {
 			return fmt.Errorf("invalid strike origin for spatial attack %q", attack.Name)

@@ -136,6 +136,7 @@ struct PlayerInput {
     bool attack{};
     bool activate_attack_buff{};
     std::optional<MeleeAim> historical_aim{};
+    std::uint32_t move_percent{100};
 };
 
 enum class CombatEventKind : std::uint8_t {

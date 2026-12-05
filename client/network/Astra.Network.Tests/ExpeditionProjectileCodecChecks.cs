@@ -38,11 +38,12 @@ internal static class ExpeditionProjectileCodecChecks
             ProjectileTrajectories.TryLinearStep(24_000, 60, new(1, -1), out step) && step == new Position(282, -282) &&
             !ProjectileTrajectories.TryLinearStep(24_000, 60, default, out _), "Local prediction disagreed with integer launch rules.");
         var skills = JsonSerializer.Deserialize<Dictionary<uint, BackendProjectileSkill>>("""
-            {"8":{"key":"ordinary","speed":18000,"lifetime_ms":500,"cooldown_ms":1000,"charge_ms":0,"damage":24},
-             "27":{"key":"charged","requires_grant":true,"speed":24000,"lifetime_ms":6000,"cooldown_ms":8000,"charge_ms":1000,"damage":55}}
+            {"8":{"key":"ordinary","speed":18000,"lifetime_ms":500,"cooldown_ms":1000,"damage":24},
+             "27":{"key":"charged","requires_grant":true,"speed":24000,"lifetime_ms":6000,"cooldown_ms":8000,"damage":55,
+             "hold":{"move_percent":65,"tiers":[{"hold_ms":1000,"cooldown_ms":8000,"power_percent":150}]}}}
             """, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower })!;
         Require(skills[8].LifetimeTicks(61) == 31 && skills[27].LifetimeTicks(61) == 366 && skills[27].RequiresGrant &&
-            skills[27].ChargeTicks(61) == 61 && skills[27].CooldownTicks(61) == 488 && skills[27].Damage == 55 &&
+            skills[27].Hold?.Tiers[0].HoldMs == 1000 && skills[27].CooldownTicks(61) == 488 && skills[27].Damage == 55 &&
             ProjectileTrajectories.TryLinearStep(skills[8].Speed, 60, new(1, 0), out step) && step == new Position(300, 0),
             "Configured ranged skill values did not control the local preview at the room's tick rate.");
 
@@ -52,7 +53,8 @@ internal static class ExpeditionProjectileCodecChecks
         {
             Id = 18,
             Data = new Astra.Network.Gameplay.View { RangedDamageBonus = 7,
-                ProjectileSkills = { new Astra.Network.Gameplay.ProjectileSkillView { Action = 27, ReleaseTick = 150, Damage = 42 } } }.ToByteString(),
+                ProjectileSkills = { new Astra.Network.Gameplay.ProjectileSkillView { Action = 27, Damage = 42 } },
+                Charges = { new Astra.Network.Gameplay.ChargeView { Action = 27, StartedTick = 90, NextTierTick = 150, MovePercent = 100 } } }.ToByteString(),
         });
         snapshot.Actors.Add(new Astra.Network.Wire.Actor
         {
@@ -64,9 +66,10 @@ internal static class ExpeditionProjectileCodecChecks
         });
         var actors = SnapshotFrame.FromWire(snapshot).Actors;
         Require(actors[0].ProjectileSkills.IsEmpty && actors[0].RangedDamageBonus == 0 &&
-            actors[1].TryGetProjectileSkill(27, out var winding) && winding == new ProjectileSkillState(27, 0, 150, 42) &&
+            actors[1].TryGetProjectileSkill(27, out var winding) && winding == new ProjectileSkillState(27, 0, 42) &&
+            actors[1].TryGetCharge(27, out var hold) && hold == new HeldChargeState(27, 90, 0, 150, 100) &&
             actors[1].RangedDamageBonus == 7 &&
-            actors[2].TryGetProjectileSkill(27, out var recovering) && recovering == new ProjectileSkillState(27, 175, 0, 19),
+            actors[2].TryGetProjectileSkill(27, out var recovering) && recovering == new ProjectileSkillState(27, 175, 19),
             "The actor baseline lost template capability, ranged damage, current charge time, or cooldown for a resumed client.");
 
         var cooldown = new ProjectileCooldown();
@@ -134,11 +137,11 @@ internal static class ExpeditionProjectileCodecChecks
         response[12] = (byte)ProjectileStop.Expired;
         Require(!privateNotice.TryReadProjectileResult(out _), "An expired projectile cannot contain a hit target.");
         var command = new PredictionOrigin(17, PredictionStream.Action, 13, 0);
-        var canceled = new WorldNotice(123, 0, 42, 17, 0, 0, default) { Origin = command };
-        Require(canceled.TryReadProjectileCancellation(out var matched) && matched == command &&
-            !(canceled with { Unreliable = true }).TryReadProjectileCancellation(out _) &&
-            !(canceled with { Origin = null }).TryReadProjectileCancellation(out _) &&
-            !(canceled with { Payload = new byte[1] }).TryReadProjectileCancellation(out _),
+        var canceled = new WorldNotice(123, 0, 42, 17, 0, 0, new byte[] { 27, 0, 0, 0 }) { Origin = command };
+        Require(canceled.TryReadChargeCancellation(out var matched, out var action) && matched == command && action == 27 &&
+            !(canceled with { Unreliable = true }).TryReadChargeCancellation(out _, out _) &&
+            !(canceled with { Origin = null }).TryReadChargeCancellation(out _, out _) &&
+            !(canceled with { Payload = new byte[1] }).TryReadChargeCancellation(out _, out _),
             "A cancellation lost its originating charge or accepted a malformed notice.");
         Console.WriteLine("Expedition projectile anchors and scoped effects passed.");
     }

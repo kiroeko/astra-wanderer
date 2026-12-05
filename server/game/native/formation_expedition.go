@@ -205,11 +205,6 @@ func (w *formationExpedition) hasPendingEffects(actor netcode.ActorID) bool {
 	if w.fighters[index].impactTick > w.tick {
 		return true
 	}
-	for _, states := range w.projectiles.states {
-		if states[index].charge.releaseTick != 0 {
-			return true
-		}
-	}
 	return false
 }
 
@@ -244,6 +239,7 @@ func (w *formationExpedition) switchBody(input *netcode.TickInput, form *formati
 	}
 	old.ExitAfter = input.Tick + netcode.Tick((w.rate+1)/2)
 	next.ExitAfter, form.Active = 0, id
+	w.cancelPlanarCharges(previous, true, &w.canceledCharges)
 	return true, nil
 }
 

@@ -28,7 +28,7 @@ namespace Astra.Network.Gameplay {
             "AQoKSGl0RGV0YWlscxItCgdlbGVtZW50GAEgASgOMhwuYXN0cmEuZ2FtZS52",
             "MS5BdHRhY2tFbGVtZW50Eg4KBmFjdGlvbhgCIAEoDRI0ChJhZGRpdGlvbmFs",
             "X3RhcmdldHMYAyADKAsyGC5hc3RyYS5nYW1lLnYxLkhpdFRhcmdldCIqCglI",
-            "aXRUYXJnZXQSDQoFYWN0b3IYASABKA0SDgoGZGFtYWdlGAIgASgRIoQECgRW",
+            "aXRUYXJnZXQSDQoFYWN0b3IYASABKA0SDgoGZGFtYWdlGAIgASgRIrAECgRW",
             "aWV3Eg4KBmhlYWx0aBgBIAEoERISCgptYXhfaGVhbHRoGAIgASgREhIKCmhp",
             "dF9yYWRpdXMYAyABKA0SGgoSYXR0YWNrX2ltcGFjdF90aWNrGAQgASgEEhkK",
             "EWF0dGFja19yZWFkeV90aWNrGAUgASgEEhUKDWF0dGFja19kYW1hZ2UYBiAB",
@@ -40,22 +40,26 @@ namespace Astra.Network.Gameplay {
             "aW5nX2Zvcm1hdGlvbl9zd2l0Y2gYECABKAgSGwoTZ3VhcmRfZHJvcF9xdWFu",
             "dGl0eRgRIAEoDRIWCg5yZXZpdmVfYXRfdGljaxgSIAEoBBIZChFyZWNvdmVy",
             "eV9hY2NpZGVudBgTIAEoCRItCgdlbGVtZW50GBQgASgOMhwuYXN0cmEuZ2Ft",
-            "ZS52MS5BdHRhY2tFbGVtZW50Il8KE1Byb2plY3RpbGVTa2lsbFZpZXcSDgoG",
-            "YWN0aW9uGAEgASgNEhIKCnJlYWR5X3RpY2sYAiABKAQSFAoMcmVsZWFzZV90",
-            "aWNrGAMgASgEEg4KBmRhbWFnZRgEIAEoESqXAQoNQXR0YWNrRWxlbWVudBIe",
-            "ChpBVFRBQ0tfRUxFTUVOVF9VTlNQRUNJRklFRBAAEhYKEkFUVEFDS19FTEVN",
-            "RU5UX0lDRRABEhcKE0FUVEFDS19FTEVNRU5UX0ZJUkUQAhIcChhBVFRBQ0tf",
-            "RUxFTUVOVF9MSUdIVE5JTkcQAxIXChNBVFRBQ0tfRUxFTUVOVF9XSU5EEARC",
-            "Vlo7Z2l0aHViLmNvbS9raXJvZWtvL2FzdHJhLXdhbmRlcmVyL3NlcnZlci9n",
-            "YW1lL2NvbWJhdDtjb21iYXSqAhZBc3RyYS5OZXR3b3JrLkdhbWVwbGF5YgZw",
-            "cm90bzM="));
+            "ZS52MS5BdHRhY2tFbGVtZW50EioKB2NoYXJnZXMYFSADKAsyGS5hc3RyYS5n",
+            "YW1lLnYxLkNoYXJnZVZpZXciSQoTUHJvamVjdGlsZVNraWxsVmlldxIOCgZh",
+            "Y3Rpb24YASABKA0SEgoKcmVhZHlfdGljaxgCIAEoBBIOCgZkYW1hZ2UYAyAB",
+            "KBEibgoKQ2hhcmdlVmlldxIOCgZhY3Rpb24YASABKA0SFAoMc3RhcnRlZF90",
+            "aWNrGAIgASgEEgwKBHRpZXIYAyABKA0SFgoObmV4dF90aWVyX3RpY2sYBCAB",
+            "KAQSFAoMbW92ZV9wZXJjZW50GAUgASgNKpcBCg1BdHRhY2tFbGVtZW50Eh4K",
+            "GkFUVEFDS19FTEVNRU5UX1VOU1BFQ0lGSUVEEAASFgoSQVRUQUNLX0VMRU1F",
+            "TlRfSUNFEAESFwoTQVRUQUNLX0VMRU1FTlRfRklSRRACEhwKGEFUVEFDS19F",
+            "TEVNRU5UX0xJR0hUTklORxADEhcKE0FUVEFDS19FTEVNRU5UX1dJTkQQBEJW",
+            "WjtnaXRodWIuY29tL2tpcm9la28vYXN0cmEtd2FuZGVyZXIvc2VydmVyL2dh",
+            "bWUvY29tYmF0O2NvbWJhdKoCFkFzdHJhLk5ldHdvcmsuR2FtZXBsYXliBnBy",
+            "b3RvMw=="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { },
           new pbr::GeneratedClrTypeInfo(new[] {typeof(global::Astra.Network.Gameplay.AttackElement), }, null, new pbr::GeneratedClrTypeInfo[] {
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.HitDetails), global::Astra.Network.Gameplay.HitDetails.Parser, new[]{ "Element", "Action", "AdditionalTargets" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.HitTarget), global::Astra.Network.Gameplay.HitTarget.Parser, new[]{ "Actor", "Damage" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.View), global::Astra.Network.Gameplay.View.Parser, new[]{ "Health", "MaxHealth", "HitRadius", "AttackImpactTick", "AttackReadyTick", "AttackDamage", "AttackRange", "AttackWindupTicks", "ProjectileSkills", "RangedDamageBonus", "CharacterId", "CharacterTemplate", "Withdrawing", "AwaitingFormationSwitch", "GuardDropQuantity", "ReviveAtTick", "RecoveryAccident", "Element" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.ProjectileSkillView), global::Astra.Network.Gameplay.ProjectileSkillView.Parser, new[]{ "Action", "ReadyTick", "ReleaseTick", "Damage" }, null, null, null, null)
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.View), global::Astra.Network.Gameplay.View.Parser, new[]{ "Health", "MaxHealth", "HitRadius", "AttackImpactTick", "AttackReadyTick", "AttackDamage", "AttackRange", "AttackWindupTicks", "ProjectileSkills", "RangedDamageBonus", "CharacterId", "CharacterTemplate", "Withdrawing", "AwaitingFormationSwitch", "GuardDropQuantity", "ReviveAtTick", "RecoveryAccident", "Element", "Charges" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.ProjectileSkillView), global::Astra.Network.Gameplay.ProjectileSkillView.Parser, new[]{ "Action", "ReadyTick", "Damage" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.ChargeView), global::Astra.Network.Gameplay.ChargeView.Parser, new[]{ "Action", "StartedTick", "Tier", "NextTierTick", "MovePercent" }, null, null, null, null)
           }));
     }
     #endregion
@@ -626,6 +630,7 @@ namespace Astra.Network.Gameplay {
       reviveAtTick_ = other.reviveAtTick_;
       recoveryAccident_ = other.recoveryAccident_;
       element_ = other.element_;
+      charges_ = other.charges_.Clone();
       _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
     }
 
@@ -862,6 +867,17 @@ namespace Astra.Network.Gameplay {
       }
     }
 
+    /// <summary>Field number for the "charges" field.</summary>
+    public const int ChargesFieldNumber = 21;
+    private static readonly pb::FieldCodec<global::Astra.Network.Gameplay.ChargeView> _repeated_charges_codec
+        = pb::FieldCodec.ForMessage(170, global::Astra.Network.Gameplay.ChargeView.Parser);
+    private readonly pbc::RepeatedField<global::Astra.Network.Gameplay.ChargeView> charges_ = new pbc::RepeatedField<global::Astra.Network.Gameplay.ChargeView>();
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public pbc::RepeatedField<global::Astra.Network.Gameplay.ChargeView> Charges {
+      get { return charges_; }
+    }
+
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public override bool Equals(object other) {
@@ -895,6 +911,7 @@ namespace Astra.Network.Gameplay {
       if (ReviveAtTick != other.ReviveAtTick) return false;
       if (RecoveryAccident != other.RecoveryAccident) return false;
       if (Element != other.Element) return false;
+      if(!charges_.Equals(other.charges_)) return false;
       return Equals(_unknownFields, other._unknownFields);
     }
 
@@ -920,6 +937,7 @@ namespace Astra.Network.Gameplay {
       if (ReviveAtTick != 0UL) hash ^= ReviveAtTick.GetHashCode();
       if (RecoveryAccident.Length != 0) hash ^= RecoveryAccident.GetHashCode();
       if (Element != global::Astra.Network.Gameplay.AttackElement.Unspecified) hash ^= Element.GetHashCode();
+      hash ^= charges_.GetHashCode();
       if (_unknownFields != null) {
         hash ^= _unknownFields.GetHashCode();
       }
@@ -1007,6 +1025,7 @@ namespace Astra.Network.Gameplay {
         output.WriteRawTag(160, 1);
         output.WriteEnum((int) Element);
       }
+      charges_.WriteTo(output, _repeated_charges_codec);
       if (_unknownFields != null) {
         _unknownFields.WriteTo(output);
       }
@@ -1086,6 +1105,7 @@ namespace Astra.Network.Gameplay {
         output.WriteRawTag(160, 1);
         output.WriteEnum((int) Element);
       }
+      charges_.WriteTo(ref output, _repeated_charges_codec);
       if (_unknownFields != null) {
         _unknownFields.WriteTo(ref output);
       }
@@ -1148,6 +1168,7 @@ namespace Astra.Network.Gameplay {
       if (Element != global::Astra.Network.Gameplay.AttackElement.Unspecified) {
         size += 2 + pb::CodedOutputStream.ComputeEnumSize((int) Element);
       }
+      size += charges_.CalculateSize(_repeated_charges_codec);
       if (_unknownFields != null) {
         size += _unknownFields.CalculateSize();
       }
@@ -1212,6 +1233,7 @@ namespace Astra.Network.Gameplay {
       if (other.Element != global::Astra.Network.Gameplay.AttackElement.Unspecified) {
         Element = other.Element;
       }
+      charges_.Add(other.charges_);
       _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
     }
 
@@ -1301,6 +1323,10 @@ namespace Astra.Network.Gameplay {
           }
           case 160: {
             Element = (global::Astra.Network.Gameplay.AttackElement) input.ReadEnum();
+            break;
+          }
+          case 170: {
+            charges_.AddEntriesFrom(input, _repeated_charges_codec);
             break;
           }
         }
@@ -1394,6 +1420,10 @@ namespace Astra.Network.Gameplay {
             Element = (global::Astra.Network.Gameplay.AttackElement) input.ReadEnum();
             break;
           }
+          case 170: {
+            charges_.AddEntriesFrom(ref input, _repeated_charges_codec);
+            break;
+          }
         }
       }
     }
@@ -1438,7 +1468,6 @@ namespace Astra.Network.Gameplay {
     public ProjectileSkillView(ProjectileSkillView other) : this() {
       action_ = other.action_;
       readyTick_ = other.readyTick_;
-      releaseTick_ = other.releaseTick_;
       damage_ = other.damage_;
       _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
     }
@@ -1473,23 +1502,8 @@ namespace Astra.Network.Gameplay {
       }
     }
 
-    /// <summary>Field number for the "release_tick" field.</summary>
-    public const int ReleaseTickFieldNumber = 3;
-    private ulong releaseTick_;
-    /// <summary>
-    /// Room tick at which an active windup releases, or zero without a windup.
-    /// </summary>
-    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
-    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public ulong ReleaseTick {
-      get { return releaseTick_; }
-      set {
-        releaseTick_ = value;
-      }
-    }
-
     /// <summary>Field number for the "damage" field.</summary>
-    public const int DamageFieldNumber = 4;
+    public const int DamageFieldNumber = 3;
     private int damage_;
     /// <summary>
     /// Effective damage for this admission, including character progression.
@@ -1520,7 +1534,6 @@ namespace Astra.Network.Gameplay {
       }
       if (Action != other.Action) return false;
       if (ReadyTick != other.ReadyTick) return false;
-      if (ReleaseTick != other.ReleaseTick) return false;
       if (Damage != other.Damage) return false;
       return Equals(_unknownFields, other._unknownFields);
     }
@@ -1531,7 +1544,6 @@ namespace Astra.Network.Gameplay {
       int hash = 1;
       if (Action != 0) hash ^= Action.GetHashCode();
       if (ReadyTick != 0UL) hash ^= ReadyTick.GetHashCode();
-      if (ReleaseTick != 0UL) hash ^= ReleaseTick.GetHashCode();
       if (Damage != 0) hash ^= Damage.GetHashCode();
       if (_unknownFields != null) {
         hash ^= _unknownFields.GetHashCode();
@@ -1559,12 +1571,8 @@ namespace Astra.Network.Gameplay {
         output.WriteRawTag(16);
         output.WriteUInt64(ReadyTick);
       }
-      if (ReleaseTick != 0UL) {
-        output.WriteRawTag(24);
-        output.WriteUInt64(ReleaseTick);
-      }
       if (Damage != 0) {
-        output.WriteRawTag(32);
+        output.WriteRawTag(24);
         output.WriteSInt32(Damage);
       }
       if (_unknownFields != null) {
@@ -1585,12 +1593,8 @@ namespace Astra.Network.Gameplay {
         output.WriteRawTag(16);
         output.WriteUInt64(ReadyTick);
       }
-      if (ReleaseTick != 0UL) {
-        output.WriteRawTag(24);
-        output.WriteUInt64(ReleaseTick);
-      }
       if (Damage != 0) {
-        output.WriteRawTag(32);
+        output.WriteRawTag(24);
         output.WriteSInt32(Damage);
       }
       if (_unknownFields != null) {
@@ -1608,9 +1612,6 @@ namespace Astra.Network.Gameplay {
       }
       if (ReadyTick != 0UL) {
         size += 1 + pb::CodedOutputStream.ComputeUInt64Size(ReadyTick);
-      }
-      if (ReleaseTick != 0UL) {
-        size += 1 + pb::CodedOutputStream.ComputeUInt64Size(ReleaseTick);
       }
       if (Damage != 0) {
         size += 1 + pb::CodedOutputStream.ComputeSInt32Size(Damage);
@@ -1632,9 +1633,6 @@ namespace Astra.Network.Gameplay {
       }
       if (other.ReadyTick != 0UL) {
         ReadyTick = other.ReadyTick;
-      }
-      if (other.ReleaseTick != 0UL) {
-        ReleaseTick = other.ReleaseTick;
       }
       if (other.Damage != 0) {
         Damage = other.Damage;
@@ -1667,10 +1665,6 @@ namespace Astra.Network.Gameplay {
             break;
           }
           case 24: {
-            ReleaseTick = input.ReadUInt64();
-            break;
-          }
-          case 32: {
             Damage = input.ReadSInt32();
             break;
           }
@@ -1702,11 +1696,353 @@ namespace Astra.Network.Gameplay {
             break;
           }
           case 24: {
-            ReleaseTick = input.ReadUInt64();
+            Damage = input.ReadSInt32();
+            break;
+          }
+        }
+      }
+    }
+    #endif
+
+  }
+
+  [global::System.Diagnostics.DebuggerDisplayAttribute("{ToString(),nq}")]
+  public sealed partial class ChargeView : pb::IMessage<ChargeView>
+  #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+      , pb::IBufferMessage
+  #endif
+  {
+    private static readonly pb::MessageParser<ChargeView> _parser = new pb::MessageParser<ChargeView>(() => new ChargeView());
+    private pb::UnknownFieldSet _unknownFields;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public static pb::MessageParser<ChargeView> Parser { get { return _parser; } }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public static pbr::MessageDescriptor Descriptor {
+      get { return global::Astra.Network.Gameplay.CombatReflection.Descriptor.MessageTypes[4]; }
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    pbr::MessageDescriptor pb::IMessage.Descriptor {
+      get { return Descriptor; }
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public ChargeView() {
+      OnConstruction();
+    }
+
+    partial void OnConstruction();
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public ChargeView(ChargeView other) : this() {
+      action_ = other.action_;
+      startedTick_ = other.startedTick_;
+      tier_ = other.tier_;
+      nextTierTick_ = other.nextTierTick_;
+      movePercent_ = other.movePercent_;
+      _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public ChargeView Clone() {
+      return new ChargeView(this);
+    }
+
+    /// <summary>Field number for the "action" field.</summary>
+    public const int ActionFieldNumber = 1;
+    private uint action_;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public uint Action {
+      get { return action_; }
+      set {
+        action_ = value;
+      }
+    }
+
+    /// <summary>Field number for the "started_tick" field.</summary>
+    public const int StartedTickFieldNumber = 2;
+    private ulong startedTick_;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public ulong StartedTick {
+      get { return startedTick_; }
+      set {
+        startedTick_ = value;
+      }
+    }
+
+    /// <summary>Field number for the "tier" field.</summary>
+    public const int TierFieldNumber = 3;
+    private uint tier_;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public uint Tier {
+      get { return tier_; }
+      set {
+        tier_ = value;
+      }
+    }
+
+    /// <summary>Field number for the "next_tier_tick" field.</summary>
+    public const int NextTierTickFieldNumber = 4;
+    private ulong nextTierTick_;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public ulong NextTierTick {
+      get { return nextTierTick_; }
+      set {
+        nextTierTick_ = value;
+      }
+    }
+
+    /// <summary>Field number for the "move_percent" field.</summary>
+    public const int MovePercentFieldNumber = 5;
+    private uint movePercent_;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public uint MovePercent {
+      get { return movePercent_; }
+      set {
+        movePercent_ = value;
+      }
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public override bool Equals(object other) {
+      return Equals(other as ChargeView);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public bool Equals(ChargeView other) {
+      if (ReferenceEquals(other, null)) {
+        return false;
+      }
+      if (ReferenceEquals(other, this)) {
+        return true;
+      }
+      if (Action != other.Action) return false;
+      if (StartedTick != other.StartedTick) return false;
+      if (Tier != other.Tier) return false;
+      if (NextTierTick != other.NextTierTick) return false;
+      if (MovePercent != other.MovePercent) return false;
+      return Equals(_unknownFields, other._unknownFields);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public override int GetHashCode() {
+      int hash = 1;
+      if (Action != 0) hash ^= Action.GetHashCode();
+      if (StartedTick != 0UL) hash ^= StartedTick.GetHashCode();
+      if (Tier != 0) hash ^= Tier.GetHashCode();
+      if (NextTierTick != 0UL) hash ^= NextTierTick.GetHashCode();
+      if (MovePercent != 0) hash ^= MovePercent.GetHashCode();
+      if (_unknownFields != null) {
+        hash ^= _unknownFields.GetHashCode();
+      }
+      return hash;
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public override string ToString() {
+      return pb::JsonFormatter.ToDiagnosticString(this);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void WriteTo(pb::CodedOutputStream output) {
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+      output.WriteRawMessage(this);
+    #else
+      if (Action != 0) {
+        output.WriteRawTag(8);
+        output.WriteUInt32(Action);
+      }
+      if (StartedTick != 0UL) {
+        output.WriteRawTag(16);
+        output.WriteUInt64(StartedTick);
+      }
+      if (Tier != 0) {
+        output.WriteRawTag(24);
+        output.WriteUInt32(Tier);
+      }
+      if (NextTierTick != 0UL) {
+        output.WriteRawTag(32);
+        output.WriteUInt64(NextTierTick);
+      }
+      if (MovePercent != 0) {
+        output.WriteRawTag(40);
+        output.WriteUInt32(MovePercent);
+      }
+      if (_unknownFields != null) {
+        _unknownFields.WriteTo(output);
+      }
+    #endif
+    }
+
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    void pb::IBufferMessage.InternalWriteTo(ref pb::WriteContext output) {
+      if (Action != 0) {
+        output.WriteRawTag(8);
+        output.WriteUInt32(Action);
+      }
+      if (StartedTick != 0UL) {
+        output.WriteRawTag(16);
+        output.WriteUInt64(StartedTick);
+      }
+      if (Tier != 0) {
+        output.WriteRawTag(24);
+        output.WriteUInt32(Tier);
+      }
+      if (NextTierTick != 0UL) {
+        output.WriteRawTag(32);
+        output.WriteUInt64(NextTierTick);
+      }
+      if (MovePercent != 0) {
+        output.WriteRawTag(40);
+        output.WriteUInt32(MovePercent);
+      }
+      if (_unknownFields != null) {
+        _unknownFields.WriteTo(ref output);
+      }
+    }
+    #endif
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public int CalculateSize() {
+      int size = 0;
+      if (Action != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeUInt32Size(Action);
+      }
+      if (StartedTick != 0UL) {
+        size += 1 + pb::CodedOutputStream.ComputeUInt64Size(StartedTick);
+      }
+      if (Tier != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeUInt32Size(Tier);
+      }
+      if (NextTierTick != 0UL) {
+        size += 1 + pb::CodedOutputStream.ComputeUInt64Size(NextTierTick);
+      }
+      if (MovePercent != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeUInt32Size(MovePercent);
+      }
+      if (_unknownFields != null) {
+        size += _unknownFields.CalculateSize();
+      }
+      return size;
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void MergeFrom(ChargeView other) {
+      if (other == null) {
+        return;
+      }
+      if (other.Action != 0) {
+        Action = other.Action;
+      }
+      if (other.StartedTick != 0UL) {
+        StartedTick = other.StartedTick;
+      }
+      if (other.Tier != 0) {
+        Tier = other.Tier;
+      }
+      if (other.NextTierTick != 0UL) {
+        NextTierTick = other.NextTierTick;
+      }
+      if (other.MovePercent != 0) {
+        MovePercent = other.MovePercent;
+      }
+      _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void MergeFrom(pb::CodedInputStream input) {
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+      input.ReadRawMessage(this);
+    #else
+      uint tag;
+      while ((tag = input.ReadTag()) != 0) {
+      if ((tag & 7) == 4) {
+        // Abort on any end group tag.
+        return;
+      }
+      switch(tag) {
+          default:
+            _unknownFields = pb::UnknownFieldSet.MergeFieldFrom(_unknownFields, input);
+            break;
+          case 8: {
+            Action = input.ReadUInt32();
+            break;
+          }
+          case 16: {
+            StartedTick = input.ReadUInt64();
+            break;
+          }
+          case 24: {
+            Tier = input.ReadUInt32();
             break;
           }
           case 32: {
-            Damage = input.ReadSInt32();
+            NextTierTick = input.ReadUInt64();
+            break;
+          }
+          case 40: {
+            MovePercent = input.ReadUInt32();
+            break;
+          }
+        }
+      }
+    #endif
+    }
+
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    void pb::IBufferMessage.InternalMergeFrom(ref pb::ParseContext input) {
+      uint tag;
+      while ((tag = input.ReadTag()) != 0) {
+      if ((tag & 7) == 4) {
+        // Abort on any end group tag.
+        return;
+      }
+      switch(tag) {
+          default:
+            _unknownFields = pb::UnknownFieldSet.MergeFieldFrom(_unknownFields, ref input);
+            break;
+          case 8: {
+            Action = input.ReadUInt32();
+            break;
+          }
+          case 16: {
+            StartedTick = input.ReadUInt64();
+            break;
+          }
+          case 24: {
+            Tier = input.ReadUInt32();
+            break;
+          }
+          case 32: {
+            NextTierTick = input.ReadUInt64();
+            break;
+          }
+          case 40: {
+            MovePercent = input.ReadUInt32();
             break;
           }
         }

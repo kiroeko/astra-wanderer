@@ -19,13 +19,14 @@ const (
 
 // RangedSkill describes one projectile skill in map units and milliseconds.
 type RangedSkill struct {
-	Key           string `json:"key"`
-	RequiresGrant bool   `json:"requires_grant,omitempty"`
-	Speed         int32  `json:"speed"`
-	LifetimeMS    uint32 `json:"lifetime_ms"`
-	CooldownMS    uint32 `json:"cooldown_ms"`
-	ChargeMS      uint32 `json:"charge_ms"`
-	Damage        int32  `json:"damage"`
+	Key           string              `json:"key"`
+	RequiresGrant bool                `json:"requires_grant,omitempty"`
+	Speed         int32               `json:"speed"`
+	LifetimeMS    uint32              `json:"lifetime_ms"`
+	HeldFlightMS  uint32              `json:"held_flight_ms,omitempty"`
+	CooldownMS    uint32              `json:"cooldown_ms"`
+	Hold          *combat.ChargeRules `json:"hold,omitempty"`
+	Damage        int32               `json:"damage"`
 }
 
 // RangedSkills maps the room action ID to the trajectory emitted by that skill.
@@ -92,8 +93,9 @@ func (m Layout) CheckSpatialProjectileCapacity(seats int) error {
 func DefaultRangedSkills() RangedSkills {
 	return RangedSkills{
 		OrdinaryArrowAction: {Key: "ordinary-bow", Speed: 24_000, LifetimeMS: 500, CooldownMS: 1_000, Damage: 24},
-		ChargedArrowAction:  {Key: "charged-bow", RequiresGrant: true, Speed: 24_000, LifetimeMS: 6_000, CooldownMS: 8_000, ChargeMS: 1_000, Damage: 55},
-		BurstAction:         {Key: "burst", RequiresGrant: true, Speed: 24_000, LifetimeMS: 500, CooldownMS: 12_000, Damage: 65},
+		ChargedArrowAction: {Key: "charged-bow", RequiresGrant: true, Speed: 24_000, LifetimeMS: 500, HeldFlightMS: 6_000, CooldownMS: 8_000, Damage: 55,
+			Hold: &combat.ChargeRules{MovePercent: 65, Tiers: []combat.ChargeTier{{HoldMS: 1_000, CooldownMS: 8_000, PowerPercent: 150}}}},
+		BurstAction: {Key: "burst", RequiresGrant: true, Speed: 24_000, LifetimeMS: 500, CooldownMS: 12_000, Damage: 65},
 	}
 }
 
@@ -117,10 +119,11 @@ func (s RangedSkills) validate() error {
 
 func (s RangedSkill) validate() error {
 	if s.Speed < 480 || s.Speed > 240_000 || s.Damage < 1 || s.Damage > 1_000_000 ||
-		s.LifetimeMS < 1 || s.LifetimeMS > 60_000 || s.CooldownMS < 1 || s.CooldownMS > 600_000 || s.ChargeMS > 60_000 {
-		return fmt.Errorf("speed, lifetime, cooldown, windup or damage is outside the supported range")
+		s.LifetimeMS < 1 || s.LifetimeMS > 60_000 || s.CooldownMS < 1 || s.CooldownMS > 600_000 ||
+		s.HeldFlightMS > 60_000 || s.Hold == nil && s.HeldFlightMS != 0 {
+		return fmt.Errorf("speed, lifetime, cooldown or damage is outside the supported range")
 	}
-	return nil
+	return s.Hold.Validate()
 }
 
 // ProjectileCapacity reserves all flights that legal commands can leave in the
@@ -139,7 +142,13 @@ func (s RangedSkills) ProjectileCapacity(seats int) int {
 }
 
 func (s RangedSkill) MaxLiveFlights() int {
-	return ceilQuotient(int(s.LifetimeMS), int(s.CooldownMS+s.ChargeMS))
+	wait := s.CooldownMS
+	if s.Hold != nil {
+		for _, tier := range s.Hold.Tiers {
+			wait = min(wait, tier.CooldownMS)
+		}
+	}
+	return ceilQuotient(int(max(s.LifetimeMS, s.HeldFlightMS)), int(wait))
 }
 
 func (s RangedSkills) ProjectileChanges(seats int) int {
@@ -169,9 +178,17 @@ func (c *CollisionCatalog) CheckProjectileCapacity(skills RangedSkills, seats in
 	return nil
 }
 
-func (s RangedSkill) LifetimeTicks(rate uint32) netcode.Tick { return skillTicks(s.LifetimeMS, rate) }
+func (s RangedSkill) LifetimeTicks(rate uint32, held bool) netcode.Tick {
+	if held && s.HeldFlightMS != 0 {
+		return skillTicks(s.HeldFlightMS, rate)
+	}
+	return skillTicks(s.LifetimeMS, rate)
+}
+
+func (s RangedSkill) HasLifetime(ticks netcode.Tick, rate uint32) bool {
+	return ticks == s.LifetimeTicks(rate, false) || ticks == s.LifetimeTicks(rate, true)
+}
 func (s RangedSkill) CooldownTicks(rate uint32) netcode.Tick { return skillTicks(s.CooldownMS, rate) }
-func (s RangedSkill) ChargeTicks(rate uint32) netcode.Tick   { return skillTicks(s.ChargeMS, rate) }
 
 func skillTicks(ms, rate uint32) netcode.Tick { return netcode.Tick(ceilQuotient(int(ms*rate), 1_000)) }
 

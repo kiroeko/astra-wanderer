@@ -41,12 +41,8 @@ public partial class ArenaClient
         _bowDisplay.Clear();
     }
 
-    private static ulong ProjectileReadyTick(GameClient client, ProjectileSkillState state, BackendProjectileSkill skill,
-        LocalProjectileSkill? use)
-    {
-        var afterRelease = state.ReleaseTick == 0 ? 0 : state.ReleaseTick + skill.CooldownTicks(client.TickRate);
-        return Math.Max(Math.Max(state.ReadyTick, afterRelease), use?.Cooldown.ReadyTick ?? 0);
-    }
+    private static ulong ProjectileReadyTick(ProjectileSkillState state, LocalProjectileSkill? use) =>
+        Math.Max(state.ReadyTick, use?.Cooldown.ReadyTick ?? 0);
 
     private bool CanQueueProjectile(GameClient client, ActorState actor, LocalProjectileSkill? use, ulong readyTick) =>
         actor.Health > 0 && _roundRevision.HasValue && use?.Launch is null &&
@@ -65,7 +61,7 @@ public partial class ArenaClient
             !actor.State.TryGetProjectileSkill(action, out var state))
             return;
         var use = _localProjectileSkills.GetValueOrDefault(action);
-        var readyTick = ProjectileReadyTick(client, state, skill, use);
+        var readyTick = ProjectileReadyTick(state, use);
         if (!CanQueueProjectile(client, actor.State, use, readyTick))
             return;
 
@@ -84,13 +80,11 @@ public partial class ArenaClient
 
         _bowFacing = direction;
         var start = Math.Max(client.NextActionTick, readyTick);
-        var charge = skill.ChargeTicks(client.TickRate);
         var lifetime = (double)skill.LifetimeTicks(client.TickRate) / client.TickRate;
         if (use is null)
             _localProjectileSkills.Add(action, use = new());
-        use.Cooldown.Start(sequence, start, charge + skill.CooldownTicks(client.TickRate));
-        use.LastSequence = sequence;
-        use.Launch = new(sequence, start, charge, step, lifetime, state.Damage);
+        use.Cooldown.Start(sequence, start, skill.CooldownTicks(client.TickRate));
+        use.Launch = new(sequence, start, step, lifetime, state.Damage);
         _pending.Add(sequence, (ArenaAction)action);
         AdvanceProjectileLaunch(use, actor, client.NextActionTick);
     }
@@ -101,16 +95,11 @@ public partial class ArenaClient
             !_localProjectileSkills.TryGetValue(action, out var use))
             return false;
 
-        use.Cooldown.Resolve(receipt, skill.ChargeTicks(client.TickRate) + skill.CooldownTicks(client.TickRate));
+        use.Cooldown.Resolve(receipt, skill.CooldownTicks(client.TickRate));
         if (receipt.Code == ResultCode.Applied)
         {
             if (use.Launch?.Sequence == receipt.Sequence)
-            {
-                if (use.Launch.ChargeTicks > 0)
-                    use.Launch.StartTick = receipt.Tick;
-                else
-                    use.Launch = null; // The authority launched the shot before the local start estimate.
-            }
+                use.Launch = null;
         }
         else
         {
@@ -132,14 +121,13 @@ public partial class ArenaClient
             _bowFacing = movement.Normalized();
         foreach (var notice in client.Events)
         {
-            if (notice.TryReadProjectileCancellation(out var command) && command.ActorId == client.ActorId)
+            if (notice.TryReadChargeCancellation(out var command, out var action) &&
+                command.ActorId == client.ActorId && action >= OrdinaryBowAction)
             {
                 foreach (var use in _localProjectileSkills.Values)
                 {
                     if (use.Launch?.Sequence == command.Sequence)
                         use.Launch = null;
-                    if (use.LastSequence == command.Sequence)
-                        use.Cooldown.Reset();
                 }
                 _bowDisplay.CancelLocalRelease(command.Sequence);
                 ClearProjectileImpact(command.Sequence, cancel: true);
@@ -180,11 +168,9 @@ public partial class ArenaClient
             if (!authored.TryGetValue(state.Action, out var skill))
                 continue;
             var use = _localProjectileSkills.GetValueOrDefault(state.Action);
-            var readyTick = ProjectileReadyTick(client, state, skill, use);
-            var charging = local.State.Health > 0 && (use?.Launch is { ChargeTicks: > 0 } localLaunch &&
-                localLaunch.StartTick <= client.NextActionTick || state.ReleaseTick > client.PredictedTick &&
-                !_bowDisplay.HasAuthoritativeRelease(use?.LastSequence ?? 0));
-            _hud.SetProjectileButton(state.Action, skill.Key, CanQueueProjectile(client, local.State, use, readyTick), charging);
+            var readyTick = ProjectileReadyTick(state, use);
+            var holding = local.State.TryGetCharge(state.Action, out _);
+            _hud.SetProjectileButton(state.Action, skill.Key, !holding && CanQueueProjectile(client, local.State, use, readyTick), holding);
         }
         _hud.EndProjectileButtons();
     }
@@ -200,15 +186,8 @@ public partial class ArenaClient
         }
         if (tick < launch.StartTick)
             return;
-        var position = SampleWorldPosition(actor);
-        var elapsed = tick - launch.StartTick;
-        if (elapsed < launch.ChargeTicks)
-            _bowDisplay.ShowLocalCharge(position, launch.Step, (float)elapsed / launch.ChargeTicks);
-        else
-        {
-            use.Launch = null;
-            _bowDisplay.ShowLocalRelease(launch.Sequence, position, launch.Step, launch.Lifetime, launch.Damage);
-        }
+        use.Launch = null;
+        _bowDisplay.ShowLocalRelease(launch.Sequence, SampleWorldPosition(actor), launch.Step, launch.Lifetime, launch.Damage);
     }
 
     private double? SweepProjectile(ulong sequence, Position from, Position to, int damage)
@@ -238,15 +217,13 @@ public partial class ArenaClient
     {
         public ProjectileCooldown Cooldown { get; } = new();
         public ProjectileLaunch? Launch { get; set; }
-        public ulong LastSequence { get; set; }
     }
 
-    private sealed class ProjectileLaunch(ulong sequence, ulong startTick, ulong chargeTicks, Position step,
+    private sealed class ProjectileLaunch(ulong sequence, ulong startTick, Position step,
         double lifetime, int damage)
     {
         public ulong Sequence { get; } = sequence;
-        public ulong StartTick { get; set; } = startTick;
-        public ulong ChargeTicks { get; } = chargeTicks;
+        public ulong StartTick { get; } = startTick;
         public Position Step { get; } = step;
         public double Lifetime { get; } = lifetime;
         public int Damage { get; } = damage;

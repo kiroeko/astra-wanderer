@@ -214,6 +214,7 @@ type View struct {
 	// Authored fall or drowning volume awaiting the authority's safe return.
 	RecoveryAccident string        `protobuf:"bytes,19,opt,name=recovery_accident,json=recoveryAccident,proto3" json:"recovery_accident,omitempty"`
 	Element          AttackElement `protobuf:"varint,20,opt,name=element,proto3,enum=astra.game.v1.AttackElement" json:"element,omitempty"`
+	Charges          []*ChargeView `protobuf:"bytes,21,rep,name=charges,proto3" json:"charges,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -374,14 +375,19 @@ func (x *View) GetElement() AttackElement {
 	return AttackElement_ATTACK_ELEMENT_UNSPECIFIED
 }
 
+func (x *View) GetCharges() []*ChargeView {
+	if x != nil {
+		return x.Charges
+	}
+	return nil
+}
+
 type ProjectileSkillView struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Action    uint32                 `protobuf:"varint,1,opt,name=action,proto3" json:"action,omitempty"`
 	ReadyTick uint64                 `protobuf:"varint,2,opt,name=ready_tick,json=readyTick,proto3" json:"ready_tick,omitempty"`
-	// Room tick at which an active windup releases, or zero without a windup.
-	ReleaseTick uint64 `protobuf:"varint,3,opt,name=release_tick,json=releaseTick,proto3" json:"release_tick,omitempty"`
 	// Effective damage for this admission, including character progression.
-	Damage        int32 `protobuf:"zigzag32,4,opt,name=damage,proto3" json:"damage,omitempty"`
+	Damage        int32 `protobuf:"zigzag32,3,opt,name=damage,proto3" json:"damage,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -430,16 +436,85 @@ func (x *ProjectileSkillView) GetReadyTick() uint64 {
 	return 0
 }
 
-func (x *ProjectileSkillView) GetReleaseTick() uint64 {
+func (x *ProjectileSkillView) GetDamage() int32 {
 	if x != nil {
-		return x.ReleaseTick
+		return x.Damage
 	}
 	return 0
 }
 
-func (x *ProjectileSkillView) GetDamage() int32 {
+type ChargeView struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Action        uint32                 `protobuf:"varint,1,opt,name=action,proto3" json:"action,omitempty"`
+	StartedTick   uint64                 `protobuf:"varint,2,opt,name=started_tick,json=startedTick,proto3" json:"started_tick,omitempty"`
+	Tier          uint32                 `protobuf:"varint,3,opt,name=tier,proto3" json:"tier,omitempty"`
+	NextTierTick  uint64                 `protobuf:"varint,4,opt,name=next_tier_tick,json=nextTierTick,proto3" json:"next_tier_tick,omitempty"`
+	MovePercent   uint32                 `protobuf:"varint,5,opt,name=move_percent,json=movePercent,proto3" json:"move_percent,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChargeView) Reset() {
+	*x = ChargeView{}
+	mi := &file_astra_game_v1_combat_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChargeView) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChargeView) ProtoMessage() {}
+
+func (x *ChargeView) ProtoReflect() protoreflect.Message {
+	mi := &file_astra_game_v1_combat_proto_msgTypes[4]
 	if x != nil {
-		return x.Damage
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChargeView.ProtoReflect.Descriptor instead.
+func (*ChargeView) Descriptor() ([]byte, []int) {
+	return file_astra_game_v1_combat_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *ChargeView) GetAction() uint32 {
+	if x != nil {
+		return x.Action
+	}
+	return 0
+}
+
+func (x *ChargeView) GetStartedTick() uint64 {
+	if x != nil {
+		return x.StartedTick
+	}
+	return 0
+}
+
+func (x *ChargeView) GetTier() uint32 {
+	if x != nil {
+		return x.Tier
+	}
+	return 0
+}
+
+func (x *ChargeView) GetNextTierTick() uint64 {
+	if x != nil {
+		return x.NextTierTick
+	}
+	return 0
+}
+
+func (x *ChargeView) GetMovePercent() uint32 {
+	if x != nil {
+		return x.MovePercent
 	}
 	return 0
 }
@@ -456,7 +531,7 @@ const file_astra_game_v1_combat_proto_rawDesc = "" +
 	"\x12additional_targets\x18\x03 \x03(\v2\x18.astra.game.v1.HitTargetR\x11additionalTargets\"9\n" +
 	"\tHitTarget\x12\x14\n" +
 	"\x05actor\x18\x01 \x01(\rR\x05actor\x12\x16\n" +
-	"\x06damage\x18\x02 \x01(\x11R\x06damage\"\x9a\x06\n" +
+	"\x06damage\x18\x02 \x01(\x11R\x06damage\"\xcf\x06\n" +
 	"\x04View\x12\x16\n" +
 	"\x06health\x18\x01 \x01(\x11R\x06health\x12\x1d\n" +
 	"\n" +
@@ -477,13 +552,20 @@ const file_astra_game_v1_combat_proto_rawDesc = "" +
 	"\x13guard_drop_quantity\x18\x11 \x01(\rR\x11guardDropQuantity\x12$\n" +
 	"\x0erevive_at_tick\x18\x12 \x01(\x04R\freviveAtTick\x12+\n" +
 	"\x11recovery_accident\x18\x13 \x01(\tR\x10recoveryAccident\x126\n" +
-	"\aelement\x18\x14 \x01(\x0e2\x1c.astra.game.v1.AttackElementR\aelement\"\x87\x01\n" +
+	"\aelement\x18\x14 \x01(\x0e2\x1c.astra.game.v1.AttackElementR\aelement\x123\n" +
+	"\acharges\x18\x15 \x03(\v2\x19.astra.game.v1.ChargeViewR\acharges\"d\n" +
 	"\x13ProjectileSkillView\x12\x16\n" +
 	"\x06action\x18\x01 \x01(\rR\x06action\x12\x1d\n" +
 	"\n" +
-	"ready_tick\x18\x02 \x01(\x04R\treadyTick\x12!\n" +
-	"\frelease_tick\x18\x03 \x01(\x04R\vreleaseTick\x12\x16\n" +
-	"\x06damage\x18\x04 \x01(\x11R\x06damage*\x97\x01\n" +
+	"ready_tick\x18\x02 \x01(\x04R\treadyTick\x12\x16\n" +
+	"\x06damage\x18\x03 \x01(\x11R\x06damage\"\xa4\x01\n" +
+	"\n" +
+	"ChargeView\x12\x16\n" +
+	"\x06action\x18\x01 \x01(\rR\x06action\x12!\n" +
+	"\fstarted_tick\x18\x02 \x01(\x04R\vstartedTick\x12\x12\n" +
+	"\x04tier\x18\x03 \x01(\rR\x04tier\x12$\n" +
+	"\x0enext_tier_tick\x18\x04 \x01(\x04R\fnextTierTick\x12!\n" +
+	"\fmove_percent\x18\x05 \x01(\rR\vmovePercent*\x97\x01\n" +
 	"\rAttackElement\x12\x1e\n" +
 	"\x1aATTACK_ELEMENT_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12ATTACK_ELEMENT_ICE\x10\x01\x12\x17\n" +
@@ -504,24 +586,26 @@ func file_astra_game_v1_combat_proto_rawDescGZIP() []byte {
 }
 
 var file_astra_game_v1_combat_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_astra_game_v1_combat_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_astra_game_v1_combat_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_astra_game_v1_combat_proto_goTypes = []any{
 	(AttackElement)(0),          // 0: astra.game.v1.AttackElement
 	(*HitDetails)(nil),          // 1: astra.game.v1.HitDetails
 	(*HitTarget)(nil),           // 2: astra.game.v1.HitTarget
 	(*View)(nil),                // 3: astra.game.v1.View
 	(*ProjectileSkillView)(nil), // 4: astra.game.v1.ProjectileSkillView
+	(*ChargeView)(nil),          // 5: astra.game.v1.ChargeView
 }
 var file_astra_game_v1_combat_proto_depIdxs = []int32{
 	0, // 0: astra.game.v1.HitDetails.element:type_name -> astra.game.v1.AttackElement
 	2, // 1: astra.game.v1.HitDetails.additional_targets:type_name -> astra.game.v1.HitTarget
 	4, // 2: astra.game.v1.View.projectile_skills:type_name -> astra.game.v1.ProjectileSkillView
 	0, // 3: astra.game.v1.View.element:type_name -> astra.game.v1.AttackElement
-	4, // [4:4] is the sub-list for method output_type
-	4, // [4:4] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	5, // 4: astra.game.v1.View.charges:type_name -> astra.game.v1.ChargeView
+	5, // [5:5] is the sub-list for method output_type
+	5, // [5:5] is the sub-list for method input_type
+	5, // [5:5] is the sub-list for extension type_name
+	5, // [5:5] is the sub-list for extension extendee
+	0, // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_astra_game_v1_combat_proto_init() }
@@ -535,7 +619,7 @@ func file_astra_game_v1_combat_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_astra_game_v1_combat_proto_rawDesc), len(file_astra_game_v1_combat_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   4,
+			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

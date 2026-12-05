@@ -79,7 +79,6 @@ type spatialState struct {
 	Resident          map[uint32]spatialResident
 	NextShot          uint64                    `json:",omitempty"`
 	Flights           []spatialFlight           `json:",omitempty"`
-	Charges           []spatialCharge           `json:",omitempty"`
 	Mechanisms        *expeditionMechanismImage `json:",omitempty"`
 	MechanismCells    []netcode.ChunkID         `json:",omitempty"`
 	BeaconUnlocks     map[string]time.Time      `json:",omitempty"`
@@ -125,11 +124,11 @@ func SpatialExpeditionActions(layout *exploration.Layout) []netcode.ActionRegist
 	actions := make([]netcode.ActionRegistration, 0, len(layout.Spatial.Attacks)+len(layout.RangedSkills)+1)
 	for _, attack := range layout.Spatial.Attacks {
 		actions = append(actions, netcode.ActionRegistration{Kind: attack.Kind, Name: attack.Name,
-			PayloadBytes: []int{1}, BufferTime: attackBufferTime})
+			PayloadBytes: actionPayloads(1, attack.Hold), BufferTime: attackBufferTime})
 	}
 	for _, action := range slices.Sorted(maps.Keys(layout.RangedSkills)) {
 		actions = append(actions, netcode.ActionRegistration{Kind: action, Name: layout.RangedSkills[action].Key,
-			PayloadBytes: []int{spatialProjectileCastBytes}, BufferTime: attackBufferTime})
+			PayloadBytes: actionPayloads(spatialProjectileCastBytes, layout.RangedSkills[action].Hold), BufferTime: attackBufferTime})
 	}
 	return append(actions, netcode.ActionRegistration{Kind: spatial.InspectVaultAction, Name: "inspect-vault", PayloadBytes: []int{4}})
 }
@@ -470,7 +469,11 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 		if command.Kind == combat.SwitchFighterAction {
 			maySwitch := dungeon != nil || !w.layout.ForbidCharacterSwitch && (seat.Activity == nil || !seat.Activity.LockCharacterSwitch)
 			if maySwitch && len(command.Payload) == 1 {
-				frame.CommandApplied[i] = w.switchFighter(seat, int(command.Payload[0]))
+				outgoing := seat.fighter()
+				if w.switchFighter(seat, int(command.Payload[0])) {
+					w.interruptSpatialCharges(command.Actor, outgoing, true, &frame)
+					frame.CommandApplied[i] = true
+				}
 			}
 			continue
 		}
@@ -491,10 +494,18 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 			if command.Kind != combat.MeleeAction && len(grants) > 0 && !slices.Contains(grants, command.Kind) {
 				continue
 			}
-			if len(command.Payload) == 1 && command.Payload[0] <= 3 && w.actionReady(command, seat, i, &frame) {
-				w.attack(command, seat, attack, &frame.Events)
-				frame.CommandApplied[i] = true
+			if len(command.Payload) == 0 || command.Payload[0] > 3 {
+				continue
 			}
+			aim, tier, release, applied := w.spatialChargeInput(command, seat.fighter(), 1)
+			if release {
+				applied = w.actionReady(command, seat, i, &frame)
+				if applied {
+					command.Payload = aim
+					w.attack(command, seat, attack, tier, &frame.Events)
+				}
+			}
+			frame.CommandApplied[i] = applied
 		} else {
 			frame.CommandApplied[i] = w.castSpatialProjectile(command, seat, i, &frame)
 		}
@@ -558,13 +569,14 @@ func (w *spatialExpedition) actionReady(command netcode.Command, seat *spatialSe
 	return false
 }
 
-func (w *spatialExpedition) attack(command netcode.Command, seat *spatialSeat, attack spatial.Attack, events *[]netcode.WorldEvent) {
+func (w *spatialExpedition) attack(command netcode.Command, seat *spatialSeat, attack spatial.Attack, tier int, events *[]netcode.WorldEvent) {
 	fighter := seat.fighter()
-	fighter.setReady(command.Kind, w.state.Tick+w.residencyTicks(attack.CooldownMS))
 	base := (combat.FighterAttributes{}).Effective()
 	stats := seat.profile().Attributes.Effective()
 	damage := int32(min(1_000_000, (int64(attack.Damage)*int64(*stats.Damage)+int64(*base.Damage)/2)/int64(*base.Damage)+
 		int64(seat.profile().ActionDamageBonus(command.Kind))))
+	wait, damage := chargedTiming(attack.Hold, tier, attack.CooldownMS, damage)
+	fighter.setReady(command.Kind, w.state.Tick+w.residencyTicks(wait))
 	event := netcode.WorldEvent{Kind: 3, Source: fighter.Actor}
 	origin := attack.WorldOrigin(seat.Position, command.Payload[0], w.mapDef.Body)
 	var additional []*combat.HitTarget
@@ -947,6 +959,9 @@ func (w *spatialExpedition) RestoreReplayState(data []byte) error {
 		}
 	}
 	if err := w.validateSpatialProjectiles(state); err != nil {
+		return err
+	}
+	if err := w.validateSpatialChargeState(state); err != nil {
 		return err
 	}
 	if (state.Dungeon != nil || w.layout.SpatialCampaign) && state.GuardReady == nil {

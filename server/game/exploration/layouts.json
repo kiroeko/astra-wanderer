@@ -119,7 +119,8 @@
       "record_grid": { "cell_size": 8000 },
       "ranged_skills": {
         "8": { "key": "ordinary-bow", "speed": 24000, "lifetime_ms": 500, "cooldown_ms": 1000, "damage": 24 },
-        "9": { "key": "charged-bow", "requires_grant": true, "speed": 24000, "lifetime_ms": 6000, "cooldown_ms": 8000, "charge_ms": 1000, "damage": 55 },
+        "9": { "key": "charged-bow", "requires_grant": true, "speed": 24000, "lifetime_ms": 500, "held_flight_ms": 6000, "cooldown_ms": 8000, "damage": 55,
+          "hold": { "move_percent": 65, "tiers": [{ "hold_ms": 1000, "cooldown_ms": 8000, "power_percent": 150 }] } },
         "10": { "key": "burst", "requires_grant": true, "speed": 24000, "lifetime_ms": 500, "cooldown_ms": 12000, "damage": 65 }
       },
       "spatial": {
@@ -187,6 +188,10 @@
         ],
         "attacks": [
           { "kind": 1, "name": "skyway-strike", "damage": 15, "cooldown_ms": 420,
+            "hold": { "move_percent": 80, "tiers": [
+              { "hold_ms": 350, "cooldown_ms": 650, "power_percent": 150 },
+              { "hold_ms": 850, "cooldown_ms": 1000, "power_percent": 220 }
+            ] },
             "boxes": [
               { "min": {"x": -600, "y": 500, "z": 100}, "max": {"x": 600, "y": 1350, "z": 2100} },
               { "min": {"x": -450, "y": 650, "z": 1400}, "max": {"x": 450, "y": 1450, "z": 2400} }

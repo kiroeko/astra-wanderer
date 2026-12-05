@@ -26,6 +26,7 @@ type expeditionCommand struct {
 	playerCommand
 	target                               uint32
 	playerViewX, playerViewZ, npcX, npcZ int32
+	movePercent                          uint32
 }
 
 type expeditionFrame struct {
@@ -78,6 +79,7 @@ type expedition struct {
 	worldEncounterStateLoaded bool
 	residency                 expeditionResidency
 	projectiles               expeditionProjectiles
+	canceledCharges           []netcode.WorldEvent
 	worldObjects              expeditionWorldObjects
 	beaconUnlocks             map[string]time.Time
 }
@@ -370,6 +372,7 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 		}
 		move := e.activityMovement(seat, player.Move)
 		commands[seat].x, commands[seat].z = move.X, move.Z
+		commands[seat].movePercent = e.planarChargeMovement(seat)
 	}
 	applied := make([]bool, len(input.Commands))
 	first := e.firstCommands
@@ -416,6 +419,14 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 		}
 	}
 	var deferred []netcode.Tick
+	var canceled []netcode.WorldEvent
+	for _, event := range e.events[:e.last.count] {
+		if event.kind == ArenaHitEvent && event.value > 0 && e.actorID(event.source) >= ArenaNPC {
+			if index := slices.Index(e.players, e.actorID(event.target)); index >= 0 {
+				e.cancelPlanarCharges(index, false, &canceled)
+			}
+		}
+	}
 	for index, command := range input.Commands {
 		if applied[index] || command.Kind != ArenaMelee || command.BufferUntil == 0 || len(command.Payload) != expeditionMeleeBytes {
 			continue
@@ -445,6 +456,9 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 	frame.SignalResults = signals
 	frame.RegionChanges = append(regional, projectileRecords...)
 	frame.Events = append(frame.Events, projectileEvents...)
+	frame.Events = append(frame.Events, canceled...)
+	frame.Events = append(frame.Events, e.canceledCharges...)
+	e.canceledCharges = e.canceledCharges[:0]
 	tagPlayerWindups(&frame, input.Commands)
 	return frame, nil
 }
@@ -564,10 +578,15 @@ func (e *expedition) frameActors() []netcode.ActorState {
 				if e.projectiles.canUse(action, e.projectileGrants[seat]) {
 					state := e.projectiles.states[action][seat]
 					view.ProjectileSkills = append(view.ProjectileSkills, &combat.ProjectileSkillView{Action: action,
-						ReadyTick: uint64(state.ready), ReleaseTick: uint64(state.charge.releaseTick), Damage: e.projectileDamage(seat, action)})
+						ReadyTick: uint64(state.ready), Damage: e.projectileDamage(seat, action)})
+					if state.charge.Started != 0 {
+						view.Charges = append(view.Charges, state.charge.View(action, e.projectiles.skills[action].Hold, e.tick, e.rate))
+					}
 				}
 			}
-			actors = append(actors, fighterState(id, e.fighters[seat], e.revisions[seat], 0, e.tick, view))
+			fighter := fighterState(id, e.fighters[seat], e.revisions[seat], 0, e.tick, view)
+			fighter.MoveUnitsPerTick = int32(int64(fighter.MoveUnitsPerTick) * int64(e.planarChargeMovement(seat)) / 100)
+			actors = append(actors, fighter)
 		}
 	}
 	for _, npc := range e.npcs[:e.last.npcCount] {

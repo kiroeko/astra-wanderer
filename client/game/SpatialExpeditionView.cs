@@ -100,6 +100,8 @@ public partial class SpatialExpeditionView : Node3D
         }
         if (client.State == ClientState.Active)
         {
+            if (client.TryAuthoritativeActor(client.ActorId, out var current) && current.MoveUnitsPerTick > 0)
+                _speed = current.MoveUnitsPerTick * client.TickRate / 1000f;
             UpdateOthers(client);
             foreach (var receipt in client.Results)
             {

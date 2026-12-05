@@ -186,6 +186,14 @@ func TestPostgresSpatialCampaignTravelFormationAndBeacon(t *testing.T) {
 	waitForUDP(t, ctx, link, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(packet *wire.Packet) bool {
 		return packet.GetResult().GetSequence() == 1 && packet.GetResult().GetCode() == wire.ResultCode_RESULT_CODE_APPLIED
 	})
+	sendUDP(t, link, conn, &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
+		Epoch: firing.Epoch, IssuedTick: firing.Tick, Sequence: 2, Kind: 1, Payload: []byte{1, combat.ChargePress},
+		ControlledActorId: firing.ControlledActorId,
+	}}})
+	waitForUDP(t, ctx, link, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(packet *wire.Packet) bool {
+		actor := controlledFixtureActor(packet.GetSnapshot())
+		return actor != nil && len(combat.ReadView(netcode.ActorState{Data: actor.GetData()}).Charges) == 1
+	})
 	var entered, retried admission.Grant
 	fixture.call(t, http.MethodPost, base+"/portals/sanctum", token, ownerInput, &entered, http.StatusOK, "visit-sanctum")
 	fixture.call(t, http.MethodPost, base+"/portals/sanctum", token, ownerInput, &retried, http.StatusOK, "visit-sanctum")
@@ -193,8 +201,9 @@ func TestPostgresSpatialCampaignTravelFormationAndBeacon(t *testing.T) {
 		t.Fatal("the linked map did not preserve the saved world, host and passage receipt")
 	}
 	_, _, sanctum := joinCampaignFixture(t, ctx, client, entered, nil)
-	if actor := controlledFixtureActor(sanctum.Baseline); actor == nil || actor.X != beacon.X || actor.Y != beacon.Y {
-		t.Fatal("portal admission lost the authored altitude")
+	if actor := controlledFixtureActor(sanctum.Baseline); actor == nil || actor.X != beacon.X || actor.Y != beacon.Y ||
+		len(combat.ReadView(netcode.ActorState{Data: actor.GetData()}).Charges) != 0 {
+		t.Fatal("portal admission lost the authored altitude or inherited the source hold")
 	}
 	originalGuard := uint32(spatialGuardBase + 4)
 	waitForUDP(t, ctx, guestLink, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(packet *wire.Packet) bool {
