@@ -74,4 +74,34 @@ func TestPostgresAdministratorOpensPlayableUsernameAccount(t *testing.T) {
 	if err != nil || auditCount != 1 || leaked {
 		t.Fatalf("expected one audit without password data: count=%d leaked=%t err=%v", auditCount, leaked, err)
 	}
+	newPassword, resetKey := rand.Text(), rand.Text()
+	reset := func(password string) string {
+		encoded, err := json.Marshal(map[string]string{"password": password, "reason": "Recover the playtest account"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(encoded)
+	}
+	path := accounts + "/" + created.Account.ID + "/player-password"
+	roomTestRequest(t, ctx, host, http.MethodPost, path, moderator.AccessToken, reset(newPassword), 403, nil, resetKey)
+	roomTestRequest(t, ctx, host, http.MethodPost, accounts+"/"+moderator.ID+"/player-password", operator.AccessToken, reset(newPassword), 403, nil, resetKey)
+	roomTestRequest(t, ctx, host, http.MethodPost, path, operator.AccessToken, reset(newPassword), 204, nil, resetKey)
+	var accessRevoked bool
+	if err := store.db.QueryRowContext(ctx, `SELECT room_access_revoked FROM auth_sessions WHERE id=$1`, session.SessionID).Scan(&accessRevoked); err != nil || !accessRevoked {
+		t.Fatalf("the previous session still has room access: revoked=%t err=%v", accessRevoked, err)
+	}
+	roomTestRequest(t, ctx, host, http.MethodGet, "/v1/characters", session.AccessToken, "", 401, nil)
+	roomTestRequest(t, ctx, host, http.MethodPost, "/v1/sessions", "", login, 401, nil)
+	roomTestRequest(t, ctx, host, http.MethodPost, "/v1/sessions", "", strings.Replace(login, password, newPassword, 1), 201, &session)
+	roomTestRequest(t, ctx, host, http.MethodPost, path, operator.AccessToken, reset(newPassword), 204, nil, resetKey)
+	roomTestRequest(t, ctx, host, http.MethodPost, path, operator.AccessToken, reset(rand.Text()), 409, nil, resetKey)
+	roomTestRequest(t, ctx, host, http.MethodGet, "/v1/characters", session.AccessToken, "", 200, &characters)
+	if session.ID != created.Account.ID || len(characters) != 1 || characters[0].ID != created.Character.ID {
+		t.Fatalf("password reset changed the account or save: %+v", characters)
+	}
+	err = store.db.QueryRowContext(ctx, `SELECT count(*), COALESCE(bool_or(strpos(details::text, $2) > 0), false)
+		FROM audit_log WHERE action = 'reset_player_password' AND target = $1`, created.Account.ID, newPassword).Scan(&auditCount, &leaked)
+	if err != nil || auditCount != 1 || leaked {
+		t.Fatalf("expected one reset audit without password data: count=%d leaked=%t err=%v", auditCount, leaked, err)
+	}
 }

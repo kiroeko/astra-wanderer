@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"net/http"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/application/playeraccounts"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
@@ -28,6 +29,7 @@ func (a *API) issueOperatorPasswordReset(ctx context.Context, actor Identity, ta
 }
 
 func (a *API) registerOperatorPasswordRoutes() {
+	a.operator("POST /v1/admin/accounts/{account}/player-password", playeraccounts.ResetPasswordPermission, a.resetPlayerPassword)
 	a.operator("POST /v1/admin/accounts/{account}/password-reset", "accounts.password", func(w http.ResponseWriter, r *http.Request, actor Identity) error {
 		result, err := a.issueOperatorPasswordReset(r.Context(), actor, r.PathValue("account"))
 		return Respond(w, result, err)
@@ -45,4 +47,25 @@ func (a *API) registerOperatorPasswordRoutes() {
 				return writeCompletedAudit(ctx, tx, account, "redeem_operator_password_reset", account, struct{}{})
 			}))
 	}))
+}
+
+func (a *API) resetPlayerPassword(w http.ResponseWriter, r *http.Request, actor Identity) error {
+	var input struct {
+		Password string `json:"password"`
+		Reason   string `json:"reason"`
+	}
+	if err := ReadJSON(w, r, &input); err != nil {
+		return err
+	}
+	access, err := requestBearerHash(r)
+	if err != nil {
+		return err
+	}
+	account, ctx := r.PathValue("account"), r.Context()
+	err = playeraccounts.ResetPassword(ctx, a.store.db, a.store.passwords, actor, access, account,
+		r.Header.Get("Idempotency-Key"), input.Reason, input.Password)
+	if err == nil {
+		a.expediteRoomAccessCleanup(ctx, account)
+	}
+	return emptyResponse(w, err)
 }

@@ -121,6 +121,23 @@ function AccountAccessControls({ account, path, access, templates, action }) {
     {access.password && <button className="secondary"
       onClick={() => action({ title: { key: 'account.issueReset' }, target: { key: 'account.resetEffect', values: { target: account.display_name } },
         path: `${path}/password-reset`, method: 'POST', showResetCode: true })}>{t('account.issueReset')}</button>}
+    {access.playerPassword && <details>
+      <summary>{t('account.resetPlayerPassword')}</summary>
+      <form className="inline-form" onSubmit={(event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const fields = new FormData(form);
+        action({ title: { key: 'account.resetPlayerPassword' },
+          target: { key: 'account.resetPlayerPasswordEffect', values: { target: account.display_name } },
+          path: `${path}/player-password`, method: 'POST', requestKey: crypto.randomUUID(),
+          body: { password: String(fields.get('password')), reason: String(fields.get('reason')).trim() } });
+        form.reset();
+      }}>
+        <label>{t('account.newPlayerPassword')}<input name="password" type="password" autoComplete="new-password" minLength={12} maxLength={256} required /></label>
+        <label>{t('account.reason')}<input name="reason" maxLength={160} required /></label>
+        <button className="secondary">{t('account.resetPlayerPassword')}</button>
+      </form>
+    </details>}
     {access.template &&
       <form className="inline-form" key={account.acl_template ?? ''} onSubmit={(event) => {
         event.preventDefault();
@@ -188,6 +205,7 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
     ban: manageSecurity && can('accounts.ban'),
     role: manageSecurity && !account.guest && can('accounts.role'),
     password: manageSecurity && roleLevel[account.role] >= 1 && can('accounts.password'),
+    playerPassword: manageSecurity && playerRecord && !account.guest && Boolean(account.username) && can('accounts.password'),
     template: manageSecurity && showACL && (roleLevel[account.role] >= 1 || account.acl_template),
   };
   const editAccess = Object.values(access).some(Boolean);

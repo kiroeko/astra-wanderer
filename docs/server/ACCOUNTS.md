@@ -18,6 +18,12 @@
 
 首轮试玩只开放运营开通接口。运营填写昵称、用户名和初始密码，再把游戏服务地址和凭据交给玩家。首次开始游戏进入教程。主角模板和出生点由玩法目录提供，开通重试沿用原请求键时返回原回执。[账号需求](../requirements/ACCOUNTS.md) · [玩家存档的数据归属](DATA.md#玩家存档) · [新手教程](../requirements/QUESTS.md#新手教程) · [注册与存档验收](../../server/game/player_save_postgres_test.go)
 
+## 运营重置试玩密码
+
+在运营台打开玩家详情的「登录与安全」，使用「重置玩家密码」填写新密码和处理原因，再确认操作。接口为 `POST /v1/admin/accounts/{account}/player-password`，提交 `password`、`reason` 及 `Idempotency-Key`。具备 `accounts.password` 的运营会话可为其有权管理的用户名玩家执行该操作。重置可在未配置 SMTP 的环境使用。
+
+新密码、原会话与席位凭据撤销、旧重置码失效及操作审计同事务提交。玩家用新密码登录原账号和原存档。相同请求重试保留结果，重复使用请求键改成另一份内容会被拒绝。审计记录操作者、目标和理由。[试玩账号回归](../../server/platform/backend/operator_account_provision_postgres_test.go)
+
 ## 双设备接管
 
 用户名和密码校验成功后，若有仍在线的游戏会话或可续接的原席，`POST /v1/sessions` 返回 `202` 和 `confirm_session`。客户端取消时保留原设备的会话。玩家确认后，客户端用同一个用户名和密码重新提交，并把 `confirm_session` 填入 `replace_session`。如果其间已有另一设备确认接管，服务器要求重新确认当前会话。

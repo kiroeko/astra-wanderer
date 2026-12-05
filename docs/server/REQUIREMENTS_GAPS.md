@@ -195,9 +195,10 @@
 
 三维招式支持固定范围和武器碰撞箱扫掠。房间回归覆盖相邻采样之间命中、墙体和高度、切换角色、跨步去重及从检查点恢复。[近战配置](../network/SPATIAL_WORLD.md#近战命中) · [攻击回归](../../server/game/native/spatial_strike_test.go)
 
+无邮箱的试玩账号支持由有权限的运营手动重置密码。PostgreSQL 回归覆盖权限、原账号与原存档、旧密码和会话撤销、重复操作和审计。[运营入口](ACCOUNTS.md#运营重置试玩密码) · [账号回归](../../server/platform/backend/operator_account_provision_postgres_test.go)
+
 | 模块 | 当前差异 | 应验证的场景 |
 | --- | --- | --- |
-| 账号 | 无可用邮箱的试玩玩家需要有权限的运营手动重置。目前人工重置码限运营账户。[账号需求](../requirements/ACCOUNTS.md) · [资格检查](../../server/platform/services/identity/operator_password.go#L136) | 普通试玩玩家换新密码后仍进入同一存档。无权操作被拒，重置前的密码和会话失效。 |
 | 谜题复位 | 现有主世界机关提供激活、保存和房间投影。可能卡死的谜题需要恢复到可解状态的复位操作。[谜题与复位](../requirements/WORLDS.md#谜题与复位) · [机关写入](../../server/game/exploration/mechanism_store.go#L34) | 从不可继续的机关布置复位后可以解开。共享场景中的玩家看到同一次变化。复位、重复提交或重进后，已交付道具和已领取的奖励均保留原结果。 |
 | 活动成就 | 现有判定接收事件发生时间与活动窗口。需要把可配置的玩家资格门槛纳入统计。[成就需求](../requirements/OBJECTIVES.md#成就) · [目标定义及入账](../../server/game/objectives/catalog.go#L31) | 活动前已达级和活动中达级的玩家分别在开放及达标时开始计数。按事件发生时资格处理延迟到达或重复事件。活动结束后保留已达成者的领取资格。 |
 | 游戏内邮件 | 已支持溢出寄送和运营 `by_mail` 补发物品，邮件记录缺标题和正文。[邮件需求](../requirements/MAIL.md) · [现有附件规则](INVENTORY.md#发放与恢复) · [邮件记录](../../server/platform/services/economy/assets/mail.go#L20) | 自动溢出邮件带来源对应的文案，运营补偿的说明与物品同封保存。重试沿用原寄送，附件可正常分封、保存、领取和删除。 |

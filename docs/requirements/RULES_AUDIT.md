@@ -4,7 +4,7 @@
 
 ## 本轮已确认的规则
 
-- **试玩密码找回。** 没有可用于找回的邮箱时，有权限的运营可以手动重置玩家密码，沿用原账号和存档。现有后台重置码仅支持运营人员，需要补普通玩家的运营入口和权限验收。[账号规则](ACCOUNTS.md) · [现有重置资格](../../server/platform/services/identity/operator_password.go#L136)
+- **试玩密码找回。** 没有可用于找回的邮箱时，有权限的运营可以手动重置玩家密码，沿用原账号和存档。[账号规则](ACCOUNTS.md) · [已验证的运营入口](../server/ACCOUNTS.md#运营重置试玩密码)
 - **单个地面掉落分别拾取。** 同一种素材在一个对象里的数量一起判容量。同一击杀生成的其他对象仍可分别拾取。现有实现按素材生成对象，并按对象结算。接正式掉落表时补一场「一个对象放不下，另一个能拾取」的组合验收。[地面掉落](EXPLORATION_REWARDS.md#怪物掉落) · [生成](../../server/game/exploration/guard_rewards.go#L183) · [拾取](../../server/game/exploration/loot_store.go#L229)
 - **任务节点扣除道具与推进同一事务。** 主动重开后继续认可已交付的唯一道具。PostgreSQL 回归覆盖中途交付回滚、原节点重试、从头重走时既有进度检查及可重复材料的再次扣减。[任务道具规则](QUESTS.md#任务与参与) · [道具回归](../../server/game/shop_quest_items_postgres_test.go)
 - **本世界秘境邀请按接收者互斥，答复期 20 秒。** 接受、拒绝或到期释放待答状态。PostgreSQL 回归覆盖并发邀请、同键重试、拒绝与到期后再邀、过期请求拒绝。三维 GNS 用例覆盖本世界组队、原席重连和回程。[组队规则](DUNGEONS.md#组队准备与开场) · [邀请回归](../../server/game/dungeon_invite_postgres_test.go) · [三维联测](../../server/game/native/spatial_dungeon_windows_test.go)
@@ -31,7 +31,7 @@
 
 | 模块 | 状态 | 已有证据与剩余边界 |
 | --- | --- | --- |
-| 账号与会话 | 已验证主链路 · 待试玩玩家手动找回 | 运营用户名开通、唯一存档、删号清理、邮箱重置码和原席接管已验证。普通试玩玩家的运营重置入口待实现及验收。真实邮件投递随选用的 SMTP 环境验收。[运营开通](../../server/platform/backend/operator_account_provision_postgres_test.go) · [删号](../../server/platform/backend/operator_account_deletion_postgres_test.go) · [换设备](../../server/game/native/authority_failover_windows_test.go) |
+| 账号与会话 | 已验证主链路和试玩密码找回 | 运营用户名开通、唯一存档、手动重置及邮箱重置码、删号清理和原席接管已验证。真实邮件投递随选用的 SMTP 环境验收。[运营开通和重置](../../server/platform/backend/operator_account_provision_postgres_test.go) · [删号](../../server/platform/backend/operator_account_deletion_postgres_test.go) · [换设备](../../server/game/native/authority_failover_windows_test.go) |
 | 场景、续玩与来访 | 已验证主链路 · 待发行联测 | 续玩、厅内拒绝、申请与直入、换设备、访客回程和跨图复活均有真实入口证据。仍需最终地图与客户端上的连续转访、八人分散和宿主强停联合验收。对照旧夹具的房主须已入场条件。[来访与强停回归](../../server/game/native/world_visit_moves_windows_test.go) · [跨图复活](../../server/game/native/world_revival_windows_test.go) |
 | 玩家资料卡 | 可收口 | 默认头像与背景、生日和展示位、公开读取、改名受控与重试已有回归。角色正式属性字段随角色内容验收。[资料卡回归](../../server/game/player_profiles_postgres_test.go) |
 | 好友 | 可收口 | 5 级解锁、待申请拒绝、真实进房在线、秘境内解除限制、解除后好友直入资格撤销已有回归。[社交规则回归](../../server/game/player_social_postgres_test.go) · [好友来访权限撤销](../../server/platform/backend/personal_world_visits_postgres_test.go) |

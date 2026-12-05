@@ -270,6 +270,41 @@ test('deleting an existing player takes one confirmation and shows cleanup progr
   expect(unexpected).toEqual([]);
 });
 
+test('an operator resets a playtest password with a confirmation', async ({ page }) => {
+  const account = { id: 'recover-player', username: 'recover-player', display_name: 'Skyway pilot', role: 'player', created_at: dates.starts_at };
+  const path = '/v1/admin/accounts/' + account.id;
+  const submitted = [];
+  const unexpected = await mockOperatorAPI(page, {
+    permissions: ['accounts.read', 'accounts.identity', 'accounts.password'],
+    reads: [
+      ['/v1/admin/accounts', () => ({ accounts: [account] })],
+      [path, () => ({ account })],
+      [path + '/platform-identities', () => ({ bindings: [] })],
+    ],
+    writes: new Map([['POST ' + path + '/player-password', async (request) => {
+      submitted.push({ body: request.postDataJSON(), key: await request.headerValue('Idempotency-Key') });
+      return { status: 204 };
+    }]]),
+  });
+  await signIn(page, operator);
+  await openView(page, 'accounts');
+  await page.getByRole('link', { name: 'View account', exact: true }).click();
+  await page.getByRole('link', { name: 'Sign-in and security' }).click();
+  await page.locator('summary').getByText('Reset player password', { exact: true }).click();
+  const form = page.locator('form').filter({ has: page.locator('input[name=password]') });
+  await form.getByLabel('New password', { exact: true }).fill('fixture-reset-password');
+  await form.locator('input[name=reason]').fill('Recover the playtest account');
+  await form.getByRole('button', { name: 'Reset player password' }).click();
+  const confirmation = page.getByRole('dialog', { name: 'Reset player password' });
+  await expect(confirmation.getByText('fixture-reset-password')).toHaveCount(0);
+  expect(submitted).toEqual([]);
+  await confirmation.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect(confirmation).toHaveCount(0);
+  await expect(form.getByLabel('New password', { exact: true })).toHaveValue('');
+  expect(submitted).toEqual([{ key: expect.any(String), body: { password: 'fixture-reset-password', reason: 'Recover the playtest account' } }]);
+  expect(unexpected).toEqual([]);
+});
+
 test('narrow room and queue views explain admission and show the latency metrics', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   const node = { id: 'test-host', role: 'combined' };

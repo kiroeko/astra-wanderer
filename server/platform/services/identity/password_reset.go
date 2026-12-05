@@ -88,6 +88,21 @@ func ResetPassword(ctx context.Context, db *sql.DB, passwords *credentials.Passw
 	return err
 }
 
+// ReplacePlayerPasswordTx changes the credential of a managed username player.
+// Player account administration authorizes the operator in this transaction.
+func ReplacePlayerPasswordTx(ctx context.Context, tx *sql.Tx, account string, record []byte) error {
+	var target string
+	err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id=$1 AND role=$2 AND username<>''
+		AND deletion_requested_at IS NULL FOR UPDATE`, account, Player).Scan(&target)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrForbidden
+	}
+	if err != nil {
+		return err
+	}
+	return replacePassword(ctx, tx, target, record)
+}
+
 func replacePassword(ctx context.Context, tx *sql.Tx, account string, record []byte) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE accounts SET password_hash = $1, operator_password_failures = 0,
 		operator_password_window = NULL, operator_password_lock = NULL WHERE id = $2`, record, account); err != nil {
