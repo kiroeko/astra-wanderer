@@ -59,15 +59,15 @@ func ConfirmedAdmissionTx(ctx context.Context, tx *sql.Tx, batch, mode, account 
 }
 
 // PreparationTx reports an open proposal or an allocation carrying the frozen admission.
-func PreparationTx(ctx context.Context, tx *sql.Tx, account string, modes []string) (preparing, ready bool, err error) {
+func PreparationTx(ctx context.Context, tx *sql.Tx, account string, modes []string, exceptBatch string) (preparing, ready bool, err error) {
 	if len(modes) == 0 {
 		return false, false, nil
 	}
 	err = tx.QueryRowContext(ctx, `SELECT TRUE,m.confirmed_at IS NOT NULL OR t.match_state<>'confirming'
 		FROM match_ticket_members m JOIN match_tickets t ON t.id=m.ticket_id
 		WHERE m.account_id=$1 AND t.mode_key=ANY($2::varchar[]) AND t.expires_at>statement_timestamp()
-		AND (t.match_state IN ('preparing','allocating') OR
-			(t.match_state='confirming' AND t.confirm_until>statement_timestamp()))`, account, modes).Scan(&preparing, &ready)
+		AND ($3='' OR t.batch_id<>$3) AND (t.match_state IN ('preparing','allocating') OR
+			(t.match_state='confirming' AND t.confirm_until>statement_timestamp()))`, account, modes, exceptBatch).Scan(&preparing, &ready)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}

@@ -189,17 +189,18 @@
 
 下列差异来自基线验收后的规则确认。共用交接和地面掉落的拾取单位沿用现有实现，已确认的任务节点扣减与推进复跑 PostgreSQL 通过。[本轮规则和证据](../requirements/RULES_AUDIT.md#本轮已确认的规则) · [规则合并](../requirements/RULES_AUDIT.md#已确认的规则合并)
 
+首批已完成玩家活动准入、20 秒秘境邀请及唯一任务道具交付保留。真实 PostgreSQL 覆盖并发获准、过期入场失效、同键重试和主动重开。本机三维双人 GNS 验收覆盖准备或掉线时拒绝进入另一场、原席续上、通关领取和返回原图。返回后的玩家可以开始下一场。正式内容、客户端包和公网环境继续按发行验收验证。[并发活动](../../server/game/activity_admission_postgres_test.go) · [邀请](../../server/game/dungeon_invite_postgres_test.go) · [道具交付](../../server/game/shop_quest_items_postgres_test.go) · [三维双人](../../server/game/native/spatial_dungeon_windows_test.go)
+
 | 模块 | 当前差异 | 应验证的场景 |
 | --- | --- | --- |
 | 账号 | 无可用邮箱的试玩玩家需要有权限的运营手动重置。目前人工重置码限运营账户。[账号需求](../requirements/ACCOUNTS.md) · [资格检查](../../server/platform/services/identity/operator_password.go#L136) | 普通试玩玩家换新密码后仍进入同一存档。无权操作被拒，重置前的密码和会话失效。 |
-| 秘境邀请 | 需要一名被邀请者同时只有一条有效待答邀请。目前按秘境准备队伍记录邀请，缺少按接收者的待答互斥。[组队需求](../requirements/DUNGEONS.md#组队准备与开场) · [邀请创建](../../server/game/dungeons/parties.go#L164) | 并发邀请只能成功一条。拒绝或到期后可以再邀，旧邀请过期后不能接受。 |
-| 任务与秘境准入 | 任务入口有自己的活动优先规则，秘境有各自的准备和入场校验。需要按玩家共用一份活动名额。[共用名额](../requirements/COMMON_RULES.md#一次只参加一项限制活动的玩法) · [任务入口](../../server/game/quest_http.go#L374) · [秘境准入](../../server/game/dungeon_access.go#L25) | 主线、限制型支线、秘境分别先进入，再尝试其他两种；先进入者保持参与。验证并发进入、断线续接、退出后释放，以及任务自己的专属秘境可正常入场。 |
 | 世界 Boss 遭遇 | 当前根据房主重进、传送返回和访客重进采取不同处理。新规则按同场仍有在线、存活的参战者决定保留遭遇。[Boss 规则](../requirements/EXPLORATION_REWARDS.md#大世界-boss-领奖) · [现有联测](../../server/game/native/world_boss_windows_test.go) | 房主掉线重登时，持续参战的队友看到相同血量和强度。最后一名参战者离开后重置未结束的战斗，既有奖励点继续使用原资格和期限。 |
 | 世界 Boss 奖励 | 目前从击杀时开始计时，兑换校验资格但不验三维距离。应同普通秘境从奖励点首次开放起计三分钟，并在兑换时检查范围。[共用领奖规则](../requirements/COMMON_RULES.md#领奖资格与结算) · [记录期限](../../server/game/exploration/boss_store.go#L44) · [兑换入口](../../server/game/world_boss_rewards.go#L31) | 延迟开放奖励点后仍有三分钟；地图重开保留原截止。远处和上下层范围外请求均被拒绝，靠近后可消费并领取，重复提交使用原回执。 |
 | 谜题复位 | 现有主世界机关提供激活、保存和房间投影。可能卡死的谜题需要恢复到可解状态的复位操作。[谜题与复位](../requirements/WORLDS.md#谜题与复位) · [机关写入](../../server/game/exploration/mechanism_store.go#L34) | 从不可继续的机关布置复位后可以解开。共享场景中的玩家看到同一次变化。复位、重复提交或重进后，已交付道具和已领取的奖励均保留原结果。 |
 | 活动成就 | 现有判定接收事件发生时间与活动窗口。需要把可配置的玩家资格门槛纳入统计。[成就需求](../requirements/OBJECTIVES.md#成就) · [目标定义及入账](../../server/game/objectives/catalog.go#L31) | 活动前已达级和活动中达级的玩家分别在开放及达标时开始计数。按事件发生时资格处理延迟到达或重复事件。活动结束后保留已达成者的领取资格。 |
 | 游戏内邮件 | 已支持溢出寄送和运营 `by_mail` 补发物品，邮件记录缺标题和正文。[邮件需求](../requirements/MAIL.md) · [现有附件规则](INVENTORY.md#发放与恢复) · [邮件记录](../../server/platform/services/economy/assets/mail.go#L20) | 自动溢出邮件带来源对应的文案，运营补偿的说明与物品同封保存。重试沿用原寄送，附件可正常分封、保存、领取和删除。 |
 | 食物与 Buff | 背包有食物类别，现有 Buff 计算支持属性修改及期限。需接上使用入口、一次性生命效果、权威房间的限时状态，以及角色跨场景保留的限制期限。[食物与 Buff](../requirements/FOOD.md) · [现有 Buff 定义](../../simulation/include/astra/sim/buffs.hpp#L31) | 在大世界战斗中用煎蛋给目标复活，生命上限低于或高于 100 时取正确值。在秘境使用、选存活角色或在限制期内复活同一角色时，保留物品和角色状态。验证倒下、切人、重登与过图后的原期限。扣减、复活与限制一起提交或回滚，重试只扣一次。 |
+| 战斗命中方式 | 现有三维招式按固定范围命中。战斗定义已确认还要支持按招式配置的武器碰撞箱扫掠。[攻击命中方式](../requirements/COMBAT.md#攻击命中方式) | 同一角色分别使用武器扫掠和固定范围的招式。扫掠能命中两个采样位置之间的目标，并按同一招的遮挡和命中次数规则结算。 |
 
 ## 待确认的规则
 

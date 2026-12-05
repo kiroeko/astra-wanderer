@@ -258,6 +258,7 @@ CREATE TABLE dungeon_parties (
     source_epoch CHAR(16) COLLATE "C" NOT NULL,
     activity_key VARCHAR(64) COLLATE "C" NOT NULL,
     entrance_key VARCHAR(64) COLLATE "C" NOT NULL,
+    invite_until TIMESTAMPTZ(6) NOT NULL DEFAULT (statement_timestamp() + interval '20 seconds'),
     ready_until TIMESTAMPTZ(6) NOT NULL DEFAULT (statement_timestamp() + interval '90 seconds'),
     check_after TIMESTAMPTZ(6) NOT NULL DEFAULT (statement_timestamp() + interval '90 seconds'),
     started BOOLEAN NOT NULL DEFAULT FALSE,
@@ -285,6 +286,14 @@ CREATE TABLE dungeon_party_members (
 
 CREATE INDEX dungeon_party_account ON dungeon_party_members (account_id, party_id);
 CREATE INDEX dungeon_party_character ON dungeon_party_members (character_id) WHERE character_id IS NOT NULL;
+
+CREATE TABLE dungeon_entry_reservations (
+    account_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES player_saves(account_id) ON DELETE CASCADE,
+    room_id VARCHAR(64) COLLATE "C" NOT NULL,
+    token VARCHAR(64) COLLATE "C" NOT NULL,
+    expires_at TIMESTAMPTZ(6) NOT NULL DEFAULT (clock_timestamp() + interval '1 minute')
+);
+CREATE INDEX dungeon_entry_reservations_expiry ON dungeon_entry_reservations (expires_at);
 
 CREATE TABLE player_revival_visits (
     world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_main_worlds(world_id) ON DELETE CASCADE,
@@ -367,6 +376,14 @@ CREATE TABLE player_quest_defeats (
     event_key VARCHAR(64) COLLATE "C" NOT NULL,
     PRIMARY KEY (account_id, quest_key, step_key, event_key),
     FOREIGN KEY (account_id, quest_key) REFERENCES player_quests(account_id, quest_key) ON DELETE CASCADE
+);
+
+CREATE TABLE player_quest_item_deliveries (
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,
+    quest_key VARCHAR(64) COLLATE "C" NOT NULL,
+    step_key VARCHAR(64) COLLATE "C" NOT NULL,
+    item_key VARCHAR(64) COLLATE "C" NOT NULL,
+    PRIMARY KEY (account_id, quest_key, step_key, item_key)
 );
 
 CREATE TABLE player_objective_progress (

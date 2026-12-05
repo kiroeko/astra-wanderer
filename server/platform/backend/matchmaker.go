@@ -394,11 +394,42 @@ func (m *Matchmaker) claimMatchGroups(ctx context.Context, groups [][]*matchmaki
 			return false, err
 		}
 	}
+	var authorize func(context.Context, *sql.Tx) error
+	if m.rooms != nil {
+		mode := m.rooms.modes[groups[0][0].Data.Request.Mode]
+		if mode.AuthorizeMatchProposal != nil {
+			var accounts []string
+			for _, group := range groups {
+				for _, ticket := range group {
+					for _, member := range ticket.Data.Members {
+						accounts = append(accounts, member.Account)
+					}
+				}
+			}
+			authorize = func(ctx context.Context, tx *sql.Tx) error {
+				return mode.AuthorizeMatchProposal(ctx, tx, accounts)
+			}
+		}
+	}
 	claim, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
 	defer cancel()
 	err := m.coordinate(claim, 1, func() error {
-		return m.queue().BeginGroups(claim, groups, matchAssignmentState(policy), policy.ConfirmationTimeout, resume)
+		return m.queue().BeginGroups(claim, groups, matchAssignmentState(policy), policy.ConfirmationTimeout, resume, authorize)
 	})
+	var rejected *matchmaking.ProposalRejected
+	if errors.As(err, &rejected) && rejectedMatchMember(err) {
+		for _, group := range groups {
+			for _, ticket := range group {
+				if slices.ContainsFunc(ticket.Data.Members, func(member admission.Member) bool { return member.Account == rejected.Account }) {
+					err = m.queue().FailQueued(ctx, ticket)
+					if errors.Is(err, matchmaking.ErrConflict) {
+						err = nil
+					}
+					return false, err
+				}
+			}
+		}
+	}
 	if errors.Is(err, admission.ErrPaused) || errors.Is(err, ErrConflict) || errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 		return false, nil // A mode pause or another short state change won the turn.
 	}

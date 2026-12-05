@@ -31,6 +31,13 @@ type Seats struct {
 	db *sql.DB
 }
 
+// ReservationPreparation lets an application fence work done before the room
+// can claim a seat. Complete runs with the durable seat write.
+type ReservationPreparation struct {
+	Complete func(context.Context, *sql.Tx) error
+	Release  func()
+}
+
 func NewSeats(db *sql.DB) Seats { return Seats{db: db} }
 
 func seatWriteConflict(err error) error {
@@ -45,6 +52,11 @@ func seatWriteConflict(err error) error {
 // room is allowed to issue UDP credentials. A row is held until the runtime
 // seat ends or its host lease expires.
 func (r Seats) Claim(ctx context.Context, authority HostAuthority, room string, members []Member) error {
+	return r.ClaimPrepared(ctx, authority, room, members, nil)
+}
+
+func (r Seats) ClaimPrepared(ctx context.Context, authority HostAuthority, room string, members []Member,
+	complete func(context.Context, *sql.Tx) error) error {
 	ordered := slices.Clone(members)
 	slices.SortFunc(ordered, func(a, b Member) int { return strings.Compare(a.Character, b.Character) })
 	ids := make([]string, len(ordered))
@@ -113,6 +125,11 @@ func (r Seats) Claim(ctx context.Context, authority HostAuthority, room string, 
 	}
 	if err := RequireOpen(ctx, tx, mode); err != nil {
 		return err
+	}
+	if complete != nil {
+		if err := complete(ctx, tx); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

@@ -175,12 +175,17 @@ func (s *Service) prepareQuestVariant(ctx context.Context, account, key string, 
 			(quest.Kind == "main" || quest.Dungeon != nil) && !cursor.Entered {
 			return nil, quests.ErrEntry
 		}
+		if enter && !cursor.Entered {
+			if err := s.requireDungeonSlotAvailableTx(ctx, tx, account, "", ""); err != nil {
+				return nil, err
+			}
+		}
 		if step := quest.Steps[quest.StepIndex(cursor.Step)]; step.DungeonClear && len(step.RequiredItems) != 0 {
 			writer, err := backpack.LockTx(ctx, tx, account)
 			if err != nil {
 				return nil, err
 			}
-			if err := quests.CheckStepItems(ctx, writer, step.RequiredItems); err != nil {
+			if err := quests.CheckStepItems(ctx, tx, writer, s.inventory, account, quest, step); err != nil {
 				return nil, err
 			}
 		}

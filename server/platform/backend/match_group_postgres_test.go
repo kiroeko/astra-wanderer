@@ -208,7 +208,7 @@ func TestPostgresMatchPlacementReceiptRollsBackAcrossHosts(t *testing.T) {
 		t.Fatalf("load candidates: %+v, %v", tickets, err)
 	}
 	if err := queue.Gate(ctx, matchmaking.GlobalGate, time.Second, func() error {
-		return queue.BeginGroups(ctx, [][]*matchmaking.Ticket{tickets}, "allocating", 0, nil)
+		return queue.BeginGroups(ctx, [][]*matchmaking.Ticket{tickets}, "allocating", 0, nil, nil)
 	}); err != nil {
 		t.Fatal(err)
 	}

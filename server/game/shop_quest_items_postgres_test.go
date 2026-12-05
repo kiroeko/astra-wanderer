@@ -213,6 +213,68 @@ func TestPostgresQuestItemChecksConsumptionAndRetry(t *testing.T) {
 	assertStock(0, 0, 1)
 }
 
+func TestPostgresQuestUniqueDeliverySurvivesMainRestart(t *testing.T) {
+	store := testStore(t)
+	service, player, save := progressionFixture(t, store)
+	ctx := t.Context()
+	finishFixtureTutorial(t, store, player.AccountID)
+	const key = "one-off-bridge-key"
+	service.inventory.Items[key] = assets.ItemDefinition{Category: assets.Important}
+	if err := assets.ConfigureInventory(ctx, store.DB(), service.inventory); err != nil {
+		t.Fatal(err)
+	}
+	quest, _ := service.quests.Find("npc-test")
+	quest.Key = "restore-bridge"
+	quest.Steps = []quests.Step{
+		{Key: "show", Mode: save.WorldMode, RequiredItems: []quests.StepItem{{Key: key, Quantity: 1}}},
+		{Key: "deliver", Mode: save.WorldMode, RequiredItems: []quests.StepItem{{Key: key, Quantity: 1, Consume: true},
+			{Key: "quest-rope", Quantity: 1, Consume: true}}},
+		{Key: "finish", Mode: save.WorldMode},
+	}
+	service.quests = append(service.quests, quest)
+	member := RoomObservation{ID: "home", WorldID: save.WorldID, Mode: save.WorldMode, Personal: true,
+		Owner: player.AccountID, HasActor: true, Actor: combat.WithView(netcode.ActorState{ID: 1, X: save.Position.X,
+			Y: save.Position.Y, Z: save.Position.Z}, &combat.View{Health: 100, MaxHealth: 100})}
+	rollback := errors.New("abort quest delivery")
+	act := func(action questAction, step string, attempt int64, abort, want error) quests.View {
+		t.Helper()
+		view, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (quests.View, error) {
+			view, _, err := service.changeRoomQuestTx(ctx, tx, player.AccountID, step, action, member, quest, "npc-start", attempt)
+			if err == nil {
+				err = abort
+			}
+			return view, err
+		})
+		if !errors.Is(err, want) {
+			t.Fatalf("quest action %d at %s: got %v, want %v", action, step, err, want)
+		}
+		return view
+	}
+	grantBackpackForTest(t, service, player.AccountID, "bridge-first", assets.RewardBundle{Items: []assets.ItemStack{
+		{Key: key, Quantity: 1}, {Key: "quest-rope", Quantity: 1},
+	}})
+	first := act(enterQuest, "", 0, nil, nil)
+	act(completeQuestStep, "show", first.Attempt, nil, nil)
+	act(completeQuestStep, "deliver", first.Attempt, rollback, rollback)
+	if deliveries, err := quests.ReadItemDeliveries(ctx, store.DB(), player.AccountID); err != nil || len(deliveries) != 0 {
+		t.Fatalf("rolled back delivery was recorded: %+v (%v)", deliveries, err)
+	}
+	act(completeQuestStep, "deliver", first.Attempt, nil, nil)
+	reset := act(exitQuest, "", first.Attempt, nil, nil)
+	act(enterQuest, "", reset.Attempt, nil, nil)
+	act(completeQuestStep, "show", reset.Attempt, nil, nil)
+	act(completeQuestStep, "deliver", reset.Attempt, nil, quests.ErrItemsMissing)
+	grantBackpackForTest(t, service, player.AccountID, "bridge-second", assets.RewardBundle{Items: []assets.ItemStack{{Key: "quest-rope", Quantity: 1}}})
+	act(completeQuestStep, "deliver", reset.Attempt, nil, nil)
+	if view := act(completeQuestStep, "finish", reset.Attempt, nil, nil); view.Status != "completed" {
+		t.Fatalf("replayed quest did not finish: %+v", view)
+	}
+	deliveries, err := quests.ReadItemDeliveries(ctx, store.DB(), player.AccountID)
+	if err != nil || !reflect.DeepEqual(deliveries, []quests.ItemDelivery{{Quest: quest.Key, Step: "deliver", Item: key}}) {
+		t.Fatalf("unexpected delivery records: %+v (%v)", deliveries, err)
+	}
+}
+
 func grantBackpackForTest(t *testing.T, service *Service, account, key string, reward assets.RewardBundle) {
 	t.Helper()
 	ctx := t.Context()

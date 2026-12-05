@@ -17,6 +17,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/shop"
 	"github.com/kiroeko/astra-wanderer/server/game/stamina"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
@@ -111,6 +112,7 @@ type Service struct {
 	growth             GrowthRules
 	templates          roles.TemplateCatalog
 	quests             quests.Catalog
+	inventory          assets.InventoryRules
 	objectives         objectives.Catalog
 	progression        progression.Rules
 	stamina            stamina.Rules
@@ -124,7 +126,7 @@ type Service struct {
 	SignalRoom         func(context.Context, string, string, []byte) ([]byte, error)
 	OwnedPersonalRooms func(context.Context, string) ([]directory.RoomView, error)
 	HasFormationSeat   func(context.Context, *sql.Tx, string) (bool, error)
-	HasDungeonSeat     func(context.Context, *sql.Tx, string) (bool, error)
+	HasDungeonSeat     func(context.Context, *sql.Tx, string, string) (bool, error)
 	HasWorldGuests     func(context.Context, *sql.Tx, string, string) (bool, error)
 	CloseQuestRoom     func(context.Context, string, string) error
 	OpenOwnedWorld     func(context.Context, identity.Identity, string, string) (admission.Grant, error)
@@ -143,7 +145,7 @@ type Service struct {
 func NewService(store GameplayPersistence, configs GameplayConfigs, layouts map[string]*exploration.Layout,
 	growth GrowthRules, templates roles.TemplateCatalog, start PlayerStart) *Service {
 	return &Service{Store: store, Configs: configs, layouts: layouts, growth: growth, templates: templates,
-		quests: start.quests, objectives: start.objectives, progression: start.progression, stamina: start.stamina, profiles: start.profiles, shop: start.shop,
+		quests: start.quests, inventory: start.inventoryRules(), objectives: start.objectives, progression: start.progression, stamina: start.stamina, profiles: start.profiles, shop: start.shop,
 		worldPolicies: start.worldPolicies, startingWorld: start.mode, questHost: rand.Text()}
 }
 

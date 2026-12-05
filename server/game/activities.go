@@ -122,6 +122,9 @@ func (s *Service) enterActivity(w http.ResponseWriter, r *http.Request, user ide
 				if err := formations.LockSessionTx(ctx, tx, user); err != nil {
 					return nil, err
 				}
+				if err := s.requireDungeonQuestProgress(ctx, tx, user.ID); err != nil {
+					return nil, err
+				}
 				return s.captureDungeonFormation(ctx, tx, activity, user.ID, input.Lineup)
 			})
 			if err != nil {

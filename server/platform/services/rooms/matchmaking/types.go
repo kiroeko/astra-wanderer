@@ -95,6 +95,16 @@ type Ticket struct {
 	Data             TicketData
 }
 
+// ProposalRejected identifies a member who became ineligible before the
+// proposal could commit. The caller can fail just their queued ticket.
+type ProposalRejected struct {
+	Account string
+	Cause   error
+}
+
+func (rejection *ProposalRejected) Error() string { return rejection.Cause.Error() }
+func (rejection *ProposalRejected) Unwrap() error { return rejection.Cause }
+
 func (t *Ticket) Status(slot int) Status {
 	status := Status{ID: t.ID, Mode: t.Data.Request.Mode, State: t.State, Players: len(t.Data.Members), ExpiresAt: t.Expires}
 	switch t.State {

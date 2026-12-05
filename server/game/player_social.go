@@ -43,7 +43,7 @@ func (s *Service) RequireFriendRemoval(ctx context.Context, tx *sql.Tx, account 
 	if s.HasDungeonSeat == nil {
 		return nil
 	}
-	inDungeon, err := s.HasDungeonSeat(ctx, tx, account)
+	inDungeon, err := s.HasDungeonSeat(ctx, tx, account, "")
 	if err == nil && inDungeon {
 		return errFriendRemovalInDungeon
 	}

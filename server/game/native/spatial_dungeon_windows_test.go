@@ -238,6 +238,9 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 		var party dungeons.Party
 		fixture.call(t, http.MethodPost, parties, owner.session.AccessToken, invite, &party, http.StatusOK, "bridge-invite")
 		fixture.call(t, http.MethodPost, "/v1/dungeon-parties/"+party.ID+"/accept", guest.session.AccessToken, nil, nil, http.StatusOK)
+		soloTrial := "/v1/activities/" + trial.Key + "/enter"
+		solo := map[string]string{"play": "solo"}
+		fixture.call(t, http.MethodPost, soloTrial, guest.session.AccessToken, solo, nil, http.StatusConflict)
 		path := parties + "/" + party.ID
 		for _, pilot := range []dungeonRewardPilot{owner, guest} {
 			fixture.call(t, http.MethodPut, path+"/ready", pilot.session.AccessToken,
@@ -257,6 +260,18 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 		if actor.GetY() != upper.Y || fighter.GetCharacterId() != "trial.cloud-trial" || fighter.GetMaxHealth() != 123 {
 			t.Fatalf("expected the authored 3D spawn: %+v", actor)
 		}
+		base := "/v1/rooms/" + first.Room.ID
+		original := welcome
+		link.Close()
+		awaitRecovery(t, ctx, func() bool {
+			status, _ := fixture.request(http.MethodGet, base+"/exploration?character_id="+guest.character, guest.session.AccessToken, nil, nil)
+			return status == http.StatusForbidden
+		})
+		fixture.call(t, http.MethodPost, soloTrial, guest.session.AccessToken, solo, nil, http.StatusConflict)
+		link, connection, welcome = joinCampaignFixture(t, ctx, client, second, original.ResumeToken)
+		if welcome.ActorId != original.ActorId || welcome.Baseline.Epoch != original.Baseline.Epoch {
+			t.Fatal("reconnect replaced the player's 3D dungeon seat")
+		}
 		snapshot := waitForUDP(t, ctx, link, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message },
 			func(packet *wire.Packet) bool {
 				return slices.ContainsFunc(packet.GetSnapshot().GetActors(), func(actor *wire.Actor) bool {
@@ -267,7 +282,6 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 			Epoch: snapshot.Epoch, Sequence: 1, IssuedTick: snapshot.Tick, Kind: combat.MeleeAction,
 			ControlledActorId: snapshot.ControlledActorId, Payload: []byte{1},
 		}}})
-		base := "/v1/rooms/" + first.Room.ID
 		status := awaitSpatialDungeonReward(t, fixture, guest, base)
 		if status.DungeonRun.Phase != combat.DungeonCleared || !status.Dungeon.Reward.Rule.Point.Position.Near(upper, 0) {
 			t.Fatalf("the upper warden did not open its 3D reward: %+v", status)
@@ -305,6 +319,11 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 		_, _, returned := joinCampaignFixture(t, ctx, client, back, nil)
 		if back.Room.ID != grant.Room.ID || controlledFixtureActor(returned.Baseline).GetY() != upper.Y {
 			t.Fatal("the visitor did not return to the upper entrance of the original world")
+		}
+		var next gameEntry
+		fixture.call(t, http.MethodPost, soloTrial, guest.session.AccessToken, solo, &next, http.StatusOK)
+		if next.Grant.Room.ID == first.Room.ID || next.Grant.Room.ParentRoom != "" {
+			t.Fatal("returning from the party did not release the guest's activity slot")
 		}
 	})
 	t.Run("mechanism_state", func(t *testing.T) {

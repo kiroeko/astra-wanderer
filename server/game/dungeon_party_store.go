@@ -12,6 +12,9 @@ func (s *Service) PruneDungeonParties(ctx context.Context) error {
 		return nil
 	}
 	db := s.Store.DB()
+	if err := dungeons.PruneEntryReservations(ctx, db); err != nil {
+		return err
+	}
 	at := time.Now()
 	for _, activity := range s.activities {
 		if activity.Dungeon == nil || activity.Dungeon.Schedule.Allows(at) {

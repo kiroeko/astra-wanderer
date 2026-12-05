@@ -294,7 +294,10 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		modeKey := modes[i].Key
 		if gameService.IsDungeonMode(modeKey) {
 			modes[i].OnVoluntaryLeave = gameService.LeaveDungeonSeat
-			modes[i].BeforeReserve = gameService.PrepareDungeonWorldDeparture
+			modes[i].AuthorizeMatchProposal = func(ctx context.Context, tx *sql.Tx, accounts []string) error {
+				return gameService.AuthorizeDungeonProposalTx(ctx, tx, modeKey, accounts)
+			}
+			modes[i].BeforeReserve = gameService.PrepareDungeonReservation
 			if modes[i].Matchmaking.ConfirmationTimeout != 0 {
 				modes[i].ConfirmMatchMember = func(ctx context.Context, tx *sql.Tx, account string, selection json.RawMessage) (json.RawMessage, error) {
 					return gameService.CaptureDungeonMatchLineupTx(ctx, tx, modeKey, account, selection)
@@ -403,8 +406,8 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	gameService.OwnedPersonalRooms = rooms.OwnedPersonalRooms
 	gameService.HasFormationSeat = rooms.HasAccountSeat
 	dungeonModes := gameService.DungeonModes()
-	gameService.HasDungeonSeat = func(ctx context.Context, tx *sql.Tx, account string) (bool, error) {
-		return rooms.HasAccountSeatInModes(ctx, tx, account, dungeonModes)
+	gameService.HasDungeonSeat = func(ctx context.Context, tx *sql.Tx, account, exceptRoom string) (bool, error) {
+		return rooms.HasAccountSeatInModes(ctx, tx, account, dungeonModes, exceptRoom)
 	}
 	gameService.HasWorldGuests = rooms.HasWorldGuestsTx
 	gameService.OpenOwnedWorld = rooms.OpenOwnedWorld

@@ -2,10 +2,14 @@ package game
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
+	"log/slog"
+	"slices"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/dungeons"
 	"github.com/kiroeko/astra-wanderer/server/game/formations"
 	"github.com/kiroeko/astra-wanderer/server/game/scene"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -20,12 +24,65 @@ type dungeonWorldDeparture struct {
 	seat   admission.WorldSeat
 }
 
+func (s *Service) PrepareDungeonReservation(ctx context.Context, room directory.RoomView, members []admission.Member,
+	matchBatch string) (admission.ReservationPreparation, error) {
+	activity, found := s.activity(room.Mode)
+	if !found || activity.Dungeon == nil || room.ParentRoom != "" {
+		return admission.ReservationPreparation{}, nil
+	}
+	db, token := s.Store.DB(), rand.Text()
+	accounts := make([]string, len(members))
+	for i, member := range members {
+		accounts[i] = member.Account
+	}
+	slices.Sort(accounts)
+	if len(slices.Compact(accounts)) != len(members) {
+		return admission.ReservationPreparation{}, postgres.ErrInvalid
+	}
+	_, err := postgres.InTx(ctx, db, func(tx *sql.Tx) (struct{}, error) {
+		if err := scene.LockActivityAccountsTx(ctx, tx, accounts...); err != nil {
+			return struct{}{}, err
+		}
+		at := time.Now()
+		if !activity.Dungeon.Schedule.Allows(at) && matchBatch == "" {
+			return struct{}{}, errDungeonClosed
+		}
+		for _, account := range accounts {
+			if err := s.checkDungeonMember(ctx, tx, activity, account, at); err != nil {
+				return struct{}{}, err
+			}
+			if err := s.requireDungeonSlotAvailableTx(ctx, tx, account, room.ID, matchBatch); err != nil {
+				return struct{}{}, err
+			}
+		}
+		return struct{}{}, dungeons.BeginEntryReservationTx(ctx, tx, room.ID, token, accounts)
+	})
+	if err != nil {
+		return admission.ReservationPreparation{}, err
+	}
+	preparation := admission.ReservationPreparation{
+		Complete: func(ctx context.Context, tx *sql.Tx) error {
+			if err := scene.LockActivityAccountsTx(ctx, tx, accounts...); err != nil {
+				return err
+			}
+			return dungeons.FinishEntryReservationTx(ctx, tx, room.ID, token, accounts)
+		},
+		Release: func() {
+			work, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+			defer cancel()
+			if err := dungeons.ReleaseEntryReservation(work, db, room.ID, token, accounts); err != nil {
+				slog.Warn("Could not release dungeon entry reservation", "room", room.ID, "error", err)
+			}
+		},
+	}
+	return preparation, s.prepareDungeonWorldDeparture(ctx, room, activity, members)
+}
+
 // At solo placement or accepted matchmaking, record the real source before
 // relinquishing its seat. The room's departure checkpoint commits the actual
 // safe position and character health before the destination can admit it.
-func (s *Service) PrepareDungeonWorldDeparture(ctx context.Context, room directory.RoomView, members []admission.Member) error {
-	activity, found := s.activity(room.Mode)
-	if !found || activity.Dungeon == nil || room.ParentRoom != "" || s.DepartEnteredWorld == nil {
+func (s *Service) prepareDungeonWorldDeparture(ctx context.Context, room directory.RoomView, activity Activity, members []admission.Member) error {
+	if s.DepartEnteredWorld == nil {
 		return nil
 	}
 	var departures []dungeonWorldDeparture
@@ -52,9 +109,6 @@ func (s *Service) PrepareDungeonWorldDeparture(ctx context.Context, room directo
 				return admission.WorldSeat{}, err
 			}
 			if err := s.checkDungeonMember(ctx, tx, activity, caller.ID, time.Now()); err != nil {
-				return admission.WorldSeat{}, err
-			}
-			if err := s.requireDungeonQuestProgress(ctx, tx, caller.ID); err != nil {
 				return admission.WorldSeat{}, err
 			}
 			if prior, err := scene.ReadDungeonOrigin(ctx, tx, room.ID, member.Character, caller.ID, caller.SessionID); err == nil {

@@ -62,11 +62,14 @@ type Mode struct {
 	// Transport loss, reconnect expiry and administrative removal use seat lifecycle rules.
 	OnVoluntaryLeave    func(context.Context, string, Identity, string) error
 	ValidateMatchMember func(context.Context, Character) error
+	// AuthorizeMatchProposal checks the selected accounts in the transaction
+	// that transitions their queued tickets into preparation.
+	AuthorizeMatchProposal func(context.Context, *sql.Tx, []string) error
 	// ConfirmMatchMember resolves game admission data to save with the confirmation.
 	ConfirmMatchMember func(context.Context, *sql.Tx, string, json.RawMessage) (json.RawMessage, error)
-	// BeforeReserve may complete an activity's trusted departure before
-	// the destination takes its character locks and signs any tickets.
-	BeforeReserve func(context.Context, roomdirectory.RoomView, []admission.Member) error
+	// BeforeReserve prepares an activity's trusted departure. Its completion
+	// callback runs with the destination's durable seat claim.
+	BeforeReserve func(context.Context, roomdirectory.RoomView, []admission.Member, string) (admission.ReservationPreparation, error)
 	// PreferFilledRooms ranks available public quick-join rooms by held seats.
 	PreferFilledRooms bool
 	AdmissionData     func(Character) ([]byte, error)
@@ -716,9 +719,22 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 	if len(characters) == 0 || len(characters) > mode.Options.Config.MaxPlayers {
 		return nil, netcode.ErrInvalidAdmission
 	}
+	var preparation admission.ReservationPreparation
+	var preparationCompleted bool
 	if mode.BeforeReserve != nil {
-		if err := mode.BeforeReserve(ctx, r.view(item), admissionMembers(characters)); err != nil {
+		preparation, err = mode.BeforeReserve(ctx, r.view(item), admissionMembers(characters), characters[0].matchBatch)
+		if preparation.Release != nil {
+			defer func() {
+				if !preparationCompleted {
+					preparation.Release()
+				}
+			}()
+		}
+		if err != nil {
 			return nil, err
+		}
+		if preparation.Complete != nil && r.store == nil {
+			return nil, ErrInvalid
 		}
 	}
 	ids := make([]string, len(characters))
@@ -855,7 +871,7 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 			}
 		}
 		claimStarted := time.Now()
-		err := seatError(r.directory.seats().Claim(ctx, r.directory.seatAuthority(), roomID, members))
+		err := seatError(r.directory.seats().ClaimPrepared(ctx, r.directory.seatAuthority(), roomID, members, preparation.Complete))
 		r.directoryMetrics.observePhase(seatClaimPhase, claimStarted, err)
 		if err != nil {
 			r.releaseAbsent(ctx, item.room, characters)
@@ -864,6 +880,7 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 			}
 			return nil, err
 		}
+		preparationCompleted = true
 	}
 	admissions := make([]netcode.Admission, len(characters))
 	r.mu.RLock()
@@ -883,6 +900,21 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 	if err != nil {
 		r.releaseAbsent(ctx, item.room, characters)
 		return nil, err
+	}
+	if r.directory == nil && preparation.Complete != nil {
+		_, err := InTx(ctx, r.store, func(tx *sql.Tx) (struct{}, error) {
+			return struct{}{}, preparation.Complete(ctx, tx)
+		})
+		if err != nil {
+			work, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+			defer cancel()
+			for _, character := range characters {
+				_ = item.room.Leave(work, character.ID)
+			}
+			r.releaseAbsent(work, item.room, characters)
+			return nil, err
+		}
+		preparationCompleted = true
 	}
 	if personal != nil {
 		if err := r.recordPersonalReservation(ctx, roomID, *personal, characters[0], onlineOwner); err != nil {

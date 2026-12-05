@@ -33,17 +33,18 @@ type accountGameExport struct {
 
 type accountPlayerSaveExport struct {
 	PlayerSave
-	Profile            profile.Snapshot       `json:"profile"`
-	OverflowExperience int64                  `json:"overflow_experience,omitempty"`
-	Stamina            stamina.Snapshot       `json:"stamina"`
-	Worlds             []accountWorldExport   `json:"worlds"`
-	Quests             []quests.Cursor        `json:"quests"`
-	Objectives         []objectives.Tally     `json:"objectives,omitempty"`
-	Statistics         []objectives.Statistic `json:"statistics,omitempty"`
-	Vitals             map[string]int32       `json:"vitals"`
-	AffinityExperience map[string]int64       `json:"affinity_experience,omitempty"`
-	Formations         []formations.Preset    `json:"formations"`
-	Backpack           assets.BackpackArchive `json:"backpack"`
+	Profile             profile.Snapshot       `json:"profile"`
+	OverflowExperience  int64                  `json:"overflow_experience,omitempty"`
+	Stamina             stamina.Snapshot       `json:"stamina"`
+	Worlds              []accountWorldExport   `json:"worlds"`
+	Quests              []quests.Cursor        `json:"quests"`
+	QuestItemDeliveries []quests.ItemDelivery  `json:"quest_item_deliveries,omitempty"`
+	Objectives          []objectives.Tally     `json:"objectives,omitempty"`
+	Statistics          []objectives.Statistic `json:"statistics,omitempty"`
+	Vitals              map[string]int32       `json:"vitals"`
+	AffinityExperience  map[string]int64       `json:"affinity_experience,omitempty"`
+	Formations          []formations.Preset    `json:"formations"`
+	Backpack            assets.BackpackArchive `json:"backpack"`
 }
 
 type accountFarmExport struct {
@@ -73,12 +74,16 @@ func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.Ra
 		if err != nil {
 			return nil, fmt.Errorf("export quest progress: %w", err)
 		}
-		quests := make([]quests.Cursor, 0, len(cursors))
+		questCursors := make([]quests.Cursor, 0, len(cursors))
 		for _, key := range slices.Sorted(maps.Keys(cursors)) {
-			quests = append(quests, cursors[key])
+			questCursors = append(questCursors, cursors[key])
+		}
+		deliveries, err := quests.ReadItemDeliveries(ctx, tx, account)
+		if err != nil {
+			return nil, fmt.Errorf("export quest item deliveries: %w", err)
 		}
 		player.Health = nil // The archive preserves vitals for the entire roster below.
-		archive.PlayerSave = &accountPlayerSaveExport{PlayerSave: player, Worlds: savedWorlds, Quests: quests}
+		archive.PlayerSave = &accountPlayerSaveExport{PlayerSave: player, Worlds: savedWorlds, Quests: questCursors, QuestItemDeliveries: deliveries}
 		archive.PlayerSave.Backpack, err = assets.ExportBackpack(ctx, tx, player.ProtagonistID)
 		if err != nil {
 			return nil, fmt.Errorf("export backpack: %w", err)

@@ -20,7 +20,7 @@ func TestPostgresFriendAccessAndPlayPresence(t *testing.T) {
 	viewer, peer := fixtureGameSession(t, store, first.AccountID), fixtureGameSession(t, store, second.AccountID)
 	ctx := t.Context()
 	inDungeon := false
-	s.HasDungeonSeat = func(_ context.Context, tx *sql.Tx, account string) (bool, error) {
+	s.HasDungeonSeat = func(_ context.Context, tx *sql.Tx, account, _ string) (bool, error) {
 		if tx == nil || account != viewer.ID {
 			t.Fatal("removal guard did not run in the actor's transaction")
 		}

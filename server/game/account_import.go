@@ -71,6 +71,7 @@ func prepareAccountImportData(raw json.RawMessage, sourceCharacters []string, st
 			!player.Profile.Valid(sourceCharacters) ||
 			player.RequiredQuest != nil || player.MainQuest != nil || len(player.ActiveQuests) != 0 || player.Dialogue != nil ||
 			!validImportedQuests(start.quests, player.Quests) ||
+			!quests.ValidItemDeliveries(start.quests, start.inventoryRules(), player.QuestItemDeliveries) ||
 			!validImportedContinuity(*player, sourceCharacters) || !validImportedWorlds(start, *player, sourceCharacters) {
 			return plan, postgres.ErrInvalid
 		}
@@ -167,7 +168,7 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 	if err := formations.ImportTx(ctx, tx, account, archive.Formations, mapping); err != nil {
 		return err
 	}
-	if err := quests.ImportTx(ctx, tx, catalog, account, active, archive.Quests, questWorlds, mapping); err != nil {
+	if err := quests.ImportTx(ctx, tx, catalog, account, active, archive.Quests, archive.QuestItemDeliveries, questWorlds, mapping); err != nil {
 		return err
 	}
 	if err := profile.ImportTx(ctx, tx, account, archive.Profile, mapping); err != nil {
@@ -256,7 +257,7 @@ func validImportedQuests(catalog quests.Catalog, cursors []quests.Cursor) bool {
 		return false
 	}
 	seen := make(map[string]bool, len(cursors))
-	entered, main := false, false
+	occupied := false
 	playing := make(map[string]bool, 2)
 	for _, cursor := range cursors {
 		quest, found := catalog.Find(cursor.Key)
@@ -265,16 +266,14 @@ func validImportedQuests(catalog quests.Catalog, cursors []quests.Cursor) bool {
 			quest.EntryTrigger() == quests.EnterInteract && cursor.Entered && !cursor.EntryAuthorized ||
 			cursor.Playing && (playing[quest.Kind] || !cursor.Entered || quest.Steps[index].Dialogue == "") ||
 			cursor.Count < 0 || cursor.Count > quest.Steps[index].Defeats ||
-			cursor.Entered && quest.Kind == "main" && main ||
-			cursor.Entered && quest.Kind != "main" && quest.RestrictsActivity() && entered ||
+			cursor.Entered && questUsesActivitySlot(quest) && occupied ||
 			quest.Required && !cursor.Entered && !cursor.Completed {
 			return false
 		}
 		if receipt := cursor.RewardReceipt; receipt != nil && (!cursor.Completed || !receipt.Delivery.Valid() || receipt.GrantedAt.IsZero()) {
 			return false
 		}
-		entered = entered || cursor.Entered && quest.Kind != "main" && quest.RestrictsActivity()
-		main = main || cursor.Entered && quest.Kind == "main"
+		occupied = occupied || cursor.Entered && questUsesActivitySlot(quest)
 		playing[quest.Kind] = playing[quest.Kind] || cursor.Playing
 		seen[cursor.Key] = true
 	}

@@ -42,6 +42,7 @@ func (s *Service) registerDungeonParties(routes GameplayRoutes) {
 		return httpjson.OK(w, parties, err)
 	})
 	routes.Protect("POST /v1/dungeon-parties/{party}/accept", s.acceptDungeonParty)
+	routes.Protect("DELETE /v1/dungeon-parties/{party}/membership", s.leaveDungeonPreparation)
 	routes.ProtectRoom("POST /v1/rooms/{room}/dungeon-parties", s.inviteDungeonParty)
 	routes.ProtectRoom("PUT /v1/rooms/{room}/dungeon-parties/{party}/ready", s.readyDungeonParty)
 	routes.ProtectRoom("DELETE /v1/rooms/{room}/dungeon-parties/{party}/members/{account}", s.removeDungeonPartyMember)
@@ -68,12 +69,19 @@ func (s *Service) acceptDungeonParty(w http.ResponseWriter, r *http.Request, use
 		if err := identity.LockGameSession(ctx, tx, user); err != nil {
 			return dungeons.Party{}, err
 		}
+		if err := scene.LockActivityAccountsTx(ctx, tx, user.ID); err != nil {
+			return dungeons.Party{}, err
+		}
 		party, err := dungeons.LockPartyTx(ctx, tx, id, user.ID)
 		if err != nil {
 			return dungeons.Party{}, err
 		}
-		if party.Member(user.ID).Accepted {
+		member := party.Member(user.ID)
+		if member.Accepted {
 			return party, nil
+		}
+		if member.Account == "" {
+			return dungeons.Party{}, dungeons.ErrInviteExpired
 		}
 		at := time.Now()
 		if party.Started || party.EndedAt != nil || !at.Before(party.ReadyUntil) {
@@ -89,9 +97,43 @@ func (s *Service) acceptDungeonParty(w http.ResponseWriter, r *http.Request, use
 		if err := s.checkDungeonMember(ctx, tx, activity, user.ID, at); err != nil {
 			return dungeons.Party{}, err
 		}
+		if err := s.requireDungeonSlotAvailableTx(ctx, tx, user.ID, "", ""); err != nil {
+			return dungeons.Party{}, err
+		}
 		return dungeons.AcceptPartyTx(ctx, tx, id, user.ID)
 	})
 	return httpjson.OK(w, result, err)
+}
+
+func (s *Service) leaveDungeonPreparation(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
+	ctx, id := r.Context(), r.PathValue("party")
+	if !keys.Valid(id, 64) {
+		return postgres.ErrInvalid
+	}
+	_, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
+		if err := identity.LockAccounts(ctx, tx, user.ID); err != nil {
+			return struct{}{}, err
+		}
+		if err := identity.LockGameSession(ctx, tx, user); err != nil {
+			return struct{}{}, err
+		}
+		if err := scene.LockActivityAccountsTx(ctx, tx, user.ID); err != nil {
+			return struct{}{}, err
+		}
+		party, err := dungeons.LockPartyTx(ctx, tx, id, user.ID)
+		if err == postgres.ErrNotFound {
+			return struct{}{}, nil
+		}
+		if err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, dungeons.LeavePreparationTx(ctx, tx, party, user.ID)
+	})
+	if err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 func (s *Service) inviteDungeonParty(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
@@ -134,9 +176,6 @@ func (s *Service) inviteDungeonParty(w http.ResponseWriter, r *http.Request, use
 		if position.Owner != user.ID {
 			return identity.ErrForbidden
 		}
-		if err := s.checkDungeonMember(ctx, tx, activity, user.ID, time.Now()); err != nil {
-			return err
-		}
 		// The invite roster belongs to the world. A guest's confirmation
 		// still fences the actual seat and game session.
 		nearby := s.ActivityRooms.ConnectedPersonalWorldAccounts(position.WorldID)
@@ -147,7 +186,12 @@ func (s *Service) inviteDungeonParty(w http.ResponseWriter, r *http.Request, use
 		}
 		created, err := dungeons.CreatePartyTx(ctx, tx, dungeons.Party{ID: rand.Text(), Owner: user.ID, World: position.WorldID,
 			SourceRoom: room, SourceMap: position.Mode, SourceEpoch: epochKey(seat.AuthorityEpoch()),
-			Activity: activity.Key, Entrance: entrance.Key, Members: members}, request)
+			Activity: activity.Key, Entrance: entrance.Key, Members: members}, request, func() error {
+			if err := s.checkDungeonMember(ctx, tx, activity, user.ID, time.Now()); err != nil {
+				return err
+			}
+			return s.requireDungeonSlotAvailableTx(ctx, tx, user.ID, "", "")
+		})
 		party = created
 		return err
 	})
@@ -449,9 +493,12 @@ func (s *Service) requireDungeonQuestProgress(ctx context.Context, db quests.Row
 	if err != nil {
 		return err
 	}
+	if _, active := s.quests.Entered(cursors); active {
+		return errQuestActivity
+	}
 	for _, quest := range s.quests {
 		cursor := cursors[quest.Key]
-		if !cursor.Completed && (quest.Required || quest.Kind == "main" && cursor.Entered) {
+		if quest.Required && !cursor.Completed {
 			return errQuestActivity
 		}
 	}

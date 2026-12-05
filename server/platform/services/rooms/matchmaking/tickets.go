@@ -192,13 +192,19 @@ func (r Repository) Insert(ctx context.Context, ticket *Ticket) error {
 
 // BeginGroups moves every selected group and its continuation in one commit.
 // A group expiring or admission being paused aborts the entire selection.
-func (r Repository) BeginGroups(ctx context.Context, groups [][]*Ticket, state string, timeout time.Duration, resume *QueuePosition) error {
+func (r Repository) BeginGroups(ctx context.Context, groups [][]*Ticket, state string, timeout time.Duration, resume *QueuePosition,
+	authorize func(context.Context, *sql.Tx) error) error {
 	var confirmationNext string
 	if timeout != 0 {
 		confirmationNext, state = state, "confirming"
 	}
 	batches := make([]string, len(groups))
 	_, err := inTx(ctx, r, func(tx *sql.Tx) (struct{}, error) {
+		if authorize != nil {
+			if err := authorize(ctx, tx); err != nil {
+				return struct{}{}, err
+			}
+		}
 		var now time.Time
 		if timeout != 0 {
 			if err := tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {

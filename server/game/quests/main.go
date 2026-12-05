@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/scene"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
 
@@ -18,8 +19,7 @@ func (catalog Catalog) MainQuest(cursors map[string]Cursor) (Definition, bool) {
 }
 
 func LockProgressTx(ctx context.Context, tx *sql.Tx, account string) error {
-	var id string
-	return tx.QueryRowContext(ctx, `SELECT account_id FROM player_saves WHERE account_id=$1 FOR NO KEY UPDATE`, account).Scan(&id)
+	return scene.LockActivityAccountsTx(ctx, tx, account)
 }
 
 func OpenMainRunTx(ctx context.Context, tx *sql.Tx, account, quest, world string) error {

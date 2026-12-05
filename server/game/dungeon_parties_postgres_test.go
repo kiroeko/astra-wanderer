@@ -21,7 +21,7 @@ func TestPostgresDungeonPartyReadsReadinessAfterLock(t *testing.T) {
 	party, err := postgres.InTx(ctx, db, func(tx *sql.Tx) (dungeons.Party, error) {
 		party, err := dungeons.CreatePartyTx(ctx, tx, dungeons.Party{ID: rand.Text(), Owner: host.AccountID, World: save.WorldID,
 			SourceRoom: "fixture-room", SourceMap: "expedition", SourceEpoch: epochKey(1), Activity: "forest-trial", Entrance: "camp",
-			Members: []dungeons.PartyMember{{Account: host.AccountID}, {Account: guest.AccountID}}}, "party-readiness")
+			Members: []dungeons.PartyMember{{Account: host.AccountID}, {Account: guest.AccountID}}}, "party-readiness", nil)
 		if err != nil {
 			return dungeons.Party{}, err
 		}

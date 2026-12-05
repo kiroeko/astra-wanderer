@@ -238,8 +238,13 @@ func (s *Service) changeQuestAcceptance(w http.ResponseWriter, r *http.Request, 
 				if quest.RoomVariant == "" && quest.RestrictsActivity() {
 					return quests.View{}, quests.ErrEntry
 				}
-				if active, entered := s.quests.Entered(cursors); entered && (active.Required || quest.RestrictsActivity()) {
+				if active, entered := s.quests.Entered(cursors); entered && (active.Required || questUsesActivitySlot(quest)) {
 					return quests.View{}, errQuestActivity
+				}
+				if questUsesActivitySlot(quest) {
+					if err := s.requireDungeonSlotAvailableTx(ctx, tx, user.ID, "", ""); err != nil {
+						return quests.View{}, err
+					}
 				}
 			}
 			if err := quests.AcceptTx(ctx, tx, user.ID, quest); err != nil {
@@ -372,7 +377,7 @@ func (s *Service) changeRoomQuestTx(ctx context.Context, tx *sql.Tx, account, st
 		return quests.View{}, policy, err
 	}
 	active, entered := s.quests.Entered(cursors)
-	if entered && active.Key != quest.Key && (active.Kind == "main" || quest.Kind != "main" && quest.RestrictsActivity()) {
+	if entered && active.Key != quest.Key && (active.Kind == "main" || questUsesActivitySlot(quest)) {
 		return quests.View{}, policy, errQuestActivity
 	}
 	cursor := cursors[quest.Key]
@@ -380,6 +385,11 @@ func (s *Service) changeRoomQuestTx(ctx context.Context, tx *sql.Tx, account, st
 		return quests.View{}, policy, errQuestAttempt
 	}
 	if action == enterQuest && !cursor.Entered && !cursor.Completed {
+		if questUsesActivitySlot(quest) {
+			if err := s.requireDungeonSlotAvailableTx(ctx, tx, account, "", ""); err != nil {
+				return quests.View{}, policy, err
+			}
+		}
 		if quest.AcceptsInLiveWorld() {
 			world, err := scene.ReadMainWorld(ctx, tx, member.Owner, member.WorldID)
 			switch {
@@ -587,7 +597,7 @@ func (s *Service) applyQuestAction(ctx context.Context, tx *sql.Tx, writer asset
 		} else if step.Dialogue != "" && !cursor.Playing {
 			return quests.Cursor{}, errQuestObjective
 		}
-		if err := quests.ApplyStepItems(ctx, writer, quest.Key, cursor.Attempt, step); err != nil {
+		if err := quests.ApplyStepItems(ctx, tx, writer, s.inventory, account, quest, cursor.Attempt, step); err != nil {
 			return quests.Cursor{}, err
 		}
 		cursor.Playing = false

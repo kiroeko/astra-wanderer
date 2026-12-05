@@ -80,7 +80,7 @@ func (s *Service) checkDungeonGrowth(ctx context.Context, tx *sql.Tx, account st
 		return errGrowthDungeon
 	}
 	if s.HasDungeonSeat != nil {
-		held, err := s.HasDungeonSeat(ctx, tx, account)
+		held, err := s.HasDungeonSeat(ctx, tx, account, "")
 		if err != nil {
 			return err
 		}
@@ -92,13 +92,7 @@ func (s *Service) checkDungeonGrowth(ctx context.Context, tx *sql.Tx, account st
 	if err != nil {
 		return err
 	}
-	var modes []string
-	for _, activity := range s.activities {
-		if activity.Dungeon != nil && activity.Multiplayer {
-			modes = append(modes, activity.Key)
-		}
-	}
-	matchPreparing, matchReady, err := matchmaking.PreparationTx(ctx, tx, account, modes)
+	matchPreparing, matchReady, err := matchmaking.PreparationTx(ctx, tx, account, s.dungeonMatchModes(), "")
 	if err != nil || (!preparing && !matchPreparing) {
 		return err
 	}

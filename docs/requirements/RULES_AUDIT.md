@@ -6,8 +6,8 @@
 
 - **试玩密码找回。** 没有可用于找回的邮箱时，有权限的运营可以手动重置玩家密码，沿用原账号和存档。现有后台重置码仅支持运营人员，需要补普通玩家的运营入口和权限验收。[账号规则](ACCOUNTS.md) · [现有重置资格](../../server/platform/services/identity/operator_password.go#L136)
 - **单个地面掉落分别拾取。** 同一种素材在一个对象里的数量一起判容量。同一击杀生成的其他对象仍可分别拾取。现有实现按素材生成对象，并按对象结算。接正式掉落表时补一场「一个对象放不下，另一个能拾取」的组合验收。[地面掉落](EXPLORATION_REWARDS.md#怪物掉落) · [生成](../../server/game/exploration/guard_rewards.go#L183) · [拾取](../../server/game/exploration/loot_store.go#L229)
-- **任务节点扣除道具与推进同一事务。** 包括中途消耗唯一任务道具。提交后重登沿用新节点。复跑 PostgreSQL 的 `TestPostgresQuestItemChecksConsumptionAndRetry`，覆盖中途扣减并推进、最终交付失败回滚和同节点重试。[任务道具规则](QUESTS.md#任务与参与) · [扣减和进度写入](../../server/game/quest_http.go#L590) · [回归用例](../../server/game/shop_quest_items_postgres_test.go#L148)
-- **本世界秘境邀请按接收者互斥。** 玩家有有效的待答邀请时，服务端拒绝新邀请。接受、拒绝或到期释放待答状态。现有资格回归覆盖单条邀请，接收者互斥和到期后再邀仍待实现及验收。[组队规则](DUNGEONS.md#组队准备与开场) · [现有邀请入口](../../server/game/dungeon_parties.go#L59)
+- **任务节点扣除道具与推进同一事务。** 主动重开后继续认可已交付的唯一道具。PostgreSQL 回归覆盖中途交付回滚、原节点重试、从头重走时既有进度检查及可重复材料的再次扣减。[任务道具规则](QUESTS.md#任务与参与) · [道具回归](../../server/game/shop_quest_items_postgres_test.go)
+- **本世界秘境邀请按接收者互斥，答复期 20 秒。** 接受、拒绝或到期释放待答状态。PostgreSQL 回归覆盖并发邀请、同键重试、拒绝与到期后再邀、过期请求拒绝。三维 GNS 用例覆盖本世界组队、原席重连和回程。[组队规则](DUNGEONS.md#组队准备与开场) · [邀请回归](../../server/game/dungeon_invite_postgres_test.go) · [三维联测](../../server/game/native/spatial_dungeon_windows_test.go)
 - **可能卡住的谜题可复位。** 复位恢复可解状态，保留已经提交的永久解锁和领取结果。现有开启和投影逻辑待补复位操作。[谜题与复位](WORLDS.md#谜题与复位)
 - **活动成就可以设开放门槛。** 玩家同时符合门槛和开放时段时才计入活动行为。已达成者沿用活动结束后仍可领奖的规则。现有事件时段统计待接玩家门槛。[成就](OBJECTIVES.md#成就)
 - **邮件有标题、正文和物品附件。** 运营补偿带说明，自动溢出按来源使用模板，附件沿用整封领取。现有运营寄送与附件领取已可用，标题和正文待接。[游戏内邮件](MAIL.md) · [现有运营补发](../server/INVENTORY.md#发放与恢复)
@@ -17,8 +17,6 @@
 
 | 优先级和场景 | 目前的行为 | 建议的首发边界 |
 | --- | --- | --- |
-| 先定 · 主动重开已消耗唯一道具的任务 | 主线主动退出会重置进度。可放弃的支线可能重接。已提交的道具消耗仍在，重走节点时可能已经无法再获得同一道具。 | 按玩家、任务、节点和道具保留一次性交付事实。主动重开后可从头重看剧情，再到该节点时沿用已交过唯一道具的记录。普通可再获取材料沿用该次任务的扣减规则。验收中途提交唯一物品后主动重开，再推进至交付并完成。[道具扣减](../../server/game/quests/items.go#L60) · [任务重开](../../server/game/quests/progress.go#L28) |
-| 先定 · 秘境邀请的答复期限 | 待答邀请互斥已确认。接受邀请进入准备后，适用共用活动名额。 | 答复期限建议使用与来访审批相同的 20 秒。进入准备队伍后沿用准备阶段的独立期限。[来访审批](WORLD_VISITS.md) · [组队准备](DUNGEONS.md#组队准备与开场) |
 | 按首发内容决定 · 谜题的顺序与联动 | 可能卡住的谜题必须可复位。首发的具体谜题是否要求严格顺序或多名玩家同时交互仍取决于内容。 | 普通主世界谜题优先让单人可以完成，联机时由获准玩家分工。必须多人同时操作的玩法可由专门的联机关卡定义。[谜题与复位](WORLDS.md#谜题与复位) |
 
 ## 已有口径和发行缺口
@@ -43,8 +41,8 @@
 | 常用配队 | 可收口 | 八套、启用、存活换人、同一角色装备共享、旧快照写入保护均有回归。秘境并行准备属于秘境准入。[配队回归](../../server/game/formation_lineups_postgres_test.go) · [实战和过图](../../server/game/native/spatial_campaign_windows_test.go) |
 | 实时战斗与角色生命 | 已有回归 · 待食物效果接入 | 权威战斗和信标复活的现行入口有回归。食物的一次性效果和限时 Buff 待接权威战斗。正式技能、手感及目标公网时延继续设计及联调。[战斗规则](COMBAT.md) · [食物与 Buff](FOOD.md) · [信标复活 GNS 验收](../../server/game/native/world_revival_windows_test.go) |
 | 世界、地图与探索 | 拾取单位已确认 · 待谜题复位和 Boss 新规则 | 地图和机关持久化、采集竞争、宝箱、地面拾取及 Boss 资格有回归。谜题复位、Boss 状态与领奖新规则待实现，实际地图和跨区块热点待验收。[地图机关回归](../../server/game/world_object_store_postgres_test.go) · [采集](../../server/game/exploration_collections_postgres_test.go) · [掉落](../../server/game/exploration_loot_instance_postgres_test.go) · [Boss](../../server/game/world_boss_rewards_postgres_test.go) |
-| 任务 | 已验证主链路及道具原子扣减 · 待活动互斥和主动重开边界 | 接取与参与、主线限制及续播、任务秘境、并发战果、进度补投和奖励有回归。活动名额的跨玩法准入待实现，主动重开沿用唯一道具交付记录仍是建议。另需验收实际首条剧情。[任务规则回归](../../server/game/quest_rules_postgres_test.go) · [投影补投](../../server/game/quest_guard_stages_postgres_test.go) · [任务场景 GNS](../../server/game/native/spatial_dungeon_windows_test.go) |
-| 秘境 | 已验证主链路 · 待新准入规则和组合验收 | 单人和多人、准备、接受邀请、加载、失败、通关、领奖名单及回程有回归。待按接收者限制待答邀请，并和任务共用活动名额。还需验收准备阶段的房主离开、跨额度周期和首发内容整场。[邀请回归](../../server/game/dungeon_invite_postgres_test.go) · [通关与兑换](../../server/game/dungeon_rewards_postgres_test.go) · [入场与回程](../../server/game/native/dungeon_lifecycle_windows_test.go) |
+| 任务 | 已验证主链路与活动互斥 | 接取与参与、主线续播、任务秘境、并发战果、进度补投和奖励有回归。主线、限制型支线和秘境落实先进入者优先。主动重开后的唯一道具交付有真实回归，首条正式剧情随内容验收。[活动名额回归](../../server/game/activity_admission_postgres_test.go) · [任务场景 GNS](../../server/game/native/spatial_dungeon_windows_test.go) |
+| 秘境 | 已验证邀请、活动互斥和三维双人回程 | 20 秒邀请与准备分别计时。现有单人、多人、公开匹配、晚入场和原席续接联测通过。正式地图、跨额度周期的组合场景随内容验收。[邀请回归](../../server/game/dungeon_invite_postgres_test.go) · [三维双人](../../server/game/native/spatial_dungeon_windows_test.go) · [公开匹配和回程](../../server/game/native/dungeon_lifecycle_windows_test.go) |
 | 成就与通行证目标 | 成就主链路通过 · 待开放门槛 | 授权事件去重、永久目标、三种达成状态、领取和回滚有回归。活动成就按时段和开放门槛统计待接，通行证赛季和奖励继续设计。[被动统计](../../server/game/player_objectives_postgres_test.go) · [成就领取](../../server/game/player_achievements_postgres_test.go) |
 | 背包 | 已验证库存和发放 · 待食物消费结算 | 账号共享、分类和容量、唯一物品、货币、整份入包及溢出交付回滚已验证。食物消费需和效果一同提交。[背包与邮件回归](../../server/game/inventory_postgres_test.go) · [食物](FOOD.md) |
 | 游戏内邮件 | 已验证附件 · 待标题和正文 | 运营寄送、期限、分封、整封领取、空间不足、并发与删除已有证据。标题和正文待接入寄送与读取。[背包与邮件回归](../../server/game/inventory_postgres_test.go) · [运营补发回归](../../server/platform/backend/economy_postgres_test.go) |
@@ -54,7 +52,7 @@
 
 ## 已确认的规则合并
 
-1. **最先成功进入的玩法保留活动名额。** 主线、限制活动的任务和普通秘境共用这个规则。被另一项占用时，玩家可以按其玩法规则退出或放弃后再进入。任务要求的专属秘境沿用任务的名额。已有保护覆盖两项限制型任务或处于主线的部分入口，共用名额待补。[阶段与权限](COMMON_RULES.md#一次只参加一项限制活动的玩法) · [当前任务入口](../../server/game/quest_http.go#L374)
+1. **最先成功进入的玩法保留活动名额。** 主线、限制活动的任务和普通秘境共用这个规则。被另一项占用时，玩家可以按其玩法规则退出或放弃后再进入。任务要求的专属秘境沿用任务的名额。并发准入和三维双人续接已通过。[阶段与权限](COMMON_RULES.md#一次只参加一项限制活动的玩法) · [活动回归](../../server/game/activity_admission_postgres_test.go)
 2. **分别在关键事件和领奖点开放时确定资格与期限。** Boss 以击杀确定名单，秘境以通关确定名单。两者从奖励点首次开放起计三分钟，发放按对应的领取和兑换规则结算。Boss 当前仍从击杀时计时。[资格和结算](COMMON_RULES.md#领奖资格与结算) · [Boss 时钟](../../server/game/exploration/boss_store.go#L44) · [秘境时钟](../../server/game/dungeons/results.go#L132)
 3. **用同一份回程和状态保留规则。** 先查原场能否续接，再决定目标世界和落点，最后应用已有的状态保留或复活规则。来访结束和秘境退场各自使用已保存的出发处或入场前安全点。服务端现有场景模块共用交接和回执。[回程与复活](COMMON_RULES.md#回程与复活) · [场景模块](../server/GAMEPLAY_MODULES.md#跨模块用例)
 4. **Boss 按实际参战者保留战斗。** 同一次遭遇仍有在线、存活玩家参战时保留血量和强度。房主和访客重进使用同一判定。已生成的个人奖励点各自保留资格和期限。服务端现有房主重进与传送路径须对齐。[Boss 规则](EXPLORATION_REWARDS.md#大世界-boss-领奖) · [当前实现](../server/PLAYER_WORLDS.md#关键遭遇和个人掉落)
