@@ -20,6 +20,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 var (
@@ -66,6 +67,45 @@ func (r growthRequest) affectsCombat() bool {
 	default:
 		return false
 	}
+}
+
+var errGrowthDungeon = &httpapi.HTTPError{Status: http.StatusConflict, Code: "character_growth_dungeon_locked",
+	Message: "this operation is unavailable during the current dungeon phase"}
+
+func (s *Service) checkDungeonGrowth(ctx context.Context, tx *sql.Tx, account string, request growthRequest, seat ExplorationSeat) error {
+	if seat != nil && s.IsDungeonMode(seat.Observation().Mode) {
+		return errGrowthDungeon
+	}
+	if s.HasDungeonSeat != nil {
+		held, err := s.HasDungeonSeat(ctx, tx, account)
+		if err != nil {
+			return err
+		}
+		if held {
+			return errGrowthDungeon
+		}
+	}
+	preparing, ready, err := dungeonPreparation(ctx, tx, account)
+	if err != nil {
+		return err
+	}
+	var modes []string
+	for _, activity := range s.activities {
+		if activity.Dungeon != nil && activity.Multiplayer {
+			modes = append(modes, activity.Key)
+		}
+	}
+	matchPreparing, matchReady, err := matchmaking.PreparationTx(ctx, tx, account, modes)
+	if err != nil || (!preparing && !matchPreparing) {
+		return err
+	}
+	switch request.Operation {
+	case "equipment", "equipment-destroy":
+		if !ready && !matchReady {
+			return nil
+		}
+	}
+	return errGrowthDungeon
 }
 
 type growthRoomHold struct {

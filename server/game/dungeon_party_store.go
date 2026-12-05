@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
@@ -31,6 +32,7 @@ type DungeonParty struct {
 type DungeonPartyMember struct {
 	Account   string `json:"account_id"`
 	Character string `json:"character_id,omitempty"`
+	Accepted  bool   `json:"accepted"`
 }
 
 func (p DungeonParty) member(account string) DungeonPartyMember {
@@ -43,7 +45,8 @@ func (p DungeonParty) member(account string) DungeonPartyMember {
 
 const dungeonPartyDetails = `p.id,p.owner_id,p.world_id,p.source_room,p.source_map,p.source_epoch,p.activity_key,p.entrance_key,
 	p.ready_until,p.started,COALESCE(p.activity_room,''),p.ended_at,
-	COALESCE((SELECT jsonb_agg(jsonb_build_object('account_id',m.account_id,'character_id',m.character_id) ORDER BY m.account_id)
+	COALESCE((SELECT jsonb_agg(jsonb_build_object('account_id',m.account_id,'character_id',m.character_id,
+		'accepted',m.accepted_at IS NOT NULL) ORDER BY m.account_id)
 		FROM dungeon_party_members m WHERE m.party_id=p.id),'[]'::jsonb)`
 
 func scanDungeonParty(row interface{ Scan(...any) error }) (DungeonParty, error) {
@@ -155,13 +158,28 @@ func insertDungeonParty(ctx context.Context, tx *sql.Tx, p DungeonParty, request
 		return DungeonParty{}, err
 	}
 	for _, member := range p.Members {
-		result, err := tx.ExecContext(ctx, `INSERT INTO dungeon_party_members(party_id,account_id)
-			SELECT $1,a.id FROM accounts a WHERE a.id=$2 AND a.deletion_requested_at IS NULL`, id, member.Account)
+		result, err := tx.ExecContext(ctx, `INSERT INTO dungeon_party_members(party_id,account_id,accepted_at)
+			SELECT $1,a.id,CASE WHEN a.id=$3 THEN statement_timestamp() END FROM accounts a
+			WHERE a.id=$2 AND a.deletion_requested_at IS NULL`, id, member.Account, p.Owner)
 		if err := postgres.ChangedRevision(result, err); err != nil {
 			return DungeonParty{}, err
 		}
+		if member.Account != p.Owner {
+			if err := inbox.NotifyTx(ctx, tx, member.Account, "dungeon-invite/"+id, "dungeon_party_invite",
+				map[string]string{"party_id": id, "account_id": p.Owner, "activity": p.Activity}); err != nil {
+				return DungeonParty{}, err
+			}
+		}
 	}
 	return readDungeonParty(ctx, tx, id, p.Owner)
+}
+
+func dungeonPreparation(ctx context.Context, tx *sql.Tx, account string) (preparing, ready bool, err error) {
+	err = tx.QueryRowContext(ctx, `SELECT COUNT(*)>0,COALESCE(bool_or(p.started OR m.character_id IS NOT NULL),FALSE)
+		FROM dungeon_parties p JOIN dungeon_party_members m ON m.party_id=p.id
+		WHERE m.account_id=$1 AND m.accepted_at IS NOT NULL AND p.ended_at IS NULL
+			AND p.ready_until>statement_timestamp()`, account).Scan(&preparing, &ready)
+	return
 }
 
 func assignDungeonPartyRoom(ctx context.Context, db *sql.DB, party, room string) error {

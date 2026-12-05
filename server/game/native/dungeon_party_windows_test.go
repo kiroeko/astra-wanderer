@@ -171,11 +171,15 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 	var badge string
 	equipment := "/v1/characters/" + guestSave.ProtagonistID + "/growth/equipment"
 	roomGrowth := "/v1/rooms/" + hall.Room.ID + "/character-growth"
-	changeGear := func(key string, change map[string]string) {
+	changeGear := func(key string, change map[string]string, status ...int) {
 		t.Helper()
 		change["character"] = guestSave.ProtagonistID
+		want := http.StatusOK
+		if len(status) != 0 {
+			want = status[0]
+		}
 		request(http.MethodPost, roomGrowth, guest.AccessToken, key,
-			map[string]any{"seat_character_id": guestSave.ProtagonistID, "change": change}, nil, http.StatusOK)
+			map[string]any{"seat_character_id": guestSave.ProtagonistID, "change": change}, nil, want)
 	}
 	if !lateEntry && !ownerLeaves {
 		bag, err := assets.NewRepository(store.DB(), assets.GoldCurrency)
@@ -220,19 +224,61 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 			t.Fatalf("unexpected invitation or retry: %+v / %+v", party, duplicate)
 		}
 		partyPath := parties + "/" + party.ID
+		accept := "/v1/dungeon-parties/" + party.ID + "/accept"
+		var notices []struct {
+			Kind string
+			Data struct {
+				Data struct {
+					PartyID string `json:"party_id"`
+				}
+			}
+		}
+		request(http.MethodGet, "/v1/social/notifications", guest.AccessToken, "", nil, &notices, http.StatusOK)
+		notifications := 0
+		for _, notice := range notices {
+			if notice.Kind == "dungeon_party_invite" && notice.Data.Data.PartyID == party.ID {
+				notifications++
+			}
+		}
+		if notifications != 1 {
+			t.Fatalf("expected one invitation notification after retry, got %d", notifications)
+		}
 		request(http.MethodPost, partyPath+"/start", owner.AccessToken, "", ownerInput, nil, http.StatusConflict)
 		request(http.MethodPut, partyPath+"/ready", outsider.AccessToken, "", map[string]any{
 			"ready": true, "character_id": outsiderSave.ProtagonistID}, nil, http.StatusNotFound)
+		request(http.MethodPut, partyPath+"/ready", guest.AccessToken, "", map[string]any{
+			"ready": true, "character_id": guestSave.ProtagonistID}, nil, http.StatusConflict)
+		request(http.MethodPost, accept, outsider.AccessToken, "", nil, nil, http.StatusNotFound)
+		for range 2 {
+			request(http.MethodPost, accept, guest.AccessToken, "", nil, &party, http.StatusOK)
+		}
+		checkAccepted := false
+		for _, member := range party.Members {
+			if member.Account == guest.ID {
+				checkAccepted = member.Accepted && member.Character == ""
+			}
+		}
+		if !checkAccepted {
+			t.Fatalf("accepted member did not enter preparation: %+v", party)
+		}
 		request(http.MethodPut, partyPath+"/ready", guest.AccessToken, "", map[string]any{
 			"ready": true, "character_id": guestSave.ProtagonistID,
 			"lineup": game.DungeonSelection{Slots: []game.DungeonSlot{{Character: ownerSave.ProtagonistID}}},
 		}, nil, http.StatusNotFound)
 		guestReady := map[string]any{"ready": true, "character_id": guestSave.ProtagonistID,
 			"lineup": game.DungeonSelection{Slots: []game.DungeonSlot{{Character: guestSave.ProtagonistID}}}}
+		if key == "first-visit-trial" {
+			for _, operation := range []string{"experience", "breakthrough", "skill", "constellation", "equipment-upgrade", "equipment-breakthrough", "equipment-refine"} {
+				changeGear("preparing-"+operation, map[string]string{"operation": operation}, http.StatusConflict)
+			}
+		}
 		request(http.MethodPut, partyPath+"/ready", guest.AccessToken, "", guestReady, nil, http.StatusOK)
 		if badge != "" && key == "first-visit-trial" {
 			request(http.MethodPost, equipment+"/"+badge+"/lock", guest.AccessToken, "unlock-before-start",
 				map[string]bool{"locked": false}, nil, http.StatusOK)
+			changeGear("destroy-while-ready", map[string]string{"operation": "equipment-destroy", "item": badge}, http.StatusConflict)
+			request(http.MethodPut, partyPath+"/ready", guest.AccessToken, "", map[string]any{
+				"ready": false, "character_id": guestSave.ProtagonistID}, nil, http.StatusOK)
 			changeGear("destroy-before-start", map[string]string{"operation": "equipment-destroy", "item": badge})
 			request(http.MethodPut, partyPath+"/ready", guest.AccessToken, "", guestReady, nil, http.StatusOK)
 		}
@@ -281,6 +327,11 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 	party, a, b := start("first-visit-trial")
 	peer, connection, first := joinCampaignFixture(t, ctx, client, b, nil)
 	request(http.MethodDelete, "/v1/social/friends/"+owner.ID, guest.AccessToken, "", nil, nil, http.StatusConflict)
+	for _, operation := range []string{"equipment", "experience", "equipment-upgrade"} {
+		request(http.MethodPost, "/v1/rooms/"+b.Room.ID+"/character-growth", guest.AccessToken, "in-dungeon-"+operation,
+			map[string]any{"seat_character_id": guestSave.ProtagonistID,
+				"change": map[string]string{"character": guestSave.ProtagonistID, "operation": operation}}, nil, http.StatusConflict)
+	}
 	if ownerLeaves {
 		source := "/v1/rooms/" + a.Room.ID
 		observe := source + "/exploration?character_id=" + guestSave.ProtagonistID
@@ -344,8 +395,8 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 		if actor.GetX() != -1600 || view.GetHealth() != 137 {
 			t.Fatalf("the guest's health and dungeon spawn did not transfer: %+v", actor)
 		}
-		if view.GetAttackDamage() != 15 {
-			t.Fatalf("destroying the badge changed the guest's prepared lineup: %v", view)
+		if view.GetAttackDamage() != 10 {
+			t.Fatalf("the fresh ready confirmation did not apply the updated equipment: %v", view)
 		}
 		return view.GetHealth()
 	}

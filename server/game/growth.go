@@ -397,6 +397,11 @@ func (s *Service) executeGrowth(ctx context.Context, account, key string, reques
 				return nil, err
 			}
 		}
+		if request.affectsCombat() {
+			if err := s.checkDungeonGrowth(ctx, tx, account, request, authority.seat); err != nil {
+				return nil, err
+			}
+		}
 		character, err := characters.LockOwned(ctx, tx, account, request.Character)
 		if err != nil {
 			return nil, err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
+	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -53,6 +54,11 @@ func (s *Service) DungeonModes() []string {
 	for _, activity := range s.activities {
 		if activity.Dungeon != nil {
 			keys = append(keys, activity.Key)
+		}
+	}
+	for _, quest := range s.quests {
+		if quest.Dungeon != nil && quest.RoomVariant != "" && !slices.Contains(keys, quest.RoomVariant) {
+			keys = append(keys, quest.RoomVariant)
 		}
 	}
 	return keys

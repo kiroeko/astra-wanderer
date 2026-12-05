@@ -21,7 +21,7 @@ public sealed record BackendDungeonCompletion(DateTimeOffset ClearedAt, BackendD
 public sealed record BackendDungeonRun(string Phase, ulong DeadlineTick = 0, string? Objective = null, bool Ghost = false,
     string? Reason = null, IReadOnlyDictionary<string, bool>? Mechanisms = null);
 public sealed record BackendDungeonEntrance(string Key, string Map, Position Position, int Radius);
-public sealed record BackendDungeonPartyMember(string AccountId, string? CharacterId);
+public sealed record BackendDungeonPartyMember(string AccountId, string? CharacterId, bool Accepted);
 public sealed record BackendDungeonParty(string Id, string OwnerId, string WorldId, string SourceRoom, string SourceMap,
     string Activity, string Entrance, DateTimeOffset ReadyUntil, bool Started, string? ActivityRoom,
     DateTimeOffset? EndedAt, BackendDungeonPartyMember[] Members);
@@ -39,6 +39,9 @@ public sealed partial class BackendClient
 
     public Task<BackendDungeonParty[]> DungeonPartiesAsync(CancellationToken stop = default) =>
         AuthorizedAsync<BackendDungeonParty[]>(HttpMethod.Get, "v1/dungeon-parties", null, stop);
+
+    public Task<BackendDungeonParty> AcceptDungeonInviteAsync(string party, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendDungeonParty>(HttpMethod.Post, $"v1/dungeon-parties/{Uri.EscapeDataString(party)}/accept", null, stop);
 
     public Task<BackendDungeonParty> InviteDungeonPartyAsync(BackendGrant current, string activity, string entrance,
         IReadOnlyList<string> guests, string request, CancellationToken stop = default) =>

@@ -21,8 +21,8 @@ import (
 
 var errFormationInCombat = &httpapi.HTTPError{Status: http.StatusConflict, Code: "formation_locked",
 	Message: "the formation cannot be changed during this activity"}
-var errActiveFormation = &httpapi.HTTPError{Status: http.StatusConflict, Code: "formation_active",
-	Message: "select another formation before deleting the active one"}
+var errEmptyFormation = &httpapi.HTTPError{Status: http.StatusConflict, Code: "formation_empty",
+	Message: "the active formation needs at least one character"}
 
 func (s *Service) registerFormations(routes GameplayRoutes) {
 	const base = "/v1/player-save/formations"
@@ -32,7 +32,6 @@ func (s *Service) registerFormations(routes GameplayRoutes) {
 	})
 	routes.Protect("POST "+base, s.saveFormation)
 	routes.Protect("PUT "+base+"/{formation}", s.saveFormation)
-	routes.Protect("DELETE "+base+"/{formation}", s.deleteFormation)
 	routes.Protect("PUT "+base+"/{formation}/active", s.selectSavedFormation)
 	routes.ProtectRoom("PUT /v1/rooms/{room}/formation", s.applyRoomFormation)
 }
@@ -52,8 +51,8 @@ func (s *Service) saveFormation(w http.ResponseWriter, r *http.Request, user ide
 		Name       string   `json:"name"`
 		Characters []string `json:"character_ids"`
 	}
-	if err := httpjson.Read(w, r, &input); err != nil {
-		return err
+	if err := httpjson.Read(w, r, &input); err != nil || input.Characters == nil {
+		return postgres.ErrInvalid
 	}
 	draft := Formation{ID: r.PathValue("formation"), Name: input.Name, Characters: input.Characters}
 	if draft.ID != "" && !keys.Valid(draft.ID, 64) || validateFormation(draft) != nil {
@@ -68,6 +67,9 @@ func (s *Service) saveFormation(w http.ResponseWriter, r *http.Request, user ide
 			current, err := readFormation(ctx, tx, user.ID, draft.ID)
 			if err != nil {
 				return Formation{}, err
+			}
+			if current.Active && len(draft.Characters) == 0 {
+				return Formation{}, errEmptyFormation
 			}
 			if !slices.Equal(current.Characters, draft.Characters) {
 				if current.Active && s.HasFormationSeat != nil {
@@ -96,37 +98,6 @@ func (s *Service) saveFormation(w http.ResponseWriter, r *http.Request, user ide
 		return writeFormation(ctx, tx, user.ID, draft)
 	})
 	return httpjson.OK(w, result, err)
-}
-
-func (s *Service) deleteFormation(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
-	id, ctx := r.PathValue("formation"), r.Context()
-	if !keys.Valid(id, 64) {
-		return postgres.ErrInvalid
-	}
-	_, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
-		if err := lockFormationUser(ctx, tx, user); err != nil {
-			return struct{}{}, err
-		}
-		if s.HasFormationSeat != nil {
-			active, err := s.HasFormationSeat(ctx, tx, user.ID)
-			if err != nil || active {
-				if err == nil {
-					err = errFormationInCombat
-				}
-				return struct{}{}, err
-			}
-		}
-		current, err := readFormation(ctx, tx, user.ID, id)
-		if err != nil {
-			return struct{}{}, err
-		}
-		if current.Active {
-			return struct{}{}, errActiveFormation
-		}
-		result, err := tx.ExecContext(ctx, `DELETE FROM player_formations WHERE account_id=$1 AND id=$2`, user.ID, id)
-		return struct{}{}, postgres.ChangedRevision(result, err)
-	})
-	return httpjson.NoContent(w, err)
 }
 
 func (s *Service) selectSavedFormation(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
@@ -254,10 +225,10 @@ func formationLead(formation Formation, current string) string {
 }
 
 func (s *Service) selectCampaignFormation(ctx context.Context, tx *sql.Tx, account string, formation Formation, save PlayerSave) error {
-	lead := formationLead(formation, save.ResumeCharacterID)
 	if err := s.checkCampaignFormation(ctx, tx, account, formation, save.ProtagonistID); err != nil {
 		return err
 	}
+	lead := formationLead(formation, save.ResumeCharacterID)
 	if !save.Away && lead != save.ResumeCharacterID {
 		if err := worlds.WritePersonalPosition(ctx, tx, save.WorldID, lead, save.ResumeMap, save.Position); err != nil {
 			return err
@@ -274,6 +245,9 @@ func (s *Service) selectCampaignFormation(ctx context.Context, tx *sql.Tx, accou
 }
 
 func (s *Service) checkCampaignFormation(ctx context.Context, tx *sql.Tx, account string, formation Formation, protagonist string) error {
+	if len(formation.Characters) == 0 {
+		return errEmptyFormation
+	}
 	if !slices.Contains(formation.Characters, protagonist) {
 		cursors, err := readQuestCursors(ctx, tx, account)
 		if err != nil {

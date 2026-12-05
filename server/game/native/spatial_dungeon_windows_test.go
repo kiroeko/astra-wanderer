@@ -171,6 +171,7 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 		moveDungeonSpatial(t, ctx, guestLink, guestConn, guestWelcome, 1, upper)
 		var party game.DungeonParty
 		fixture.call(t, http.MethodPost, parties, owner.session.AccessToken, invite, &party, http.StatusOK, "bridge-invite")
+		fixture.call(t, http.MethodPost, "/v1/dungeon-parties/"+party.ID+"/accept", guest.session.AccessToken, nil, nil, http.StatusOK)
 		path := parties + "/" + party.ID
 		for _, pilot := range []dungeonRewardPilot{owner, guest} {
 			fixture.call(t, http.MethodPut, path+"/ready", pilot.session.AccessToken,

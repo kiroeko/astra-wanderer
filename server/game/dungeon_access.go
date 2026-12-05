@@ -37,7 +37,11 @@ func (s *Service) ValidateDungeonMatchMember(ctx context.Context, mode string, a
 	if save.ProtagonistID != anchor.ID {
 		return identity.ErrForbidden
 	}
-	return s.checkDungeonMember(ctx, db, activity, anchor.AccountID, time.Now())
+	at := time.Now()
+	if !activity.Dungeon.Schedule.Allows(at) {
+		return errDungeonClosed
+	}
+	return s.checkDungeonMember(ctx, db, activity, anchor.AccountID, at)
 }
 
 type dungeonReader interface {

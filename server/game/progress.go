@@ -30,6 +30,9 @@ func characterAdmission(character characters.Profile, templates TemplateCatalog,
 	if err != nil {
 		return nil, errors.Join(postgres.ErrInvalid, err)
 	}
+	// A room's initial admission gets the character document without inventory.
+	// The gameplay admission reads the owned equipment or uses the frozen lineup.
+	saved.Growth.Equipment = nil
 	return encodeCharacterAdmission(character, templates, growth, saved, mapID, spawn)
 }
 

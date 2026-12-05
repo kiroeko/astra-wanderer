@@ -52,20 +52,20 @@
 
 | 子单元 | 验收状态与证据 |
 | --- | --- |
-| [秘境的角色养成限制](../requirements/REVIEW.md#秘境的角色养成限制) | 待核对。 |
+| [秘境的角色养成限制](../requirements/REVIEW.md#秘境的角色养成限制) | 已修正。账号事务内查询本世界和公开匹配的准备阶段及当前秘境席位。双宿主 PostgreSQL＋GNS `TestPostgresDungeonPartyAdmissionAndReturn`、`TestPostgresDungeonMatchCanWithdrawReady` 验证准备和入场后的拒绝。 |
 
 ### 角色装备
 
 | 子单元 | 验收状态与证据 |
 | --- | --- |
 | [角色的攻击附加属性与光锥的命途关联](../requirements/REVIEW.md#角色的攻击附加属性与光锥的命途关联) | 待核对。 |
-| [秘境的换装和装备养成限制](../requirements/REVIEW.md#秘境的换装和装备养成限制) | 待核对。 |
+| [秘境的换装和装备养成限制](../requirements/REVIEW.md#秘境的换装和装备养成限制) | 已修正。双宿主 `TestPostgresDungeonPartyAdmissionAndReturn` 验证取消准备后可移除原配装并再次准备，入场看到新属性；`TestPostgresDungeonMatchCanWithdrawReady` 验证公开匹配全员准备前锁定配装，按确认时的装备及入场时的血量进入。 |
 
 ### 常用配队与出战
 
 | 子单元 | 验收状态与证据 |
 | --- | --- |
-| [已保存配队的删除与清空](../requirements/REVIEW.md#已保存配队的删除与清空) | 待核对。 |
+| [已保存配队的删除与清空](../requirements/REVIEW.md#已保存配队的删除与清空) | 已修正。真实 PostgreSQL `TestPostgresSavedFormationLimit` 核对删除入口拒绝、未出战队保留 ID 与空成员列表、出战队不能清空、空队不能出战和并发配队上限。当前 v1 的 SDK 和客户端类型已同步。 |
 
 ### 实时战斗
 
@@ -128,9 +128,9 @@
 | 子单元 | 验收状态与证据 |
 | --- | --- |
 | [秘境内切换操控角色](../requirements/REVIEW.md#秘境内切换操控角色) | 待核对。 |
-| [本世界秘境邀请的弹窗与接受](../requirements/REVIEW.md#本世界秘境邀请的弹窗与接受) | 待核对。 |
+| [本世界秘境邀请的弹窗与接受](../requirements/REVIEW.md#本世界秘境邀请的弹窗与接受) | 服务端已修正。双宿主 `TestPostgresDungeonPartyAdmissionAndReturn` 核对通知只发布一次、旁人无权接受、接受重试和接受前不能准备。邀请弹窗归客户端。 |
 | [本世界秘境组队的准备地点](../requirements/REVIEW.md#本世界秘境组队的准备地点) | 待核对。 |
-| [进入秘境待准备状态前的资格校验](../requirements/REVIEW.md#进入秘境待准备状态前的资格校验) | 待核对。 |
+| [进入秘境待准备状态前的资格校验](../requirements/REVIEW.md#进入秘境待准备状态前的资格校验) | 已修正。真实 PostgreSQL `TestPostgresDungeonInviteChecksQualificationBeforePreparation` 核对开放、解锁、额度和到期；双宿主 `TestPostgresDungeonMatchRejectsIneligibleQueuedPlayerBeforeProposal` 核对已排队玩家资格变化时不进入准备，其他合格玩家仍在队列；`TestPostgresDungeonPartyAdmissionAndReturn` 核对确认时的编队资格。 |
 | [普通秘境入场前的安全点记录与正常回程](../requirements/REVIEW.md#普通秘境入场前的安全点记录与正常回程) | 待核对。 |
 
 ### 背包

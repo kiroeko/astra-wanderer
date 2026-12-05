@@ -32,7 +32,7 @@
 
 自有角色保存一个光锥槽和六个圣物槽，出战配队、秘境准备与公开角色详情共用这套配装。穿戴时自动锁定。消耗或销毁已解锁实例时，装备槽、背包与账本在同一事务更新。独立的装备详情接口可查看尚未穿戴实例的已开启词条和费用。[装备接口](CHARACTER_GROWTH.md#查询与写入) · [角色装备规则](../requirements/EQUIPMENT.md)
 
-大厅「常用配队」支持保存、选择出战和删除，数量上限为八套。编队用 `POST /v1/player-save/formations` 新建，用 `PUT /v1/player-save/formations/{formation}` 更新。[装备回归](../../server/game/growth_equipment_postgres_test.go) · [常用配队规则](../requirements/FORMATIONS.md)
+大厅「常用配队」支持保存和选择出战，数量上限为八套。编队用 `POST /v1/player-save/formations` 新建，用 `PUT /v1/player-save/formations/{formation}` 更新。未出战编队可清空，出战编队至少保留一个角色。[配队回归](../../server/game/formation_lineups_postgres_test.go) · [常用配队规则](../requirements/FORMATIONS.md)
 
 ## 发行验收
 

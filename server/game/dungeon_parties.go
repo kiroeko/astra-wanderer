@@ -23,7 +23,9 @@ import (
 )
 
 var errDungeonPartyNotReady = &httpapi.HTTPError{Status: http.StatusConflict, Code: "dungeon_party_not_ready",
-	Message: "everyone in the party must confirm at the entrance"}
+	Message: "everyone in the party must accept and confirm readiness"}
+var errDungeonInvitePending = &httpapi.HTTPError{Status: http.StatusConflict, Code: "dungeon_invite_pending",
+	Message: "accept the dungeon invitation before setting readiness"}
 
 func (s *Service) registerDungeonParties(routes GameplayRoutes) {
 	routes.Protect("GET /v1/dungeon-parties", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
@@ -35,6 +37,7 @@ func (s *Service) registerDungeonParties(routes GameplayRoutes) {
 		})
 		return httpjson.OK(w, parties, err)
 	})
+	routes.Protect("POST /v1/dungeon-parties/{party}/accept", s.acceptDungeonParty)
 	routes.ProtectRoom("POST /v1/rooms/{room}/dungeon-parties", s.inviteDungeonParty)
 	routes.ProtectRoom("PUT /v1/rooms/{room}/dungeon-parties/{party}/ready", s.readyDungeonParty)
 	routes.ProtectRoom("DELETE /v1/rooms/{room}/dungeon-parties/{party}/members/{account}", s.removeDungeonPartyMember)
@@ -47,6 +50,48 @@ func (s *Service) registerDungeonParties(routes GameplayRoutes) {
 	routes.Protect("PUT /v1/rooms/{room}/activity-exit", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
 		return s.exitActivity(w, r, user, routes)
 	})
+}
+
+func (s *Service) acceptDungeonParty(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
+	ctx, id := r.Context(), r.PathValue("party")
+	if !keys.Valid(id, 64) {
+		return postgres.ErrInvalid
+	}
+	result, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (DungeonParty, error) {
+		if err := identity.LockAccounts(ctx, tx, user.ID); err != nil {
+			return DungeonParty{}, err
+		}
+		if err := identity.LockGameSession(ctx, tx, user); err != nil {
+			return DungeonParty{}, err
+		}
+		party, err := lockDungeonParty(ctx, tx, id, user.ID)
+		if err != nil {
+			return DungeonParty{}, err
+		}
+		if party.member(user.ID).Accepted {
+			return party, nil
+		}
+		at := time.Now()
+		if party.Started || party.EndedAt != nil || !at.Before(party.ReadyUntil) {
+			return DungeonParty{}, postgres.ErrConflict
+		}
+		activity, found := s.activity(party.Activity)
+		if !found || activity.Dungeon == nil {
+			return DungeonParty{}, postgres.ErrNotFound
+		}
+		if !activity.Dungeon.Schedule.Allows(at) {
+			return DungeonParty{}, errDungeonClosed
+		}
+		if err := s.checkDungeonMember(ctx, tx, activity, user.ID, at); err != nil {
+			return DungeonParty{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE dungeon_party_members SET accepted_at=statement_timestamp()
+			WHERE party_id=$1 AND account_id=$2`, id, user.ID); err != nil {
+			return DungeonParty{}, err
+		}
+		return readDungeonParty(ctx, tx, id, user.ID)
+	})
+	return httpjson.OK(w, result, err)
 }
 
 func (s *Service) inviteDungeonParty(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
@@ -136,12 +181,18 @@ func (s *Service) readyDungeonParty(w http.ResponseWriter, r *http.Request, user
 		if current.Started {
 			return postgres.ErrConflict
 		}
+		if !current.member(user.ID).Accepted {
+			return errDungeonInvitePending
+		}
 		if !activity.Dungeon.Schedule.Allows(time.Now()) {
 			return errDungeonClosed
 		}
 		var character string
 		var formation json.RawMessage
 		if *input.Ready {
+			if err := s.checkDungeonMember(ctx, tx, activity, user.ID, time.Now()); err != nil {
+				return err
+			}
 			character = input.Character
 			if ready := current.member(user.ID).Character; ready != "" {
 				if ready != character {
@@ -230,7 +281,7 @@ func (s *Service) startDungeonParty(w http.ResponseWriter, r *http.Request, user
 			return errDungeonPartyNotReady
 		}
 		for _, member := range current.Members {
-			if member.Character == "" {
+			if !member.Accepted || member.Character == "" {
 				return errDungeonPartyNotReady
 			}
 			if err := s.checkDungeonMember(ctx, tx, activity, member.Account, at); err != nil {

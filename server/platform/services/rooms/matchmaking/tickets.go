@@ -311,6 +311,18 @@ func (r Repository) FailBatch(ctx context.Context, tickets []*Ticket) error {
 	return err
 }
 
+func (r Repository) FailQueued(ctx context.Context, ticket *Ticket) error {
+	_, err := inTx(ctx, r, func(tx *sql.Tx) (struct{}, error) {
+		updated, err := tx.ExecContext(ctx, `UPDATE match_tickets SET match_state='failed'
+			WHERE id=$1 AND match_state='queued' AND expires_at>statement_timestamp()`, ticket.ID)
+		if err := expectMatchChanges(updated, err, 1); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, notifyMatch(ctx, tx, ticket)
+	})
+	return err
+}
+
 // CancelPendingMode retires a closed mode's queue and proposals. Committed
 // grants retain the entry window assigned by their room host.
 func (r Repository) CancelPendingMode(ctx context.Context, mode string) error {

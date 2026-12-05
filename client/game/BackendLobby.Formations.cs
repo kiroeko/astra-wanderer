@@ -17,7 +17,6 @@ public partial class BackendLobby
     private OptionButton[] _formationSlots = [];
     private Button _saveFormation = null!;
     private Button _selectFormation = null!;
-    private Button _deleteFormation = null!;
 
     private BackendFormation? EditedFormation => Picked(_formationPicker, _formations);
 
@@ -47,7 +46,6 @@ public partial class BackendLobby
         var buttons = AddRow(_formationsPanel);
         _saveFormation = AddControlButton(buttons, "保存", () => Run(SaveFormationAsync), "SaveFormation");
         _selectFormation = AddControlButton(buttons, "设为出战", () => Run(SelectFormationAsync), "SelectFormation");
-        _deleteFormation = AddControlButton(buttons, "删除", () => Run(DeleteFormationAsync), "DeleteFormation");
         AddControlButton(buttons, "返回", () => { _showFormations = false; UpdatePanels(); }, "FormationBack");
     }
 
@@ -99,12 +97,12 @@ public partial class BackendLobby
     {
         var team = EditedFormation;
         var members = FormationDraftMembers();
-        var canSave = !string.IsNullOrWhiteSpace(_formationName.Text) && members.Length > 0 &&
+        var canSave = !string.IsNullOrWhiteSpace(_formationName.Text) && (team?.Active != true || members.Length > 0) &&
             members.Distinct(StringComparer.Ordinal).Count() == members.Length &&
             (team is not null || _formations.Length < SavedFormationLimit);
         _formationName.Editable = !_busy;
         _saveFormation.Disabled = _busy || !canSave;
-        _selectFormation.Disabled = _deleteFormation.Disabled = _busy || team is not { Active: false };
+        _selectFormation.Disabled = _busy || team is not { Active: false } || team.CharacterIds.Length == 0;
     }
 
     private async Task SaveFormationAsync(CancellationToken stop)
@@ -121,15 +119,6 @@ public partial class BackendLobby
         await _backend!.SelectFormationAsync(team.Id, stop);
         await RefreshFormationEditorAsync(team.Id, stop);
         _message.Text = "已设为大世界出战队。";
-    }
-
-    private async Task DeleteFormationAsync(CancellationToken stop)
-    {
-        if (EditedFormation is not { Active: false } team)
-            return;
-        await _backend!.DeleteFormationAsync(team.Id, stop);
-        await RefreshFormationEditorAsync(_formations.FirstOrDefault(item => item.Active)?.Id, stop);
-        _message.Text = "已删除配队。";
     }
 
     private async Task RefreshFormationEditorAsync(string? selected, CancellationToken stop)

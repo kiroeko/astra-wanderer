@@ -93,10 +93,11 @@ CREATE TABLE player_formations (
     id VARCHAR(64) COLLATE "C" PRIMARY KEY,
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,
     name VARCHAR(64) NOT NULL CHECK (length(name) > 0),
-    first_character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    first_character_id VARCHAR(64) COLLATE "C" REFERENCES characters(id) ON DELETE CASCADE,
     second_character_id VARCHAR(64) COLLATE "C" REFERENCES characters(id) ON DELETE CASCADE,
     third_character_id VARCHAR(64) COLLATE "C" REFERENCES characters(id) ON DELETE CASCADE,
     active BOOLEAN NOT NULL DEFAULT FALSE,
+    CHECK (first_character_id IS NOT NULL OR (NOT active AND second_character_id IS NULL)),
     CHECK (third_character_id IS NULL OR second_character_id IS NOT NULL),
     CHECK (first_character_id <> second_character_id AND first_character_id <> third_character_id AND second_character_id <> third_character_id)
 );
@@ -222,10 +223,12 @@ CREATE INDEX dungeon_party_world ON dungeon_parties (world_id);
 CREATE TABLE dungeon_party_members (
     party_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES dungeon_parties(id) ON DELETE CASCADE,
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    accepted_at TIMESTAMPTZ(6),
     character_id VARCHAR(64) COLLATE "C" REFERENCES characters(id) ON DELETE CASCADE,
     ready_formation JSONB CHECK (jsonb_typeof(ready_formation) = 'object'),
     PRIMARY KEY (party_id, account_id),
-    CHECK ((character_id IS NULL) = (ready_formation IS NULL))
+    CHECK ((character_id IS NULL) = (ready_formation IS NULL)),
+    CHECK (character_id IS NULL OR accepted_at IS NOT NULL)
 );
 
 CREATE INDEX dungeon_party_account ON dungeon_party_members (account_id, party_id);

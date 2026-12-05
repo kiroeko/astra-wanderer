@@ -57,9 +57,6 @@ public sealed partial class BackendClient
             id is null ? "v1/player-save/formations" : $"v1/player-save/formations/{Uri.EscapeDataString(id)}",
             new { Name = name, CharacterIds = characters }, stop);
 
-    public async Task DeleteFormationAsync(string id, CancellationToken stop = default) =>
-        await AuthorizedAsync<object?>(HttpMethod.Delete, $"v1/player-save/formations/{Uri.EscapeDataString(id)}", null, stop);
-
     public Task<BackendFormation> SelectFormationAsync(string id, CancellationToken stop = default) =>
         AuthorizedAsync<BackendFormation>(HttpMethod.Put, $"v1/player-save/formations/{Uri.EscapeDataString(id)}/active", null, stop);
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -387,6 +388,12 @@ func (m *Matchmaker) fill(ctx context.Context, mode string, capacity int, now ti
 }
 
 func (m *Matchmaker) claimMatchGroups(ctx context.Context, groups [][]*matchmaking.Ticket, policy MatchPolicy, resume *matchmaking.QueuePosition) (bool, error) {
+	if policy.ConfirmationTimeout != 0 && m.rooms != nil {
+		eligible, err := m.recheckMatchProposals(ctx, groups)
+		if err != nil || !eligible {
+			return false, err
+		}
+	}
 	claim, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
 	defer cancel()
 	err := m.coordinate(claim, 1, func() error {
@@ -396,6 +403,47 @@ func (m *Matchmaker) claimMatchGroups(ctx context.Context, groups [][]*matchmaki
 		return false, nil // A mode pause or another short state change won the turn.
 	}
 	return err == nil, err
+}
+
+func (m *Matchmaker) recheckMatchProposals(ctx context.Context, groups [][]*matchmaking.Ticket) (bool, error) {
+	for _, group := range groups {
+		for _, ticket := range group {
+			mode := m.rooms.modes[ticket.Data.Request.Mode]
+			if mode.ValidateMatchMember == nil {
+				continue
+			}
+			members, err := m.members(ctx, ticket.Data.Leader, ticket.Data.Request, mode.Options.Config.MaxPlayers)
+			if err == nil && len(members) != len(ticket.Data.Members) {
+				err = ErrConflict
+			}
+			for i := 0; err == nil && i < len(members); i++ {
+				if previous := ticket.Data.Members[i]; members[i].AccountID != previous.Account || members[i].ID != previous.Character {
+					err = ErrConflict
+					break
+				}
+				err = mode.ValidateMatchMember(ctx, members[i])
+			}
+			if err == nil {
+				continue
+			}
+			if !rejectedMatchMember(err) {
+				return false, err
+			}
+			err = m.queue().FailQueued(ctx, ticket)
+			if errors.Is(err, matchmaking.ErrConflict) {
+				err = nil
+			}
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func rejectedMatchMember(err error) bool {
+	var problem *HTTPError
+	return errors.Is(err, ErrNotFound) || errors.Is(err, ErrConflict) || errors.Is(err, ErrInvalid) ||
+		errors.Is(err, ErrForbidden) || errors.Is(err, ErrUnauthorized) || errors.As(err, &problem) &&
+		(problem.Status == http.StatusForbidden || problem.Status == http.StatusConflict || problem.Status == http.StatusNotFound)
 }
 
 func matchAssignmentState(policy MatchPolicy) string {
@@ -839,8 +887,7 @@ func (m *Matchmaker) assignmentFailed(ctx context.Context, tickets []*matchmakin
 		}
 		return work()
 	}
-	if errors.Is(cause, ErrNotFound) || errors.Is(cause, ErrConflict) || errors.Is(cause, ErrInvalid) ||
-		errors.Is(cause, ErrForbidden) || errors.Is(cause, ErrUnauthorized) || errors.Is(cause, netcode.ErrRoomFull) ||
+	if rejectedMatchMember(cause) || errors.Is(cause, netcode.ErrRoomFull) ||
 		errors.Is(cause, netcode.ErrIdentityInUse) || errors.Is(cause, netcode.ErrRoomClosed) ||
 		roomID != "" && errors.Is(cause, netcode.ErrRoomLocked) {
 		if roomID == "" && room.ID != "" {

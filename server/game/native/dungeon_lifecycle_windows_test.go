@@ -19,6 +19,35 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
+func TestPostgresDungeonMatchRejectsIneligibleQueuedPlayerBeforeProposal(t *testing.T) {
+	dsn, dll := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
+	if dsn == "" || dll == "" {
+		t.Skip("requires PostgreSQL and the combined C++ and GNS bridge")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
+	defer cancel()
+	fixture := startDungeonRewardFixture(t, ctx, dsn, dll, dungeonRewardSetup{splitHosts: true})
+	first, second := fixture.createPilot(t), fixture.createPilot(t)
+	entry := "/v1/activities/trial-station/enter"
+	join := map[string]string{"play": "multiplayer"}
+	fixture.call(t, http.MethodPost, entry, first.session.AccessToken, join, nil, http.StatusOK)
+	if _, err := fixture.store.DB().ExecContext(ctx, `INSERT INTO dungeon_reward_usage(account_id,activity_key,period,claims)
+		VALUES($1,'trial-station','total',1)`, first.session.ID); err != nil {
+		t.Fatal(err)
+	}
+	fixture.call(t, http.MethodPost, entry, second.session.AccessToken, join, nil, http.StatusOK)
+	awaitRecovery(t, ctx, func() bool {
+		var state matchmaking.Status
+		fixture.call(t, http.MethodGet, "/v1/matchmaking/current", first.session.AccessToken, nil, &state, http.StatusOK)
+		return state.State == "failed" && state.Confirmation == nil && state.Grant == nil
+	})
+	var state matchmaking.Status
+	fixture.call(t, http.MethodGet, "/v1/matchmaking/current", second.session.AccessToken, nil, &state, http.StatusOK)
+	if state.State != "queued" || state.Confirmation != nil {
+		t.Fatalf("the ineligible player should leave valid opponents in the queue: %+v", state)
+	}
+}
+
 func TestPostgresDungeonMatchCanWithdrawReady(t *testing.T) {
 	dsn, dll := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
 	if dsn == "" || dll == "" {
@@ -56,6 +85,8 @@ func TestPostgresDungeonMatchCanWithdrawReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	equipment := "/v1/characters/" + first.character + "/growth/equipment"
+	fixture.call(t, http.MethodPost, "/v1/characters/"+first.character+"/growth/experience", first.session.AccessToken,
+		map[string]any{}, nil, http.StatusConflict, "upgrade-while-proposed")
 	var badge struct {
 		Instance string `json:"instance_id"`
 	}
@@ -69,7 +100,7 @@ func TestPostgresDungeonMatchCanWithdrawReady(t *testing.T) {
 	fixture.call(t, http.MethodPost, decision, first.session.AccessToken, map[string]any{"accept": true,
 		"selection": game.DungeonSelection{Slots: []game.DungeonSlot{{Character: first.character}}}}, nil, http.StatusOK)
 	fixture.call(t, http.MethodPost, equipment, first.session.AccessToken,
-		map[string]string{"slot": "light-cone", "item": ""}, nil, http.StatusOK, "unequip-ready-badge")
+		map[string]string{"slot": "light-cone", "item": ""}, nil, http.StatusConflict, "unequip-ready-badge")
 	if _, err := fixture.store.DB().ExecContext(ctx, `INSERT INTO player_character_vitals(character_id,health) VALUES($1,137)
 		ON CONFLICT (character_id) DO UPDATE SET health=EXCLUDED.health`, first.character); err != nil {
 		t.Fatal(err)

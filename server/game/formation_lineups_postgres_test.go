@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
@@ -29,18 +30,29 @@ func TestPostgresSavedFormationLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	remove := func(id string) error {
-		req := httptest.NewRequestWithContext(ctx, http.MethodDelete, "/", nil)
-		req.SetPathValue("formation", id)
-		return s.deleteFormation(httptest.NewRecorder(), req, session.Identity)
+	api, err := backend.NewAPI(store, &backend.Rooms{}, backend.APIOptions{Templates: s.templates.Public()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.registerFormations(api)
+	call := func(method, suffix, payload string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		const path = "/v1/player-save/formations"
+		r := httptest.NewRequestWithContext(ctx, method, path+suffix, strings.NewReader(payload))
+		r.Header.Set("Authorization", "Bearer "+session.AccessToken)
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("formation %s %s = %d, want %d: %s", method, suffix, w.Code, want, w.Body)
+		}
+		return w
 	}
 	active, err := readFormation(ctx, store.DB(), owner.AccountID, "")
 	if err != nil || !active.Active || !slices.Equal(active.Characters, []string{owner.ID}) {
 		t.Fatalf("a new account did not have an active formation: %+v (%v)", active, err)
 	}
-	if err := remove(active.ID); !errors.Is(err, errActiveFormation) {
-		t.Fatalf("deleting the only formation returned %v", err)
-	}
+	call(http.MethodDelete, "/"+active.ID, "", http.StatusMethodNotAllowed)
+	call(http.MethodPut, "/"+active.ID, `{"name":"Active","character_ids":[]}`, http.StatusConflict)
 	create := func(name string) error {
 		input := fmt.Sprintf(`{"name":%q,"character_ids":[%q]}`, name, owner.ID)
 		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", strings.NewReader(input))
@@ -64,11 +76,19 @@ func TestPostgresSavedFormationLimit(t *testing.T) {
 	if err != nil || len(teams) != maxSavedFormations || created != maxSavedFormations-1 {
 		t.Fatalf("formation capacity was not enforced: %d created, %+v (%v)", created, teams, err)
 	}
-	if err := remove(teams[1].ID); err != nil {
-		t.Fatal(err)
+	inactive := teams[1].ID
+	call(http.MethodDelete, "/"+inactive, "", http.StatusMethodNotAllowed)
+	for range 2 {
+		w := call(http.MethodPut, "/"+inactive, `{"name":"Saved empty team","character_ids":[]}`, http.StatusOK)
+		var updated Formation
+		if err := json.Unmarshal(w.Body.Bytes(), &updated); err != nil || updated.ID != inactive ||
+			updated.Characters == nil || len(updated.Characters) != 0 || updated.Active {
+			t.Fatalf("unexpected empty formation: %+v (%v)", updated, err)
+		}
 	}
-	if err := create("Replacement"); err != nil {
-		t.Fatalf("deleting a formation did not free a slot: %v", err)
+	call(http.MethodPut, "/"+inactive+"/active", "", http.StatusConflict)
+	if err := create("Replacement"); !errors.Is(err, errFormationLimit) {
+		t.Fatalf("clearing a formation freed its slot: %v", err)
 	}
 }
 

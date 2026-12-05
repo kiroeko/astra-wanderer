@@ -173,7 +173,7 @@ Godot 收到服务端发来的掉落后提供拾取操作。按拾取后显示�
 
 ## 秘境组队和回程
 
-本世界组队由房主在永久地图的秘境入口发起。队员在入口附近各自准备，准备成功后锁定自己的秘境编队。房主确认入场前可以移出队员，确认后保留本趟名单。公开匹配在同一个提案内收集每名玩家的准备确认，全员确认提交后分配场次。提案接受确认期间，可以用 `accept: false` 撤回自己的准备，修改编队后重新确认。退出排队仍走现有取消接口。单人、本世界组队和公开匹配统一校验解锁、领奖额度和编队。[秘境玩法定义](../requirements/DUNGEONS.md) · [配置](CONFIGURATION.md#活动与特殊玩法入口)
+本世界组队由房主在永久地图的秘境入口发起，服务端为受邀者发布 `dungeon_party_invite` 通知。受邀者接受时复核开放时段、解锁和领奖额度，通过后可在入口附近准备。准备成功后锁定自己的秘境编队。房主确认入场前可以移出队员，确认后保留本趟名单。公开匹配在同一个提案内收集每名玩家的准备确认，全员确认提交后分配场次。提案接受确认期间，可以用 `accept: false` 撤回自己的准备，修改编队后重新确认。退出排队仍走现有取消接口。单人、本世界组队和公开匹配统一校验解锁、领奖额度和编队。[秘境玩法定义](../requirements/DUNGEONS.md) · [配置](CONFIGURATION.md#活动与特殊玩法入口)
 
 准备事务按人解析本趟出战角色，读取自有角色身上的装备或试用角色的策划属性。本世界队伍和公开匹配分别保存本趟已确认的战斗属性。重复确认沿用第一次的结果，撤回准备后再确认时重新解析。房主开局在取得队伍锁后读取名单，已提交的撤回会阻止开局。分房跨宿主时，房间节点用匹配批次、秘境及账号精确读取准备结果。入场单独读取自有角色的当前血量，同世界过图优先使用源房间的权威血量。单人场次在预留席位时把已解析的阵容传给宿主。
 
@@ -192,6 +192,7 @@ Godot 收到服务端发来的掉落后提供拾取操作。按拾取后显示�
 | `POST /v1/matchmaking/tickets/{ticket}/confirmations/{confirmation}` | 提交 `accept: true` 确认匹配，可附 `selection` 选队。秘境确认期间可用 `accept: false` 取消准备。 |
 | `GET /v1/dungeon-parties` | 查看当前玩家参与的本世界邀请和开局状态。 |
 | `POST /v1/rooms/{room}/dungeon-parties` | 提交 `character_id`、`activity`、`entrance` 和 `guests`。用 `Idempotency-Key` 重试邀请。 |
+| `POST /v1/dungeon-parties/{party}/accept` | 受邀者接受邀请，通过资格校验后才能确认准备。 |
 | `PUT /v1/rooms/{room}/dungeon-parties/{party}/ready` | 提交 `character_id` 和 `ready`。准备时可附 `lineup` 选队。取消准备后可重新选择。 |
 | `DELETE /v1/rooms/{room}/dungeon-parties/{party}/members/{account}` | 房主在准备阶段移出队员。 |
 | `POST /v1/rooms/{room}/dungeon-parties/{party}/start` | 全员准备后，房主提交 `character_id` 确认入场。 |

@@ -120,6 +120,9 @@ func (s *Service) CaptureDungeonMatchLineupTx(ctx context.Context, tx *sql.Tx, m
 	if err := lockFormationSave(ctx, tx, account); err != nil {
 		return nil, err
 	}
+	if !activity.Dungeon.Schedule.Allows(time.Now()) {
+		return nil, errDungeonClosed
+	}
 	return s.captureDungeonFormation(ctx, tx, activity, account, selection)
 }
 
