@@ -243,6 +243,15 @@ func (r Repository) BeginPersonalVisit(ctx context.Context, world, character, se
 		ON CONFLICT(character_id) DO UPDATE SET
 		world_id=EXCLUDED.world_id, session_id=EXCLUDED.session_id,visit_approved_until=EXCLUDED.visit_approved_until,visit_map=EXCLUDED.visit_map,
 		direct_visit=EXCLUDED.direct_visit,
+		entered_at=CASE WHEN personal_world_memberships.world_id=$2 AND personal_world_memberships.session_id=$3
+			AND personal_world_memberships.visit_map=$6 AND personal_world_memberships.token<>'' AND $8
+			THEN personal_world_memberships.entered_at END,
+		entered_room=CASE WHEN personal_world_memberships.world_id=$2 AND personal_world_memberships.session_id=$3
+			AND personal_world_memberships.visit_map=$6 AND personal_world_memberships.token<>'' AND $8
+			THEN personal_world_memberships.entered_room ELSE '' END,
+		entered_mode=CASE WHEN personal_world_memberships.world_id=$2 AND personal_world_memberships.session_id=$3
+			AND personal_world_memberships.visit_map=$6 AND personal_world_memberships.token<>'' AND $8
+			THEN personal_world_memberships.entered_mode ELSE '' END,
 		token=CASE WHEN $8 AND personal_world_memberships.world_id=$2 AND personal_world_memberships.session_id=$3 AND personal_world_memberships.token<>''
 			THEN personal_world_memberships.token ELSE EXCLUDED.token END,
 		room_id=CASE WHEN $8 AND personal_world_memberships.world_id=$2 AND personal_world_memberships.session_id=$3

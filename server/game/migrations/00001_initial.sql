@@ -29,6 +29,7 @@ CREATE TABLE player_saves (
     resume_map_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (resume_map_key <> ''),
     away BOOLEAN NOT NULL DEFAULT FALSE,
     quest_landing JSONB CHECK (quest_landing IS NULL OR jsonb_typeof(quest_landing)='object'),
+    visit_origin JSONB CHECK (visit_origin IS NULL OR jsonb_typeof(visit_origin)='object'),
     quest_revision BIGINT NOT NULL DEFAULT 0 CHECK (quest_revision >= 0),
     formation_revision BIGINT NOT NULL DEFAULT 0 CHECK (formation_revision >= 0),
     CHECK (world_level<=unlocked_world_level AND world_level>=unlocked_world_level-1)
@@ -36,6 +37,23 @@ CREATE TABLE player_saves (
 CREATE INDEX player_saves_protagonist_fk ON player_saves (protagonist_id);
 CREATE INDEX player_saves_world_fk ON player_saves (world_id);
 CREATE INDEX player_saves_resume_character_fk ON player_saves (resume_character_id);
+
+CREATE TABLE player_world_visit_moves (
+    account_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES player_saves(account_id) ON DELETE CASCADE,
+    id VARCHAR(64) COLLATE "C" NOT NULL UNIQUE,
+    session_id VARCHAR(64) COLLATE "C" NOT NULL,
+    character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    source JSONB NOT NULL CHECK (jsonb_typeof(source)='object'),
+    target_world VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_main_worlds(world_id) ON DELETE CASCADE,
+    target JSONB NOT NULL CHECK (jsonb_typeof(target)='object'),
+    own_return BOOLEAN NOT NULL DEFAULT FALSE,
+    released BOOLEAN NOT NULL DEFAULT FALSE,
+    arrived BOOLEAN NOT NULL DEFAULT FALSE,
+    grant_data JSONB CHECK (grant_data IS NULL OR jsonb_typeof(grant_data)='object'),
+    next_attempt TIMESTAMPTZ(6) NOT NULL DEFAULT clock_timestamp(),
+    expires_at TIMESTAMPTZ(6) NOT NULL DEFAULT (clock_timestamp()+interval '90 seconds')
+);
+CREATE INDEX player_world_visit_moves_pending ON player_world_visit_moves(next_attempt) WHERE grant_data IS NULL;
 
 CREATE TABLE player_profiles (
     account_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES player_saves(account_id) ON DELETE CASCADE,

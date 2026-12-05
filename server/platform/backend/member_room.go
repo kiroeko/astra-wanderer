@@ -307,7 +307,7 @@ func (r *Rooms) transfer(ctx context.Context, from, to string, caller Identity, 
 	}
 	if caller.ID != member.Room.Owner && (r.modes[member.Room.Mode].RequireOnlineOwnerForVisitors ||
 		r.modes[target.Mode].RequireOnlineOwnerForVisitors) {
-		if err := admission.RequireOnlineOwner(ctx, r.store.db, member.Room.Owner); err != nil {
+		if err := admission.RequireOwnerForContinuingVisit(ctx, r.store.db, member.Room.WorldID, member.Room.Owner); err != nil {
 			return admission.Grant{}, err
 		}
 	}

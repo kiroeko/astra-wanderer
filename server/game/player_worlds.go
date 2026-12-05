@@ -50,7 +50,14 @@ func unlockMainWorld(ctx context.Context, tx *sql.Tx, account, mode string, spaw
 	if err != nil {
 		return worlds.Snapshot{}, worlds.StateError(err)
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO player_main_worlds (world_id) VALUES ($1) ON CONFLICT DO NOTHING`, world.ID)
+	result, err := tx.ExecContext(ctx, `INSERT INTO player_main_worlds (world_id) VALUES ($1) ON CONFLICT DO NOTHING`, world.ID)
+	if err != nil {
+		return worlds.Snapshot{}, err
+	}
+	added, err := result.RowsAffected()
+	if err == nil && added != 0 {
+		err = worlds.ConfigureVisitUnlockTx(ctx, tx, world.ID, account, worlds.FriendsMayRequest)
+	}
 	if err == nil {
 		_, err = tx.ExecContext(ctx, `INSERT INTO player_world_safe_points (world_id,account_id,map_key,x,y,z)
 			VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, world.ID, account, mode, spawn.X, spawn.Y, spawn.Z)

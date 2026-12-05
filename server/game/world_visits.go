@@ -3,12 +3,12 @@ package game
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/community/relationships"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
@@ -21,6 +21,10 @@ func (s *Service) registerWorldVisits(routes PlayerRoutes) {
 	})
 	routes.Protect("POST "+base+"/{owner}", s.requestPlayerWorld)
 	routes.Protect("POST "+base+"/{owner}/enter", s.enterPlayerWorld)
+	routes.Protect("GET "+base+"/current", s.currentWorldVisit)
+	routes.Protect("POST "+base+"/current/return", func(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
+		return s.movePlayerWorld(w, r, user, "", true)
+	})
 	routes.Protect("POST "+base+"/{owner}/maps/{map}", s.requestPlayerWorld)
 	routes.Protect("POST "+base+"/{owner}/maps/{map}/enter", s.enterPlayerWorld)
 }
@@ -31,9 +35,17 @@ func (s *Service) requestPlayerWorld(w http.ResponseWriter, r *http.Request, use
 		return postgres.ErrInvalid
 	}
 	_, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
-		world, _, err := s.visitDestination(ctx, tx, owner, user.ID, mapKey)
+		world, character, err := s.visitDestination(ctx, tx, owner, user.ID, mapKey)
 		if err != nil {
 			return struct{}{}, err
+		}
+		if mapKey == "" {
+			if s.DepartEnteredWorld != nil {
+				if _, err := s.visitSource(ctx, tx, user, character); err != nil {
+					return struct{}{}, err
+				}
+			}
+			return struct{}{}, admission.RequestTimedVisitTx(ctx, tx, world, user.ID, user.SessionID)
 		}
 		return struct{}{}, admission.RequestVisitTx(ctx, tx, world, user.ID, mapKey)
 	})
@@ -51,24 +63,39 @@ func (s *Service) enterPlayerWorld(w http.ResponseWriter, r *http.Request, user 
 	if s.VisitSavedWorld == nil {
 		return postgres.ErrNotFound
 	}
-	db := s.Store.DB()
-	if mapKey == "" {
-		friend, err := relationships.IsFriend(ctx, db, user.ID, owner)
-		if err != nil {
-			return err
-		}
-		if !friend {
-			return identity.ErrForbidden
-		}
-	}
-	world, character, err := s.visitDestination(ctx, db, owner, user.ID, mapKey)
+	world, character, err := s.visitDestination(ctx, s.Store.DB(), owner, user.ID, mapKey)
 	if postgres.IsMissing(err) {
 		return postgres.ErrNotFound
 	}
 	if err != nil {
 		return err
 	}
+	if mapKey == "" {
+		return s.movePlayerWorld(w, r, user, world, false)
+	}
 	grant, err := s.VisitSavedWorld(ctx, user, character, world, mapKey)
+	return httpjson.OK(w, grant, err)
+}
+
+func (s *Service) movePlayerWorld(w http.ResponseWriter, r *http.Request, user identity.Identity, world string, returning bool) error {
+	if s.DepartEnteredWorld == nil || s.VisitSavedWorldAt == nil {
+		return postgres.ErrNotFound
+	}
+	ctx := r.Context()
+	move, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (worldVisitMove, error) {
+		return s.stageWorldVisitTx(ctx, tx, user, world, returning)
+	})
+	if err != nil {
+		return err
+	}
+	if move.grant != nil {
+		return httpjson.OK(w, move.grant, nil)
+	}
+	grant, err := s.runVisitMove(ctx, move.id)
+	if err != nil && !errors.Is(err, identity.ErrUnauthorized) && !errors.Is(err, identity.ErrForbidden) &&
+		!errors.Is(err, admission.ErrForbidden) && !errors.Is(err, admission.ErrVisitsClosed) {
+		err = errVisitMoving
+	}
 	return httpjson.OK(w, grant, err)
 }
 
@@ -77,6 +104,15 @@ func (s *Service) visitDestination(ctx context.Context, q interface {
 }, owner, account, mapKey string) (string, string, error) {
 	var world, character string
 	if mapKey == "" {
+		for _, participant := range []string{owner, account} {
+			unlocked, err := s.checkMultiplayerUnlock(ctx, q, participant)
+			if err != nil {
+				return "", "", err
+			}
+			if !unlocked {
+				return "", "", admission.ErrVisitsClosed
+			}
+		}
 		err := q.QueryRowContext(ctx, `SELECT host.world_id,guest.protagonist_id
 			FROM player_saves host JOIN player_saves guest ON guest.account_id=$2 WHERE host.account_id=$1`,
 			owner, account).Scan(&world, &character)

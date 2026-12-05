@@ -14,24 +14,26 @@ import (
 )
 
 var ErrVisitsClosed = errors.New("world visits are closed")
+var ErrVisitRequestPending = errors.New("the owner already has an open visit request")
 
 type VisitRequest struct {
-	WorldID     string    `json:"world_id"`
-	MapKey      string    `json:"map_key,omitempty"`
-	OwnerID     string    `json:"owner_id"`
-	OwnerName   string    `json:"owner_name"`
-	ApplicantID string    `json:"applicant_id"`
-	Applicant   string    `json:"applicant"`
-	RequestedAt time.Time `json:"requested_at"`
-	VisitsOpen  bool      `json:"visits_open"`
+	WorldID     string     `json:"world_id"`
+	MapKey      string     `json:"map_key,omitempty"`
+	OwnerID     string     `json:"owner_id"`
+	OwnerName   string     `json:"owner_name"`
+	ApplicantID string     `json:"applicant_id"`
+	Applicant   string     `json:"applicant"`
+	RequestedAt time.Time  `json:"requested_at"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+	VisitsOpen  bool       `json:"visits_open"`
 }
 
-const visitRequests = `SELECT w.id,r.map_key,o.id,o.display_name,a.id,a.display_name,r.requested_at,COALESCE(p.visits_open,false)
+const visitRequests = `SELECT w.id,r.map_key,o.id,o.display_name,a.id,a.display_name,r.requested_at,r.approval_deadline,COALESCE(p.visits_open,false)
 	FROM personal_world_visit_requests r JOIN world_states w ON w.id=r.world_id
 	LEFT JOIN personal_world_visit_policies p ON p.world_id=r.world_id AND p.map_key=r.map_key
 	JOIN accounts o ON o.id=w.owner_id JOIN accounts a ON a.id=r.account_id
 	WHERE (o.id=$1 OR a.id=$1) AND w.retired_at IS NULL AND o.deletion_requested_at IS NULL AND a.deletion_requested_at IS NULL
-	AND r.approved_until IS NULL`
+	AND r.approved_until IS NULL AND (r.approval_deadline IS NULL OR r.approval_deadline>statement_timestamp())`
 
 func VisitRequests(ctx context.Context, db *sql.DB, account string) ([]VisitRequest, error) {
 	rows, err := db.QueryContext(ctx, visitRequests+` ORDER BY r.requested_at DESC,w.id,a.id LIMIT 128`, account)
@@ -43,7 +45,7 @@ func VisitRequests(ctx context.Context, db *sql.DB, account string) ([]VisitRequ
 	for rows.Next() {
 		var request VisitRequest
 		if err := rows.Scan(&request.WorldID, &request.MapKey, &request.OwnerID, &request.OwnerName, &request.ApplicantID,
-			&request.Applicant, &request.RequestedAt, &request.VisitsOpen); err != nil {
+			&request.Applicant, &request.RequestedAt, &request.ExpiresAt, &request.VisitsOpen); err != nil {
 			return nil, err
 		}
 		requests = append(requests, request)
@@ -52,6 +54,14 @@ func VisitRequests(ctx context.Context, db *sql.DB, account string) ([]VisitRequ
 }
 
 func RequestVisitTx(ctx context.Context, tx *sql.Tx, world, applicant, mapKey string) error {
+	return requestVisitTx(ctx, tx, world, applicant, mapKey, "", false)
+}
+
+func RequestTimedVisitTx(ctx context.Context, tx *sql.Tx, world, applicant, session string) error {
+	return requestVisitTx(ctx, tx, world, applicant, "", session, true)
+}
+
+func requestVisitTx(ctx context.Context, tx *sql.Tx, world, applicant, mapKey, session string, timed bool) error {
 	var owner string
 	var open bool
 	var policy worlds.VisitPolicy
@@ -75,11 +85,32 @@ func RequestVisitTx(ctx context.Context, tx *sql.Tx, world, applicant, mapKey st
 	if policy == worlds.FriendsMayVisit {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO personal_world_visit_requests(world_id,account_id,map_key)
-		SELECT $1::varchar,$2::varchar,$3::varchar WHERE ($3<>'' OR NOT EXISTS (
+	if timed {
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('visit-approval/'||$1,0))`, owner); err != nil {
+			return err
+		}
+		var pendingWorld, pendingApplicant string
+		err := tx.QueryRowContext(ctx, `SELECT r.world_id,r.account_id FROM personal_world_visit_requests r
+			JOIN world_states w ON w.id=r.world_id WHERE w.owner_id=$1 AND r.map_key='' AND r.approved_until IS NULL
+			AND r.approval_deadline>statement_timestamp() LIMIT 1`, owner).Scan(&pendingWorld, &pendingApplicant)
+		if err == nil {
+			if pendingApplicant == applicant && pendingWorld == world {
+				return nil
+			}
+			return ErrVisitRequestPending
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO personal_world_visit_requests(world_id,account_id,map_key,approval_deadline,applicant_session)
+		SELECT $1::varchar,$2::varchar,$3::varchar,CASE WHEN $4 THEN statement_timestamp()+interval '20 seconds' END,NULLIF($5,'')
+		WHERE ($3<>'' OR NOT EXISTS (
 			SELECT 1 FROM personal_world_visitors WHERE world_id=$1 AND account_id=$2))
-		ON CONFLICT (world_id,account_id,map_key) DO UPDATE SET requested_at=statement_timestamp(),approved_until=NULL
-		WHERE personal_world_visit_requests.approved_until<=statement_timestamp()`, world, applicant, mapKey)
+		ON CONFLICT (world_id,account_id,map_key) DO UPDATE SET requested_at=statement_timestamp(),
+			approval_deadline=EXCLUDED.approval_deadline,applicant_session=EXCLUDED.applicant_session,approved_until=NULL
+		WHERE personal_world_visit_requests.approved_until<=statement_timestamp() OR
+			personal_world_visit_requests.approved_until IS NULL AND personal_world_visit_requests.approval_deadline<=statement_timestamp()`, world, applicant, mapKey, timed, session)
 	return err
 }
 
@@ -107,13 +138,49 @@ func ResolveVisitTx(ctx context.Context, tx *sql.Tx, world, owner, applicant, ma
 	}
 	var account string
 	if !allow {
-		return tx.QueryRowContext(ctx, `DELETE FROM personal_world_visit_requests WHERE world_id=$1 AND account_id=$2 AND map_key=$3 RETURNING account_id`,
+		return tx.QueryRowContext(ctx, `DELETE FROM personal_world_visit_requests WHERE world_id=$1 AND account_id=$2 AND map_key=$3
+			AND (approval_deadline IS NULL OR approval_deadline>statement_timestamp() OR approved_until>statement_timestamp()) RETURNING account_id`,
 			world, applicant, mapKey).Scan(&account)
 	}
 	return tx.QueryRowContext(ctx, `UPDATE personal_world_visit_requests
 		SET approved_until=COALESCE(approved_until,statement_timestamp()+INTERVAL '5 minutes')
-		WHERE world_id=$1 AND account_id=$2 AND map_key=$3 AND (approved_until IS NULL OR approved_until>statement_timestamp()) RETURNING account_id`,
+		WHERE world_id=$1 AND account_id=$2 AND map_key=$3 AND (approved_until>statement_timestamp() OR
+			approved_until IS NULL AND (approval_deadline IS NULL OR approval_deadline>statement_timestamp())) RETURNING account_id`,
 		world, applicant, mapKey).Scan(&account)
+}
+
+func ApprovedVisitSessionTx(ctx context.Context, tx *sql.Tx, world, applicant string) (string, error) {
+	var session string
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(applicant_session,'') FROM personal_world_visit_requests
+		WHERE world_id=$1 AND account_id=$2 AND map_key='' AND approved_until>statement_timestamp()`, world, applicant).Scan(&session)
+	if err == nil && session == "" {
+		return "", ErrForbidden
+	}
+	return session, err
+}
+
+func RequireNewVisitTx(ctx context.Context, tx *sql.Tx, world, applicant, session string) error {
+	var owner string
+	var open, approved bool
+	var policy worlds.VisitPolicy
+	err := tx.QueryRowContext(ctx, `SELECT w.owner_id,w.visits_open,w.visit_policy,EXISTS (
+		SELECT 1 FROM personal_world_visit_requests q WHERE q.world_id=w.id AND q.account_id=$2
+		AND q.map_key='' AND q.applicant_session=$3 AND q.approved_until>statement_timestamp())
+		FROM world_states w WHERE w.id=$1 AND w.personal AND NOT w.temporary AND w.retired_at IS NULL FOR SHARE OF w`,
+		world, applicant, session).Scan(&owner, &open, &policy, &approved)
+	if err != nil {
+		return err
+	}
+	if !open {
+		return ErrVisitsClosed
+	}
+	if err := RequireEligibleVisitor(ctx, tx, owner, applicant, policy); err != nil {
+		return err
+	}
+	if !approved && policy != worlds.FriendsMayVisit {
+		return ErrForbidden
+	}
+	return nil
 }
 
 // RequireEligibleVisitor is shared by requesting, approving and redeeming a visit.
@@ -157,7 +224,7 @@ func SetVisitPolicyTx(ctx context.Context, tx *sql.Tx, world, owner string, poli
 		return nil, err
 	}
 	if policy == worlds.VisitsClosed {
-		return cancelGuestVisitsTx(ctx, tx, world, owner, "", false)
+		return cancelGuestVisitsTx(ctx, tx, world, owner, "", false, true)
 	}
 	if previous == worlds.FriendsMayVisit {
 		return cancelDirectVisitsTx(ctx, tx, world, owner, "")
@@ -169,7 +236,7 @@ func SetVisitPolicyTx(ctx context.Context, tx *sql.Tx, world, owner string, poli
 		}
 	}
 	if policy.RequiresFriendship() {
-		return cancelGuestVisitsTx(ctx, tx, world, owner, "", true)
+		return cancelGuestVisitsTx(ctx, tx, world, owner, "", true, true)
 	}
 	return nil, nil
 }
@@ -177,7 +244,8 @@ func SetVisitPolicyTx(ctx context.Context, tx *sql.Tx, world, owner string, poli
 func cancelDirectVisitsTx(ctx context.Context, tx *sql.Tx, world, owner, mapKey string) ([]VisitDeparture, error) {
 	rows, err := tx.QueryContext(ctx, `UPDATE personal_world_memberships m SET token='',updated_at=statement_timestamp()
 		FROM characters c WHERE m.world_id=$1 AND m.visit_map=$2 AND c.id=m.character_id AND c.account_id<>$3
-		AND m.direct_visit AND m.token<>'' RETURNING m.room_id,m.character_id,c.account_id`, world, mapKey, owner)
+		AND m.direct_visit AND m.token<>'' AND (m.visit_map<>'' OR m.entered_at IS NULL)
+		RETURNING m.room_id,m.character_id,c.account_id`, world, mapKey, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -190,14 +258,17 @@ func SetVisitsSuspendedTx(ctx context.Context, tx *sql.Tx, world, owner string, 
 	if err := worlds.SetVisitsSuspendedTx(ctx, tx, world, owner, suspended); err != nil || !suspended {
 		return err
 	}
-	_, err := cancelGuestVisitsTx(ctx, tx, world, owner, "", false)
+	_, err := cancelGuestVisitsTx(ctx, tx, world, owner, "", false, false)
 	return err
 }
 
-func cancelGuestVisitsTx(ctx context.Context, tx *sql.Tx, world, owner, mapKey string, onlyNonFriends bool) ([]VisitDeparture, error) {
+func cancelGuestVisitsTx(ctx context.Context, tx *sql.Tx, world, owner, mapKey string, onlyNonFriends, keepEntered bool) ([]VisitDeparture, error) {
 	requests := `DELETE FROM personal_world_visit_requests g WHERE g.world_id=$1 AND g.map_key=$2 AND g.approved_until IS NOT NULL`
 	members := `UPDATE personal_world_memberships m SET token='',updated_at=statement_timestamp()
 		FROM characters c WHERE m.world_id=$1 AND m.visit_map=$3 AND c.id=m.character_id AND c.account_id<>$2 AND m.token<>''`
+	if keepEntered {
+		members += ` AND m.entered_at IS NULL`
+	}
 	requestArgs := []any{world, mapKey}
 	if onlyNonFriends {
 		requests += ` AND NOT EXISTS (SELECT 1 FROM friendships f WHERE f.first_id=LEAST($3,g.account_id) AND f.second_id=GREATEST($3,g.account_id))`

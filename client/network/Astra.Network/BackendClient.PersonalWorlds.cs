@@ -3,12 +3,18 @@ namespace Astra.Network;
 public sealed record BackendPersonalWorld(string WorldId, string OwnerId, string Mode, bool CanEdit,
     string VisitPolicy, bool VisitsOpen, bool Temporary, string? Name = null);
 public sealed record BackendWorldVisitRequest(string WorldId, string OwnerId, string OwnerName, string ApplicantId,
-    string Applicant, DateTimeOffset RequestedAt, bool VisitsOpen, string? MapKey = null);
+    string Applicant, DateTimeOffset RequestedAt, bool VisitsOpen, string? MapKey = null, DateTimeOffset? ExpiresAt = null);
 public sealed record BackendPersonalMap(string Key, string Name, string WorldMode);
 public sealed record BackendMapVisitPolicy(string WorldId, string MapKey, string Policy);
 
 public sealed partial class BackendClient
 {
+    public Task<BackendGrant> CurrentWorldVisitAsync(CancellationToken stop = default) =>
+        AuthorizedAsync<BackendGrant>(HttpMethod.Get, "v1/player-save/world-visits/current", null, stop);
+
+    public Task<BackendGrant> ReturnFromWorldVisitAsync(CancellationToken stop = default) =>
+        AuthorizedAsync<BackendGrant>(HttpMethod.Post, "v1/player-save/world-visits/current/return", new { }, stop);
+
     public Task<BackendPersonalWorld[]> PersonalWorldsAsync(CancellationToken stop = default) =>
         AuthorizedAsync<BackendPersonalWorld[]>(HttpMethod.Get, "v1/personal-worlds", null, stop);
 

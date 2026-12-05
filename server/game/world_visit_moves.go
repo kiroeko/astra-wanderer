@@ -1,0 +1,324 @@
+package game
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/application/jobs"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
+)
+
+var errVisitSource = &httpapi.HTTPError{Status: http.StatusConflict, Code: "world_visit_source_required",
+	Message: "enter a permanent world before changing visits"}
+var errVisitMoving = &httpapi.HTTPError{Status: http.StatusServiceUnavailable, Code: "world_visit_pending",
+	Message: "the visit is being prepared"}
+
+type visitOrigin struct {
+	QuestLanding
+	World string `json:"world"`
+}
+
+type worldVisitMove struct {
+	id, account, session, character, world string
+	source                                 admission.WorldSeat
+	target                                 QuestLanding
+	returning, released, arrived           bool
+	grant                                  *admission.Grant
+}
+
+const worldVisitMoveFields = `id,account_id,session_id,character_id,target_world,source,target,own_return,released,arrived,grant_data`
+
+func scanWorldVisitMove(row interface{ Scan(...any) error }) (worldVisitMove, error) {
+	var move worldVisitMove
+	var source, target, grant []byte
+	err := row.Scan(&move.id, &move.account, &move.session, &move.character, &move.world, &source, &target,
+		&move.returning, &move.released, &move.arrived, &grant)
+	if err != nil {
+		return move, err
+	}
+	err = errors.Join(json.Unmarshal(source, &move.source), json.Unmarshal(target, &move.target))
+	if err == nil && len(grant) != 0 {
+		err = json.Unmarshal(grant, &move.grant)
+	}
+	return move, err
+}
+
+func (s *Service) visitSource(ctx context.Context, tx *sql.Tx, user identity.Identity, character string) (admission.WorldSeat, error) {
+	seat, err := admission.ReadEnteredVisitSeatTx(ctx, tx, user.ID, character, user.SessionID)
+	if postgres.IsMissing(err) {
+		return seat, errVisitSource
+	}
+	if err != nil {
+		return seat, err
+	}
+	world, err := readMainWorld(ctx, tx, seat.Owner, seat.World)
+	if postgres.IsMissing(err) || err == nil && !s.inMainWorldMap(world.Mode, seat.Mode) {
+		return seat, errVisitSource
+	}
+	if err != nil {
+		return seat, err
+	}
+	quests, err := readQuestCursors(ctx, tx, user.ID)
+	if err == nil {
+		if active, entered := s.quests.entered(quests); entered && active.restrictsActivity() {
+			err = errVisitSource
+		}
+	}
+	return seat, err
+}
+
+func (s *Service) QueueApprovedWorldVisitTx(ctx context.Context, tx *sql.Tx, world, account, session string) error {
+	user := identity.Identity{Account: identity.Account{ID: account}, SessionID: session, Scope: "game"}
+	_, err := s.stageWorldVisitTx(ctx, tx, user, world, false)
+	return err
+}
+
+func (s *Service) stageWorldVisitTx(ctx context.Context, tx *sql.Tx, user identity.Identity, world string, returning bool) (worldVisitMove, error) {
+	if err := identity.LockGameSession(ctx, tx, user); err != nil {
+		return worldVisitMove{}, err
+	}
+	var anchor string
+	if err := tx.QueryRowContext(ctx, `SELECT protagonist_id FROM player_saves WHERE account_id=$1 FOR NO KEY UPDATE`, user.ID).Scan(&anchor); err != nil {
+		return worldVisitMove{}, err
+	}
+	save, err := readPlayerSave(ctx, tx, user.ID)
+	if err != nil {
+		return worldVisitMove{}, err
+	}
+	if returning {
+		if save.visitOrigin == nil {
+			return worldVisitMove{}, errVisitSource
+		}
+		world = save.visitOrigin.World
+	}
+	previous, err := scanWorldVisitMove(tx.QueryRowContext(ctx, `SELECT `+worldVisitMoveFields+` FROM player_world_visit_moves
+		WHERE account_id=$1 AND session_id=$2 AND expires_at>statement_timestamp()`, user.ID, user.SessionID))
+	if err == nil {
+		if previous.world == world && previous.returning == returning && !previous.arrived && (previous.grant == nil || previous.grant.ExpiresAt.After(time.Now())) {
+			return previous, nil
+		}
+		if previous.grant == nil {
+			return worldVisitMove{}, errVisitMoving
+		}
+	} else if !postgres.IsMissing(err) {
+		return worldVisitMove{}, err
+	}
+	seat, err := s.visitSource(ctx, tx, user, anchor)
+	if err != nil {
+		return worldVisitMove{}, err
+	}
+	if seat.World == world || returning && seat.Owner == user.ID {
+		return worldVisitMove{}, errVisitSource
+	}
+	if !returning {
+		if err := admission.RequireNewVisitTx(ctx, tx, world, user.ID, user.SessionID); err != nil {
+			return worldVisitMove{}, err
+		}
+	}
+	var owner string
+	if err := tx.QueryRowContext(ctx, `SELECT owner_id FROM world_states WHERE id=$1`, world).Scan(&owner); err != nil {
+		return worldVisitMove{}, err
+	}
+	targetWorld, err := readMainWorld(ctx, tx, owner, world)
+	if err != nil {
+		return worldVisitMove{}, err
+	}
+	target, err := s.safeWorldLanding(ctx, tx, targetWorld)
+	if err != nil {
+		return worldVisitMove{}, err
+	}
+	if returning {
+		clear, err := s.worldLandingClear(ctx, tx, world, save.visitOrigin.Mode, save.visitOrigin.Position)
+		if err != nil {
+			return worldVisitMove{}, err
+		}
+		if clear {
+			target = save.visitOrigin.QuestLanding
+		}
+	}
+	from, _ := json.Marshal(seat)
+	to, _ := json.Marshal(target)
+	return scanWorldVisitMove(tx.QueryRowContext(ctx, `INSERT INTO player_world_visit_moves
+		(account_id,id,session_id,character_id,source,target_world,target,own_return) VALUES($1,$2,$3,$4,$5::jsonb,$6,$7::jsonb,$8)
+		ON CONFLICT (account_id) DO UPDATE SET id=EXCLUDED.id,session_id=EXCLUDED.session_id,character_id=EXCLUDED.character_id,
+		source=EXCLUDED.source,target_world=EXCLUDED.target_world,target=EXCLUDED.target,own_return=EXCLUDED.own_return,
+		released=FALSE,arrived=FALSE,grant_data=NULL,next_attempt=EXCLUDED.next_attempt,expires_at=EXCLUDED.expires_at
+		RETURNING `+worldVisitMoveFields, user.ID, rand.Text(), user.SessionID, anchor, from, world, to, returning))
+}
+
+func (s *Service) currentWorldVisit(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
+	move, err := scanWorldVisitMove(s.Store.DB().QueryRowContext(r.Context(), `SELECT `+worldVisitMoveFields+` FROM player_world_visit_moves
+		WHERE account_id=$1 AND session_id=$2 AND expires_at>statement_timestamp()`, user.ID, user.SessionID))
+	if postgres.IsMissing(err) {
+		return postgres.ErrNotFound
+	}
+	if err == nil && move.grant == nil {
+		return errVisitMoving
+	}
+	return httpjson.OK(w, move.grant, err)
+}
+
+func (s *Service) runVisitMove(ctx context.Context, id string) (admission.Grant, error) {
+	move, err := scanWorldVisitMove(s.Store.DB().QueryRowContext(ctx, `UPDATE player_world_visit_moves
+		SET next_attempt=clock_timestamp()+interval '8 seconds' WHERE id=$1 AND next_attempt<=clock_timestamp()
+		AND expires_at>clock_timestamp() AND grant_data IS NULL RETURNING `+worldVisitMoveFields, id))
+	if postgres.IsMissing(err) {
+		move, err = scanWorldVisitMove(s.Store.DB().QueryRowContext(ctx, `SELECT `+worldVisitMoveFields+` FROM player_world_visit_moves
+			WHERE id=$1 AND grant_data IS NOT NULL AND expires_at>clock_timestamp()`, id))
+		if postgres.IsMissing(err) {
+			err = errVisitMoving
+		}
+		if err == nil {
+			return *move.grant, nil
+		}
+	}
+	if err != nil {
+		return admission.Grant{}, err
+	}
+	user := identity.Identity{Account: identity.Account{ID: move.account}, SessionID: move.session, Scope: "game"}
+	if !move.released {
+		if !move.returning {
+			_, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
+				return struct{}{}, admission.RequireNewVisitTx(ctx, tx, move.world, user.ID, user.SessionID)
+			})
+			if err != nil {
+				return admission.Grant{}, err
+			}
+		}
+		if err := s.DepartEnteredWorld(ctx, user, move.character, move.source); err != nil {
+			return admission.Grant{}, err
+		}
+		if err := s.recordVisitDeparture(ctx, move); err != nil {
+			return admission.Grant{}, err
+		}
+	}
+	grant, err := s.VisitSavedWorldAt(ctx, user, move.character, move.world, move.target.Mode, move.target.Position)
+	if err != nil {
+		return admission.Grant{}, err
+	}
+	raw, _ := json.Marshal(grant)
+	_, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
+		result, err := tx.ExecContext(ctx, `UPDATE player_world_visit_moves SET grant_data=$2::jsonb,expires_at=$3 WHERE id=$1 AND grant_data IS NULL`,
+			move.id, raw, grant.ExpiresAt)
+		if err := postgres.ChangedRevision(result, err); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, inbox.NotifyTx(ctx, tx, move.account, "world-visit/"+move.id, "world_visit_ready",
+			map[string]string{"world_id": move.world, "room_id": grant.Room.ID})
+	})
+	return grant, err
+}
+
+func (s *Service) recordVisitDeparture(ctx context.Context, move worldVisitMove) error {
+	_, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
+		if move.source.Owner == move.account && !move.returning {
+			save, err := readPlayerSave(ctx, tx, move.account)
+			if err != nil {
+				return struct{}{}, err
+			}
+			position := save.Position
+			err = tx.QueryRowContext(ctx, `SELECT x,y,z FROM personal_world_positions WHERE world_id=$1 AND mode_key=$2 AND character_id=$3`,
+				move.source.World, move.source.Mode, save.ResumeCharacterID).Scan(&position.X, &position.Y, &position.Z)
+			if err != nil && !postgres.IsMissing(err) {
+				return struct{}{}, err
+			}
+			origin, _ := json.Marshal(visitOrigin{QuestLanding: QuestLanding{Mode: move.source.Mode, Position: position}, World: move.source.World})
+			if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET visit_origin=$2::jsonb,away=TRUE WHERE account_id=$1`, move.account, origin); err != nil {
+				return struct{}{}, err
+			}
+		} else if move.returning {
+			if err := writeVisitReturn(ctx, tx, move.account, move.world, move.target); err != nil {
+				return struct{}{}, err
+			}
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE player_world_visit_moves SET released=TRUE WHERE id=$1`, move.id)
+		return struct{}{}, err
+	})
+	return err
+}
+
+func writeVisitReturn(ctx context.Context, tx *sql.Tx, account, world string, target QuestLanding) error {
+	landing, _ := json.Marshal(questLandingReceipt{QuestLanding: target})
+	_, err := tx.ExecContext(ctx, `UPDATE player_saves SET world_id=$2,resume_map_key=$3,away=FALSE,
+		quest_landing=$4::jsonb,visit_origin=NULL WHERE account_id=$1`, account, world, target.Mode, landing)
+	return err
+}
+
+func (s *Service) chooseVisitReturn(ctx context.Context, user identity.Identity, save PlayerSave) (PlayerSave, error) {
+	if save.visitOrigin == nil {
+		return save, nil
+	}
+	return postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (PlayerSave, error) {
+		if err := identity.LockGameSession(ctx, tx, user); err != nil {
+			return PlayerSave{}, err
+		}
+		if _, err := admission.ReadEnteredVisitSeatTx(ctx, tx, user.ID, save.ProtagonistID, user.SessionID); !postgres.IsMissing(err) {
+			if err == nil {
+				err = errVisitMoving
+			}
+			return PlayerSave{}, err
+		}
+		var inProgress bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM player_world_visit_moves WHERE account_id=$1
+			AND session_id=$2 AND NOT arrived AND expires_at>clock_timestamp())`, user.ID, user.SessionID).Scan(&inProgress); err != nil {
+			return PlayerSave{}, err
+		}
+		if inProgress {
+			return PlayerSave{}, errVisitMoving
+		}
+		origin := save.visitOrigin
+		clear, err := s.worldLandingClear(ctx, tx, origin.World, origin.Mode, origin.Position)
+		if err != nil {
+			return PlayerSave{}, err
+		}
+		target := origin.QuestLanding
+		if !clear {
+			world, err := readMainWorld(ctx, tx, user.ID, origin.World)
+			if err != nil {
+				return PlayerSave{}, err
+			}
+			target, err = s.safeWorldLanding(ctx, tx, world)
+			if err != nil {
+				return PlayerSave{}, err
+			}
+		}
+		if err := writeVisitReturn(ctx, tx, user.ID, origin.World, target); err != nil {
+			return PlayerSave{}, err
+		}
+		return readPlayerSave(ctx, tx, user.ID)
+	})
+}
+
+func (s *Service) RunWorldVisitMoves(ctx context.Context, logger *slog.Logger) {
+	jobs.Periodic(ctx, 400*time.Millisecond, 5*time.Second, nil, func(work context.Context) {
+		rows, err := s.Store.DB().QueryContext(work, `SELECT id FROM player_world_visit_moves WHERE grant_data IS NULL
+			AND next_attempt<=clock_timestamp() AND expires_at>clock_timestamp() ORDER BY next_attempt LIMIT 16`)
+		if err != nil {
+			return
+		}
+		var ids []string
+		for rows.Next() {
+			var id string
+			if rows.Scan(&id) == nil {
+				ids = append(ids, id)
+			}
+		}
+		_ = rows.Close()
+		for _, id := range ids {
+			if _, err := s.runVisitMove(work, id); err != nil && !errors.Is(err, errVisitMoving) && work.Err() == nil {
+				logger.Warn("World visit movement deferred", "visit", id, "error", err)
+			}
+		}
+	})
+}

@@ -21,7 +21,7 @@
 | [大世界 Boss 战退出后的落点](../requirements/REVIEW.md#大世界-boss-战退出后的落点) | 已修正。真实 PostgreSQL `TestPostgresWorldSafetyFollowsEachVisitorAndBossExit` 验证 Boss 战的权威退场快照选择上次安全的副地图坐标。随 Boss 刷新联测复核完整退场。 |
 | [安全点的记录条件](../requirements/REVIEW.md#安全点的记录条件) | 已修正。`TestPostgresWorldSafetyFollowsEachVisitorAndBossExit` 核对受威胁的位置不会覆盖记录；双宿主 `TestPostgresDungeonPartyAdmissionAndReturn` 核对过图入场时房主及访客各自写入入口。 |
 | [重新入场的安全落点](../requirements/REVIEW.md#重新入场的安全落点) | 已修正。从安全点、可用信标到世界起点逐级验证。真实 PostgreSQL `TestPostgresPlayerSafeReturnPersistsDefeatedFormation` 核对保存位置及安全点优先；`TestPostgresPersistentWorldScopesRoundTrip` 核对安全点与地图键归档。 |
-| [从他人世界返回自己主世界的位置](../requirements/REVIEW.md#从他人世界返回自己主世界的位置) | 待核对。 |
+| [从他人世界返回自己主世界的位置](../requirements/REVIEW.md#从他人世界返回自己主世界的位置) | 已转换为持久出发地图与坐标。双宿主 `TestPostgresWorldVisitApprovalMovesAcrossHostsAndPreservesOrigin` 验证连续两次来访后主动返回同一出发点。整队阵亡的回程在复活条目验收。 |
 | [主线进入秘境前的存档进度](../requirements/REVIEW.md#主线进入秘境前的存档进度) | 原已有入场前节点和权威结算边界。真实 PostgreSQL＋GNS `TestPostgresSpatialDungeonEntryAndClear/quest_clear_reward` 从主线交互进入，超时后从同一节点开启新场，凭据和奖励在权威通关时才结算。 |
 | [主线和支线的任务场景续玩](../requirements/REVIEW.md#主线和支线的任务场景续玩) | 已修正支线退出游戏时被结束参与的路径。真实 PostgreSQL＋GNS `TestPostgresSpatialDungeonEntryAndClear/side_dialogue_resume_and_exit` 验证原席短时重连和原席释放后正常续玩都保留同一个任务场景；主线节点另由 `quest_clear_reward`、`TestPostgresQuestMainExplicitRestart` 验证。 |
 | [带动画演出的剧情对话续接](../requirements/REVIEW.md#带动画演出的剧情对话续接) | 服务端已修正。`side_dialogue_resume_and_exit` 核对 `POST /v1/player-save/continue` 返回原支线地图、场景与对话节点。`TestPostgresQuestMainExplicitRestart` 核对主线对话续接及主动重置。动画播放归客户端。 |
@@ -97,12 +97,12 @@
 
 | 子单元 | 验收状态与证据 |
 | --- | --- |
-| [主世界来访的解锁与默认权限](../requirements/REVIEW.md#主世界来访的解锁与默认权限) | 待核对。 |
-| [主世界之间的来访](../requirements/REVIEW.md#主世界之间的来访) | 待核对。 |
-| [来访申请的审批时限与数量](../requirements/REVIEW.md#来访申请的审批时限与数量) | 待核对。 |
-| [来访的传送与入场落点](../requirements/REVIEW.md#来访的传送与入场落点) | 待核对。 |
-| [来访档位变更时的在场访客](../requirements/REVIEW.md#来访档位变更时的在场访客) | 待核对。 |
-| [房主短时断网时的访客](../requirements/REVIEW.md#房主短时断网时的访客) | 待核对。 |
+| [主世界来访的解锁与默认权限](../requirements/REVIEW.md#主世界来访的解锁与默认权限) | 已修正。`TestPostgresWorldVisitUnlockAndApprovalWindow` 从真实账号经验变更验证 4 级拒绝、5 级默认好友申请和默认档拒绝陌生访客。 |
+| [主世界之间的来访](../requirements/REVIEW.md#主世界之间的来访) | 已修正。权威原席和任务限制共同决定出发资格。双宿主 `TestPostgresWorldVisitApprovalMovesAcrossHostsAndPreservesOrigin` 验证大厅拒绝、两次主世界连续来访和单一席位。 |
+| [来访申请的审批时限与数量](../requirements/REVIEW.md#来访申请的审批时限与数量) | 已修正。真实 PostgreSQL `TestPostgresWorldVisitUnlockAndApprovalWindow` 验证双请求竞争、重复请求使用原截止时间、迟到审批拒绝与超时后释放申请名额。提示归客户端。 |
+| [来访的传送与入场落点](../requirements/REVIEW.md#来访的传送与入场落点) | 服务端已修正。双宿主 `TestPostgresWorldVisitApprovalMovesAcrossHostsAndPreservesOrigin` 验证批准后由服务端签发落到房主副地图安全点的座位，再通过实时入场。客户端接收通知和展示过图。 |
+| [来访档位变更时的在场访客](../requirements/REVIEW.md#来访档位变更时的在场访客) | 已修正。双宿主 `TestPostgresDungeonPartyAdmissionAndReturn` 核对关闭来访挡住新申请人，已入场访客仍可重连原席。 |
+| [房主短时断网时的访客](../requirements/REVIEW.md#房主短时断网时的访客) | 已修正。双宿主 `TestPostgresWorldVisitApprovalMovesAcrossHostsAndPreservesOrigin` 核对 HTTP 在线状态已过期时仍可在房主重连期限内留场，房主逾期后收回客席并从原出发点恢复。 |
 
 ### 世界探索与奖励
 

@@ -124,10 +124,7 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 	owner, ownerSave := player("Dungeon host")
 	guest, guestSave := player("Dungeon visitor")
 	outsider, outsiderSave := player("Dungeon outsider")
-	if _, err := store.DB().ExecContext(ctx, "UPDATE player_saves SET player_experience=$1 WHERE account_id=ANY($2::varchar[])",
-		game.DefaultPlayerProgressRules().ExperienceThresholds[4], []string{owner.ID, guest.ID, outsider.ID}); err != nil {
-		t.Fatal(err)
-	}
+	giveFixtureVisitAccess(t, ctx, store, game.DefaultPlayerProgressRules().ExperienceThresholds[4], owner.ID, guest.ID, outsider.ID)
 	if lateEntry {
 		if _, err := store.DB().ExecContext(ctx, "INSERT INTO player_character_vitals(character_id,health) VALUES($1,1)", ownerSave.ProtagonistID); err != nil {
 			t.Fatal(err)
@@ -158,6 +155,10 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 		return len(fromGuest) == 1 && fromGuest[0].Online && len(fromOwner) == 1 && !fromOwner[0].Online
 	})
 	request(http.MethodPut, world+"/visit-policy", owner.AccessToken, "", map[string]string{"policy": "friends_open"}, nil, http.StatusOK)
+	var guestDeparture gameEntry
+	request(http.MethodPost, "/v1/player-save/continue", guest.AccessToken, "", struct{}{}, &guestDeparture, http.StatusOK)
+	joinCampaignFixture(t, ctx, client, guestDeparture.Grant, nil)
+	waitForEnteredVisitSeat(t, ctx, store.DB(), guestSave.ProtagonistID, guestDeparture.Grant.Room.ID)
 	var guestRoot admission.Grant
 	request(http.MethodPost, "/v1/player-save/world-visits/"+owner.ID+"/enter", guest.AccessToken, "", nil, &guestRoot, http.StatusOK)
 	joinCampaignFixture(t, ctx, client, guestRoot, nil)
@@ -166,7 +167,7 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 	request(http.MethodPost, portal, owner.AccessToken, "to-hall-owner", ownerInput, &hall, http.StatusOK)
 	request(http.MethodPost, portal, guest.AccessToken, "to-hall-guest", guestInput, &guestHall, http.StatusOK)
 	joinCampaignFixture(t, ctx, client, hall, nil)
-	joinCampaignFixture(t, ctx, client, guestHall, nil)
+	guestPeer, _, guestSeat := joinCampaignFixture(t, ctx, client, guestHall, nil)
 	if !lateEntry && !ownerLeaves {
 		awaitRecovery(t, ctx, func() bool {
 			var count int
@@ -175,6 +176,14 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 				ownerSave.WorldID, []string{owner.ID, guest.ID}).Scan(&count)
 			return err == nil && count == 2
 		})
+		request(http.MethodPut, world+"/visit-policy", owner.AccessToken, "", map[string]string{"policy": "closed"}, nil, http.StatusOK)
+		request(http.MethodPost, world+"/visit", outsider.AccessToken, "", outsiderInput, nil, http.StatusNotFound)
+		guestPeer.Close()
+		_, _, rejoined := joinCampaignFixture(t, ctx, client, guestHall, guestSeat.ResumeToken)
+		if rejoined.ActorId != guestSeat.ActorId {
+			t.Fatal("closing new visits removed an existing guest's reconnect seat")
+		}
+		request(http.MethodPut, world+"/visit-policy", owner.AccessToken, "", map[string]string{"policy": "friends_open"}, nil, http.StatusOK)
 	}
 
 	var badge string

@@ -18,6 +18,13 @@ func (a *API) setWorldVisitPolicy(w http.ResponseWriter, r *http.Request, user I
 		return ErrInvalid
 	}
 	departures, err := InTx(ctx, a.store, func(tx *sql.Tx) ([]worldDeparture, error) {
+		locked, err := worlds.VisitPolicyLockedTx(ctx, tx, world, user.ID)
+		if err != nil {
+			return nil, err
+		}
+		if locked {
+			return nil, admission.ErrVisitsClosed
+		}
 		return admission.SetVisitPolicyTx(ctx, tx, world, user.ID, input.Policy)
 	})
 	if err != nil {
@@ -62,7 +69,17 @@ func (a *API) resolveWorldVisitRequest(w http.ResponseWriter, r *http.Request, u
 				}
 			}
 		}
-		return struct{}{}, admission.ResolveVisitTx(ctx, tx, world, user.ID, applicant, mapKey, *input.Allow)
+		if err := admission.ResolveVisitTx(ctx, tx, world, user.ID, applicant, mapKey, *input.Allow); err != nil {
+			return struct{}{}, err
+		}
+		if *input.Allow && mapKey == "" && a.worldVisitApproved != nil {
+			session, err := admission.ApprovedVisitSessionTx(ctx, tx, world, applicant)
+			if err != nil {
+				return struct{}{}, err
+			}
+			return struct{}{}, a.worldVisitApproved(ctx, tx, world, applicant, session)
+		}
+		return struct{}{}, nil
 	})
 	return emptyResponse(w, visitRequestError(err))
 }

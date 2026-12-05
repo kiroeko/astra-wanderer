@@ -356,6 +356,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		InitializePlayer:        settings.catalog.PlayerStart().Initialize,
 		UpdatePlayerDisplayName: gameService.RenamePlayerTx,
 		DisableAccountSaveSlots: true, DisableGuestAccounts: true, DisablePersistentWorldGrants: true, GameDeviceTakeover: true,
+		WorldVisitApproved:  gameService.QueueApprovedWorldVisitTx,
 		DisableRegistration: !settings.Accounts.PublicRegistration, DisableSelfDeletion: !settings.Accounts.SelfServiceDeletion,
 		DisablePlayerBlocking: true,
 		Friends: backend.PlayerFriendPolicy{CheckAccess: gameService.RequireFriendAccess,
@@ -402,6 +403,8 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	gameService.OpenOwnedWorld = rooms.OpenOwnedWorld
 	gameService.OpenOwnedWorldMap = rooms.OpenOwnedWorldMap
 	gameService.VisitSavedWorld = rooms.VisitSavedWorld
+	gameService.VisitSavedWorldAt = rooms.VisitSavedWorldAt
+	gameService.DepartEnteredWorld = rooms.DepartEnteredWorld
 	gameService.OpenActivityRoom = rooms.OpenUnlistedRoom
 	gameService.MatchActivity = api.Matchmaker().Submit
 	gameService.CloseQuestRoom = func(ctx context.Context, room, account string) error {
@@ -448,6 +451,7 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 	workers.Go(func() { api.RunLive(liveCtx) })
 	workers.Go(func() { api.Matchmaker().Run(matchCtx) })
 	workers.Go(func() { rooms.RunMaintenance(runCtx, logger) })
+	workers.Go(func() { gameService.RunWorldVisitMoves(runCtx, logger) })
 	if host.Role.AllowsRooms() {
 		localRooms := func() []roomdirectory.RoomView { return rooms.List("", "", true) }
 		workers.Go(func() {

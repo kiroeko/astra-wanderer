@@ -155,10 +155,11 @@ func canEditWorldTx(ctx context.Context, tx *sql.Tx, world, account, mapKey stri
 }
 
 type personalReservation struct {
-	WorldID     string `json:"world_id"`
-	Token       string `json:"token"`
-	RecoverFrom string `json:"recover_from,omitempty"`
-	MapKey      string `json:"map_key,omitempty"`
+	WorldID     string                   `json:"world_id"`
+	Token       string                   `json:"token"`
+	RecoverFrom string                   `json:"recover_from,omitempty"`
+	MapKey      string                   `json:"map_key,omitempty"`
+	Position    *worlds.PersonalPosition `json:"position,omitempty"`
 }
 
 type worldMembership struct {

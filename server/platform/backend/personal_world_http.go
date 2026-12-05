@@ -2,12 +2,14 @@ package backend
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 var errPersonalWorldRecovering = &HTTPError{Status: http.StatusConflict, Code: "world_recovering",
@@ -89,7 +91,7 @@ func (r *Rooms) openOwnedWorld(ctx context.Context, user Identity, character Cha
 	if err != nil {
 		return admission.Grant{}, err
 	}
-	return r.joinPersonalWorld(ctx, world, user, character, "", mapKey)
+	return r.joinPersonalWorld(ctx, world, user, character, "", mapKey, nil)
 }
 
 // OpenOwnedWorldMap resumes a trusted gameplay checkpoint on a secondary map.
@@ -133,7 +135,39 @@ func (r *Rooms) VisitSavedWorld(ctx context.Context, user Identity, characterKey
 		return admission.Grant{}, err
 	}
 	character.roomAccess = roomAccessFor(user)
-	return r.joinPersonalWorld(ctx, world, user, character, "", mapKey)
+	return r.joinPersonalWorld(ctx, world, user, character, "", mapKey, nil)
+}
+
+// VisitSavedWorldAt uses a placement selected by game rules. Client-facing
+// reservation routes have no authority to supply this position.
+func (r *Rooms) VisitSavedWorldAt(ctx context.Context, user Identity, characterKey, worldID, mapKey string,
+	position worlds.PersonalPosition) (admission.Grant, error) {
+	world, err := r.store.readPersonalWorld(ctx, worldID)
+	if err != nil {
+		return admission.Grant{}, err
+	}
+	character, err := r.store.Character(ctx, user.ID, characterKey)
+	if err != nil {
+		return admission.Grant{}, err
+	}
+	character.roomAccess = roomAccessFor(user)
+	if mapKey == world.Mode {
+		mapKey = ""
+	}
+	return r.joinPersonalWorld(ctx, world, user, character, "", mapKey, &position)
+}
+
+func (r *Rooms) DepartEnteredWorld(ctx context.Context, user Identity, character string, seat admission.WorldSeat) error {
+	departure, err := InTx(ctx, r.store, func(tx *sql.Tx) (admission.VisitDeparture, error) {
+		if err := lockGameSession(ctx, tx, user); err != nil {
+			return admission.VisitDeparture{}, err
+		}
+		return admission.CancelEnteredVisitSeatTx(ctx, tx, seat, character, user.ID, user.SessionID)
+	})
+	if err != nil {
+		return err
+	}
+	return r.releaseWorldDeparture(ctx, seat.World, departure)
 }
 
 func (a *API) joinPersonalWorld(w http.ResponseWriter, r *http.Request, user Identity, recover bool) error {
@@ -159,12 +193,15 @@ func (a *API) joinPersonalWorld(w http.ResponseWriter, r *http.Request, user Ide
 	if err != nil {
 		return err
 	}
-	grant, err := a.rooms.joinPersonalWorld(r.Context(), world, user, character, oldRoom, "")
+	if a.worldVisitApproved != nil && oldRoom == "" && world.Owner != user.ID {
+		return ErrForbidden
+	}
+	grant, err := a.rooms.joinPersonalWorld(r.Context(), world, user, character, oldRoom, "", nil)
 	return Respond(w, grant, err)
 }
 
 func (r *Rooms) joinPersonalWorld(ctx context.Context, world PersonalWorld, user Identity, character Character,
-	oldRoom, mapKey string) (admission.Grant, error) {
+	oldRoom, mapKey string, position *worlds.PersonalPosition) (admission.Grant, error) {
 	mode := r.modes[world.Mode]
 	if !mode.PersonalWorld || mode.Parent != "" {
 		return admission.Grant{}, ErrNotFound
@@ -186,7 +223,7 @@ func (r *Rooms) joinPersonalWorld(ctx context.Context, world PersonalWorld, user
 		}
 	}
 	scope := destinationMode.visitScope()
-	if scope == "" && world.Owner != user.ID && !world.VisitsOpen {
+	if scope == "" && world.Owner != user.ID && !world.VisitsOpen && oldRoom == "" {
 		return admission.Grant{}, admission.ErrVisitsClosed
 	}
 	if destinationMode.RequireOnlineOwnerForVisitors && world.Owner != user.ID {
@@ -230,6 +267,7 @@ func (r *Rooms) joinPersonalWorld(ctx context.Context, world PersonalWorld, user
 			return admission.Grant{}, err
 		}
 	}
+	membership.Position = position
 	grants, err := r.reserveHostedPersonal(ctx, view, []Character{character}, nil, &membership.personalReservation)
 	if err != nil {
 		return admission.Grant{}, personalRecoveryError(err, oldRoom)

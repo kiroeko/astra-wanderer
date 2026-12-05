@@ -120,6 +120,8 @@ type Service struct {
 	OpenOwnedWorld     func(context.Context, identity.Identity, string, string) (admission.Grant, error)
 	OpenOwnedWorldMap  func(context.Context, identity.Identity, string, string) (admission.Grant, error)
 	VisitSavedWorld    func(context.Context, identity.Identity, string, string, string) (admission.Grant, error)
+	VisitSavedWorldAt  func(context.Context, identity.Identity, string, string, string, worlds.PersonalPosition) (admission.Grant, error)
+	DepartEnteredWorld func(context.Context, identity.Identity, string, admission.WorldSeat) error
 	OpenActivityRoom   func(context.Context, identity.Identity, string, string, json.RawMessage) (admission.Grant, error)
 	MatchActivity      func(context.Context, identity.Identity, matchmaking.Request) (matchmaking.Status, error)
 	settlementSignal   atomic.Pointer[settlementSignal]

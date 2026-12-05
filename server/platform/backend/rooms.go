@@ -938,8 +938,8 @@ func (r *Rooms) admission(ctx context.Context, view roomdirectory.RoomView, mode
 	if personal == nil {
 		admission.ActorData, err = mode.actorData(character)
 	} else {
-		var point *PersonalPosition
-		if personal.RecoverFrom == "" {
+		point := personal.Position
+		if point == nil && personal.RecoverFrom == "" {
 			point, err = r.store.personalPosition(ctx, personal.WorldID, mode.Key, character.ID)
 		}
 		if err == nil {

@@ -23,6 +23,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 func TestPostgresPersonalWorldRalliesEightPlayersAcrossSignedProductionHosts(t *testing.T) {
@@ -354,6 +355,24 @@ func finishNativeFixtureTutorial(t *testing.T, ctx context.Context, store *backe
 			return struct{}{}, err
 		}
 		return struct{}{}, admission.SetVisitsSuspendedTx(ctx, tx, world, account, false)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func giveFixtureVisitAccess(t *testing.T, ctx context.Context, store *backend.Store, experience int64, accounts ...string) {
+	t.Helper()
+	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
+		if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET player_experience=GREATEST(player_experience,$1)
+			WHERE account_id=ANY($2::varchar[])`, experience, accounts); err != nil {
+			return struct{}{}, err
+		}
+		for _, account := range accounts {
+			if err := worlds.UnlockOwnerVisitsTx(ctx, tx, account); err != nil {
+				return struct{}{}, err
+			}
+		}
+		return struct{}{}, nil
 	}); err != nil {
 		t.Fatal(err)
 	}

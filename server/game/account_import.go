@@ -66,7 +66,7 @@ func prepareAccountImportData(raw json.RawMessage, sourceCharacters []string, st
 		}
 		plan.Sections = append(plan.Sections, "game_data.player_save")
 		plan.Apply = func(ctx context.Context, tx *sql.Tx, account string, mapping map[string]string) error {
-			return restorePlayerSave(ctx, tx, account, *player, mapping, start.quests)
+			return restorePlayerSave(ctx, tx, account, *player, mapping, start)
 		}
 	}
 	for _, history := range []struct {
@@ -111,7 +111,8 @@ func prepareAccountImportData(raw json.RawMessage, sourceCharacters []string, st
 	return plan, nil
 }
 
-func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive accountPlayerSaveExport, mapping map[string]string, catalog questCatalog) error {
+func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive accountPlayerSaveExport, mapping map[string]string, start PlayerStart) error {
+	catalog := start.quests
 	save := archive.PlayerSave
 	save.ProtagonistID = mapping[save.ProtagonistID]
 	save.ResumeCharacterID = mapping[save.ResumeCharacterID]
@@ -146,6 +147,11 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 		world_change_after=$5,overflow_experience=$6,world_level_revision=world_level_revision+1 WHERE account_id=$1`,
 		account, save.PlayerExperience, save.WorldLevel, save.UnlockedWorldLevel, save.WorldChangeAfter, archive.OverflowExperience); err != nil {
 		return err
+	}
+	if start.progression.playerLevel(save.PlayerExperience, save.UnlockedWorldLevel) >= multiplayerUnlockLevel {
+		if err := worlds.UnlockOwnerVisitsTx(ctx, tx, account); err != nil {
+			return err
+		}
 	}
 	var priorMain string
 	err = tx.QueryRowContext(ctx, `SELECT quest_key FROM player_main_quest_runs

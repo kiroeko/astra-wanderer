@@ -87,6 +87,27 @@ func SetVisitPolicyTx(ctx context.Context, tx *sql.Tx, world, owner string, poli
 	return previous, err
 }
 
+func ConfigureVisitUnlockTx(ctx context.Context, tx *sql.Tx, world, owner string, policy VisitPolicy) error {
+	if !policy.Valid() {
+		return postgres.ErrInvalid
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE world_states SET visits_locked=TRUE,visit_policy=$3
+		WHERE id=$1 AND owner_id=$2 AND personal AND NOT temporary AND retired_at IS NULL`, world, owner, policy)
+	return postgres.ChangedRevision(result, err)
+}
+
+func UnlockOwnerVisitsTx(ctx context.Context, tx *sql.Tx, owner string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE world_states SET visits_locked=FALSE
+		WHERE owner_id=$1 AND visits_locked AND personal AND NOT temporary AND retired_at IS NULL`, owner)
+	return err
+}
+
+func VisitPolicyLockedTx(ctx context.Context, tx *sql.Tx, world, owner string) (bool, error) {
+	var locked bool
+	err := tx.QueryRowContext(ctx, `SELECT visits_locked FROM world_states WHERE id=$1 AND owner_id=$2 FOR UPDATE`, world, owner).Scan(&locked)
+	return locked, err
+}
+
 // SetVisitsSuspendedTx changes a gameplay hold without overwriting the
 // owner's saved preference. The caller coordinates guest revocations.
 func SetVisitsSuspendedTx(ctx context.Context, tx *sql.Tx, world, owner string, suspended bool) error {

@@ -176,6 +176,7 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 	})
 	t.Run("linked_combat", func(t *testing.T) {
 		owner, guest := fixture.createPilot(t), fixture.createPilot(t)
+		giveFixtureVisitAccess(t, ctx, store, game.DefaultPlayerProgressRules().ExperienceThresholds[4], owner.session.ID, guest.session.ID)
 		world, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (worlds.Snapshot, error) {
 			world, err := worlds.OpenTx(ctx, tx, owner.session.ID, sourceLayout.Key, true, []byte("{}"))
 			if err != nil {
@@ -203,11 +204,18 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 			fixture.call(t, http.MethodGet, "/v1/player-save", owner.session.AccessToken, nil, &save, http.StatusOK)
 			return save.WorldID == world.ID
 		})
+		var guestDeparture gameEntry
+		fixture.call(t, http.MethodPost, "/v1/player-save/continue", guest.session.AccessToken, struct{}{}, &guestDeparture, http.StatusOK)
+		joinCampaignFixture(t, ctx, client, guestDeparture.Grant, nil)
+		waitForEnteredVisitSeat(t, ctx, store.DB(), guest.character, guestDeparture.Grant.Room.ID)
 		fixture.call(t, http.MethodPost, "/v1/player-save/world-visits/"+owner.session.ID, guest.session.AccessToken, struct{}{}, nil, http.StatusNoContent)
 		fixture.call(t, http.MethodPut, "/v1/personal-worlds/"+world.ID+"/visit-requests/"+guest.session.ID,
 			owner.session.AccessToken, map[string]bool{"allow": true}, nil, http.StatusNoContent)
 		var visitor admission.Grant
-		fixture.call(t, http.MethodPost, "/v1/personal-worlds/"+world.ID+"/visit", guest.session.AccessToken, guestInput, &visitor, http.StatusOK)
+		awaitRecovery(t, ctx, func() bool {
+			status, err := fixture.request(http.MethodGet, "/v1/player-save/world-visits/current", guest.session.AccessToken, nil, &visitor)
+			return status == http.StatusOK && err == nil
+		})
 		guestLink, guestConn, guestWelcome := joinCampaignFixture(t, ctx, client, visitor, nil)
 		moveDungeonSpatial(t, ctx, ownerLink, ownerConn, ownerWelcome, 1, lower)
 		parties := "/v1/rooms/" + grant.Room.ID + "/dungeon-parties"

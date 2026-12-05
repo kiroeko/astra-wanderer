@@ -7,8 +7,9 @@ CREATE TABLE world_states (
     state_data JSONB NOT NULL,
     personal BOOLEAN NOT NULL DEFAULT FALSE,
     visit_policy TEXT NOT NULL DEFAULT 'anyone_request' CHECK (visit_policy IN ('anyone_request','friends_request','friends_open','closed')),
+    visits_locked BOOLEAN NOT NULL DEFAULT FALSE,
     visits_suspended BOOLEAN NOT NULL DEFAULT FALSE,
-    visits_open BOOLEAN GENERATED ALWAYS AS (personal AND NOT temporary AND visit_policy <> 'closed' AND NOT visits_suspended) STORED NOT NULL,
+    visits_open BOOLEAN GENERATED ALWAYS AS (personal AND NOT temporary AND visit_policy <> 'closed' AND NOT visits_locked AND NOT visits_suspended) STORED NOT NULL,
     temporary BOOLEAN NOT NULL DEFAULT FALSE,
     retired_at TIMESTAMPTZ(6),
     updated_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
@@ -56,7 +57,9 @@ CREATE TABLE personal_world_visit_requests (
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     map_key VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
     requested_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    approval_deadline TIMESTAMPTZ(6),
     approved_until TIMESTAMPTZ(6),
+    applicant_session VARCHAR(64) COLLATE "C",
     PRIMARY KEY (world_id, account_id, map_key)
 );
 CREATE INDEX personal_world_visit_requests_account ON personal_world_visit_requests (account_id, world_id);
@@ -77,6 +80,9 @@ CREATE TABLE personal_world_memberships (
     host_id VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
     host_incarnation VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
     recover_until TIMESTAMPTZ(6),
+    entered_at TIMESTAMPTZ(6),
+    entered_room VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
+    entered_mode VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
     ended_by_owner_offline BOOLEAN NOT NULL DEFAULT FALSE,
     updated_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     CHECK (NOT direct_visit OR visit_approved_until IS NULL)
@@ -92,7 +98,7 @@ CREATE VIEW authorized_personal_world_memberships AS
     JOIN characters c ON c.id=m.character_id
     LEFT JOIN personal_world_visit_policies p ON p.world_id=m.world_id AND p.map_key=m.visit_map
     WHERE m.token<>'' AND w.personal AND w.retired_at IS NULL AND o.deletion_requested_at IS NULL AND
-        (c.account_id=w.owner_id OR p.visits_open AND (
+        (c.account_id=w.owner_id OR m.visit_map='' AND m.entered_at IS NOT NULL AND NOT w.visits_suspended OR p.visits_open AND (
             m.direct_visit AND p.visit_policy='friends_open'
             OR m.visit_approved_until IS NOT NULL AND (m.room_id<>'' OR m.visit_approved_until>statement_timestamp())
             OR m.visit_map='' AND EXISTS (SELECT 1 FROM personal_world_visitors v

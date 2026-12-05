@@ -47,7 +47,7 @@ func (a *API) visitPartyPersonalWorld(w http.ResponseWriter, r *http.Request, us
 	if err != nil {
 		return err
 	}
-	grant, err := a.rooms.joinPersonalWorld(ctx, world, user, character, "", "")
+	grant, err := a.rooms.joinPersonalWorld(ctx, world, user, character, "", "", nil)
 	return Respond(w, grant, err)
 }
 

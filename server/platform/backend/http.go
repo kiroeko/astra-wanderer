@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"maps"
@@ -76,6 +77,7 @@ type APIOptions struct {
 
 	// Games with per-visit approval can omit the durable grant and party-share routes.
 	DisablePersistentWorldGrants bool
+	WorldVisitApproved           func(context.Context, *sql.Tx, string, string, string) error
 }
 
 type API struct {
@@ -122,6 +124,7 @@ type API struct {
 	metricsKey                metricsScrapeKey
 	httpMetrics               apiHTTPMetrics
 	applicationMetrics        *ApplicationMetrics
+	worldVisitApproved        func(context.Context, *sql.Tx, string, string, string) error
 	overviewCounts            dashboardCountCache
 }
 
@@ -167,6 +170,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api := &API{
 		store: store, rooms: rooms, mux: http.NewServeMux(), logger: options.Logger,
 		friends:                 options.Friends,
+		worldVisitApproved:      options.WorldVisitApproved,
 		metricsKey:              newMetricsScrapeKey(options.MetricsScrapeToken),
 		applicationMetrics:      options.ApplicationMetrics,
 		initializePlayer:        options.InitializePlayer,
@@ -552,6 +556,8 @@ func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 		status, code = http.StatusConflict, "mode_paused"
 	case errors.Is(err, admission.ErrVisitsClosed):
 		status, code = http.StatusConflict, "world_visits_closed"
+	case errors.Is(err, admission.ErrVisitRequestPending):
+		status, code = http.StatusConflict, "world_visit_request_pending"
 	case errors.Is(err, admission.ErrWorldOwnerOffline):
 		status, code = http.StatusConflict, "world_owner_offline"
 	case errors.Is(err, netcode.ErrRoomLocked):

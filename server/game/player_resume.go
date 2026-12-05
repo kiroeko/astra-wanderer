@@ -13,6 +13,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
@@ -54,6 +55,17 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 	layout := s.layouts[room.Mode]
 	permanent := room.Personal && layout != nil && !layout.Home && home.ID != "" && (room.Mode == home.Mode || layout.Parent == home.Mode)
 	ownPermanent := permanent && room.Owner == profile.AccountID
+	if permanent {
+		if !departing {
+			if err := admission.MarkVisitEnteredTx(ctx, tx, home.ID, room.ID, profile.ID, room.Mode); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE player_world_visit_moves SET arrived=TRUE WHERE account_id=$1
+			AND target_world=$2 AND NOT arrived AND grant_data->'room'->>'id'=$3`, profile.AccountID, home.ID, room.ID); err != nil {
+			return err
+		}
+	}
 	resumeMap := save.WorldMode
 	if ownPermanent {
 		resumeMap = room.Mode

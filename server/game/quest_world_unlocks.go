@@ -65,6 +65,17 @@ func (s *Service) finishQuestWorldUnlocks(ctx context.Context, tx *sql.Tx, accou
 			return err
 		}
 	}
+	if len(quest.UnlockWorlds) != 0 {
+		unlocked, err := s.checkMultiplayerUnlock(ctx, tx, account)
+		if err != nil {
+			return err
+		}
+		if unlocked {
+			if err := worlds.UnlockOwnerVisitsTx(ctx, tx, account); err != nil {
+				return err
+			}
+		}
+	}
 	gates := slices.Clone(quest.UnlockGates)
 	slices.SortStableFunc(gates, func(a, b QuestGateUnlock) int {
 		return cmp.Compare(a.World, b.World)

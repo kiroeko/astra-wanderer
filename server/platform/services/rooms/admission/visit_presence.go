@@ -18,6 +18,23 @@ func RequireOnlineOwner(ctx context.Context, db *sql.DB, owner string) error {
 	return err
 }
 
+const ownerVisitSeat = `SELECT 1 FROM personal_world_memberships owner JOIN characters owner_character ON owner_character.id=owner.character_id
+	JOIN hosted_seats s ON s.character_id=owner.character_id AND s.room_id=owner.room_id
+	JOIN hosted_rooms r ON r.id=s.room_id JOIN room_hosts h ON h.id=r.host_id
+	JOIN auth_sessions a ON a.id=owner.session_id AND a.account_id=owner_character.account_id
+	WHERE owner_character.account_id=w.owner_id AND owner.world_id=w.id AND owner.token<>'' AND owner.entered_at IS NOT NULL
+	AND h.lease_until>clock_timestamp() AND a.scope='game' AND a.revoked_at IS NULL AND NOT a.room_access_revoked`
+
+func RequireOwnerForContinuingVisit(ctx context.Context, db *sql.DB, world, owner string) error {
+	var active bool
+	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM online_game_presence p WHERE p.account_id=w.owner_id)
+		OR EXISTS (`+ownerVisitSeat+`) FROM world_states w WHERE w.id=$1 AND w.owner_id=$2`, world, owner).Scan(&active)
+	if err == nil && !active {
+		return ErrWorldOwnerOffline
+	}
+	return err
+}
+
 // EndVisitsWithOfflineOwnerTx checks only the rooms currently watched by this
 // host. The membership write and the wakeup for the seat's host commit together.
 func EndVisitsWithOfflineOwnerTx(ctx context.Context, tx *sql.Tx, rooms []string, host, incarnation string) error {
@@ -27,6 +44,7 @@ func EndVisitsWithOfflineOwnerTx(ctx context.Context, tx *sql.Tx, rooms []string
 		WHERE m.room_id=ANY($1::varchar[]) AND m.host_id=$2 AND m.host_incarnation=$3
 		AND m.world_id=w.id AND c.id=m.character_id AND c.account_id<>w.owner_id AND m.token<>''
 		AND NOT EXISTS (SELECT 1 FROM online_game_presence p WHERE p.account_id=w.owner_id)
+		AND NOT EXISTS (`+ownerVisitSeat+`)
 		AND ($3='' OR EXISTS (SELECT 1 FROM room_hosts h
 			WHERE h.id=$2 AND h.incarnation=$3 AND h.lease_until>clock_timestamp()))
 		RETURNING m.room_id,m.character_id,c.account_id`, rooms, host, incarnation)

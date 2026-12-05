@@ -17,6 +17,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 const (
@@ -247,6 +248,7 @@ func (s *Service) applyPlayerExperience(ctx context.Context, tx *sql.Tx, writer 
 		return errBreakthroughLocked
 	}
 	latest := max(unlocked, breakthrough)
+	previousLevel := s.progression.playerLevel(experience, unlocked)
 	experience += amount
 	cap := s.progression.ExperienceThresholds[maxPlayerLevel-1]
 	if latest == maxWorldLevel && experience >= cap {
@@ -270,7 +272,13 @@ func (s *Service) applyPlayerExperience(ctx context.Context, tx *sql.Tx, writer 
 	if err != nil {
 		return err
 	}
-	return s.objectives.recordState(ctx, tx, account, objectivePlayerLevel, s.progression.playerLevel(experience, latest))
+	level := s.progression.playerLevel(experience, latest)
+	if previousLevel < multiplayerUnlockLevel && level >= multiplayerUnlockLevel {
+		if err := worlds.UnlockOwnerVisitsTx(ctx, tx, account); err != nil {
+			return err
+		}
+	}
+	return s.objectives.recordState(ctx, tx, account, objectivePlayerLevel, level)
 }
 
 func (s *Service) putWorldLevel(w http.ResponseWriter, r *http.Request, user identity.Identity) error {

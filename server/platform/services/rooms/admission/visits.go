@@ -10,6 +10,42 @@ import (
 
 type VisitDeparture struct{ Room, Character string }
 
+// MarkVisitEnteredTx distinguishes a mounted actor from an unused reservation.
+func MarkVisitEnteredTx(ctx context.Context, tx *sql.Tx, world, room, character, mode string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE personal_world_memberships SET entered_at=COALESCE(entered_at,statement_timestamp()),entered_room=$2,entered_mode=$4
+		WHERE world_id=$1 AND room_id=$2 AND character_id=$3 AND entered_room<>$2 AND token<>''`, world, room, character, mode)
+	return err
+}
+
+type WorldSeat struct {
+	World, Room, Mode, Owner, Token string
+}
+
+func ReadEnteredVisitSeatTx(ctx context.Context, tx *sql.Tx, account, character, session string) (WorldSeat, error) {
+	var seat WorldSeat
+	err := tx.QueryRowContext(ctx, `SELECT m.world_id,m.room_id,m.entered_mode,w.owner_id,m.token
+		FROM personal_world_memberships m JOIN characters c ON c.id=m.character_id JOIN world_states w ON w.id=m.world_id
+		WHERE c.account_id=$1 AND c.id=$2 AND m.session_id=$3 AND m.room_id<>'' AND m.entered_room=m.room_id
+		AND NOT w.temporary AND EXISTS (SELECT 1 FROM authorized_personal_world_memberships a WHERE a.character_id=m.character_id)
+		AND (m.host_incarnation='' OR EXISTS (SELECT 1 FROM hosted_seats s JOIN hosted_rooms r ON r.id=s.room_id
+			JOIN room_hosts h ON h.id=r.host_id WHERE s.character_id=m.character_id AND s.room_id=m.room_id
+			AND s.access_session_id=m.session_id AND h.lease_until>statement_timestamp())) FOR SHARE OF m`,
+		account, character, session).Scan(&seat.World, &seat.Room, &seat.Mode, &seat.Owner, &seat.Token)
+	return seat, err
+}
+
+func CancelEnteredVisitSeatTx(ctx context.Context, tx *sql.Tx, seat WorldSeat, character, account, session string) (VisitDeparture, error) {
+	var departure VisitDeparture
+	err := tx.QueryRowContext(ctx, `UPDATE personal_world_memberships m SET token='',updated_at=statement_timestamp()
+		FROM characters c WHERE m.character_id=$1 AND m.world_id=$2 AND m.room_id=$3 AND m.session_id=$4
+		AND c.id=m.character_id AND c.account_id=$5 AND m.token IN ($6,'') RETURNING m.room_id,m.character_id`,
+		character, seat.World, seat.Room, session, account, seat.Token).Scan(&departure.Room, &departure.Character)
+	if err != nil {
+		return departure, err
+	}
+	return departure, accesschanges.RecordTx(ctx, tx, account)
+}
+
 // CancelVisitTx clears a player's visit and publishes the changed access.
 func CancelVisitTx(ctx context.Context, tx *sql.Tx, world, character, account, session string) (VisitDeparture, error) {
 	var departure VisitDeparture

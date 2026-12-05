@@ -154,7 +154,7 @@ func TestPostgresPersonalPassageMovesRecoveryRecordWithSeat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := second.joinPersonalWorld(ctx, world, guestIdentity, character, source.ID, ""); !errors.Is(err, errPersonalWorldRecovering) {
+	if _, err := second.joinPersonalWorld(ctx, world, guestIdentity, character, source.ID, "", nil); !errors.Is(err, errPersonalWorldRecovering) {
 		t.Fatalf("a portal retry could start a competing replacement while the source host is alive: %v", err)
 	}
 	if err := first.savePersonalPosition(ctx, destination.ID, source.WorldID, child.Key, character.ID, PersonalPosition{X: 25, Z: -43}); err != nil {

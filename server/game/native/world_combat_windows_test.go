@@ -134,7 +134,7 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 		reply := waitForUDP(t, ctx, endpoint, func(event netcode.TransportEvent) bool {
 			if event.Kind == netcode.Connected {
 				sendUDP(t, endpoint, conn, &wire.Packet{Body: &wire.Packet_Join{Join: &wire.Join{
-					Version: netcode.ProtocolVersion, Room: room.ID, Ticket: ticket,
+					Version: netcode.ProtocolVersion, Room: grant.Room.ID, Ticket: ticket,
 				}}})
 			}
 			return event.Kind == netcode.Message
@@ -165,15 +165,20 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 	assertStrength(owner.welcome.Baseline, ArenaNPC, 50, 8, 0)
 	second, _ := startProductionRecoveryHost(t, ctx, executable, config, work, rand.Text())
 	visitor, visitorCharacter := createPlayer(second)
-	if _, err := store.DB().ExecContext(ctx, "UPDATE player_saves SET player_experience=$1 WHERE account_id=ANY($2::varchar[])",
-		progression.ExperienceThresholds[4], []string{player.ID, visitor.ID}); err != nil {
-		t.Fatal(err)
-	}
+	giveFixtureVisitAccess(t, ctx, store, progression.ExperienceThresholds[4], player.ID, visitor.ID)
 	worldPath := "/v1/personal-worlds/" + room.WorldID
 	enter := "/v1/player-save/world-visits/" + player.ID + "/enter"
 	change(second, http.MethodPost, "/v1/social/friends/"+visitor.ID+"/request", player.AccessToken, "", http.StatusNoContent)
 	change(second, http.MethodPost, "/v1/social/friends/"+player.ID+"/accept", visitor.AccessToken, "", http.StatusNoContent)
 	change(second, http.MethodPut, worldPath+"/visit-policy", player.AccessToken, `{"policy":"friends_open"}`, http.StatusOK)
+	launchGuest := func() {
+		t.Helper()
+		var own gameEntry
+		call(second, "/v1/player-save/continue", visitor.AccessToken, struct{}{}, &own, http.StatusOK)
+		join(own.Grant)
+		waitForEnteredVisitSeat(t, ctx, store.DB(), visitorCharacter, own.Grant.Room.ID)
+	}
+	launchGuest()
 	var guestGrant admission.Grant
 	call(second, enter, visitor.AccessToken, struct{}{}, &guestGrant, http.StatusOK)
 	if guestGrant.Room.ID != room.ID {
@@ -204,6 +209,7 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 	if save.WorldLevel != 2 || save.UnlockedWorldLevel != 2 {
 		t.Fatalf("the breakthrough did not immediately apply world rank two: %+v", save.WorldProgress)
 	}
+	launchGuest()
 	call(second, enter, visitor.AccessToken, struct{}{}, &guestGrant, http.StatusOK)
 	guest = join(guestGrant)
 	readSnapshot := func(link *fighterLink, until func(*wire.Snapshot) bool) *wire.Snapshot {
@@ -310,6 +316,7 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 	if stamina.Balance != 260 {
 		t.Fatalf("boss reward did not charge stamina exactly once: %+v", stamina)
 	}
+	launchGuest()
 	call(second, enter, visitor.AccessToken, struct{}{}, &guestGrant, http.StatusOK)
 	join(guestGrant)
 	guestBody := `{"character_id":"` + visitorCharacter + `"}`
