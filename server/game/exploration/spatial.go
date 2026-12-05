@@ -60,6 +60,9 @@ func (m *Layout) PrepareSpatial() error {
 	if err := m.validateGuardAffinity(); err != nil {
 		return err
 	}
+	if err := m.validateGuardSpawnRules(); err != nil {
+		return err
+	}
 	collections, err := buildCollectionIndex(m.CollectionNodes, m.InterestGrid(), func(node CollectionNode) (uint32, bool) {
 		point := node.SpatialPoint()
 		return def.Simulation.SpaceAt(point), def.ValidPosition(point)
@@ -129,7 +132,7 @@ func (m Layout) UsesSpatialFormation() bool {
 }
 
 func (m *Layout) PublishesSpatialGuardDefeats() bool {
-	return m.Dungeon == nil && (m.UsesWorldRank() || m.HasWorldLoot() || m.OrdinaryGuardRespawnSeconds != 0)
+	return m.Dungeon == nil && (m.UsesWorldRank() || m.HasWorldLoot() || m.TracksGuardDefeats())
 }
 
 func (m *Layout) SceneIndex(revision string) (SceneIndex, bool) {

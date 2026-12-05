@@ -108,8 +108,8 @@
 
 | 子单元 | 验收状态与证据 |
 | --- | --- |
-| [大世界宝箱的击杀解锁条件](../requirements/REVIEW.md#大世界宝箱的击杀解锁条件) | 待核对。 |
-| [怪物是否刷新与出现条件](../requirements/REVIEW.md#怪物是否刷新与出现条件) | 待核对。 |
+| [大世界宝箱的击杀解锁条件](../requirements/REVIEW.md#大世界宝箱的击杀解锁条件) | 已修正。真实 PostgreSQL 和双宿主 GNS `TestPostgresWorldCombatLocksRankAndPartyPerEncounter` 验证访客击杀附属地图守卫后房主能查看并领取宝箱。原领取路径的房主权限、并发和重复请求仍由 `TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration` 覆盖。 |
+| [怪物是否刷新与出现条件](../requirements/REVIEW.md#怪物是否刷新与出现条件) | 已修正。真实 GNS `TestPostgresWorldCombatLocksRankAndPartyPerEncounter` 实测附属地图开箱后按初始延迟出现第二组怪。PostgreSQL `TestPostgresSpawnActivationUsesCommittedConditionAndReopens` 验证两个前置条件、绝对期限与永久击败。原生 `TestExpeditionSpawnGateAndPermanentDefeatSurviveCheckpoint` 验证检查点续跑与重复通知，`TestPostgresOrdinaryGuardRefreshCommitsWithDrops` 验证奖励失败时不写冷却。 |
 | [主世界各地图的地面素材掉落](../requirements/REVIEW.md#主世界各地图的地面素材掉落) | 已修正。`TestCatalogRestrictsGroundLootToPermanentAdventureMaps` 核对配置范围。真实 PostgreSQL 和 GNS `TestPostgresWorldCombatLocksRankAndPartyPerEncounter` 实际击杀主地图和附属地图各一只普通怪，核对各自的掉落归属和数量。 |
 | [主世界普通怪掉落与 Boss 领奖资格](../requirements/REVIEW.md#主世界普通怪掉落与-boss-领奖资格) | 已修正。真实 PostgreSQL 和双宿主 GNS `TestPostgresWorldCombatLocksRankAndPartyPerEncounter` 验证不同地图中的短线保留席仍分到地面素材，另一地图的玩家拥有 Boss 资格，返回原地图可领取两类奖励，后来访客领不到旧奖励。 |
 | [地图重开后的地面掉落与 Boss 领奖](../requirements/REVIEW.md#地图重开后的地面掉落与-boss-领奖) | 已修正。真实 PostgreSQL `TestPostgresGroundDropsReopenWithWorldAndMap` 与 `TestPostgresWorldBossLocksRosterAndRedeemsAtomically` 用不同房间和 epoch 在原地图领取，验证坐标和原期限保留、过期清除与已领回执重试。 |

@@ -55,6 +55,12 @@ func (w *spatialExpedition) applySpatialSignals(input netcode.TickInput) []netco
 			} else if rank.Revision > w.state.WorldRank.Revision {
 				w.state.WorldRank = rank
 			}
+		case exploration.GuardSpawnActivationSignal:
+			gate, valid := w.layout.DecodeGuardActivation(signal.Payload)
+			results[i].Rejected = !valid
+			if valid {
+				w.state.GuardActivations.schedule(gate, input.Tick, w.config.TicksPerSecond)
+			}
 		case combat.DungeonInteractSignal:
 			results[i].Rejected = !w.spatialDungeonInteraction(signal.Payload, input.Players)
 		case combat.ReviveInPlaceSignal:

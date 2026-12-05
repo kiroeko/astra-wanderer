@@ -27,6 +27,7 @@ type CollectionNode struct {
 	Radius                   int32  `json:"radius"`
 	RespawnSeconds           uint32 `json:"respawn_seconds,omitempty"`
 	RequiresMechanism        string `json:"requires_mechanism,omitempty"`
+	RequiresGuard            string `json:"requires_guard,omitempty"`
 	RequiresExplorationSkill string `json:"requires_exploration_skill,omitempty"`
 	Reward                   Drop   `json:"reward"`
 	PlayerXP                 int64  `json:"player_xp,omitempty"`

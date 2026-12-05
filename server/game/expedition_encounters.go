@@ -36,7 +36,7 @@ type encounterResult struct {
 func PersonalExpeditionResults(source directory.PersonalResultSource, submit func(context.Context, outbox.Message) error,
 	kind uint32, firstGuard netcode.ActorID, layout *exploration.Layout, recordChanges bool,
 	worldParticipants func() []string) func(context.Context, netcode.RoomEvents) error {
-	persistRefreshes := recordChanges && layout.OrdinaryGuardRespawnSeconds != 0
+	persistRefreshes := recordChanges && layout.TracksGuardDefeats()
 	ordinary := guardDropCommitter(submit, kind, layout, source.World)
 	settlement := layout.NeedsRewardSettlement()
 	if len(layout.CriticalEncounters) == 0 && len(layout.RevivalPoints) == 0 && layout.Dungeon == nil && !persistRefreshes && !source.Recoverable && !settlement && worldParticipants == nil {
@@ -95,11 +95,14 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 			if event.Kind != kind || !isCritical {
 				normalBatch.Events = append(normalBatch.Events, event)
 				if persistRefreshes && event.Kind == kind && event.Target >= firstGuard {
-					spawn := int(event.Target - firstGuard)
-					if spawn < len(layout.GuardSpawnKeys) {
+					ordinal := uint32(event.Target-firstGuard) + 1
+					if spawn := layout.GuardSpawnKey(ordinal); spawn != "" {
 						defeat := batch.OccurredAt.UTC()
-						refreshes = append(refreshes, guardRefresh{Map: layout.Key, Spawn: layout.GuardSpawnKeys[spawn],
-							DefeatedAt: defeat, ReadyAt: defeat.Add(time.Duration(layout.OrdinaryGuardRespawnSeconds) * time.Second)})
+						refresh := guardRefresh{Map: layout.Key, Spawn: spawn, DefeatedAt: defeat}
+						if seconds, _ := layout.GuardRespawn(ordinal); seconds != 0 {
+							refresh.ReadyAt = defeat.Add(time.Duration(seconds) * time.Second)
+						}
+						refreshes = append(refreshes, refresh)
 					}
 				}
 				continue

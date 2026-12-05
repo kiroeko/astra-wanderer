@@ -7,6 +7,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 func (s *spatialSeat) allowsActivity(point spatial.Point) bool {
@@ -47,7 +48,8 @@ func (w *spatialExpedition) updateSpatialActivity(payload []byte) bool {
 }
 
 func (w *spatialExpedition) allowsSpatialGuard(id uint32) bool {
-	return w.state.GuardStage == nil || w.state.GuardStage.Allows(id+1)
+	return w.state.GuardCooldowns[id] != ^netcode.Tick(0) && w.state.GuardActivations.allows(id+1) &&
+		(w.state.GuardStage == nil || w.state.GuardStage.Allows(id+1))
 }
 
 func (w *spatialExpedition) setSpatialGuardStage(stage *combat.GuardStage, revision uint64) {

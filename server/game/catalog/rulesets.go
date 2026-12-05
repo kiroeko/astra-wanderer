@@ -257,8 +257,8 @@ func bindWorldRewards(mode *backend.Mode, declaration modeDeclaration, effects *
 		layout = &copy
 	}
 	mode.PendingRoomResults = func(room string) (bool, []netcode.Tick) { return game.PendingPersonalExpeditionResults(effects, room) }
-	persistRefreshes := declaration.recordChanges && layout.OrdinaryGuardRespawnSeconds != 0
-	if persistRefreshes || layout.UsesWorldRank() {
+	persistRefreshes := declaration.recordChanges && layout.TracksGuardDefeats()
+	if persistRefreshes || layout.UsesWorldRank() || layout.HasGuardActivations() {
 		mode.LoadPersonalRoomStart = func(ctx context.Context, tx *sql.Tx, world string, rate uint32) ([]byte, error) {
 			return game.LoadExpeditionRoomStart(ctx, tx, world, layout, rate, persistRefreshes)
 		}
@@ -271,6 +271,9 @@ func bindWorldRewards(mode *backend.Mode, declaration modeDeclaration, effects *
 		options.CommitEvents = game.PersonalExpeditionResults(personal.ResultSource(), effects.Submit, native.ArenaDefeatedEvent, combat.FirstGuardActor,
 			layout, declaration.recordChanges, participants)
 		options.SignalNames = append(slices.Clone(options.SignalNames), declaration.personalSignals...)
+		if layout.HasGuardActivations() {
+			options.SignalNames = append(options.SignalNames, exploration.GuardSpawnActivationSignal)
+		}
 		if options.Recovery != nil {
 			options.Recovery.RetrySignals = len(options.SignalNames) != 0
 			options.Recovery.ReadyToCapture = func() bool { return !effects.PendingScope(personal.RoomID) }

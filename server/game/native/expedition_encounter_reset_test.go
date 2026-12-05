@@ -178,6 +178,46 @@ func TestExpeditionInheritedCooldownSurvivesCheckpoint(t *testing.T) {
 	}
 }
 
+func TestExpeditionSpawnGateAndPermanentDefeatSurviveCheckpoint(t *testing.T) {
+	layout := residencyLayout(0)
+	layout.Guards = append(layout.Guards, exploration.Point{X: 400, Z: 900})
+	layout.GuardSpawnKeys = []string{"spent", "gated"}
+	never := uint32(0)
+	layout.GuardSpawns = map[string]exploration.GuardSpawnRule{
+		"spent": {RespawnSeconds: &never}, "gated": {InitialDelaySeconds: 2},
+	}
+	lib := expeditionLibrary(t)
+	original, resumed := residencyWorld(t, lib, layout), residencyWorld(t, lib, layout)
+	const player netcode.ActorID = 7
+	players := []netcode.PlayerInput{{Actor: player, Observing: true}}
+	initial := exploration.EncodeRoomStart(exploration.WorldRank{Revision: 1, Level: 1}, []exploration.GuardCooldown{
+		{Spawn: 1, Ticks: exploration.GuardPermanentlyDefeated},
+	})
+	if frame := residencyStep(t, original, netcode.TickInput{InitialWorldData: initial,
+		Seats: []netcode.SeatChange{{Actor: player, Join: true}}, Players: players}); len(frame.Actors) != 1 {
+		t.Fatalf("an unready guard appeared: %+v", frame.Actors)
+	}
+	wait := uint32(60)
+	gate := exploration.GuardCooldown{Spawn: 2, Activation: &wait}
+	signal := netcode.RoomSignal{Name: exploration.GuardSpawnActivationSignal, Payload: gate.EncodeActivation()}
+	residencyStep(t, original, netcode.TickInput{Players: players, Signals: []netcode.RoomSignal{signal}})
+	image, err := original.SaveReplayState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resumed.RestoreReplayState(image); err != nil {
+		t.Fatal(err)
+	}
+	for i := 3; i <= 6; i++ {
+		update := netcode.TickInput{Players: players, Signals: []netcode.RoomSignal{signal}}
+		want := residencyStep(t, original, update)
+		got := residencyStep(t, resumed, update)
+		if !reflect.DeepEqual(want, got) || (len(got.Actors) == 2) != (i == 6) {
+			t.Fatalf("guard enabling changed with replay or repeated signal at tick %d: %+v", i, got)
+		}
+	}
+}
+
 func defeatExpeditionGuard(t *testing.T, world *expedition, before netcode.Frame, player netcode.ActorID) (netcode.Tick, expeditionHistory) {
 	t.Helper()
 	history := make(expeditionHistory)

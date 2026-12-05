@@ -36,6 +36,7 @@ type expeditionCheckpoint struct {
 	WorldRank          exploration.WorldRank
 	Hits               []expeditionCheckpointHits  `json:",omitempty"`
 	Guards             []expeditionCheckpointGuard `json:",omitempty"`
+	GuardActivations   guardActivations            `json:",omitzero"`
 	Residency          *expeditionResidencyImage   `json:",omitempty"`
 	Mechanisms         *expeditionMechanismImage   `json:",omitempty"`
 	Projectiles        expeditionProjectileImage
@@ -68,7 +69,7 @@ func (e *expedition) SaveReplayState() ([]byte, error) {
 	saved := expeditionCheckpoint{Format: 1, Map: e.layout.Key, Rate: e.rate, Tick: e.tick,
 		Seats: make([]expeditionCheckpointSeat, len(e.players)), Loaded: e.worldEncounterStateLoaded,
 		GuardStage: e.guardStage, GuardStageRevision: e.guardStageRevision,
-		WorldRank: e.worldRank,
+		WorldRank: e.worldRank, GuardActivations: e.guardActivations,
 		Residency: e.residency.checkpoint(), Mechanisms: e.worldObjects.checkpoint(), Projectiles: e.projectiles.checkpoint()}
 	for index, id := range e.players {
 		profile := e.profiles[index]
@@ -264,6 +265,10 @@ func (e *expedition) restoreExpeditionActors(saved expeditionCheckpoint) error {
 		}
 		e.hits[item.Guard] = hits
 	}
+	e.guardActivations = saved.GuardActivations
+	if err := e.guardActivations.restore(e.layout, saved.Tick, e.rate); err != nil {
+		return err
+	}
 	for _, guard := range saved.Guards {
 		if _, duplicate := e.guardInstances[guard.Actor]; duplicate || !e.checkpointGuard(guard.Actor) ||
 			guard.Defeat > saved.Tick || netcode.Tick(guard.Revision) > saved.Tick || guard.guardInstance == (guardInstance{}) {
@@ -277,12 +282,19 @@ func (e *expedition) restoreExpeditionActors(saved expeditionCheckpoint) error {
 			if e.guardRespawns == nil {
 				return errors.New("unexpected ordinary guard incarnation in expedition checkpoint")
 			}
-			if guard.Defeat != 0 && guard.RespawnAt != guard.Defeat+e.guardRespawnDuration() ||
-				guard.RespawnAt != 0 && (guard.RespawnAt <= saved.Tick ||
-					guard.RespawnAt-saved.Tick > exploration.MaxGuardRefreshSeconds*netcode.Tick(e.rate)) {
+			duration := e.guardRespawnDuration(guard.Actor)
+			due := guard.RespawnAt
+			switch {
+			case due == ^netcode.Tick(0):
+				if duration != due {
+					return errors.New("invalid permanent guard defeat in expedition checkpoint")
+				}
+			case due != 0 && (due <= saved.Tick || due-saved.Tick > duration ||
+				guard.Defeat != 0 && due != guard.Defeat+duration):
 				return errors.New("invalid guard respawn in expedition checkpoint")
-			}
-			if due := guard.RespawnAt; due != 0 {
+			case due == 0 && guard.Defeat != 0:
+				return errors.New("missing guard respawn in expedition checkpoint")
+			case due != 0:
 				e.guardRespawns[due] = append(e.guardRespawns[due], guard.Actor)
 			}
 		}

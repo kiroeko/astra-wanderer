@@ -66,6 +66,7 @@ type spatialState struct {
 	GuardEncounters   map[uint32]spatialGuardEncounter `json:",omitempty"`
 	GuardContributors map[uint32][]netcode.ActorID     `json:",omitempty"`
 	GuardCooldowns    map[uint32]netcode.Tick          `json:",omitempty"`
+	GuardActivations  guardActivations                 `json:",omitzero"`
 	GuardUntil        map[uint32]netcode.Tick
 	GuardReady        map[uint32]netcode.Tick `json:",omitempty"`
 	Resident          map[uint32]spatialResident
@@ -154,7 +155,8 @@ func (lib *Library) NewSpatialExpedition(layout *exploration.Layout, initial []b
 	w.config.MaxEventsPerTick = max(w.config.MaxEventsPerTick, SpatialExpeditionEventBudget(layout.Capacity, w.config.MaxActors, layout))
 	w.state = spatialState{Revision: def.Revision(), Seats: make(map[netcode.ActorID]*spatialSeat), NextFighter: firstFormationActor,
 		WorldRank:   exploration.WorldRank{Revision: 1, Level: 1},
-		GuardHealth: make(map[uint32]int32), GuardUntil: make(map[uint32]netcode.Tick), Resident: make(map[uint32]spatialResident)}
+		GuardHealth: make(map[uint32]int32), GuardUntil: make(map[uint32]netcode.Tick), Resident: make(map[uint32]spatialResident),
+		GuardActivations: newGuardActivations(layout)}
 	w.state.Dungeon = newDungeonCombat(layout.Dungeon, w.config.TicksPerSecond)
 	if w.state.Dungeon != nil || layout.SpatialCampaign {
 		w.state.GuardReady = make(map[uint32]netcode.Tick)
@@ -355,6 +357,14 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 		}
 		w.state.WorldRank = rank
 		for _, cooldown := range cooldowns {
+			if cooldown.Activation != nil {
+				w.state.GuardActivations.schedule(cooldown, input.Tick, w.config.TicksPerSecond)
+				continue
+			}
+			if cooldown.Ticks == exploration.GuardPermanentlyDefeated {
+				w.startGuardCooldown(cooldown.Spawn-1, ^netcode.Tick(0))
+				continue
+			}
 			w.startGuardCooldown(cooldown.Spawn-1, netcode.Tick(cooldown.Ticks))
 		}
 	}
@@ -376,6 +386,7 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 		}
 	}
 	results := w.applySpatialSignals(input)
+	w.state.GuardActivations.advance(input.Tick, nil)
 	started := dungeon.prepare(w.layout.Dungeon, input, w.config.MaxPlayers, w.config.TicksPerSecond,
 		func(id netcode.ActorID) bool { return w.state.Seats[id] != nil })
 	fighting := dungeon == nil || dungeon.Phase == combat.DungeonFighting
@@ -648,7 +659,9 @@ func (w *spatialExpedition) recordSpatialGuardDefeat(id uint32, seat, fighter ne
 		event.Recipients = &netcode.EventRecipients{Only: []netcode.ActorID{}}
 	}
 	*events = append(*events, event)
-	if seconds := w.layout.OrdinaryGuardRespawnSeconds; seconds != 0 {
+	if seconds, permanent := w.layout.GuardRespawn(id + 1); permanent {
+		w.startGuardCooldown(id, ^netcode.Tick(0))
+	} else if seconds != 0 {
 		w.startGuardCooldown(id, netcode.Tick(seconds)*netcode.Tick(w.config.TicksPerSecond))
 	}
 }
@@ -658,7 +671,11 @@ func (w *spatialExpedition) startGuardCooldown(id uint32, duration netcode.Tick)
 		w.state.GuardCooldowns = make(map[uint32]netcode.Tick)
 	}
 	w.state.GuardHealth[id] = 0
-	w.state.GuardCooldowns[id] = w.state.Tick + duration
+	if duration == ^netcode.Tick(0) {
+		w.state.GuardCooldowns[id] = duration
+	} else {
+		w.state.GuardCooldowns[id] = w.state.Tick + duration
+	}
 }
 
 func (w *spatialExpedition) refreshSpatialGuard(id uint32) bool {
@@ -791,7 +808,8 @@ func (w *spatialExpedition) RestoreReplayState(data []byte) error {
 	}
 	for id, due := range state.GuardCooldowns {
 		health, depleted := state.GuardHealth[id]
-		if int(id) >= len(w.guards) || due == 0 || !depleted || health != 0 {
+		_, permanent := w.layout.GuardRespawn(id + 1)
+		if int(id) >= len(w.guards) || due == 0 || !depleted || health != 0 || (due == ^netcode.Tick(0)) != permanent {
 			return fmt.Errorf("invalid spatial guard cooldown %d", id)
 		}
 	}
@@ -818,6 +836,9 @@ func (w *spatialExpedition) RestoreReplayState(data []byte) error {
 	}
 	if (state.Dungeon != nil || w.layout.SpatialCampaign) && state.GuardReady == nil {
 		state.GuardReady = make(map[uint32]netcode.Tick)
+	}
+	if err := state.GuardActivations.restore(w.layout, state.Tick, w.config.TicksPerSecond); err != nil {
+		return err
 	}
 	w.state = state
 	w.state.Mechanisms, w.state.MechanismCells = nil, nil

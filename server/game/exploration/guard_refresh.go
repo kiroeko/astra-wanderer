@@ -7,13 +7,18 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
-const MaxGuardRefreshSeconds = 86_400
+const (
+	MaxGuardRefreshSeconds            = 86_400
+	GuardPermanentlyDefeated   uint32 = ^uint32(0)
+	GuardSpawnActivationSignal        = "exploration.guard_activation"
+)
 
 // GuardCooldown is the remaining simulation time of an authored spawn when
 // a fresh instance starts. The durable spawn key is resolved before the tick.
 type GuardCooldown struct {
-	Spawn uint32
-	Ticks uint32
+	Spawn      uint32
+	Ticks      uint32
+	Activation *uint32 // Milliseconds until an authored gate opens, including zero for immediate activation.
 }
 
 func (m Layout) validateGuardSpawnKeys() error {
@@ -38,6 +43,12 @@ func (m Layout) validateGuardSpawnKeys() error {
 func EncodeRoomStart(rank WorldRank, cooldowns []GuardCooldown) []byte {
 	output := rank.Encode()
 	for _, cooldown := range cooldowns {
+		if cooldown.Activation != nil {
+			output = append(output, 1)
+			output = append(output, cooldown.EncodeActivation()...)
+			continue
+		}
+		output = append(output, 0)
 		output = binary.LittleEndian.AppendUint16(output, uint16(cooldown.Spawn))
 		output = binary.LittleEndian.AppendUint32(output, cooldown.Ticks)
 	}
@@ -51,23 +62,57 @@ func (m Layout) DecodeRoomStart(data []byte, rate uint32) (WorldRank, []GuardCoo
 	rank, valid := DecodeWorldRank(data[:worldRankBytes])
 	data = data[worldRankBytes:]
 	guardCount := m.DungeonGuardCount()
-	if !valid || m.OrdinaryGuardRespawnSeconds == 0 && len(data) != 0 || len(data)%6 != 0 || len(data)/6 > guardCount {
+	if !valid || !m.TracksGuardDefeats() && len(data) != 0 || len(data)%7 != 0 || len(data)/7 > 2*guardCount {
 		return WorldRank{}, nil, netcode.ErrInvalidWorldState
 	}
-	seen := make(map[uint32]bool, len(data)/6)
+	seen := make(map[uint32]bool, len(data)/7)
 	for _, encounter := range m.CriticalEncounters {
 		seen[uint32(encounter.Guard)] = true
 	}
-	output := make([]GuardCooldown, 0, len(data)/6)
+	activated := make(map[uint32]bool, len(m.GuardSpawns))
+	output := make([]GuardCooldown, 0, len(data)/7)
 	for len(data) > 0 {
-		spawn := uint32(binary.LittleEndian.Uint16(data))
-		ticks := binary.LittleEndian.Uint32(data[2:])
-		if spawn == 0 || int(spawn) > guardCount || seen[spawn] || ticks == 0 || ticks > MaxGuardRefreshSeconds*rate {
+		kind, state := data[0], data[1:7]
+		data = data[7:]
+		if kind == 1 {
+			gate, valid := m.DecodeGuardActivation(state)
+			if !valid || activated[gate.Spawn] {
+				return WorldRank{}, nil, netcode.ErrInvalidWorldState
+			}
+			activated[gate.Spawn] = true
+			output = append(output, gate)
+			continue
+		}
+		spawn := uint32(binary.LittleEndian.Uint16(state))
+		ticks := binary.LittleEndian.Uint32(state[2:])
+		if kind != 0 || spawn == 0 || int(spawn) > guardCount || seen[spawn] || ticks == 0 {
+			return WorldRank{}, nil, netcode.ErrInvalidWorldState
+		}
+		seconds, permanent := m.GuardRespawn(spawn)
+		if ticks == GuardPermanentlyDefeated && !permanent ||
+			ticks != GuardPermanentlyDefeated && (seconds == 0 || ticks > seconds*rate) {
 			return WorldRank{}, nil, netcode.ErrInvalidWorldState
 		}
 		seen[spawn] = true
-		output = append(output, GuardCooldown{spawn, ticks})
-		data = data[6:]
+		output = append(output, GuardCooldown{Spawn: spawn, Ticks: ticks})
 	}
 	return rank, output, nil
+}
+
+func (cooldown GuardCooldown) EncodeActivation() []byte {
+	output := binary.LittleEndian.AppendUint16(nil, uint16(cooldown.Spawn))
+	return binary.LittleEndian.AppendUint32(output, *cooldown.Activation)
+}
+
+func (m Layout) DecodeGuardActivation(data []byte) (GuardCooldown, bool) {
+	if len(data) != 6 {
+		return GuardCooldown{}, false
+	}
+	spawn := uint32(binary.LittleEndian.Uint16(data))
+	millis := binary.LittleEndian.Uint32(data[2:])
+	rule := m.GuardSpawnRule(spawn)
+	if !rule.NeedsActivation() || millis > rule.InitialDelaySeconds*1_000 {
+		return GuardCooldown{}, false
+	}
+	return GuardCooldown{Spawn: spawn, Activation: &millis}, true
 }

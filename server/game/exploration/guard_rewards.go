@@ -177,25 +177,33 @@ func (m Layout) resolveGuardRewards(batch netcode.RoomEvents, defeated uint32, w
 			continue
 		}
 		critical := m.isCriticalGuard(event.Target)
-		for _, item := range items {
-			direct := item.Direct || critical
-			addDrop := func(character string) {
-				key := fmt.Sprintf("%s/%d/%d/%d/%s/%s", batch.Room, batch.Epoch, batch.Tick, event.Target, character, item.Item)
-				digest := sha256.Sum256([]byte(key))
-				result.Drops = append(result.Drops, PersonalDrop{ID: hex.EncodeToString(digest[:]), Character: character,
-					Position: Point{X: defeat.position.X, Z: defeat.position.Z}, Height: defeat.position.Y, Space: defeat.Space,
-					Reward: item.Drop, Direct: direct, Guard: event.Target})
-			}
-			if worldParticipants != nil && !direct {
-				for _, character := range worldParticipants {
-					addDrop(character)
-				}
+		addDrop := func(character string, item rolledGuardLoot) {
+			key := fmt.Sprintf("%s/%d/%d/%d/%s/%s", batch.Room, batch.Epoch, batch.Tick, event.Target, character, item.Item)
+			digest := sha256.Sum256([]byte(key))
+			result.Drops = append(result.Drops, PersonalDrop{ID: hex.EncodeToString(digest[:]), Character: character,
+				Position: Point{X: defeat.position.X, Z: defeat.position.Z}, Height: defeat.position.Y, Space: defeat.Space,
+				Reward: item.Drop, Direct: item.Direct || critical, Guard: event.Target})
+		}
+		local := make(map[string]bool, len(batch.Members))
+		for _, member := range batch.Members {
+			if member.Actor == 0 || member.State == netcode.MemberReserved {
 				continue
 			}
-			for _, member := range batch.Members {
-				if member.Actor != 0 && member.State != netcode.MemberReserved &&
-					(m.DropAudience != DropForFinisher || member.Actor == defeat.Finisher) {
-					addDrop(member.Principal)
+			local[member.Principal] = true
+			for _, item := range items {
+				worldDrop := worldParticipants != nil && !item.Direct && !critical
+				if worldDrop || m.DropAudience != DropForFinisher || member.Actor == defeat.Finisher {
+					addDrop(member.Principal, item)
+				}
+			}
+		}
+		for _, character := range worldParticipants {
+			if local[character] || critical {
+				continue
+			}
+			for _, item := range items {
+				if !item.Direct {
+					addDrop(character, item)
 				}
 			}
 		}

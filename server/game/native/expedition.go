@@ -64,6 +64,7 @@ type expedition struct {
 	rewardSeats               map[netcode.ActorID]netcode.ActorID
 	criticalGuards            map[uint32]struct{}
 	guardInstances            map[netcode.ActorID]guardInstance
+	guardActivations          guardActivations
 	guardRespawns             map[netcode.Tick][]netcode.ActorID
 	completedGuards           map[uint32]bool
 	guardStage                *combat.GuardStage
@@ -194,10 +195,11 @@ func (e *expedition) configureRuntime(seats, npcCapacity, eventCapacity int, rat
 	e.hits = make(map[netcode.ActorID]map[netcode.ActorID]struct{})
 	e.criticalGuards = make(map[uint32]struct{}, len(e.layout.CriticalEncounters))
 	e.guardInstances = make(map[netcode.ActorID]guardInstance)
+	e.guardActivations = newGuardActivations(e.layout)
 	e.guardStage, e.guardStageRevision = nil, 0
 	e.worldRank = exploration.WorldRank{Revision: 1, Level: 1}
 	e.encounterStrength = struct{ level, players uint32 }{}
-	if e.layout.OrdinaryGuardRespawnSeconds != 0 {
+	if e.layout.TracksGuardDefeats() {
 		e.guardRespawns = make(map[netcode.Tick][]netcode.ActorID)
 	}
 	for _, encounter := range e.layout.CriticalEncounters {
@@ -336,6 +338,13 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 	if err != nil {
 		return netcode.Frame{}, err
 	}
+	e.guardActivations.advance(e.tick, func(id uint32) {
+		spawn := e.layout.Guards[id-1]
+		cell := e.RecordGrid().ChunkAt(0, spawn.X, spawn.Z)
+		if _, loaded := e.residency.simulated[cell]; loaded {
+			e.residency.pendingGuards[cell] |= e.guardKind(id)
+		}
+	})
 	regional, err := e.residency.update(e, input)
 	if err != nil {
 		return netcode.Frame{}, err

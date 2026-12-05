@@ -17,7 +17,7 @@ func (e *expedition) validGuardStage(stage *combat.GuardStage) bool {
 }
 
 func (e *expedition) allowsGuard(id uint32) bool {
-	return !e.guardsHeld && (e.guardStage == nil || e.guardStage.Allows(id))
+	return !e.guardsHeld && e.guardActivations.allows(id) && (e.guardStage == nil || e.guardStage.Allows(id))
 }
 
 func (e *expedition) stageGuardAdmissions(seats []netcode.SeatChange) error {

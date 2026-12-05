@@ -14,10 +14,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
@@ -78,6 +80,88 @@ func TestPostgresOrdinaryGuardRefreshCommitsWithDrops(t *testing.T) {
 	expected := death.Add(time.Duration(layout.OrdinaryGuardRespawnSeconds) * time.Second)
 	if err != nil || !readyAt.Equal(expected) || dropped != 1 {
 		t.Fatalf("the re-delivered result changed the cooldown or the award: %v, %d, %v", readyAt, dropped, err)
+	}
+}
+
+func TestPostgresSpawnActivationUsesCommittedConditionAndReopens(t *testing.T) {
+	store := testStore(t)
+	s, owner, save := progressionFixture(t, store)
+	ctx := t.Context()
+	layout := *s.layouts[save.WorldMode]
+	spawn := layout.GuardSpawnKey(1)
+	if spawn == "" {
+		t.Fatal("fixture needs a persistent guard spawn key")
+	}
+	never := uint32(0)
+	layout.GuardSpawns = map[string]exploration.GuardSpawnRule{spawn: {
+		RespawnSeconds: &never, InitialDelaySeconds: 3, RequiresChest: "chest", RequiresMechanism: "switch",
+	}}
+	initial := func() []exploration.GuardCooldown {
+		t.Helper()
+		raw, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) ([]byte, error) {
+			return LoadExpeditionRoomStart(ctx, tx, save.WorldID, &layout, 60, true)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, state, err := layout.DecodeRoomStart(raw, 60)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	if guards := initial(); len(guards) != 0 {
+		t.Fatalf("an unopened gate activated: %+v", guards)
+	}
+	place := lootLocation{worldID: save.WorldID, mapKey: layout.Key,
+		member: RoomObservation{Actor: combat.WithView(netcode.ActorState{}, &combat.View{Health: 100})}}
+	chest := exploration.CollectionNode{Key: "chest", Kind: exploration.CollectionChest, Reward: exploration.Drop{Item: "fixture-item", Quantity: 1}}
+	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (CollectionReceipt, error) {
+		return s.claimCollectionTx(ctx, tx, place, owner, chest, 1, true, nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if guards := initial(); len(guards) != 0 {
+		t.Fatalf("the chest alone opened a gate requiring a second condition: %+v", guards)
+	}
+	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
+		saved, err := worlds.LockPersonalTx(ctx, tx, save.WorldID)
+		if err != nil {
+			return struct{}{}, err
+		}
+		data, _, err := exploration.ActivateWorldObject(saved.Data, layout.Key, "switch")
+		if err != nil {
+			return struct{}{}, err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO expedition_object_actions(id,world_id,character_id,request_id,map_key,object_key,revision)
+			VALUES($1,$2,$3,'open-switch',$4,'switch',2)`, rand.Text(), save.WorldID, owner.ID, layout.Key)
+		if err != nil {
+			return struct{}{}, err
+		}
+		_, err = worlds.SaveTx(ctx, tx, saved, data)
+		return struct{}{}, err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	first := initial()
+	if len(first) != 1 || first[0].Activation == nil || *first[0].Activation == 0 {
+		t.Fatalf("the committed conditions did not start the initial cooldown: %+v", first)
+	}
+	if _, err := store.DB().ExecContext(ctx, `UPDATE exploration_guard_activations SET ready_at=statement_timestamp()-interval '1 second'
+		WHERE world_id=$1 AND spawn_key=$2`, save.WorldID, spawn); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (struct{}, error) {
+		return struct{}{}, writeGuardRefreshes(ctx, tx, save.WorldID, []guardRefresh{
+			{Map: layout.Key, Spawn: spawn, DefeatedAt: time.Now().UTC()},
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reopened := initial()
+	if len(reopened) != 2 || reopened[0].Ticks != exploration.GuardPermanentlyDefeated ||
+		reopened[1].Activation == nil || *reopened[1].Activation != 0 {
+		t.Fatalf("saved activation or permanent defeat was lost on reopen: %+v", reopened)
 	}
 }
 

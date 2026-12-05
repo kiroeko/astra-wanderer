@@ -22,18 +22,26 @@ func (e *expedition) isCriticalGuard(guard netcode.ActorID) bool {
 	return guard >= ArenaNPC && e.guardKind(uint32(guard-ArenaNPC)+1) == criticalGuard
 }
 
-func (e *expedition) guardRespawnDuration() netcode.Tick {
-	return netcode.Tick(e.layout.OrdinaryGuardRespawnSeconds) * netcode.Tick(e.rate)
+func (e *expedition) guardRespawnDuration(guard netcode.ActorID) netcode.Tick {
+	seconds, permanent := e.layout.GuardRespawn(uint32(guard-ArenaNPC) + 1)
+	if permanent {
+		return ^netcode.Tick(0)
+	}
+	return netcode.Tick(seconds) * netcode.Tick(e.rate)
 }
 
 func (e *expedition) markGuardDefeat(guard netcode.ActorID) {
 	instance := e.guardInstances[guard]
 	if !e.isCriticalGuard(guard) {
-		if e.guardRespawns == nil {
+		duration := e.guardRespawnDuration(guard)
+		if duration == 0 {
 			return
 		}
-		instance.RespawnAt = e.tick + e.guardRespawnDuration()
-		e.guardRespawns[instance.RespawnAt] = append(e.guardRespawns[instance.RespawnAt], guard)
+		instance.RespawnAt = duration
+		if duration != ^netcode.Tick(0) {
+			instance.RespawnAt = e.tick + duration
+			e.guardRespawns[instance.RespawnAt] = append(e.guardRespawns[instance.RespawnAt], guard)
+		}
 	}
 	instance.Defeat = e.tick
 	e.guardInstances[guard] = instance
@@ -52,7 +60,15 @@ func (e *expedition) initializeExpeditionStart(data []byte) error {
 	}
 	e.worldRank = rank
 	for _, cooldown := range cooldowns {
+		if cooldown.Activation != nil {
+			e.guardActivations.schedule(cooldown, e.tick, e.rate)
+			continue
+		}
 		guard := ArenaNPC + netcode.ActorID(cooldown.Spawn-1)
+		if cooldown.Ticks == exploration.GuardPermanentlyDefeated {
+			e.guardInstances[guard] = guardInstance{RespawnAt: ^netcode.Tick(0)}
+			continue
+		}
 		due := e.tick + netcode.Tick(cooldown.Ticks)
 		e.guardInstances[guard] = guardInstance{RespawnAt: due}
 		e.guardRespawns[due] = append(e.guardRespawns[due], guard)
@@ -75,6 +91,14 @@ func (e *expedition) applyGuardResets(input *netcode.TickInput) ([]netcode.RoomS
 	output := make([]netcode.RoomSignalResult, len(input.Signals))
 	changed := len(due) > 0
 	for index, signal := range input.Signals {
+		if signal.Name == exploration.GuardSpawnActivationSignal {
+			gate, valid := e.layout.DecodeGuardActivation(signal.Payload)
+			output[index].Rejected = !valid
+			if valid {
+				e.guardActivations.schedule(gate, e.tick, e.rate)
+			}
+			continue
+		}
 		if signal.Name == exploration.WorldRankSignal {
 			output[index].Rejected = !e.updateWorldRank(signal.Payload)
 			continue

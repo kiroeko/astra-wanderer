@@ -30,7 +30,7 @@ var errCollectionUnavailable = &httpapi.HTTPError{
 
 var errCollectionLocked = &httpapi.HTTPError{
 	Status: http.StatusConflict, Code: "collection_locked",
-	Message: "a shared mechanism must unlock this collection",
+	Message: "the world requirements for this collection are not yet met",
 }
 
 var errCollectionSkill = &httpapi.HTTPError{
@@ -78,9 +78,11 @@ func (s *Service) nearbyCollections(ctx context.Context, place lootLocation, pro
 		}
 	}
 	keys := make([]string, 0, len(nodes))
+	guards := make([]string, 0, len(nodes))
 	indices := make(map[string]int, len(nodes))
 	for index, node := range nodes {
 		keys = append(keys, node.Key)
+		guards = append(guards, node.RequiresGuard)
 		indices[node.Key] = index
 		locked := node.RequiresMechanism != "" && !opened[node.RequiresMechanism] ||
 			!s.canUseExplorationSkill(place.member.Actor, node.RequiresExplorationSkill)
@@ -89,10 +91,12 @@ func (s *Service) nearbyCollections(ctx context.Context, place lootLocation, pro
 			PreviewItem: assets.ItemStack{Key: node.Reward.Item, Quantity: node.Reward.Quantity}}
 	}
 	rows, err := s.Store.DB().QueryContext(ctx, `SELECT keys.key, COALESCE(state.generation,0), state.available_at,
-		COALESCE(state.available_at <= statement_timestamp(), FALSE), w.owner_id = $4
-		FROM world_states w CROSS JOIN unnest($3::varchar[]) keys(key)
+		COALESCE(state.available_at <= statement_timestamp(), FALSE), w.owner_id = $4,
+		keys.guard='' OR EXISTS (SELECT 1 FROM exploration_guard_refreshes g
+			WHERE g.world_id=w.id AND g.map_key=$2 AND g.spawn_key=keys.guard)
+		FROM world_states w CROSS JOIN unnest($3::varchar[],$5::varchar[]) keys(key,guard)
 		LEFT JOIN exploration_collection_states state ON state.world_id=w.id AND state.map_key=$2 AND state.node_key=keys.key
-		WHERE w.id=$1 AND w.personal AND w.retired_at IS NULL`, place.worldID, place.mapKey, keys, profile.AccountID)
+		WHERE w.id=$1 AND w.personal AND w.retired_at IS NULL`, place.worldID, place.mapKey, keys, profile.AccountID, guards)
 	if err != nil {
 		return nil, err
 	}
@@ -102,12 +106,15 @@ func (s *Service) nearbyCollections(ctx context.Context, place lootLocation, pro
 		var key string
 		var generation int64
 		var available sql.NullTime
-		var ready, owner bool
-		if err := rows.Scan(&key, &generation, &available, &ready, &owner); err != nil {
+		var ready, owner, defeated bool
+		if err := rows.Scan(&key, &generation, &available, &ready, &owner, &defeated); err != nil {
 			return nil, err
 		}
 		found++
 		view := &views[indices[key]]
+		if !defeated {
+			view.Locked, view.Ready = true, false
+		}
 		if view.Kind == exploration.CollectionChest && (!owner || generation != 0) {
 			view.Key = ""
 			continue
@@ -234,6 +241,17 @@ func (s *Service) claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootL
 	}
 	if node.RequiresMechanism != "" && !opened[node.RequiresMechanism] {
 		return CollectionReceipt{}, errCollectionLocked
+	}
+	if node.RequiresGuard != "" {
+		var defeated bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM exploration_guard_refreshes
+			WHERE world_id=$1 AND map_key=$2 AND spawn_key=$3)`, place.worldID, place.mapKey, node.RequiresGuard).Scan(&defeated)
+		if err != nil {
+			return CollectionReceipt{}, err
+		}
+		if !defeated {
+			return CollectionReceipt{}, errCollectionLocked
+		}
 	}
 	if !s.canUseExplorationSkill(place.member.Actor, node.RequiresExplorationSkill) {
 		return CollectionReceipt{}, errCollectionSkill

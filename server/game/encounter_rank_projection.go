@@ -30,6 +30,13 @@ func LoadExpeditionRoomStart(ctx context.Context, tx *sql.Tx, world string, layo
 			return nil, err
 		}
 	}
+	if layout.HasGuardActivations() {
+		activated, err := loadGuardActivations(ctx, tx, world, layout)
+		if err != nil {
+			return nil, err
+		}
+		cooldowns = append(cooldowns, activated...)
+	}
 	return exploration.EncodeRoomStart(rank, cooldowns), nil
 }
 
@@ -67,10 +74,12 @@ func (s *Service) publishWorldCombatRank(ctx context.Context, owner string) {
 // owners of the maps on this host. It never reads the database on a room tick.
 func (s *Service) RunWorldCombatProjection(ctx context.Context, localRooms func() []directory.RoomView, logger *slog.Logger) {
 	applied := make(map[string]uint64)
+	activations := make(map[string]map[uint32]bool)
 	jobs.Periodic(ctx, time.Second, 750*time.Millisecond, nil, func(work context.Context) {
 		var rooms []directory.RoomView
 		var owners []string
-		for _, room := range localRooms() {
+		local := localRooms()
+		for _, room := range local {
 			if s.rankedPersonalRoom(room) {
 				rooms = append(rooms, room)
 				owners = append(owners, room.Owner)
@@ -95,6 +104,7 @@ func (s *Service) RunWorldCombatProjection(ctx context.Context, localRooms func(
 			retained[room.ID] = last
 		}
 		applied = retained
+		activations = s.projectGuardActivations(work, local, activations, logger)
 	})
 }
 

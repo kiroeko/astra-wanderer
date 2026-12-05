@@ -215,6 +215,12 @@ func (s *Service) writeExpeditionOutcomes(ctx context.Context, tx *sql.Tx, saved
 			if err := s.recordDefeatProgress(ctx, tx, encounter.Rewards); err != nil {
 				return nil, false, err
 			}
+			for _, defeat := range encounter.Rewards.Defeats {
+				if defeat.Spawn != "" {
+					result.Refreshes = append(result.Refreshes, guardRefresh{
+						Map: ordinary.MapKey, Spawn: defeat.Spawn, DefeatedAt: ordinary.OccurredAt})
+				}
+			}
 		}
 	}
 	if err := insertPersonalEncounterDrops(ctx, tx, pendingGuardDrops(ordinary)); err != nil {

@@ -454,7 +454,15 @@ CREATE TABLE exploration_guard_refreshes (
     map_key VARCHAR(64) COLLATE "C" NOT NULL,
     spawn_key VARCHAR(64) COLLATE "C" NOT NULL,
     defeated_at TIMESTAMPTZ(6) NOT NULL,
-    ready_at TIMESTAMPTZ(6) NOT NULL CHECK (ready_at > defeated_at),
+    ready_at TIMESTAMPTZ(6) CHECK (ready_at > defeated_at),
+    PRIMARY KEY (world_id,map_key,spawn_key)
+);
+
+CREATE TABLE exploration_guard_activations (
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
+    map_key VARCHAR(64) COLLATE "C" NOT NULL,
+    spawn_key VARCHAR(64) COLLATE "C" NOT NULL,
+    ready_at TIMESTAMPTZ(6) NOT NULL,
     PRIMARY KEY (world_id,map_key,spawn_key)
 );
 
@@ -505,6 +513,7 @@ CREATE TABLE expedition_object_actions (
     map_key VARCHAR(64) COLLATE "C" NOT NULL,
     object_key VARCHAR(64) COLLATE "C" NOT NULL,
     revision NUMERIC(20, 0) NOT NULL CHECK (revision BETWEEN 1 AND 18446744073709551615),
+    activated_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     CONSTRAINT expedition_object_request UNIQUE (world_id, character_id, request_id),
     CONSTRAINT expedition_object_activation UNIQUE (world_id, map_key, object_key)
 );

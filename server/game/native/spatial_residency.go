@@ -146,7 +146,9 @@ func (w *spatialExpedition) refreshActive() {
 	// actor-capacity tie deterministic across checkpoint restore and replay.
 	var live []uint32
 	for id := range w.state.GuardUntil {
-		live = append(live, id)
+		if w.allowsSpatialGuard(id) {
+			live = append(live, id)
+		}
 	}
 	if len(live) > slots {
 		slices.Sort(live)
