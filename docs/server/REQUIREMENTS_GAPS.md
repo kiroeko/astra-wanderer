@@ -2,6 +2,51 @@
 
 本轮复审以 `32e014cd` 为基线，按照现行玩法需求检查服务端请求、权威房间、数据库和结果回执。首发和后续开放条件沿用各模块需求。前两轮记录分别对应 `0a922a6` 和 `2c23947`。[玩法需求索引](../requirements/README.md) · [共用玩法规则](../requirements/COMMON_RULES.md) · [原清单验收记录](REVIEW_ACCEPTANCE.md)
 
+## 当前验收总表
+
+现行需求索引的 22 个专题均已核对至服务端入口或启动校验。当前玩法代码与 `32e014cd` 相同。这次复核后，已确认且仍待修复的实现差异仍为第 20—30 项，共 11 项。其中第 24 项随家园开放，第 27、28 项影响当前发布模板中的平面场景，其余八项涉及首发玩法。配队的旧写入顺序属于设计说明滞后，已有提交失败的故障注入回归。[现行需求索引](../requirements/README.md) · [第四轮复审](#第四轮复审) · [第三轮补查](#第三轮补查) · [第三轮复审](#第三轮复审)
+
+| 现行需求 | 服务端入口及已验证情形 | 当前差异或发行验证 |
+| --- | --- | --- |
+| [账号与游戏会话](../requirements/ACCOUNTS.md) | 运营开通、用户名和密码、邮箱可选、重置后旧会话失效、存档保留及原席接管。真实数据库也验证了可选的自助注销、30 天取消期和运营删除。[试玩开通](../../server/game/player_save_postgres_test.go) · [运营开通和重置](../../server/platform/backend/operator_account_provision_postgres_test.go) · [账号注销](../../server/platform/backend/account_deletion_worker_postgres_test.go) · [换设备及宿主故障](../../server/game/native/authority_failover_windows_test.go) | 正式邮件投递依赖部署时的 SMTP。涉及过图的接管见对应场景。 |
+| [玩家存档与续玩](../requirements/PLAYER_SAVE.md) | 建号事务初始化唯一存档、主角及教程。续玩入口验证原席、私人任务、普通副本回程、保留生命、永久附图坐标及安全点。Boss 中断从安全点继续。[续玩入口](../../server/game/player_save.go#L233) · [位置与血量回归](../../server/game/player_progression_postgres_test.go) · [专属剧情及秘境](../../server/game/native/spatial_dungeon_windows_test.go) | 未到访时撤权见 26，主线暂停后的支线对话见 29，家园第一站见 24。 |
+| [玩家资料卡](../requirements/PLAYER_PROFILE.md) | 公开资料读取、显示名与用户名、默认头像和背景、已解锁装饰、生日固定、九个展示位及按当前装备读取角色。改名扣道具和重放同一结果，首发发放开关默认关闭。[资料卡入口](../../server/game/profile/profile.go#L292) · [资料卡回归](../../server/game/player_profiles_postgres_test.go) | 公开页面和角色详情画面随正式客户端验收。 |
+| [好友](../requirements/FRIENDS.md) | 5 级解锁、待申请重复拒绝、确认与解除、实时入场才在线、秘境中禁止解除及解除后撤销好友来访。[玩法校验](../../server/game/player_social.go) · [好友权限和在线](../../server/game/player_social_postgres_test.go) · [来访撤权](../../server/platform/backend/personal_world_visits_postgres_test.go) | 已入场续接和未抵达的来访票是两个边界，后者见 26。 |
+| [玩家等级与世界等级](../requirements/PROGRESSION.md) | 七个突破门槛、经验留存、满级折算加入整份奖励、解锁时升档、24 小时调整冷却及房主独处。遭遇首击锁定档位，调整用于下一场。战斗人数定档由平面 GNS 多人夹具复跑，三维首击与脱战用原生回归核对。[等级与整份奖励](../../server/game/player_world_level_postgres_test.go) · [三维定档](../../server/game/native/spatial_guard_ai_test.go#L66) · [多人定档](../../server/game/native/world_combat_windows_test.go) | 正式怪物和掉落数值随首发内容验收。平面战斗状态见 27。 |
+| [角色成长](../requirements/CHARACTERS.md) | 角色获取、1 到 80 级、七次突破、重复获取与命座、三条技能线、试用角色和自有角色的好感区别。验证消耗、找零、回滚、好感解锁及房内成长补投。[成长入口](../../server/game/growth.go#L147) · [逐级成长](../../server/game/character_growth_rules_test.go) · [技能](../../server/game/growth_skills_postgres_test.go) · [好感与档案](../../server/game/character_affinity_postgres_test.go) | 首次入队角色换装的生命见 25，平面仇恨及好感见 27，正式角色的模板和招式随内容验收。 |
+| [角色装备](../requirements/EQUIPMENT.md) | 一光锥六圣物槽、角色级共用、按命途装备、锁定与解锁、消耗时清空原槽、词条及套装、升级及精炼。秘境准备期间按确认状态控制换装，新装备的属性由场景装配。[配装和实例](../../server/game/growth_equipment_postgres_test.go) · [装备投入与锁定](../../server/game/character_growth_rules_test.go) · [公开匹配准备](../../server/game/native/dungeon_lifecycle_windows_test.go) | 已记录生命的角色沿用旧血量与新上限。首次出战前换装见 25。 |
+| [常用配队与出战](../requirements/FORMATIONS.md) | 1 至 8 队、未出战队可清空、出战队至少一人、脱战编辑、掉线保留及切人保留原因果。数据库拒绝配队提交时，权威操控角色和存档都保留旧队。[常用队容量](../../server/game/formation_lineups_postgres_test.go) · [房内操作](../../server/game/formation_http.go#L38) · [提交失败联测](../../server/game/native/spatial_campaign_windows_test.go#L104) | 旧写入顺序的说明见 [第四轮文档复核](#配队设计说明仍使用旧的写入顺序)。 |
+| [实时战斗](../requirements/COMBAT.md) | 三维位置与保护区判定、范围和扫掠、命中来源编号、蓄力与冷却、打断、三维仇恨、离席后原箭仍命中及场景回放。[三维命中和仇恨](../../server/game/native/spatial_guard_ai_test.go) · [武器扫掠及回放](../../server/game/native/spatial_strike_test.go) · [离席和投射物](../../server/game/native/spatial_campaign_windows_test.go) | 平面仇恨和命中编号见 27、28。正式端的移动、起手和命中表现随客户端验收。 |
+| [阵亡与复活](../requirements/REVIVAL.md) | 自动切换存活成员、全队倒下、主动及到期复活、信标范围、访客跨图信标及接管、教程重进、探索意外恢复 20% 血量。[权威复活](../../server/game/player_revival.go) · [复活联测](../../server/game/native/world_revival_windows_test.go) · [信标与全队生命](../../server/game/native/world_beacon_windows_test.go) | 信标和食物竞争见 20。UI 提示属于客户端。 |
+| [世界与地图](../requirements/WORLDS.md) | 持久主附地图、私人任务地图及临时秘境路径。机关能保存世界、地图和物件，房间按区同步。已复跑当前首发清单的实际入场和独立世界状态。[世界持久化](../../server/game/world_lifecycle_postgres_test.go) · [机关](../../server/game/world_object_store_postgres_test.go) · [首发启动联测](../../server/game/native/launch_config_windows_test.go) | 可卡住谜题的复位见 23。首发三维地图和流送随发行内容验收，独立小游戏按后续计划开放。 |
+| [世界来访](../requirements/WORLD_VISITS.md) | 5 级解锁、默认好友申请、20 秒审批、房主在线、好友直入、连续来访、离场回原点、已入场访客保持原许可及主线互斥。[来访入口](../../server/game/world_visits.go#L22) · [审批时限](../../server/game/world_visit_rules_postgres_test.go) · [双宿主来访与回程](../../server/game/native/world_visit_moves_windows_test.go) | 目标签票后、实际抵达前撤权见 26。 |
+| [世界探索与奖励](../requirements/EXPLORATION_REWARDS.md) | 怪物刷新和触发条件、竞争采集、房主宝箱、同世界跨地图掉落、资格期限、Boss 保留及兑换。真实 PostgreSQL 补验同一次击杀的两个素材对象。满堆叠的素材留在原处，另一种照常领取。腾出该堆叠的容量后原对象可领，重试只到账一次。[采集](../../server/game/exploration_collections_postgres_test.go) · [开箱与跨地图名单](../../server/game/native/world_combat_windows_test.go) · [地面领取](../../server/game/exploration_loot_instance_postgres_test.go) · [Boss 奖励](../../server/game/world_boss_rewards_postgres_test.go) | 正式掉落表的内容与数值随首发地图验收。 |
+| [任务](../requirements/QUESTS.md) | 教程、接取与参与、等级或区域门槛、单人主线、动作限制、目标过滤、私人场景、任务秘境、主动重开、一次性交付、房间补投和奖励。[任务入口](../../server/game/quest_http.go#L78) · [任务事务与重开](../../server/game/quest_rules_postgres_test.go) · [唯一物品](../../server/game/shop_quest_items_postgres_test.go) · [房间补投](../../server/game/quest_guard_stages_postgres_test.go) | 主线暂停支线对话、延迟击杀在退出再入时漏记，见 29、30。 |
+| [秘境](../requirements/DUNGEONS.md) | 登录后单人、本世界组队、公开匹配、邀请与准备、试用位、资格与时段、剧情/机关/战斗通关、失败与领奖、限次、房主退出及回原世界。也已验证无人留场关闭、旧票无法续接。[入场入口](../../server/game/activities.go#L65) · [组队联测](../../server/game/native/dungeon_party_windows_test.go) · [三维挑战](../../server/game/native/spatial_dungeon_windows_test.go) · [个人领奖](../../server/game/native/dungeon_rewards_windows_test.go) | 快照心跳和场景加载完成需分别处理，见 21。活动清场通知的验证见下文。 |
+| [成就与通行证目标](../requirements/OBJECTIVES.md) | 一项条件、账号级判定、开放时段和事件发生时等级、主线期间消费符合条件的事件、成就三态、关闭后领奖及奖励回滚。[目标入口](../../server/game/objectives/achievements.go#L52) · [成就与门槛](../../server/game/player_achievements_postgres_test.go) · [行为事件](../../server/game/player_objectives_postgres_test.go) | 首发确认为目标统计。通行证正式赛季与奖励取活动配置。第 30 项的延迟事件已计入成就。 |
+| [家园](../requirements/HOME.md) | 后续开放。好友及离线访问、独立世界、编辑授权变化、家具回收与转赠、无战斗状态和从家园参加组队准备已走正式入口。[家园联测](../../server/game/native/world_lifecycle_windows_test.go) · [家园再集合](../../server/game/native/dungeon_party_windows_test.go) | 房主从家园正常退出后直接续进家园见 24。 |
+| [背包](../requirements/INVENTORY.md) | 单账号资产、五类格数、999 堆叠、唯一物品、无符号 64 位币种余额、销毁、整份发放和溢出分封。现场采集和地面拾取按各自容量策略。[背包入口](../../server/game/backpack/backpack.go#L57) · [背包、溢出及唯一性](../../server/game/inventory_postgres_test.go) | 食物的扣减与状态交错见 20。 |
+| [食物与 Buff](../requirements/FOOD.md) | 太阳煎蛋的角色归属、成功重试、道具与房间投影、过图保留三分钟限制及重登读取有回归。[食物入口](../../server/game/food.go#L48) · [事务](../../server/game/food_postgres_test.go) · [三维跨场景联测](../../server/game/native/food_windows_test.go) | 信标竞争见 20，共用效果及一般首发食物见 22。 |
+| [游戏内邮件](../requirements/MAIL.md) | 标题、正文、运营补偿、长短期附件分封、整封容量、拥挤后重试、重复领取、附件到期及删除。第二封邮件写入失败时整份操作回滚。[邮件入口](../../server/game/mail/mail.go#L22) · [邮件及附件回归](../../server/game/inventory_postgres_test.go) | 游戏内投递与外部 SMTP 各自验收。 |
+| [领奖体力](../requirements/STAMINA.md) | 300 上限、每日恢复 400、按经过时间与阶段补算、道具可超自然上限及幂等，扣体力与秘境/Boss 兑换同事务。[阶段恢复](../../server/game/stamina/stamina_test.go) · [消耗入口回归](../../server/game/player_stamina_test.go) · [秘境兑换](../../server/game/dungeon_rewards_postgres_test.go) · [Boss 兑换](../../server/game/world_boss_rewards_postgres_test.go) | 正式活动的消耗量和恢复阶段取发布配置。 |
+| [商城兑换](../requirements/SHOP.md) | 多币种商品、开放时段、余额精确、扣款与邮件、同键重试、同键异参以及回执失败回滚。[商城入口](../../server/game/shop/shop.go#L102) · [商城事务回归](../../server/game/shop_quest_items_postgres_test.go) | 商品及价格随策划配置验收。 |
+
+共用规则按调用链核对。任务与秘境争用活动名额、来访席位与开始主线互斥均有并发回归。任务、宝箱、成就、秘境与 Boss 都通过实际事务复核奖励、回执及容量。取消、撤权、晚到战果及效果竞争的差异见第 20、21、26、29、30 项。例如 `TestPostgresDungeonWaitsForAllocatedTeammate` 验证第二席未入场时继续等待。第二席已收到网络快照且仍未完成场景加载时，目前会提前开打，见第 21 项。[共用规则](../requirements/COMMON_RULES.md) · [活动竞争](../../server/game/activity_admission_postgres_test.go) · [来访与主线并发](../../server/game/world_admission_postgres_test.go) · [既有加载测试](../../server/game/native/dungeon_readiness_windows_test.go) · [第 21 项复现](#21-秘境收到快照心跳就开打)
+
+### 本次实际验收
+
+Windows amd64 上用隔离 PostgreSQL 17 容器、现有 Release 原生库和 GNS 执行基础验收。一次全量运行中，144 项必过用例通过了 143 项。`TestPostgresDungeonActivityCutoffKeepsIssuedEntry` 在等待 UDP 退场事件时超时，命令退出码为 1。用同版代码单跑该用例三次均通过，独立空库装配的九个验收场景也实际通过。[验收脚本](../../server/scripts/test_postgresql.py) · [限时秘境回归](../../server/game/native/dungeon_rewards_windows_test.go#L200)
+
+另观察了活动到期后的通知、关房和持久回程。持续读取 GNS 时收到退场事件。暂停读取直到清场完成后，只看到传输断开。两次都确认房间已关闭、回程已持久化，并可从原退场接口取到去本人主世界的票。全跑中的通知超时仍记为待复验的现象，当前证据能确认持久回程。正式客户端在通知错过时的回程表现随发行验证。[清场与回程入口](../../server/game/dungeon_lifecycle.go#L55) · [持久回程](../../server/game/dungeon_returns.go)
+
+```powershell
+$env:ASTRA_TEST_DROP_BURST_ROUNDS = '1'
+python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --native server/out/bridge/Release/astra_native.dll
+python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --native server/out/bridge/Release/astra_native.dll -- ./game/native '-run=^TestPostgresDungeonActivityCutoffKeepsIssuedEntry$' -count=3 -v
+```
+
+验收范围以表中的入口、条件和证据为准。已确认差异的关闭依据是原触发条件的回归与同一候选提交的基础验收。正式三维地图、打包客户端和目标公网八人属于发行联测，其使用的真实配置和网络是这部分的验收条件。[发行验收](FIRST_RELEASE.md#发行验收)
+
 ## 第四轮复审
 
 ### 29 主线开始时清除了支线对话的续播标记
