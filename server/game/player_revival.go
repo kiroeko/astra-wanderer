@@ -436,6 +436,6 @@ func maximizeFormation(profile *combat.PlayerProfile, formation *combat.Formatio
 	profile.Health, profile.Passage = nil, nil
 	for i := range formation.Members {
 		body := &formation.Members[i].Profile
-		body.Health, body.Passage = nil, nil
+		body.Health, body.Passage = body.Attributes.Effective().MaxHealth, nil
 	}
 }

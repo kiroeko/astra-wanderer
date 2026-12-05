@@ -83,7 +83,7 @@
 | 子单元 | 验收状态与证据 |
 | --- | --- |
 | [大世界意外死亡后的复活](../requirements/REVIEW.md#大世界意外死亡后的复活) | 已修正。真实 PostgreSQL 与 GNS 的 `TestPostgresSpatialAccidentAndTimedRevival` 从权威三维危害区触发坠落，核对本人最近保存的安全位置及 20% 血量，并与随后被守卫击倒的满血规则联测。 |
-| [整队阵亡后重新进入游戏](../requirements/REVIEW.md#整队阵亡后重新进入游戏) | 待核对。 |
+| [整队阵亡后重新进入游戏](../requirements/REVIEW.md#整队阵亡后重新进入游戏) | 已修正。续接有效来访按访客自己的信标落点恢复，来访失效时在自己世界的原出发点复活。重进时把满血写回出战编队所有成员，包括仍在替补的角色。真实 PostgreSQL 与两宿主 GNS 核验 `TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps`，任务和原席自动处理见 `TestPostgresTutorialReentryRevivesAtHiddenStart`、`TestPostgresSpatialAccidentAndTimedRevival`。 |
 | [主世界整队复活后的血量](../requirements/REVIEW.md#主世界整队复活后的血量) | 已修正。真实 GNS 的 `TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps` 验证跨图确认满血并重取同一张票，`TestPostgresSpatialAccidentAndTimedRevival` 验证同图到期和原席重连满血。 |
 | [重生信标内的即时回血](../requirements/REVIEW.md#重生信标内的即时回血) | 已修正。`TestPostgresBeaconRecoversWholeFormation` 核对进范围后满血、切出复活的后台角色和血量落库。原生 `TestSpatialBeaconsRespectHeightAndWithdrawingBody` 核对错层隔离、退场体自身位置和回后台后的回血。 |
 | [重生信标的解锁与生效](../requirements/REVIEW.md#重生信标的解锁与生效) | 已修正。双宿主 GNS 的 `TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps` 验证走进锁定点不会解锁、房主交互发布已解锁、访客可使用但无权解锁。原生 `TestExpeditionBeaconRestoresOnlyOccupyingFormation` 核对解锁前没有治疗及检查点恢复。 |

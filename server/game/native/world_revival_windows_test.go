@@ -32,7 +32,7 @@ func TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps(t *testing.T) {
 	if dsn == "" || dll == "" {
 		t.Skip("requires PostgreSQL and the combined GNS and C++ bridge")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
 	defer cancel()
 	store, work, bin, config := preparePersonalRecoveryHost(t, ctx, dsn, dll, 0, false)
 	mapFile := filepath.Join(work, "expedition.json")
@@ -40,6 +40,7 @@ func TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, err := json.Marshal(map[string]any{"format_version": 1, "database": map[string]string{"dsn": dsn},
+		"room_defaults": map[string]int{"resume_ticks": 240},
 		"host": map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true,
 			"cluster_key": rand.Text() + rand.Text(), "dll": dll, "exploration_config": mapFile,
 			"effect_journal_directory": filepath.Join(work, "effects")},
@@ -100,13 +101,38 @@ func TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps(t *testing.T) {
 	}
 	owner, ownerSave := player()
 	visitor, visitorSave := player()
+	partner, err := store.CreateCharacter(ctx, visitor.ID, "Beacon partner", "vanguard", json.RawMessage(`{"level":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
 	giveFixtureVisitAccess(t, ctx, store, game.DefaultPlayerProgressRules().ExperienceThresholds[4], owner.ID, visitor.ID)
 	ownerInput := map[string]string{"character_id": ownerSave.ProtagonistID}
 	visitorInput := map[string]string{"character_id": visitorSave.ProtagonistID}
 	var ownerWorld struct{ Grant admission.Grant }
 	var visitorWorld struct{ Grant admission.Grant }
 	request(http.MethodPost, "/v1/player-save/continue", visitor.AccessToken, "", struct{}{}, &visitorWorld, http.StatusOK)
-	joinCampaignFixture(t, ctx, client, visitorWorld.Grant, nil)
+	originalLink, originalConn, originalWelcome := joinCampaignFixture(t, ctx, client, visitorWorld.Grant, nil)
+	var teams []game.Formation
+	request(http.MethodGet, "/v1/player-save/formations", visitor.AccessToken, "", nil, &teams, http.StatusOK)
+	request(http.MethodPut, "/v1/rooms/"+visitorWorld.Grant.Room.ID+"/formation", visitor.AccessToken, "",
+		map[string]any{"character_id": visitorSave.ProtagonistID, "formation_id": teams[0].ID,
+			"character_ids": []string{visitorSave.ProtagonistID, partner.ID}}, nil, http.StatusOK)
+	for _, move := range []struct {
+		sequence uint64
+		x        int32
+	}{{1, 1}, {2, 0}} {
+		sendUDP(t, originalLink, originalConn, &wire.Packet{Body: &wire.Packet_Move{Move: &wire.Move{
+			Epoch: originalWelcome.Baseline.Epoch, Sequence: move.sequence, X: move.x,
+		}}})
+		snapshot := waitForUDP(t, ctx, originalLink, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(packet *wire.Packet) bool {
+			state := packet.GetSnapshot()
+			return state.GetLastMoveSequence() == move.sequence && controlledFixtureActor(state).GetX() >= 100
+		}).GetSnapshot()
+		if move.x == 0 {
+			visitorSave.Position.X = controlledFixtureActor(snapshot).GetX()
+			visitorSave.Position.Z = controlledFixtureActor(snapshot).GetZ()
+		}
+	}
 	waitForEnteredVisitSeat(t, ctx, store.DB(), visitorSave.ProtagonistID, visitorWorld.Grant.Room.ID)
 	request(http.MethodPost, "/v1/player-save/continue", owner.AccessToken, "", struct{}{}, &ownerWorld, http.StatusOK)
 	// Exercise gameplay HTTP forwarding through the other host.
@@ -117,7 +143,7 @@ func TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps(t *testing.T) {
 	var lookout admission.Grant
 	request(http.MethodPost, "/v1/rooms/"+ownerWorld.Grant.Room.ID+"/portals/to-lookout", owner.AccessToken, "owner-to-lookout",
 		ownerInput, &lookout, http.StatusOK)
-	joinCampaignFixture(t, ctx, client, lookout, nil)
+	ownerLink, _, _ := joinCampaignFixture(t, ctx, client, lookout, nil)
 	path := "/v1/rooms/" + lookout.Room.ID + "/exploration?character_id=" + ownerSave.ProtagonistID
 	var status game.ExplorationStatus
 	request(http.MethodGet, path, owner.AccessToken, "", nil, &status, http.StatusOK)
@@ -170,10 +196,10 @@ func TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps(t *testing.T) {
 	dead := waitForUDP(t, ctx, link, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message },
 		func(p *wire.Packet) bool {
 			actor := controlledFixtureActor(p.GetSnapshot())
-			return actor != nil && combat.ReadView(netcode.ActorState{Data: actor.GetData()}).GetHealth() == 0
+			return actor != nil && combat.ReadView(netcode.ActorState{Data: actor.GetData()}).GetReviveAtTick() > 0
 		}).GetSnapshot()
-	if controlledFixtureActor(dead).GetId() != welcome.Baseline.GetControlledActorId() {
-		t.Fatal("the guard did not defeat the visiting protagonist")
+	if controlledFixtureActor(dead).GetId() == welcome.Baseline.GetControlledActorId() {
+		t.Fatal("the guard did not defeat the visitor's replacement fighter")
 	}
 
 	var first, repeated struct{ Grant admission.Grant }
@@ -202,6 +228,43 @@ func TestPostgresVisitorRevivesAtPersonalBeaconAcrossMaps(t *testing.T) {
 		visitorSave.ProtagonistID, lookout.Room.ID).Scan(&seatCount); err != nil || seatCount != 1 {
 		t.Fatalf("the revived visitor should occupy one durable seat, got %d (%v)", seatCount, err)
 	}
+	request(http.MethodPost, "/v1/rooms/"+first.Grant.Room.ID+"/portals/return-trail", visitor.AccessToken, "return-to-trail",
+		visitorInput, &trail, http.StatusOK)
+	joinCampaignFixture(t, ctx, client, trail, nil)
+	request(http.MethodPost, "/v1/rooms/"+trail.Room.ID+"/portals/to-den", visitor.AccessToken, "return-to-den", visitorInput, &den, http.StatusOK)
+	link, _, _ = joinCampaignFixture(t, ctx, client, den, nil)
+	waitForUDP(t, ctx, link, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(p *wire.Packet) bool {
+		body := controlledFixtureActor(p.GetSnapshot())
+		return body != nil && combat.ReadView(netcode.ActorState{Data: body.Data}).GetReviveAtTick() != 0
+	})
+	link.Close()
+	ownerLink.Close()
+	if _, err := store.DB().ExecContext(ctx, `UPDATE account_presence SET expires_at=statement_timestamp()-interval '1 second'
+		WHERE account_id=$1`, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	awaitRecovery(t, ctx, func() bool {
+		var lost, defeated bool
+		err := store.DB().QueryRowContext(ctx, `SELECT NOT EXISTS (SELECT 1 FROM hosted_seats WHERE character_id=$1),
+			(SELECT count(*)=2 AND bool_and(health=0) FROM player_character_vitals WHERE character_id IN ($1,$2))`,
+			visitorSave.ProtagonistID, partner.ID).Scan(&lost, &defeated)
+		return err == nil && lost && defeated
+	})
+	var fallback gameEntry
+	request(http.MethodPost, "/v1/player-save/continue", visitor.AccessToken, "", struct{}{}, &fallback, http.StatusOK)
+	_, _, restarted := joinCampaignFixture(t, ctx, client, fallback.Grant, nil)
+	body := controlledFixtureActor(restarted.Baseline)
+	health := combat.ReadView(netcode.ActorState{Data: body.GetData()})
+	if fallback.Grant.Room.WorldID != visitorSave.WorldID || body.GetX() != visitorSave.Position.X || body.GetZ() != visitorSave.Position.Z ||
+		health.GetHealth() == 0 || health.GetHealth() != health.GetMaxHealth() {
+		t.Fatalf("defeated visitor did not revive at their exact departure point: %+v %v", body, health)
+	}
+	awaitRecovery(t, ctx, func() bool {
+		var recovered bool
+		err := store.DB().QueryRowContext(ctx, `SELECT count(*)=2 AND bool_and(health=$3)
+			FROM player_character_vitals WHERE character_id IN ($1,$2)`, visitorSave.ProtagonistID, partner.ID, health.GetMaxHealth()).Scan(&recovered)
+		return err == nil && recovered
+	})
 }
 
 func TestPostgresTutorialReentryRevivesAtHiddenStart(t *testing.T) {
