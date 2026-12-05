@@ -11,7 +11,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
@@ -20,6 +19,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
 
 var errDungeonPartyNotReady = &httpapi.HTTPError{Status: http.StatusConflict, Code: "dungeon_party_not_ready",
@@ -179,7 +179,7 @@ func (s *Service) readyDungeonParty(w http.ResponseWriter, r *http.Request, user
 	}
 	var updated DungeonParty
 	err = s.withDungeonMember(ctx, held.ID, user, input.Character, nil, func(tx *sql.Tx, seat ExplorationSeat) error {
-		if err := s.authorizeDungeonPartyMap(ctx, tx, party, seat.Observation()); err != nil {
+		if err := s.authorizeDungeonPreparationMap(ctx, tx, party, seat.Observation()); err != nil {
 			return err
 		}
 		current, err := lockActiveDungeonParty(ctx, tx, party.ID, user.ID)
@@ -299,6 +299,16 @@ func (s *Service) startDungeonParty(w http.ResponseWriter, r *http.Request, user
 			if err != nil {
 				return errDungeonPartyNotReady
 			}
+			if s.enabledHomes[held.Mode] {
+				currentSeat, err := admission.ReadEnteredCharacterVisitTx(ctx, tx, member.Account, member.Character)
+				if err != nil || currentSeat.Room != held.ID || currentSeat.Mode != held.Mode || currentSeat.World != held.WorldID {
+					return errDungeonPartyNotReady
+				}
+				if _, err := s.homeLandingAt(ctx, tx, currentSeat.World, currentSeat.Owner, currentSeat.Mode, ""); err != nil {
+					return err
+				}
+				continue
+			}
 			if err := s.Exploration.WithMember(held.ID, identity.Identity{Account: identity.Account{ID: member.Account}}, member.Character, func(seat ExplorationSeat) error {
 				return s.authorizeDungeonPartyMap(ctx, tx, current, seat.Observation())
 			}); err != nil {
@@ -385,6 +395,14 @@ func (s *Service) authorizeDungeonPartyMap(ctx context.Context, db worldStateRea
 	return nil
 }
 
+func (s *Service) authorizeDungeonPreparationMap(ctx context.Context, db worldStateReader, party DungeonParty, member RoomObservation) error {
+	if s.enabledHomes[member.Mode] && member.HasActor && member.Personal {
+		_, err := s.homeLandingAt(ctx, db, member.WorldID, member.Owner, member.Mode, "")
+		return err
+	}
+	return s.authorizeDungeonPartyMap(ctx, db, party, member)
+}
+
 func (s *Service) withDungeonEntrance(ctx context.Context, room string, caller identity.Identity, character string,
 	entrance DungeonEntrance, run func(*sql.Tx, ExplorationSeat) error) error {
 	return s.withDungeonMember(ctx, room, caller, character, func(member RoomObservation) error {
@@ -469,18 +487,8 @@ func (s *Service) dungeonPointReach(ctx context.Context, layout *exploration.Lay
 		return nil, err
 	}
 	return func(actor netcode.ActorState, point spatial.Point, radius int32) bool {
-		return withinDungeonPoint(layout, actor, point, radius) && reachable(actor, point)
+		return layout.CanInteractAt(actor, point, radius) && reachable(actor, point)
 	}, nil
-}
-
-func withinDungeonPoint(layout *exploration.Layout, actor netcode.ActorState, point spatial.Point, radius int32) bool {
-	if combat.ReadView(actor).GetHealth() <= 0 {
-		return false
-	}
-	if layout.Spatial != nil {
-		return layout.Spatial.CanInteract(spatial.Point{X: actor.X, Y: actor.Y, Z: actor.Z}, point, actor.Space, radius)
-	}
-	return actor.Space == 0 && exploration.WithinRadius(exploration.Point{X: point.X, Z: point.Z}, actor, radius)
 }
 
 func epochKey(epoch uint64) string { return fmt.Sprintf("%016x", epoch) }

@@ -10,7 +10,9 @@ import (
 
 var ErrWorldOwnerOffline = errors.New("the world owner is offline")
 
-func RequireOnlineOwner(ctx context.Context, db *sql.DB, owner string) error {
+func RequireOnlineOwner(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, owner string) error {
 	online, err := presence.Online(ctx, db, owner)
 	if err == nil && !online {
 		return ErrWorldOwnerOffline

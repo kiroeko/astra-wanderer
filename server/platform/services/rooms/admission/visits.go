@@ -35,6 +35,18 @@ func ReadEnteredVisitSeatTx(ctx context.Context, tx *sql.Tx, account, character,
 	return seat, err
 }
 
+// ReadEnteredCharacterVisitTx is for a trusted group coordinator checking an
+// accepted member's current seat from another room host.
+func ReadEnteredCharacterVisitTx(ctx context.Context, tx *sql.Tx, account, character string) (WorldSeat, error) {
+	var session string
+	if err := tx.QueryRowContext(ctx, `SELECT m.session_id FROM personal_world_memberships m
+		JOIN characters c ON c.id=m.character_id WHERE c.id=$1 AND c.account_id=$2 AND m.token<>''`,
+		character, account).Scan(&session); err != nil {
+		return WorldSeat{}, err
+	}
+	return ReadEnteredVisitSeatTx(ctx, tx, account, character, session)
+}
+
 func CancelEnteredVisitSeatTx(ctx context.Context, tx *sql.Tx, seat WorldSeat, character, account, session string) (VisitDeparture, error) {
 	var departure VisitDeparture
 	err := tx.QueryRowContext(ctx, `UPDATE personal_world_memberships m SET token='',updated_at=statement_timestamp()

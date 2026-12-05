@@ -53,7 +53,7 @@ func (s RangedSkills) ValidateFighterActions(grants []uint32) error {
 }
 
 func (m Layout) ProjectileSkills() RangedSkills {
-	if m.RangedSkills != nil || m.Spatial != nil {
+	if m.RangedSkills != nil || m.Spatial != nil || m.Home {
 		return m.RangedSkills
 	}
 	return DefaultRangedSkills()

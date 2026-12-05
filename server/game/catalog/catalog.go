@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game"
@@ -228,15 +229,15 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			}
 			policy, defined := start.WorldPolicy(worldMode)
 			if layout.Home && (!defined || !policy.RecordChanges || policy.Lifetime != game.WorldPermanent) {
-				return nil, fmt.Errorf("home map %q requires a permanent saved parent world", layout.Key)
+				return nil, fmt.Errorf("home map %q requires a permanent saved world", layout.Key)
 			}
 			declaration.recordChanges = !defined || policy.RecordChanges
 			declaration.temporary = defined && policy.Lifetime == game.WorldTemporary
 			if layout.HasGroundLoot() && (layout.Home || policy.Lifetime != game.WorldPermanent) {
 				return nil, fmt.Errorf("map %q must belong to a permanent adventure world to configure ground loot", layout.Key)
 			}
-			if len(layout.BossRewards) != 0 && (!defined || policy.Lifetime != game.WorldPermanent) {
-				return nil, fmt.Errorf("map %q requires a permanent world for boss reward stations", layout.Key)
+			if len(layout.BossRewards) != 0 && (!defined || policy.Lifetime != game.WorldPermanent || !policy.RecordChanges) {
+				return nil, fmt.Errorf("map %q requires a permanent saved world for boss reward stations", layout.Key)
 			}
 			if defined && policy.Lifetime == game.WorldPermanent && layout.DungeonGuardCount() != 0 {
 				compiled := *layout
@@ -281,6 +282,8 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			mode.Options.EndWhenVacant = policy.EndsWhenVacant()
 		}
 		mode.IndependentVisitPolicy = declaration.layout != nil && declaration.layout.Home
+		mode.KeepWhileWorldOccupied = mode.PersonalWorld && !mode.TemporaryPersonalWorld &&
+			declaration.layout != nil && len(declaration.layout.BossRewards) != 0
 		mode.RequireOnlineOwnerForVisitors = mode.PersonalWorld && !declaration.temporary && !mode.IndependentVisitPolicy
 		if rule.requestRecovery != nil && rule.requestRecovery(settings) && mode.Parent == "" && !mode.Options.EndWhenVacant {
 			mode.Options.Recovery = &netcode.RoomRecovery{}
@@ -343,6 +346,7 @@ func (c *Catalog) PlayerStart() game.PlayerStart { return c.start }
 func (c *Catalog) NewService(store game.GameplayPersistence, configs game.GameplayConfigs) *game.Service {
 	service := game.NewService(store, configs, c.layouts, c.growth, c.templates, c.start)
 	service.SetActivities(c.activities)
+	service.SetEnabledHomeModes(slices.Collect(maps.Keys(c.configs)))
 	return service
 }
 

@@ -62,12 +62,18 @@ func (s *Service) visitSource(ctx context.Context, tx *sql.Tx, user identity.Ide
 	if err != nil {
 		return seat, err
 	}
-	world, err := readMainWorld(ctx, tx, seat.Owner, seat.World)
-	if postgres.IsMissing(err) || err == nil && !s.inMainWorldMap(world.Mode, seat.Mode) {
-		return seat, errVisitSource
-	}
-	if err != nil {
-		return seat, err
+	if s.enabledHomes[seat.Mode] {
+		if _, err := s.homeLandingAt(ctx, tx, seat.World, seat.Owner, seat.Mode, ""); err != nil {
+			return seat, err
+		}
+	} else {
+		world, err := readMainWorld(ctx, tx, seat.Owner, seat.World)
+		if postgres.IsMissing(err) || err == nil && !s.inMainWorldMap(world.Mode, seat.Mode) {
+			return seat, errVisitSource
+		}
+		if err != nil {
+			return seat, err
+		}
 	}
 	quests, err := readQuestCursors(ctx, tx, user.ID)
 	if err == nil {
@@ -96,11 +102,12 @@ func (s *Service) stageWorldVisitTx(ctx context.Context, tx *sql.Tx, user identi
 	if err != nil {
 		return worldVisitMove{}, err
 	}
+	origin := s.availableVisitOrigin(save)
 	if returning {
-		if save.visitOrigin == nil {
-			return worldVisitMove{}, errVisitSource
+		world = save.WorldID
+		if origin != nil {
+			world = origin.World
 		}
-		world = save.visitOrigin.World
 	}
 	previous, err := scanWorldVisitMove(tx.QueryRowContext(ctx, `SELECT `+worldVisitMoveFields+` FROM player_world_visit_moves
 		WHERE account_id=$1 AND session_id=$2 AND expires_at>statement_timestamp()`, user.ID, user.SessionID))
@@ -118,33 +125,31 @@ func (s *Service) stageWorldVisitTx(ctx context.Context, tx *sql.Tx, user identi
 	if err != nil {
 		return worldVisitMove{}, err
 	}
-	if seat.World == world || returning && seat.Owner == user.ID {
+	if seat.World == world || returning && save.visitOrigin == nil && (seat.Owner != user.ID || !s.enabledHomes[seat.Mode]) {
 		return worldVisitMove{}, errVisitSource
 	}
-	if !returning {
-		if err := admission.RequireNewVisitTx(ctx, tx, world, user.ID, user.SessionID); err != nil {
-			return worldVisitMove{}, err
-		}
-	}
-	var owner string
-	if err := tx.QueryRowContext(ctx, `SELECT owner_id FROM world_states WHERE id=$1`, world).Scan(&owner); err != nil {
+	var owner, mode string
+	if err := tx.QueryRowContext(ctx, `SELECT owner_id,mode_key FROM world_states WHERE id=$1 AND personal AND NOT temporary`, world).
+		Scan(&owner, &mode); err != nil {
 		return worldVisitMove{}, err
 	}
-	targetWorld, err := readMainWorld(ctx, tx, owner, world)
+	if returning && owner != user.ID {
+		return worldVisitMove{}, identity.ErrForbidden
+	}
+	if err := s.requireVisitTarget(ctx, tx, user, world, owner, mode); err != nil {
+		return worldVisitMove{}, err
+	}
+	target, err := s.defaultVisitLanding(ctx, tx, world, owner, mode, user, save)
 	if err != nil {
 		return worldVisitMove{}, err
 	}
-	target, err := s.safeWorldLanding(ctx, tx, targetWorld)
-	if err != nil {
-		return worldVisitMove{}, err
-	}
-	if returning {
-		clear, err := s.worldLandingClear(ctx, tx, world, save.visitOrigin.Mode, save.visitOrigin.Position)
+	if returning && origin != nil {
+		clear, err := s.worldLandingClear(ctx, tx, world, origin.Mode, origin.Position)
 		if err != nil {
 			return worldVisitMove{}, err
 		}
 		if clear {
-			target = save.visitOrigin.QuestLanding
+			target = origin.QuestLanding
 		}
 	}
 	from, _ := json.Marshal(seat)
@@ -155,6 +160,50 @@ func (s *Service) stageWorldVisitTx(ctx context.Context, tx *sql.Tx, user identi
 		source=EXCLUDED.source,target_world=EXCLUDED.target_world,target=EXCLUDED.target,own_return=EXCLUDED.own_return,
 		released=FALSE,arrived=FALSE,grant_data=NULL,next_attempt=EXCLUDED.next_attempt,expires_at=EXCLUDED.expires_at
 		RETURNING `+worldVisitMoveFields, user.ID, rand.Text(), user.SessionID, anchor, from, world, to, returning))
+}
+
+func (s *Service) availableVisitOrigin(save PlayerSave) *visitOrigin {
+	origin := save.visitOrigin
+	if origin != nil {
+		if layout := s.layouts[origin.Mode]; layout != nil && layout.Home && !s.enabledHomes[origin.Mode] {
+			return nil
+		}
+	}
+	return origin
+}
+
+func (s *Service) requireVisitTarget(ctx context.Context, tx *sql.Tx, user identity.Identity, world, owner, mode string) error {
+	if owner == user.ID {
+		return nil
+	}
+	var scope string
+	if s.enabledHomes[mode] {
+		scope = mode
+	}
+	if err := admission.RequireVisitEntryTx(ctx, tx, world, user.ID, user.SessionID, scope); err != nil {
+		return err
+	}
+	if scope == "" {
+		return admission.RequireOnlineOwner(ctx, tx, owner)
+	}
+	return nil
+}
+
+func (s *Service) defaultVisitLanding(ctx context.Context, db worldStateReader, world, owner, mode string, user identity.Identity,
+	save PlayerSave,
+) (QuestLanding, error) {
+	if s.enabledHomes[mode] {
+		character := ""
+		if owner == user.ID {
+			character = save.ProtagonistID
+		}
+		return s.homeLandingAt(ctx, db, world, owner, mode, character)
+	}
+	target, err := readMainWorld(ctx, db, owner, world)
+	if err != nil {
+		return QuestLanding{}, err
+	}
+	return s.safeWorldLanding(ctx, db, target)
 }
 
 func (s *Service) currentWorldVisit(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
@@ -190,10 +239,14 @@ func (s *Service) runVisitMove(ctx context.Context, id string) (admission.Grant,
 	if !move.released {
 		if !move.returning {
 			_, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
-				return struct{}{}, admission.RequireNewVisitTx(ctx, tx, move.world, user.ID, user.SessionID)
+				var owner string
+				if err := tx.QueryRowContext(ctx, `SELECT owner_id FROM world_states WHERE id=$1`, move.world).Scan(&owner); err != nil {
+					return struct{}{}, err
+				}
+				return struct{}{}, s.requireVisitTarget(ctx, tx, user, move.world, owner, move.target.Mode)
 			})
 			if err != nil {
-				return admission.Grant{}, err
+				return admission.Grant{}, s.finishDeniedVisit(ctx, move.id, err)
 			}
 		}
 		if err := s.DepartEnteredWorld(ctx, user, move.character, move.source); err != nil {
@@ -205,7 +258,7 @@ func (s *Service) runVisitMove(ctx context.Context, id string) (admission.Grant,
 	}
 	grant, err := s.VisitSavedWorldAt(ctx, user, move.character, move.world, move.target.Mode, move.target.Position)
 	if err != nil {
-		return admission.Grant{}, err
+		return admission.Grant{}, s.finishDeniedVisit(ctx, move.id, err)
 	}
 	raw, _ := json.Marshal(grant)
 	_, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
@@ -220,25 +273,41 @@ func (s *Service) runVisitMove(ctx context.Context, id string) (admission.Grant,
 	return grant, err
 }
 
+func (s *Service) finishDeniedVisit(ctx context.Context, id string, cause error) error {
+	if !errors.Is(cause, admission.ErrWorldOwnerOffline) && !errors.Is(cause, admission.ErrForbidden) &&
+		!errors.Is(cause, admission.ErrVisitsClosed) {
+		return cause
+	}
+	_, err := s.Store.DB().ExecContext(ctx, `DELETE FROM player_world_visit_moves WHERE id=$1 AND grant_data IS NULL`, id)
+	return errors.Join(cause, err)
+}
+
 func (s *Service) recordVisitDeparture(ctx context.Context, move worldVisitMove) error {
 	_, err := postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
-		if move.source.Owner == move.account && !move.returning {
+		var targetOwner string
+		if err := tx.QueryRowContext(ctx, `SELECT owner_id FROM world_states WHERE id=$1`, move.world).Scan(&targetOwner); err != nil {
+			return struct{}{}, err
+		}
+		if move.source.Owner == move.account && targetOwner != move.account && !move.returning {
 			save, err := readPlayerSave(ctx, tx, move.account)
 			if err != nil {
 				return struct{}{}, err
 			}
 			position := save.Position
+			if s.enabledHomes[move.source.Mode] {
+				position = mapStart(s.layouts[move.source.Mode])
+			}
 			err = tx.QueryRowContext(ctx, `SELECT x,y,z FROM personal_world_positions WHERE world_id=$1 AND mode_key=$2 AND character_id=$3`,
-				move.source.World, move.source.Mode, save.ResumeCharacterID).Scan(&position.X, &position.Y, &position.Z)
+				move.source.World, move.source.Mode, save.ProtagonistID).Scan(&position.X, &position.Y, &position.Z)
 			if err != nil && !postgres.IsMissing(err) {
 				return struct{}{}, err
 			}
 			origin, _ := json.Marshal(visitOrigin{QuestLanding: QuestLanding{Mode: move.source.Mode, Position: position}, World: move.source.World})
-			if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET visit_origin=$2::jsonb,away=TRUE WHERE account_id=$1`, move.account, origin); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET visit_origin=COALESCE(visit_origin,$2::jsonb),away=TRUE WHERE account_id=$1`, move.account, origin); err != nil {
 				return struct{}{}, err
 			}
-		} else if move.returning {
-			if err := writeVisitReturn(ctx, tx, move.account, move.world, move.target); err != nil {
+		} else if targetOwner == move.account {
+			if err := s.writeVisitReturn(ctx, tx, move.account, move.world, move.target); err != nil {
 				return struct{}{}, err
 			}
 		}
@@ -248,10 +317,15 @@ func (s *Service) recordVisitDeparture(ctx context.Context, move worldVisitMove)
 	return err
 }
 
-func writeVisitReturn(ctx context.Context, tx *sql.Tx, account, world string, target QuestLanding) error {
+func (s *Service) writeVisitReturn(ctx context.Context, tx *sql.Tx, account, world string, target QuestLanding) error {
+	if s.enabledHomes[target.Mode] {
+		landing, _ := json.Marshal(visitOrigin{World: world, QuestLanding: target})
+		_, err := tx.ExecContext(ctx, `UPDATE player_saves SET home_landing=$2::jsonb,visit_origin=NULL WHERE account_id=$1`, account, landing)
+		return err
+	}
 	landing, _ := json.Marshal(questLandingReceipt{QuestLanding: target})
 	_, err := tx.ExecContext(ctx, `UPDATE player_saves SET world_id=$2,resume_map_key=$3,away=FALSE,
-		quest_landing=$4::jsonb,visit_origin=NULL WHERE account_id=$1`, account, world, target.Mode, landing)
+		quest_landing=$4::jsonb,home_landing=NULL,visit_origin=NULL WHERE account_id=$1`, account, world, target.Mode, landing)
 	return err
 }
 
@@ -277,23 +351,22 @@ func (s *Service) chooseVisitReturn(ctx context.Context, user identity.Identity,
 		if inProgress {
 			return PlayerSave{}, errVisitMoving
 		}
-		origin := save.visitOrigin
+		origin := s.availableVisitOrigin(save)
+		if origin == nil {
+			origin = &visitOrigin{World: save.WorldID, QuestLanding: QuestLanding{Mode: save.SafeMap, Position: save.SafePosition}}
+		}
 		clear, err := s.worldLandingClear(ctx, tx, origin.World, origin.Mode, origin.Position)
 		if err != nil {
 			return PlayerSave{}, err
 		}
 		target := origin.QuestLanding
 		if !clear {
-			world, err := readMainWorld(ctx, tx, user.ID, origin.World)
-			if err != nil {
-				return PlayerSave{}, err
-			}
-			target, err = s.safeWorldLanding(ctx, tx, world)
+			target, err = s.defaultVisitLanding(ctx, tx, origin.World, user.ID, origin.Mode, user, save)
 			if err != nil {
 				return PlayerSave{}, err
 			}
 		}
-		if err := writeVisitReturn(ctx, tx, user.ID, origin.World, target); err != nil {
+		if err := s.writeVisitReturn(ctx, tx, user.ID, origin.World, target); err != nil {
 			return PlayerSave{}, err
 		}
 		return readPlayerSave(ctx, tx, user.ID)

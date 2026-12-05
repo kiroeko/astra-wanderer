@@ -28,19 +28,22 @@ import (
 )
 
 func TestPostgresDungeonPartyAdmissionAndReturn(t *testing.T) {
-	exerciseDungeonParty(t, false, false)
+	exerciseDungeonParty(t, false, false, false)
 }
 
 func TestPostgresLinkedDungeonWaitsForEligibleLateTeammate(t *testing.T) {
-	exerciseDungeonParty(t, true, false)
+	exerciseDungeonParty(t, true, false, false)
 }
 
 func TestPostgresDungeonOwnerVoluntaryRoomLeaveReturnsParty(t *testing.T) {
-	exerciseDungeonParty(t, false, true)
+	exerciseDungeonParty(t, false, true, false)
 }
 
-func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
-	t.Helper()
+func TestPostgresDungeonPartyReadyFromIndependentHome(t *testing.T) {
+	exerciseDungeonParty(t, false, false, true)
+}
+
+func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves, fromHome bool) {
 	dsn, dll := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
 	if dsn == "" || dll == "" {
 		t.Skip("requires PostgreSQL and the combined GNS and C++ bridge")
@@ -50,6 +53,12 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 	store, work, bin, config := preparePersonalRecoveryHost(t, ctx, dsn, dll, 0, false)
 	mapFile := filepath.Join(work, "dungeon-maps.json")
 	maps := dungeonFixtureMaps
+	modes := []string{"expedition", "entry-hall", "trial"}
+	if fromHome {
+		modes = append(modes, "forest-home")
+		maps = strings.TrimSuffix(maps, `]}`) + `,{"key":"forest-home","name":"Home","home":true,"capacity":4,
+		  "camp":{"x":0,"z":0},"bounds":{"min":{"x":-3000,"z":-2000},"max":{"x":3000,"z":2000}},"detection_range":1000}]}`
+	}
 	if lateEntry {
 		maps = strings.Replace(maps, `"guards":[{"x":3000,"z":0}],"guard_spawn_keys"`, `"guards":[{"x":-1100,"z":0}],"guard_spawn_keys"`, 1)
 	}
@@ -62,7 +71,7 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 	settings, err := json.Marshal(map[string]any{"format_version": 1, "database": map[string]string{"dsn": dsn},
 		"host": map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true, "dll": dll,
 			"cluster_key": rand.Text() + rand.Text(), "exploration_config": mapFile, "effect_journal_directory": filepath.Join(work, "effects")},
-		"gameplay": map[string]any{"enabled_modes": []string{"expedition", "entry-hall", "trial"},
+		"gameplay": map[string]any{"enabled_modes": modes,
 			"activities": map[string]game.ActivityRule{"trial": {Solo: true, Multiplayer: true, Players: 2, Dungeon: &game.DungeonRule{
 				Entrances: []game.DungeonEntrance{{Key: "stone-arch", Map: "entry-hall", Position: spatial.Point{X: 200}, Radius: 600}},
 				Reward: &game.DungeonReward{Delivery: game.DungeonRewardStation, Point: &game.DungeonRewardPoint{
@@ -170,7 +179,8 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 		request(http.MethodPost, portal, guest.AccessToken, "to-hall-guest", guestInput, &guestHall, http.StatusOK)
 		guestPeer, _, guestSeat = joinCampaignFixture(t, ctx, client, guestHall, nil)
 	}
-	if !lateEntry && !ownerLeaves {
+	guestHealth := combat.ReadView(netcode.ActorState{Data: controlledFixtureActor(guestSeat.Baseline).GetData()}).GetHealth()
+	if !lateEntry && !ownerLeaves && !fromHome {
 		awaitRecovery(t, ctx, func() bool {
 			var count int
 			err := store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM player_world_safe_points
@@ -204,7 +214,7 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 		request(http.MethodPost, roomGrowth, guest.AccessToken, key,
 			map[string]any{"seat_character_id": guestSave.ProtagonistID, "change": change}, nil, want)
 	}
-	if !lateEntry && !ownerLeaves {
+	if !lateEntry && !ownerLeaves && !fromHome {
 		bag, err := assets.NewRepository(store.DB(), assets.GoldCurrency)
 		if err != nil {
 			t.Fatal(err)
@@ -237,6 +247,8 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 	}
 	var disconnectOwner func()
 	var resumeOwner func()
+	var homeID string
+	var homeX, homeZ int32
 	start := func(key string) (game.DungeonParty, admission.Grant, admission.Grant) {
 		t.Helper()
 		var party game.DungeonParty
@@ -288,13 +300,81 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 		if !checkAccepted {
 			t.Fatalf("accepted member did not enter preparation: %+v", party)
 		}
+		var home admission.Grant
+		var awayHealth int32
+		if fromHome {
+			waitForEnteredVisitSeat(t, ctx, store.DB(), guestSave.ProtagonistID, guestHall.Room.ID)
+			enterHome := "/v1/player-save/world-visits/" + guest.ID + "/maps/forest-home/enter"
+			request(http.MethodPost, enterHome, guest.AccessToken, "", nil, &home, http.StatusOK)
+			homeLink, homeConn, welcome := joinCampaignFixture(t, ctx, client, home, nil)
+			waitForEnteredVisitSeat(t, ctx, store.DB(), guestSave.ProtagonistID, home.Room.ID)
+			body := controlledFixtureActor(welcome.Baseline)
+			view := combat.ReadView(netcode.ActorState{Data: body.GetData()})
+			if home.Room.ParentRoom != "" || home.Room.WorldID == guestSave.WorldID || view.GetMaxHealth() != 0 || view.GetHealth() != 0 ||
+				view.GetAwaitingFormationSwitch() || view.GetReviveAtTick() != 0 {
+				t.Fatalf("home was not independent and free of health state: %+v %v", home.Room, view)
+			}
+			// The starter beacon may heal the first adventure admission.
+			// Seed a wounded adventure save while the Home seat is active.
+			awayHealth = 137
+			if _, err := store.DB().ExecContext(ctx, `INSERT INTO player_character_vitals(character_id,health) VALUES($1,$2)
+				ON CONFLICT(character_id) DO UPDATE SET health=EXCLUDED.health`, guestSave.ProtagonistID, awayHealth); err != nil {
+				t.Fatal(err)
+			}
+			sendUDP(t, homeLink, homeConn, &wire.Packet{Body: &wire.Packet_Move{Move: &wire.Move{Epoch: welcome.Baseline.Epoch, Sequence: 1, X: 1}}})
+			waitForUDP(t, ctx, homeLink, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(p *wire.Packet) bool {
+				return controlledFixtureActor(p.GetSnapshot()).GetX() >= 200
+			})
+			sendUDP(t, homeLink, homeConn, &wire.Packet{Body: &wire.Packet_Move{Move: &wire.Move{Epoch: welcome.Baseline.Epoch, Sequence: 2}}})
+			stopped := waitForUDP(t, ctx, homeLink, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(p *wire.Packet) bool {
+				return p.GetSnapshot().GetLastMoveSequence() == 2
+			}).GetSnapshot()
+			body = controlledFixtureActor(stopped)
+			homeID, homeX, homeZ = home.Room.WorldID, body.GetX(), body.GetZ()
+			var outsiderWorld gameEntry
+			request(http.MethodPost, "/v1/player-save/continue", outsider.AccessToken, "", struct{}{}, &outsiderWorld, http.StatusOK)
+			joinCampaignFixture(t, ctx, client, outsiderWorld.Grant, nil)
+			waitForEnteredVisitSeat(t, ctx, store.DB(), outsiderSave.ProtagonistID, outsiderWorld.Grant.Room.ID)
+			visitOther := "/v1/player-save/world-visits/" + outsider.ID + "/maps/forest-home"
+			var otherHome admission.Grant
+			request(http.MethodPost, visitOther+"/enter", outsider.AccessToken, "", nil, &otherHome, http.StatusOK)
+			joinCampaignFixture(t, ctx, client, otherHome, nil)
+			waitForEnteredVisitSeat(t, ctx, store.DB(), outsiderSave.ProtagonistID, otherHome.Room.ID)
+			homeSettings := "/v1/personal-worlds/" + otherHome.Room.WorldID + "/maps/forest-home"
+			request(http.MethodPut, homeSettings+"/visit-policy", outsider.AccessToken, "", map[string]string{"policy": "anyone_request"},
+				nil, http.StatusBadRequest)
+			request(http.MethodPut, homeSettings+"/visit-policy", outsider.AccessToken, "", map[string]string{"policy": "friends_request"},
+				nil, http.StatusOK)
+			request(http.MethodPost, visitOther+"/enter", guest.AccessToken, "", nil, nil, http.StatusForbidden)
+			request(http.MethodPost, "/v1/social/friends/"+guest.ID+"/request", outsider.AccessToken, "", nil, nil, http.StatusNoContent)
+			request(http.MethodPost, "/v1/social/friends/"+outsider.ID+"/accept", guest.AccessToken, "", nil, nil, http.StatusNoContent)
+			request(http.MethodPost, visitOther, guest.AccessToken, "", nil, nil, http.StatusNoContent)
+			request(http.MethodPut, homeSettings+"/visit-requests/"+guest.ID, outsider.AccessToken, "",
+				map[string]bool{"allow": true}, nil, http.StatusNoContent)
+			request(http.MethodDelete, "/v1/sessions/current", outsider.AccessToken, "", nil, nil, http.StatusNoContent)
+			var visiting admission.Grant
+			request(http.MethodPost, visitOther+"/enter", guest.AccessToken, "", nil, &visiting, http.StatusOK)
+			joinCampaignFixture(t, ctx, client, visiting, nil)
+			waitForEnteredVisitSeat(t, ctx, store.DB(), guestSave.ProtagonistID, visiting.Room.ID)
+			if visiting.Room.WorldID != otherHome.Room.WorldID {
+				t.Fatal("Home-to-Home travel selected the host's adventure world")
+			}
+			request(http.MethodPost, "/v1/player-save/world-visits/current/return", guest.AccessToken, "", nil, &home, http.StatusOK)
+			_, _, resumed := joinCampaignFixture(t, ctx, client, home, nil)
+			waitForEnteredVisitSeat(t, ctx, store.DB(), guestSave.ProtagonistID, home.Room.ID)
+			body = controlledFixtureActor(resumed.Baseline)
+			if home.Room.WorldID != homeID || body.GetX() != homeX || body.GetZ() != homeZ {
+				t.Fatalf("the Home visit did not resume from the original position: %+v", body)
+			}
+			guestReadyPath = "/v1/rooms/" + home.Room.ID + "/dungeon-parties/" + party.ID + "/ready"
+		}
 		request(http.MethodPut, guestReadyPath, guest.AccessToken, "", map[string]any{
 			"ready": true, "character_id": guestSave.ProtagonistID,
 			"lineup": game.DungeonSelection{Slots: []game.DungeonSlot{{Character: ownerSave.ProtagonistID}}},
 		}, nil, http.StatusNotFound)
 		guestReady := map[string]any{"ready": true, "character_id": guestSave.ProtagonistID,
 			"lineup": game.DungeonSelection{Slots: []game.DungeonSlot{{Character: guestSave.ProtagonistID}}}}
-		if key == "first-visit-trial" {
+		if key == "first-visit-trial" && !fromHome {
 			for _, operation := range []string{"experience", "breakthrough", "skill", "constellation", "equipment-upgrade", "equipment-breakthrough", "equipment-refine"} {
 				changeGear("preparing-"+operation, map[string]string{"operation": operation}, http.StatusConflict)
 			}
@@ -329,13 +409,14 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 			}
 		}
 		if lateEntry {
+			initialHealth := combat.ReadView(netcode.ActorState{Data: controlledFixtureActor(welcome.Baseline).GetData()}).GetHealth()
 			waitForUDP(t, ctx, link, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message }, func(packet *wire.Packet) bool {
 				frame := packet.GetSnapshot()
 				if frame == nil || frame.Tick < welcome.Baseline.Tick+2*uint64(welcome.TicksPerSecond) {
 					return false
 				}
 				fighter := controlledFixtureActor(frame)
-				if fighter == nil || combat.ReadView(netcode.ActorState{Data: fighter.Data}).GetHealth() != 1 || fighter.MoveUnitsPerTick != 0 {
+				if fighter == nil || combat.ReadView(netcode.ActorState{Data: fighter.Data}).GetHealth() != initialHealth || fighter.MoveUnitsPerTick != 0 {
 					t.Fatal("the dungeon started while the invited teammate was still loading")
 				}
 				return true
@@ -352,6 +433,20 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 				t.Fatalf("the group transfer landed outside the entrance: %+v", location)
 			}
 		}
+		if fromHome {
+			path := "/v1/rooms/" + home.Room.ID + "/dungeon-parties/" + party.ID + "/enter"
+			var staged, retry admission.Grant
+			request(http.MethodPut, path, guest.AccessToken, "", guestInput, &staged, http.StatusOK)
+			request(http.MethodPut, path, guest.AccessToken, "", guestInput, &retry, http.StatusOK)
+			if staged.Room.ID != hall.Room.ID || retry.Ticket != staged.Ticket {
+				t.Fatalf("the prepared Home member did not receive a replayable entrance ticket: %+v", staged)
+			}
+			_, _, gathered := joinCampaignFixture(t, ctx, client, staged, nil)
+			body := controlledFixtureActor(gathered.Baseline)
+			if body.GetX() != 200 || combat.ReadView(netcode.ActorState{Data: body.GetData()}).GetHealth() != awayHealth {
+				t.Fatalf("the party gather lost the entrance or adventure health: %+v", body)
+			}
+		}
 		request(http.MethodPut, partyPath+"/enter", guest.AccessToken, "", guestInput, &b, http.StatusOK)
 		request(http.MethodPut, partyPath+"/enter", guest.AccessToken, "", guestInput, &repeated, http.StatusOK)
 		if lateEntry {
@@ -366,11 +461,50 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 			repeated.Ticket != b.Ticket || b.Ticket == "" {
 			t.Fatalf("the invited group did not receive one independent instance: %+v / %+v", a.Room, b.Room)
 		}
-		request(http.MethodPost, "/v1/rooms/"+a.Room.ID+"/reservations", outsider.AccessToken, "", outsiderInput, nil, http.StatusForbidden)
+		if !fromHome {
+			request(http.MethodPost, "/v1/rooms/"+a.Room.ID+"/reservations", outsider.AccessToken, "", outsiderInput, nil, http.StatusForbidden)
+		}
 		return party, a, b
 	}
 	party, a, b := start("first-visit-trial")
 	peer, connection, first := joinCampaignFixture(t, ctx, client, b, nil)
+	if fromHome {
+		var backA, backB, own admission.Grant
+		exit := "/v1/rooms/" + party.ActivityRoom + "/activity-exit"
+		request(http.MethodPut, exit, guest.AccessToken, "", guestInput, &backB, http.StatusOK)
+		joinCampaignFixture(t, ctx, client, backB, nil)
+		waitForEnteredVisitSeat(t, ctx, store.DB(), guestSave.ProtagonistID, backB.Room.ID)
+		request(http.MethodPut, exit, owner.AccessToken, "", ownerInput, &backA, http.StatusOK)
+		joinCampaignFixture(t, ctx, client, backA, nil)
+		waitForEnteredVisitSeat(t, ctx, store.DB(), ownerSave.ProtagonistID, backA.Room.ID)
+		request(http.MethodPost, "/v1/player-save/world-visits/current/return", guest.AccessToken, "", nil, &own, http.StatusOK)
+		_, _, backHome := joinCampaignFixture(t, ctx, client, own, nil)
+		body := controlledFixtureActor(backHome.Baseline)
+		if own.Room.WorldID != homeID || body.GetX() != homeX || body.GetZ() != homeZ {
+			t.Fatalf("the guest's original Home departure coordinates were lost: %+v", body)
+		}
+		waitForEnteredVisitSeat(t, ctx, store.DB(), guestSave.ProtagonistID, own.Room.ID)
+		var guestVisit admission.Grant
+		request(http.MethodPost, "/v1/player-save/world-visits/"+owner.ID+"/enter", guest.AccessToken, "", nil, &guestVisit, http.StatusOK)
+		joinCampaignFixture(t, ctx, client, guestVisit, nil)
+		waitForEnteredVisitSeat(t, ctx, store.DB(), guestSave.ProtagonistID, guestVisit.Room.ID)
+		request(http.MethodDelete, "/v1/sessions/current", owner.AccessToken, "", nil, nil, http.StatusNoContent)
+		awaitRecovery(t, ctx, func() bool {
+			var ended bool
+			err := store.DB().QueryRowContext(ctx, `SELECT ended_by_owner_offline AND token='' AND NOT EXISTS (
+				SELECT 1 FROM hosted_seats h WHERE h.character_id=$1) FROM personal_world_memberships WHERE character_id=$1`,
+				guestSave.ProtagonistID).Scan(&ended)
+			return err == nil && ended
+		})
+		var recovered gameEntry
+		request(http.MethodPost, "/v1/player-save/continue", guest.AccessToken, "", struct{}{}, &recovered, http.StatusOK)
+		_, _, resumed := joinCampaignFixture(t, ctx, client, recovered.Grant, nil)
+		body = controlledFixtureActor(resumed.Baseline)
+		if recovered.Grant.Room.WorldID != homeID || body.GetX() != homeX || body.GetZ() != homeZ {
+			t.Fatalf("losing the guest seat did not restore the Home origin: %+v", body)
+		}
+		return
+	}
 	request(http.MethodDelete, "/v1/social/friends/"+owner.ID, guest.AccessToken, "", nil, nil, http.StatusConflict)
 	for _, operation := range []string{"equipment", "experience", "equipment-upgrade"} {
 		request(http.MethodPost, "/v1/rooms/"+b.Room.ID+"/character-growth", guest.AccessToken, "in-dungeon-"+operation,
@@ -437,7 +571,7 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 		t.Helper()
 		actor := controlledFixtureActor(first.Baseline)
 		view := combat.ReadView(netcode.ActorState{Data: actor.GetData()})
-		if actor.GetX() != -1600 || view.GetHealth() != 137 {
+		if actor.GetX() != -1600 || view.GetHealth() != guestHealth {
 			t.Fatalf("the guest's health and dungeon spawn did not transfer: %+v", actor)
 		}
 		if view.GetAttackDamage() != 10 {
@@ -469,7 +603,7 @@ func exerciseDungeonParty(t *testing.T, lateEntry, ownerLeaves bool) {
 	}
 	_, _, welcome := joinCampaignFixture(t, ctx, client, backB, nil)
 	returned := controlledFixtureActor(welcome.Baseline)
-	if returned.GetX() != 0 || combat.ReadView(netcode.ActorState{Data: returned.GetData()}).GetHealth() != 137 {
+	if returned.GetX() != 0 || combat.ReadView(netcode.ActorState{Data: returned.GetData()}).GetHealth() != guestHealth {
 		t.Fatalf("the visitor did not return to their recorded safe point with existing health: %+v", returned)
 	}
 	request(http.MethodPut, exit, owner.AccessToken, "", ownerInput, &backA, http.StatusOK)

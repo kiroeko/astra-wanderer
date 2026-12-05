@@ -56,8 +56,18 @@ func TestPostgresSpatialSafeReturnUsesAuthorityXYZ(t *testing.T) {
 	profile = combat.PlayerProfile{}
 	restored, err = service.restorePlayerActor(ctx, room, player, []byte(`{"spawn":{"x":-15000,"z":0},"spawn_y":1500}`))
 	if err != nil || json.Unmarshal(restored, &profile) != nil || profile.Spawn == nil ||
+		(spatial.Point{X: profile.Spawn.X, Y: profile.SpawnY, Z: profile.Spawn.Z}) != safe {
+		t.Fatalf("an unchanged safe coordinate was discarded: %s (%v)", restored, err)
+	}
+	if _, err := store.DB().ExecContext(ctx, `UPDATE player_world_safe_points SET x=100000000
+		WHERE world_id=$1 AND account_id=$2`, saved.ID, player.AccountID); err != nil {
+		t.Fatal(err)
+	}
+	profile = combat.PlayerProfile{}
+	restored, err = service.restorePlayerActor(ctx, room, player, []byte(`{"spawn":{"x":-15000,"z":0},"spawn_y":1500}`))
+	if err != nil || json.Unmarshal(restored, &profile) != nil || profile.Spawn == nil ||
 		(spatial.Point{X: profile.Spawn.X, Y: profile.SpawnY, Z: profile.Spawn.Z}) != layout.Spatial.Camp {
-		t.Fatalf("a removed safe volume did not fall back to camp: %s (%v)", restored, err)
+		t.Fatalf("an out-of-bounds safe point did not fall back to camp: %s (%v)", restored, err)
 	}
 }
 

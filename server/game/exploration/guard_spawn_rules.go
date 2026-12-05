@@ -3,6 +3,8 @@ package exploration
 import (
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -33,13 +35,29 @@ func (m Layout) GuardSpawnRule(ordinal uint32) GuardSpawnRule {
 }
 
 func (m Layout) GuardRespawn(ordinal uint32) (seconds uint32, permanent bool) {
-	if m.isCriticalGuard(combat.FirstGuardActor + netcode.ActorID(ordinal-1)) {
+	actor := combat.FirstGuardActor + netcode.ActorID(ordinal-1)
+	if m.isCriticalGuard(actor) {
 		return 0, false
 	}
 	if rule := m.GuardSpawnRule(ordinal); rule.RespawnSeconds != nil {
 		return *rule.RespawnSeconds, *rule.RespawnSeconds == 0
 	}
+	if m.IsWorldBoss(actor) {
+		return 0, true
+	}
 	return m.OrdinaryGuardRespawnSeconds, false
+}
+
+const automaticBossSpawnPrefix = "boss-ordinal."
+
+func (m Layout) GuardRefreshKey(ordinal uint32) string {
+	if key := m.GuardSpawnKey(ordinal); key != "" {
+		return key
+	}
+	if ordinal != 0 && m.IsWorldBoss(combat.FirstGuardActor+netcode.ActorID(ordinal-1)) {
+		return automaticBossSpawnPrefix + strconv.FormatUint(uint64(ordinal), 10)
+	}
+	return ""
 }
 
 func (m Layout) HasGuardActivations() bool {
@@ -52,7 +70,7 @@ func (m Layout) HasGuardActivations() bool {
 }
 
 func (m Layout) TracksGuardDefeats() bool {
-	return m.OrdinaryGuardRespawnSeconds != 0 || len(m.GuardSpawns) != 0 ||
+	return m.OrdinaryGuardRespawnSeconds != 0 || len(m.GuardSpawns) != 0 || len(m.BossRewards) != 0 ||
 		slices.ContainsFunc(m.CollectionNodes, func(node CollectionNode) bool { return node.RequiresGuard != "" })
 }
 
@@ -90,6 +108,11 @@ func (m Layout) validateGuardSpawnRules() error {
 			return object.Key == rule.RequiresMechanism
 		}) {
 			return fmt.Errorf("guard %q in %q requires an unknown mechanism %q", key, m.Key, rule.RequiresMechanism)
+		}
+	}
+	for ordinal := 1; ordinal <= m.DungeonGuardCount(); ordinal++ {
+		if strings.HasPrefix(m.GuardSpawnKey(uint32(ordinal)), automaticBossSpawnPrefix) {
+			return fmt.Errorf("guard spawn prefix %q is reserved for unnamed Boss records", automaticBossSpawnPrefix)
 		}
 	}
 	return nil

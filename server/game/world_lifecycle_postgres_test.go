@@ -25,7 +25,7 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 	const island, islandHome, dream = "fixture-island", "fixture-island-home", "fixture-dream"
 	gate := exploration.WorldObject{Key: "shore-gate", QuestOnly: true, OpensDoor: &exploration.Rect{}}
 	s.layouts[island] = &exploration.Layout{Key: island, Camp: exploration.Point{X: 2000, Z: 1000}, WorldObjects: []exploration.WorldObject{gate}}
-	s.layouts[islandHome] = &exploration.Layout{Key: islandHome, Parent: island, Home: true}
+	s.layouts[islandHome] = &exploration.Layout{Key: islandHome, Home: true}
 	s.layouts[dream] = &exploration.Layout{Key: dream, WorldObjects: []exploration.WorldObject{{Key: "dream-gate"}}}
 	quest := QuestDefinition{Key: "world-scope", Name: "Dream passage", Kind: "main", RoomVariant: dream, Abandonable: true,
 		Entry: &QuestEntry{Trigger: questEnterInteract, Location: &QuestEntryLocation{Mode: initial.WorldMode,
@@ -33,9 +33,13 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 		Steps:        []QuestStep{{Key: "farewell", Text: "Farewell", Mode: dream, Scene: "dream", Dialogue: "farewell"}},
 		UnlockWorlds: []string{island}, UnlockGates: []QuestGateUnlock{{World: island, Map: island, Gate: gate.Key}}}
 	start := PlayerStart{mode: initial.WorldMode, quests: append(s.quests, quest)}
+	knownModes := make(map[string]bool, len(s.layouts))
+	for key := range s.layouts {
+		knownModes[key] = true
+	}
 	start, err := start.WithWorldPolicies(map[string]WorldPolicy{
 		island: {RecordChanges: true, Lifetime: WorldPermanent}, dream: {RecordChanges: true, Lifetime: WorldTemporary},
-	}, s.layouts, map[string]bool{initial.WorldMode: true, island: true, dream: true, "skyway": true})
+	}, s.layouts, knownModes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,6 +178,8 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	safe := worlds.PersonalPosition{X: 2100, Z: 1150}
+	homePosition := worlds.PersonalPosition{X: 620, Z: 430}
+	var homeID string
 	visit := rand.Text()
 	transact(func(tx *sql.Tx) error {
 		if err := worlds.WritePersonalPosition(ctx, tx, unlocked.ID, profile.ID, island, safe); err != nil {
@@ -190,7 +196,15 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 			VALUES ($1,$2,'shore-guard',statement_timestamp(),statement_timestamp()+interval '5 minute')`, unlocked.ID, island); err != nil {
 			return err
 		}
-		if _, err := admission.SetMapVisitPolicyTx(ctx, tx, unlocked.ID, account, islandHome, worlds.FriendsMayVisit); err != nil {
+		home, err := openHomeWorldTx(ctx, tx, account, islandHome)
+		if err != nil {
+			return err
+		}
+		homeID = home.ID
+		if err := worlds.WritePersonalPosition(ctx, tx, homeID, profile.ID, islandHome, homePosition); err != nil {
+			return err
+		}
+		if _, err := admission.SetMapVisitPolicyTx(ctx, tx, homeID, account, islandHome, worlds.FriendsMayVisit); err != nil {
 			return err
 		}
 		if _, err := admission.SetVisitPolicyTx(ctx, tx, unlocked.ID, account, worlds.FriendsMayVisit); err != nil {
@@ -199,12 +213,12 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO personal_world_memberships
 			(character_id,world_id,session_id,token,visit_map,room_id,host_id,host_incarnation,recover_until)
 			VALUES ($1,$2,'fixture-session',$3,$4,'departed-room','departed-host','one',statement_timestamp()+interval '30 seconds')`,
-			copyHero.ID, unlocked.ID, visit, islandHome); err != nil {
+			copyHero.ID, homeID, visit, islandHome); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO home_furniture(world_id,map_key,id,item_key,x,z,heading,visit_handle)
 			VALUES ($1,$2,'house-chair','chair',500,600,45,NULL), ($1,$2,'guest-chair','chair',700,600,0,$3)`,
-			unlocked.ID, islandHome, visit); err != nil {
+			homeID, islandHome, visit); err != nil {
 			return err
 		}
 		return writePlayerSave(ctx, tx, account, PlayerSave{WorldID: unlocked.ID, ProtagonistID: profile.ID, ResumeCharacterID: profile.ID, ResumeMap: island})
@@ -215,7 +229,7 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 	}
 	plan, err = start.PrepareAccountImportData(archive.GameData, []string{profile.ID})
 	if err != nil || plan.Apply == nil {
-		t.Fatalf("could not prepare an archive with two permanent worlds: %v", err)
+		t.Fatalf("could not prepare the archive with two main worlds and Home: %v", err)
 	}
 	importArchive()
 	loaded, err := readPlayerSave(ctx, store.DB(), copyAccount.ID)
@@ -232,7 +246,16 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 		t.Fatalf("restored save lost a world or its resource state: %+v (%d worlds, %d collections, %d cooldowns) %v / %v",
 			loaded, roots, collections, cooldowns, err, countErr)
 	}
-	mode, err := worlds.ReadMapVisitPolicy(ctx, store.DB(), loaded.WorldID, islandHome)
+	var copiedHome string
+	var copiedHomePosition worlds.PersonalPosition
+	if err := store.DB().QueryRowContext(ctx, `SELECT h.world_id,p.x,p.y,p.z FROM player_home_worlds h
+		JOIN world_states w ON w.id=h.world_id JOIN personal_world_positions p ON p.world_id=w.id
+		WHERE w.owner_id=$1 AND w.mode_key=$2 AND p.character_id=$3`, copyAccount.ID, islandHome, copyHero.ID).
+		Scan(&copiedHome, &copiedHomePosition.X, &copiedHomePosition.Y, &copiedHomePosition.Z); err != nil ||
+		copiedHome == homeID || copiedHome == loaded.WorldID || copiedHomePosition != homePosition {
+		t.Fatalf("restored Home lost its independent ID or position: %s %+v (%v)", copiedHome, copiedHomePosition, err)
+	}
+	mode, err := worlds.ReadMapVisitPolicy(ctx, store.DB(), copiedHome, islandHome)
 	var worldPolicy worlds.VisitPolicy
 	if err := store.DB().QueryRowContext(ctx, `SELECT visit_policy FROM world_states WHERE id=$1`, loaded.WorldID).
 		Scan(&worldPolicy); err != nil || worldPolicy != worlds.FriendsMayVisit {
@@ -241,11 +264,11 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 	var furniture int
 	copiedErr := store.DB().QueryRowContext(ctx, `SELECT count(*) FROM home_furniture WHERE world_id=$1 AND map_key=$2
 		AND id='house-chair' AND item_key='chair' AND (x,z,heading)=(500,600,45) AND visit_handle IS NULL`,
-		loaded.WorldID, islandHome).Scan(&furniture)
+		copiedHome, islandHome).Scan(&furniture)
 	if err != nil || copiedErr != nil || mode != worlds.FriendsMayVisit || furniture != 1 {
 		t.Fatalf("archive lost the home preference or owner's furniture: %s %d (%v, %v)", mode, furniture, err, copiedErr)
 	}
-	if err := store.DB().QueryRowContext(ctx, `SELECT count(*) FROM home_furniture WHERE world_id=$1`, loaded.WorldID).Scan(&furniture); err != nil || furniture != 1 {
+	if err := store.DB().QueryRowContext(ctx, `SELECT count(*) FROM home_furniture WHERE world_id=$1`, copiedHome).Scan(&furniture); err != nil || furniture != 1 {
 		t.Fatalf("the house archive copied a visitor's furniture: %d (%v)", furniture, err)
 	}
 	repository := directory.New(store.DB())
@@ -253,7 +276,7 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 		t.Helper()
 		var got sql.NullString
 		if err := store.DB().QueryRowContext(ctx, `SELECT visit_handle FROM home_furniture WHERE world_id=$1
-			AND map_key=$2 AND id='guest-chair'`, unlocked.ID, islandHome).Scan(&got); err != nil || got != want {
+			AND map_key=$2 AND id='guest-chair'`, homeID, islandHome).Scan(&got); err != nil || got != want {
 			t.Fatalf("furniture guest handle = %+v, want %+v (%v)", got, want, err)
 		}
 	}

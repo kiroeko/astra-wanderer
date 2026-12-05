@@ -147,7 +147,7 @@ int32_t copy_frame(const Arena& arena, AstraExpeditionFrame& frame, std::span<As
 } // namespace
 
 uint32_t astra_sim_abi_version() {
-    return 7;
+    return 8;
 }
 
 uint32_t astra_arena_attack_buff_type() {
@@ -384,12 +384,12 @@ int32_t astra_expedition_park_npc(void* handle, uint32_t code) {
     }
 }
 
-int32_t astra_expedition_reset_npc(void* handle, uint32_t code, int32_t x, int32_t z, uint32_t keep_awake) {
-    if (!handle || keep_awake > 1) {
+int32_t astra_expedition_reset_npc(void* handle, uint32_t code, int32_t x, int32_t z, uint32_t flags) {
+    if (!handle || flags > 3) {
         return -1;
     }
     try {
-        return static_cast<Arena*>(handle)->reset_defeated_npc(static_cast<Combatant>(code), {x, z}, keep_awake != 0) ? 0 : 1;
+        return static_cast<Arena*>(handle)->reset_npc(static_cast<Combatant>(code), {x, z}, (flags & 1U) != 0, (flags & 2U) != 0) ? 0 : 1;
     } catch (...) {
         return -1;
     }

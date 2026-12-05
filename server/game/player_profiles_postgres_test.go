@@ -99,7 +99,10 @@ func TestPostgresPublicPlayerProfileAndRenamePolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	start := PlayerStart{profiles: s.profiles}
+	start, err := (PlayerStart{profiles: s.profiles}).WithInventory(nil, s.growth)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := start.PrepareInventory(ctx, store.DB()); err != nil {
 		t.Fatal(err)
 	}

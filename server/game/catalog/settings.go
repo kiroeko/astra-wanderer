@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
@@ -108,7 +109,13 @@ func (g Settings) templates() (game.TemplateCatalog, game.GrowthRules, error) {
 
 func (g Settings) selectModes(all map[string]netcode.RoomConfig, declarations []modeDeclaration) (map[string]netcode.RoomConfig, error) {
 	if g.EnabledModes == nil {
-		return all, nil
+		selected := maps.Clone(all)
+		for _, declaration := range declarations {
+			if declaration.layout != nil && declaration.layout.Home {
+				delete(selected, declaration.key)
+			}
+		}
+		return selected, nil
 	}
 	if len(g.EnabledModes) == 0 {
 		return nil, errors.New("gameplay.enabled_modes must select at least one mode")

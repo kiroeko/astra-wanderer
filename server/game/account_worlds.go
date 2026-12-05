@@ -20,6 +20,7 @@ import (
 type accountWorldExport struct {
 	MainWorld
 	Quest          string                        `json:"quest,omitempty"`
+	Home           bool                          `json:"home,omitempty"`
 	State          json.RawMessage               `json:"state"`
 	VisitPolicy    worlds.VisitPolicy            `json:"visit_policy"`
 	MapVisits      map[string]worlds.VisitPolicy `json:"map_visits,omitempty"`
@@ -45,7 +46,7 @@ type accountCollectionState struct {
 
 func exportAccountWorlds(ctx context.Context, tx *sql.Tx, account string, rows, bytesLeft *int) ([]accountWorldExport, error) {
 	payload, err := exportGameRows(ctx, tx, account, rows, bytesLeft, `SELECT w.id AS world_id, w.mode_key AS mode,
-		COALESCE(q.quest_key,'') AS quest,w.state_data AS state,w.visit_policy,
+		COALESCE(q.quest_key,'') AS quest,home.world_id IS NOT NULL AS home,w.state_data AS state,w.visit_policy,
 		COALESCE(beacon.map_key,'') AS revival_map,COALESCE(beacon.point_key,'') AS revival_point,
 		COALESCE((SELECT json_object_agg(v.map_key,v.visit_policy) FROM personal_world_map_visits v
 			WHERE v.world_id=w.id),'{}') AS map_visits,
@@ -67,9 +68,10 @@ func exportAccountWorlds(ctx context.Context, tx *sql.Tx, account string, rows, 
 			'defeated_at',g.defeated_at,'ready_at',g.ready_at) ORDER BY g.map_key,g.spawn_key)
 			FROM exploration_guard_refreshes g WHERE g.world_id=w.id AND g.ready_at > statement_timestamp()),'[]') AS guard_refreshes
 		FROM world_states w LEFT JOIN player_main_worlds h ON h.world_id=w.id
+		LEFT JOIN player_home_worlds home ON home.world_id=w.id
 		LEFT JOIN player_world_safe_points safe ON safe.world_id=w.id AND safe.account_id=$1`+latestBeaconJoin+`
 		LEFT JOIN player_quests q ON q.world_id=w.id AND q.account_id=$1
-		WHERE w.owner_id=$1 AND w.retired_at IS NULL AND (h.world_id IS NOT NULL OR q.world_id IS NOT NULL)
+		WHERE w.owner_id=$1 AND w.retired_at IS NULL AND (h.world_id IS NOT NULL OR q.world_id IS NOT NULL OR home.world_id IS NOT NULL)
 		ORDER BY w.mode_key`)
 	if err != nil {
 		return nil, err
@@ -94,7 +96,15 @@ func validImportedWorlds(start PlayerStart, archive accountPlayerSaveExport, cha
 			return false
 		}
 		ids[world.ID], modes[world.Mode] = true, true
-		if world.Quest == "" {
+		if world.Home {
+			if !start.homes[world.Mode] || world.Quest != "" || world.SafeMap != "" || len(world.RevivalVisits) != 0 ||
+				len(world.GuardRefreshes) != 0 || world.ID == archive.WorldID {
+				return false
+			}
+		} else if world.Quest == "" {
+			if start.homes[world.Mode] {
+				return false
+			}
 			if !keys.Valid(world.SafeMap, 64) || start.mode != "" && world.Mode != start.mode && start.worldPolicies[world.Mode].Lifetime != WorldPermanent {
 				return false
 			}
@@ -114,7 +124,7 @@ func validImportedWorlds(start PlayerStart, archive accountPlayerSaveExport, cha
 			return false
 		}
 		for key, policy := range world.MapVisits {
-			if world.Quest != "" || start.homeParents[key] != world.Mode || !policy.ValidForMap() {
+			if !world.Home || key != world.Mode || !policy.ValidForMap() {
 				return false
 			}
 		}
@@ -174,7 +184,12 @@ func restoreAccountWorlds(ctx context.Context, tx *sql.Tx, account string, archi
 	for _, previous := range archive.Worlds {
 		var saved worlds.Snapshot
 		var err error
-		if previous.Quest == "" {
+		if previous.Home {
+			saved, err = openHomeWorldTx(ctx, tx, account, previous.Mode)
+			if err == nil {
+				saved, err = worlds.LockPersonalTx(ctx, tx, saved.ID)
+			}
+		} else if previous.Quest == "" {
 			saved, err = unlockMainWorld(ctx, tx, account, previous.Mode, previous.SafePosition)
 			if err == nil {
 				saved, err = worlds.LockPersonalTx(ctx, tx, saved.ID)
@@ -218,14 +233,15 @@ func restoreAccountWorlds(ctx context.Context, tx *sql.Tx, account string, archi
 }
 
 func restoreArchivedWorldProgress(ctx context.Context, tx *sql.Tx, account, world string, previous accountWorldExport, mapping map[string]string) error {
-	if previous.Quest == "" {
-		if _, err := admission.SetVisitPolicyTx(ctx, tx, world, account, previous.VisitPolicy); err != nil {
-			return err
-		}
+	if previous.Home {
 		if err := restoreMapVisitPolicies(ctx, tx, world, account, previous.MapVisits); err != nil {
 			return err
 		}
 		if err := restoreHomeFurniture(ctx, tx, world, previous.Furniture); err != nil {
+			return err
+		}
+	} else if previous.Quest == "" {
+		if _, err := admission.SetVisitPolicyTx(ctx, tx, world, account, previous.VisitPolicy); err != nil {
 			return err
 		}
 		if err := writeWorldSafePoint(ctx, tx, world, account, previous.SafeMap, previous.SafePosition); err != nil {

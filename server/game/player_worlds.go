@@ -76,7 +76,7 @@ func writeWorldSafePoint(ctx context.Context, tx *sql.Tx, world, account, mode s
 
 func (s *Service) worldLandingClear(ctx context.Context, db worldStateReader, world, mode string, point worlds.PersonalPosition) (bool, error) {
 	layout := s.layouts[mode]
-	if layout == nil || layout.Home || layout.Dungeon != nil || layout.AccidentAt(spatial.Point(point)) != "" {
+	if layout == nil || layout.Dungeon != nil || layout.AccidentAt(spatial.Point(point)) != "" {
 		return false, nil
 	}
 	if layout.Spatial != nil {

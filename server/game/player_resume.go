@@ -20,7 +20,7 @@ import (
 
 func (s *Service) hasCampaignVitals(room directory.RoomView) bool {
 	layout := s.layouts[room.Mode]
-	return layout != nil && (layout.Dungeon != nil || (layout.SpatialCampaign || layout.Spatial == nil) &&
+	return layout != nil && !layout.Home && (layout.Dungeon != nil || (layout.SpatialCampaign || layout.Spatial == nil) &&
 		(room.Personal || s.worldPolicies[room.Mode].EndsWhenVacant()))
 }
 
@@ -28,6 +28,22 @@ func (s *Service) hasCampaignVitals(room directory.RoomView) bool {
 // point survives progress in child maps, private tasks and visitor worlds.
 func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room directory.RoomView,
 	profile characters.Profile, actor netcode.ActorState, departing bool) error {
+	layout := s.layouts[room.Mode]
+	if layout != nil && layout.Home {
+		if departing || !room.Personal {
+			return nil
+		}
+		if err := admission.MarkVisitEnteredTx(ctx, tx, room.WorldID, room.ID, profile.ID, room.Mode); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE player_world_visit_moves SET arrived=TRUE WHERE account_id=$1
+			AND target_world=$2 AND NOT arrived AND grant_data->'room'->>'id'=$3`, profile.AccountID, room.WorldID, room.ID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE player_saves SET home_landing=NULL WHERE account_id=$1
+			AND home_landing->>'world'=$2`, profile.AccountID, room.WorldID)
+		return err
+	}
 	save, err := readPlayerSave(ctx, tx, profile.AccountID)
 	if postgres.IsMissing(err) {
 		return nil
@@ -52,7 +68,6 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 		save.WorldID, save.WorldMode, save.SafePosition = home.ID, home.Mode, home.SafePosition
 		save.SafeMap = home.SafeMap
 	}
-	layout := s.layouts[room.Mode]
 	permanent := room.Personal && layout != nil && !layout.Home && home.ID != "" && (room.Mode == home.Mode || layout.Parent == home.Mode)
 	ownPermanent := permanent && room.Owner == profile.AccountID
 	if permanent {
@@ -154,10 +169,10 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 		dungeonRoom = room.ID
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE player_saves SET resume_character_id=$2::varchar,away=$3,world_id=$4::varchar,
-		resume_map_key=$5::varchar,dungeon_room=$6::varchar
-		WHERE account_id=$1 AND (resume_character_id,away,world_id,resume_map_key,dungeon_room)
-			IS DISTINCT FROM ($2::varchar,$3,$4::varchar,$5::varchar,$6::varchar)`,
-		profile.AccountID, active, away, save.WorldID, resumeMap, dungeonRoom)
+		resume_map_key=$5::varchar,dungeon_room=$6::varchar,home_landing=CASE WHEN $7 THEN NULL ELSE home_landing END
+		WHERE account_id=$1 AND ((resume_character_id,away,world_id,resume_map_key,dungeon_room)
+			IS DISTINCT FROM ($2::varchar,$3,$4::varchar,$5::varchar,$6::varchar) OR ($7 AND home_landing IS NOT NULL))`,
+		profile.AccountID, active, away, save.WorldID, resumeMap, dungeonRoom, ownPermanent)
 	return err
 }
 

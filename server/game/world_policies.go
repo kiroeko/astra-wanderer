@@ -28,17 +28,20 @@ func (p WorldPolicy) EndsWhenVacant() bool { return p.Lifetime == WorldTemporary
 func (start PlayerStart) WithWorldPolicies(policies map[string]WorldPolicy, layouts map[string]*exploration.Layout,
 	knownModes map[string]bool) (PlayerStart, error) {
 	start.worldPolicies = maps.Clone(policies)
-	start.homeParents = make(map[string]string)
-	for key, layout := range layouts {
-		if layout.Home {
-			start.homeParents[key] = layout.Parent
-		}
-	}
+	start.homes = make(map[string]bool)
 	if start.worldPolicies == nil {
 		start.worldPolicies = make(map[string]WorldPolicy)
 	}
 	if _, exists := start.worldPolicies[start.mode]; !exists {
 		start.worldPolicies[start.mode] = WorldPolicy{RecordChanges: true, Lifetime: WorldPermanent}
+	}
+	for key, layout := range layouts {
+		if layout.Home {
+			start.homes[key] = true
+			if _, configured := start.worldPolicies[key]; !configured {
+				start.worldPolicies[key] = WorldPolicy{RecordChanges: true, Lifetime: WorldPermanent}
+			}
+		}
 	}
 	questWorlds := make(map[string]bool)
 	savedQuestWorlds := make(map[string]bool)
@@ -57,6 +60,9 @@ func (start PlayerStart) WithWorldPolicies(policies map[string]WorldPolicy, layo
 			return PlayerStart{}, fmt.Errorf("invalid world policy for %q", mode)
 		}
 		layout := layouts[mode]
+		if start.homes[mode] && (!policy.RecordChanges || policy.Lifetime != WorldPermanent) {
+			return PlayerStart{}, fmt.Errorf("home %q requires a permanent saved world", mode)
+		}
 		if layout != nil && layout.Parent != "" {
 			return PlayerStart{}, fmt.Errorf("map %q inherits the world policy of %q", mode, layout.Parent)
 		}

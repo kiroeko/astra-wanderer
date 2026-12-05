@@ -209,8 +209,8 @@ public:
     // A pending melee impact keeps its source and target resident until it resolves.
     [[nodiscard]] bool sleep_npc(Combatant id);
     void park_npc(Combatant id);
-    // Discard one defeated incarnation. Keep its active slot only when requested.
-    [[nodiscard]] bool reset_defeated_npc(Combatant id, Position spawn, bool keep_awake);
+    // Reset a streamed NPC. Rebuild also allows a living or absent incarnation.
+    [[nodiscard]] bool reset_npc(Combatant id, Position spawn, bool keep_awake, bool rebuild);
     [[nodiscard]] std::span<const Combatant> active_npcs() const noexcept;
     [[nodiscard]] std::size_t last_npc_steps() const noexcept;
     [[nodiscard]] std::size_t last_movement_blockers_tested() const noexcept;

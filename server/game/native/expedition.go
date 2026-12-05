@@ -80,6 +80,7 @@ type expedition struct {
 	residency                 expeditionResidency
 	projectiles               expeditionProjectiles
 	canceledCharges           []netcode.WorldEvent
+	bossEntries               []worldBossEntry
 	worldObjects              expeditionWorldObjects
 	beaconUnlocks             map[string]time.Time
 }
@@ -300,6 +301,9 @@ func (e *expedition) changeSeat(change netcode.SeatChange) error {
 	e.projectileDamageBonuses[seat] = admission.ProjectileDamageBonus
 	e.elements[seat] = admission.Element
 	e.fighters[seat] = fighterView{}
+	if admission.WorldBossEntry != combat.KeepWorldBosses {
+		e.bossEntries = append(e.bossEntries, worldBossEntry{change.Actor, admission.WorldBossEntry})
+	}
 	return nil
 }
 
@@ -316,6 +320,7 @@ func (e *expedition) spawn(seat int, profile nativePlayerProfile) error {
 
 func (e *expedition) Step(input netcode.TickInput, history netcode.History) (netcode.Frame, error) {
 	e.tick = input.Tick
+	e.bossEntries = e.bossEntries[:0]
 	if len(input.InitialWorldData) != 0 {
 		if err := e.initializeExpeditionStart(input.InitialWorldData); err != nil {
 			return netcode.Frame{}, err
@@ -359,6 +364,10 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 		if err := e.changeSeat(change); err != nil {
 			return netcode.Frame{}, err
 		}
+	}
+	bossResets, err := e.applyBossEntry(input.Players)
+	if err != nil {
+		return netcode.Frame{}, err
 	}
 	if err := e.prepareEncounters(input.Players); err != nil {
 		return netcode.Frame{}, err
@@ -454,6 +463,9 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 	}
 	frame.CommandDeferredUntil = deferred
 	frame.SignalResults = signals
+	if len(bossResets) != 0 {
+		frame.Events = append(bossResetEvents(nil, bossResets), frame.Events...)
+	}
 	frame.RegionChanges = append(regional, projectileRecords...)
 	frame.Events = append(frame.Events, projectileEvents...)
 	frame.Events = append(frame.Events, canceled...)
@@ -586,6 +598,9 @@ func (e *expedition) frameActors() []netcode.ActorState {
 			}
 			fighter := fighterState(id, e.fighters[seat], e.revisions[seat], 0, e.tick, view)
 			fighter.MoveUnitsPerTick = int32(int64(fighter.MoveUnitsPerTick) * int64(e.planarChargeMovement(seat)) / 100)
+			if e.layout.Home {
+				fighter.Data, fighter.Statuses = nil, nil
+			}
 			actors = append(actors, fighter)
 		}
 	}

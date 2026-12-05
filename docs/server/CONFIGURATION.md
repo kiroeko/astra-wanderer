@@ -229,10 +229,10 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 | 启动字段 | 运行效果 |
 | --- | --- |
-| `gameplay.enabled_modes` | 本节点可以承载的玩法键列表。例如 `["arena","farm"]` 仅开放演练和农场。省略列表时启用全部内置玩法及当前地图目录的所有地图。显式列表至少一个键，每个键应存在且唯一。 |
+| `gameplay.enabled_modes` | 本节点可以承载的玩法键列表。例如 `["arena","farm"]` 仅开放演练和农场。省略列表时启用内置玩法和当前地图目录中的非家园地图。显式列表至少一个键，每个键应存在且唯一。 |
 | `gameplay.prefer_filled_rooms` | 快速加入公开房时优先填充的玩法键数组，例如 `["expedition"]`。仅接受已启用的顶层玩法。默认空数组。`check-config` 为每个玩法显示生效值。 |
 | `host.exploration_config` | 探索地图目录文件的路径。省略时读取随程序编入的地图。启用的室内地图需要同时启用父地图，启用的传送门需要同时启用目的地。 [默认地图目录](../../server/game/exploration/layouts.json) · [地形层和预热配置](../network/WORLD_RESIDENCY.md#作者配置与预算) |
-| 探索地图 `home` | 设为 `true` 时该地图使用独立的家园来访和编辑权限。父地图使用可持久化的永久世界，家园可通过存档菜单进入。显式配置 `gameplay.enabled_modes` 时，把家园和父地图一起启用。 [家园准入](PLAYER_WORLDS.md#家园准入) |
+| 探索地图 `home` | 设为 `true` 时该地图作为根场景创建独立的持久家园，使用专门的来访和编辑权限。配置中省略父地图、敌人和战斗功能。后续开放时将地图键显式加入 `gameplay.enabled_modes`。 [家园准入](PLAYER_WORLDS.md#家园准入) |
 | 家园地图 `furnishing` | `capacity` 定义最多同时摆放的数量，`items` 列出允许摆放的背包物品键 `item` 和显示名 `name`。林地家园默认可摆放 128 件。家具仍走正常的物品发放渠道。 [家园家具](PLAYER_WORLDS.md#家园家具) |
 | `gameplay.character_templates` | 角色模板列表。每项含创角存档、星级、类型、固定武器外观、逐级属性、突破、技能与好感解锁。至少保留一个可直接创建的模板。带 `unlock_cost` 的模板可以花费指定道具获得。[角色模板](CHARACTER_GROWTH.md#作者配置) |
 | `gameplay.growth` | 配置角色、光锥、圣物费用、突破门槛、经验材料类别与面额、装备、套装、重复获得和好感经验。省略时加载服务端样例配置。[作者配置](CHARACTER_GROWTH.md#作者配置) |

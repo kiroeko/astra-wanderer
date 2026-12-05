@@ -69,6 +69,9 @@ func SpatialExpeditionEventBudget(seats, actors int, layout *exploration.Layout)
 	if layout.Dungeon != nil {
 		events++
 	}
+	if len(layout.BossRewards) != 0 {
+		events++
+	}
 	return events
 }
 

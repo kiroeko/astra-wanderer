@@ -78,7 +78,9 @@ func chooseLivingFighter(formation *combat.FormationAdmission) {
 // Campaign rooms reserve the protagonist as the stable principal. Character
 // control is represented inside the simulation and survives a change of body.
 func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.RoomView, anchor characters.Profile, raw []byte, matchBatch string, prepared json.RawMessage) ([]byte, error) {
-	if !s.hasCampaignVitals(room) {
+	layout := s.layouts[room.Mode]
+	home := room.Personal && layout != nil && layout.Home
+	if !home && !s.hasCampaignVitals(room) {
 		return raw, nil
 	}
 	// Read the formation, character saves and equipment in the same snapshot.
@@ -97,6 +99,9 @@ func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.
 	var profile combat.PlayerProfile
 	if err := json.Unmarshal(raw, &profile); err != nil {
 		return nil, err
+	}
+	if home {
+		profile.Campaign = true
 	}
 	if activity, found := s.activity(room.Mode); found && activity.Dungeon != nil {
 		switch {
@@ -117,8 +122,16 @@ func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.
 	if err != nil {
 		return nil, err
 	}
-	if room.Personal && !s.layouts[room.Mode].Home {
+	if room.Personal && !home {
 		profile.CampaignPrincipal = anchor.ID
+		root := layout.Key
+		if layout.Parent != "" {
+			root = layout.Parent
+		}
+		policy := s.worldPolicies[root]
+		if room.Owner == anchor.AccountID && len(layout.BossRewards) != 0 && policy.Lifetime == WorldPermanent && policy.RecordChanges {
+			profile.WorldBossEntry = combat.ResetWorldBossesOnEntry
+		}
 	}
 	active := save.ResumeCharacterID
 	if !slices.Contains(selected.Characters, active) {
@@ -136,7 +149,9 @@ func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.
 	if err != nil {
 		return nil, err
 	}
-	if _, questDungeon := s.questDungeon(room.Mode); questDungeon {
+	if home {
+		maximizeFormation(&profile, &formation)
+	} else if _, questDungeon := s.questDungeon(room.Mode); questDungeon {
 		camp := s.layouts[room.Mode].DungeonSpawn()
 		profile.Spawn, profile.SpawnY = &combat.SpawnPosition{X: camp.X, Z: camp.Z}, camp.Y
 		profile.Health = nil

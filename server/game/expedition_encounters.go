@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -51,7 +52,7 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 			return postgres.ErrConflict
 		}
 		if !slices.ContainsFunc(batch.Events, func(event netcode.WorldEvent) bool {
-			return event.Kind == kind || event.Kind == combat.BeaconEnteredEvent || layout.Dungeon != nil &&
+			return event.Kind == kind || event.Kind == combat.BeaconEnteredEvent || event.Kind == combat.WorldBossResetEvent || layout.Dungeon != nil &&
 				(event.Kind == combat.DungeonClearedEvent || event.Kind == combat.DungeonReturningEvent)
 		}) {
 			return nil
@@ -62,7 +63,36 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 		var refreshes []guardRefresh
 		var beacons []combat.BeaconVisit
 		var dungeon *questDungeonOutcome
+		refreshFor := func(ordinal uint32, reset bool) {
+			if spawn := layout.GuardRefreshKey(ordinal); spawn != "" {
+				when := batch.OccurredAt.UTC()
+				refresh := guardRefresh{Map: layout.Key, Spawn: spawn, DefeatedAt: when, Reset: reset}
+				if seconds, _ := layout.GuardRespawn(ordinal); reset {
+					refresh.ReadyAt = when
+				} else if seconds != 0 {
+					refresh.ReadyAt = when.Add(time.Duration(seconds) * time.Second)
+				}
+				if i := slices.IndexFunc(refreshes, func(old guardRefresh) bool { return old.Spawn == spawn }); i >= 0 {
+					refreshes[i] = refresh
+				} else {
+					refreshes = append(refreshes, refresh)
+				}
+			}
+		}
 		for i, event := range batch.Events {
+			if event.Kind == combat.WorldBossResetEvent {
+				if !persistRefreshes || len(event.ServerData) == 0 || len(event.ServerData)%4 != 0 || len(event.ServerData)/4 > len(layout.BossRewards) {
+					return postgres.ErrInvalid
+				}
+				for offset := 0; offset < len(event.ServerData); offset += 4 {
+					ordinal := binary.LittleEndian.Uint32(event.ServerData[offset:])
+					if ordinal == 0 || !layout.IsWorldBoss(firstGuard+netcode.ActorID(ordinal-1)) {
+						return postgres.ErrInvalid
+					}
+					refreshFor(ordinal, true)
+				}
+				continue
+			}
 			if layout.Dungeon != nil && event.Kind == combat.DungeonClearedEvent {
 				recipients, err := dungeonClearRecipients(event, batch.Members)
 				if err != nil {
@@ -92,15 +122,7 @@ func PersonalExpeditionResults(source directory.PersonalResultSource, submit fun
 			if event.Kind != kind || !isCritical {
 				normalBatch.Events = append(normalBatch.Events, event)
 				if persistRefreshes && event.Kind == kind && event.Target >= firstGuard {
-					ordinal := uint32(event.Target-firstGuard) + 1
-					if spawn := layout.GuardSpawnKey(ordinal); spawn != "" {
-						defeat := batch.OccurredAt.UTC()
-						refresh := guardRefresh{Map: layout.Key, Spawn: spawn, DefeatedAt: defeat}
-						if seconds, _ := layout.GuardRespawn(ordinal); seconds != 0 {
-							refresh.ReadyAt = defeat.Add(time.Duration(seconds) * time.Second)
-						}
-						refreshes = append(refreshes, refresh)
-					}
+					refreshFor(uint32(event.Target-firstGuard)+1, false)
 				}
 				continue
 			}

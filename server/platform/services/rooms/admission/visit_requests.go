@@ -160,16 +160,30 @@ func ApprovedVisitSessionTx(ctx context.Context, tx *sql.Tx, world, applicant st
 }
 
 func RequireNewVisitTx(ctx context.Context, tx *sql.Tx, world, applicant, session string) error {
+	return RequireVisitEntryTx(ctx, tx, world, applicant, session, "")
+}
+
+// RequireVisitEntryTx verifies a fresh visit before the application releases
+// the source seat. Admission consumes the same scoped approval on entry.
+func RequireVisitEntryTx(ctx context.Context, tx *sql.Tx, world, applicant, session, scope string) error {
 	var owner string
 	var open, approved bool
 	var policy worlds.VisitPolicy
 	err := tx.QueryRowContext(ctx, `SELECT w.owner_id,w.visits_open,w.visit_policy,EXISTS (
 		SELECT 1 FROM personal_world_visit_requests q WHERE q.world_id=w.id AND q.account_id=$2
-		AND q.map_key='' AND q.applicant_session=$3 AND q.approved_until>statement_timestamp())
+		AND q.map_key=$4 AND (q.applicant_session=$3 OR $4<>'' AND q.applicant_session IS NULL)
+		AND q.approved_until>statement_timestamp())
 		FROM world_states w WHERE w.id=$1 AND w.personal AND NOT w.temporary AND w.retired_at IS NULL FOR SHARE OF w`,
-		world, applicant, session).Scan(&owner, &open, &policy, &approved)
+		world, applicant, session, scope).Scan(&owner, &open, &policy, &approved)
 	if err != nil {
 		return err
+	}
+	if scope != "" {
+		policy, err = worlds.ReadMapVisitPolicy(ctx, tx, world, scope)
+		if err != nil {
+			return err
+		}
+		open = policy != worlds.VisitsClosed
 	}
 	if !open {
 		return ErrVisitsClosed
@@ -181,6 +195,28 @@ func RequireNewVisitTx(ctx context.Context, tx *sql.Tx, world, applicant, sessio
 		return ErrForbidden
 	}
 	return nil
+}
+
+// AuthorizeConfirmedVisitTx records the host's approval after the gameplay
+// coordinator has verified an accepted invitation. Current policy still applies.
+func AuthorizeConfirmedVisitTx(ctx context.Context, tx *sql.Tx, world, owner, account, session string) error {
+	var policy worlds.VisitPolicy
+	var open bool
+	if err := tx.QueryRowContext(ctx, `SELECT visits_open,visit_policy FROM world_states
+		WHERE id=$1 AND owner_id=$2 AND personal AND NOT temporary FOR SHARE`, world, owner).Scan(&open, &policy); err != nil {
+		return err
+	}
+	if !open {
+		return ErrVisitsClosed
+	}
+	if err := RequireEligibleVisitor(ctx, tx, owner, account, policy); err != nil || policy == worlds.FriendsMayVisit {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO personal_world_visit_requests(world_id,account_id,map_key,applicant_session,approved_until)
+		VALUES($1,$2,'',$3,statement_timestamp()+interval '90 seconds')
+		ON CONFLICT(world_id,account_id,map_key) DO UPDATE SET applicant_session=EXCLUDED.applicant_session,
+		approved_until=EXCLUDED.approved_until`, world, account, session)
+	return err
 }
 
 // RequireEligibleVisitor is shared by requesting, approving and redeeming a visit.
@@ -216,8 +252,8 @@ func CancelVisitRequest(ctx context.Context, db *sql.DB, world, account, mapKey 
 	return err
 }
 
-// SetVisitPolicyTx ends current visits that the new preference disallows and
-// removes their unused authorizations in the same transaction.
+// SetVisitPolicyTx updates fresh admission and clears unused authorizations
+// that the new preference disallows. Entered seats retain their current visit.
 func SetVisitPolicyTx(ctx context.Context, tx *sql.Tx, world, owner string, policy worlds.VisitPolicy) ([]VisitDeparture, error) {
 	previous, err := worlds.SetVisitPolicyTx(ctx, tx, world, owner, policy)
 	if err != nil || previous == policy {
@@ -244,7 +280,7 @@ func SetVisitPolicyTx(ctx context.Context, tx *sql.Tx, world, owner string, poli
 func cancelDirectVisitsTx(ctx context.Context, tx *sql.Tx, world, owner, mapKey string) ([]VisitDeparture, error) {
 	rows, err := tx.QueryContext(ctx, `UPDATE personal_world_memberships m SET token='',updated_at=statement_timestamp()
 		FROM characters c WHERE m.world_id=$1 AND m.visit_map=$2 AND c.id=m.character_id AND c.account_id<>$3
-		AND m.direct_visit AND m.token<>'' AND (m.visit_map<>'' OR m.entered_at IS NULL)
+		AND m.direct_visit AND m.token<>'' AND m.entered_at IS NULL
 		RETURNING m.room_id,m.character_id,c.account_id`, world, mapKey, owner)
 	if err != nil {
 		return nil, err

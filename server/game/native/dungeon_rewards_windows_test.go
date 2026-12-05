@@ -329,6 +329,9 @@ func TestPostgresDungeonRewardsUseCompletionRoster(t *testing.T) {
 				var match matchmaking.Status
 				awaitRecovery(t, ctx, func() bool {
 					fixture.call(t, http.MethodGet, "/v1/matchmaking/current", pilot.session.AccessToken, nil, &match, http.StatusOK)
+					if match.State == "failed" {
+						t.Fatalf("confirmed %s could not allocate a run: %s", mode, match.Failure)
+					}
 					return match.Grant != nil
 				})
 				return *match.Grant

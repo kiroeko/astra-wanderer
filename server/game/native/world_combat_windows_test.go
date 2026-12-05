@@ -177,6 +177,30 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 	}
 	owner := join(entry.Grant)
 	assertStrength(owner.welcome.Baseline, ArenaNPC, 50, 8, 0)
+	readSnapshot := func(link *fighterLink, until func(*wire.Snapshot) bool) *wire.Snapshot {
+		t.Helper()
+		step, stop := context.WithTimeout(ctx, 5*time.Second)
+		defer stop()
+		return waitForUDP(t, step, link.endpoint, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message },
+			func(packet *wire.Packet) bool { return packet.GetSnapshot() != nil && until(packet.GetSnapshot()) }).GetSnapshot()
+	}
+	// Leave the hidden starting beacon so the first guard can acquire the solo owner.
+	locked := readSnapshot(owner, func(snapshot *wire.Snapshot) bool {
+		fighter := controlledFixtureActor(snapshot)
+		if fighter == nil {
+			return false
+		}
+		var direction int32
+		if fighter.X < 240 {
+			direction = 1
+		}
+		owner.move++
+		sendUDP(t, owner.endpoint, owner.conn, &wire.Packet{Body: &wire.Packet_Move{Move: &wire.Move{
+			Epoch: snapshot.Epoch, Sequence: owner.move, X: direction,
+		}}})
+		return direction == 0 && guardView(snapshot, ArenaNPC).GetAttackReadyTick() > 0
+	})
+	assertStrength(locked, ArenaNPC, 50, 8, 0)
 	second, _ := startProductionRecoveryHost(t, ctx, executable, config, work, rand.Text())
 	visitor, visitorCharacter := createPlayer(second)
 	giveFixtureVisitAccess(t, ctx, store, progression.ExperienceThresholds[4], player.ID, visitor.ID)
@@ -226,13 +250,6 @@ func TestPostgresWorldCombatLocksRankAndPartyPerEncounter(t *testing.T) {
 	launchGuest()
 	call(second, enter, visitor.AccessToken, struct{}{}, &guestGrant, http.StatusOK)
 	guest = join(guestGrant)
-	readSnapshot := func(link *fighterLink, until func(*wire.Snapshot) bool) *wire.Snapshot {
-		t.Helper()
-		step, stop := context.WithTimeout(ctx, 5*time.Second)
-		defer stop()
-		return waitForUDP(t, step, link.endpoint, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message },
-			func(packet *wire.Packet) bool { return packet.GetSnapshot() != nil && until(packet.GetSnapshot()) }).GetSnapshot()
-	}
 	moveUntil := func(link *fighterLink, id netcode.ActorID, maximum int32) *wire.Snapshot {
 		t.Helper()
 		return readSnapshot(link, func(snapshot *wire.Snapshot) bool {

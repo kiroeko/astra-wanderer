@@ -7,8 +7,8 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
@@ -251,8 +251,7 @@ func reclaimHomeFurniture(ctx context.Context, tx *sql.Tx, world worlds.Snapshot
 
 func checkFurnitureReach(world worlds.Snapshot, layout *exploration.Layout, member RoomObservation, position exploration.Point) error {
 	actor := member.Actor
-	if !member.HasActor || actor.Space != 0 || combat.ReadView(actor).GetHealth() <= 0 ||
-		!exploration.WithinRadius(position, actor, furnitureInteractionRange) {
+	if !member.HasActor || !layout.CanInteractAt(actor, spatial.Point{X: position.X, Z: position.Z}, furnitureInteractionRange) {
 		return errInteractionOutOfRange
 	}
 	catalog, err := layout.CollisionCatalog()

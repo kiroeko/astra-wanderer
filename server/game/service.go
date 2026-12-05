@@ -110,6 +110,7 @@ type Service struct {
 	profiles           ProfileRules
 	shop               []ShopOffer
 	worldPolicies      map[string]WorldPolicy
+	enabledHomes       map[string]bool
 	questHost          string
 	startingWorld      string
 	activities         []Activity

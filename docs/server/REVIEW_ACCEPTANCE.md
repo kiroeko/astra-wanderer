@@ -102,7 +102,7 @@
 | [来访申请的审批时限与数量](../requirements/REVIEW.md#来访申请的审批时限与数量) | 已修正。真实 PostgreSQL `TestPostgresWorldVisitUnlockAndApprovalWindow` 验证双请求竞争、重复请求使用原截止时间、迟到审批拒绝与超时后释放申请名额。提示归客户端。 |
 | [来访的传送与入场落点](../requirements/REVIEW.md#来访的传送与入场落点) | 服务端已修正。双宿主 `TestPostgresWorldVisitApprovalMovesAcrossHostsAndPreservesOrigin` 验证批准后由服务端签发落到房主副地图安全点的座位，再通过实时入场。客户端接收通知和展示过图。 |
 | [来访档位变更时的在场访客](../requirements/REVIEW.md#来访档位变更时的在场访客) | 已修正。双宿主 `TestPostgresDungeonPartyAdmissionAndReturn` 核对关闭来访挡住新申请人，已入场访客仍可重连原席。 |
-| [房主短时断网时的访客](../requirements/REVIEW.md#房主短时断网时的访客) | 已修正。双宿主 `TestPostgresWorldVisitApprovalMovesAcrossHostsAndPreservesOrigin` 核对 HTTP 在线状态已过期时仍可在房主重连期限内留场，房主逾期后收回客席并从原出发点恢复。 |
+| [房主短时断网时的访客](../requirements/REVIEW.md#房主短时断网时的访客) | 已修正。双宿主 `TestPostgresWorldVisitApprovalMovesAcrossHostsAndPreservesOrigin` 核对 HTTP 在线状态已过期时仍可在房主重连期限内留场，房主逾期后收回客席并从原出发点恢复。`TestPostgresProductionWorldLifecycles/owner_presence_expires` 核对拒绝新来访时保留玩家原席。 |
 
 ### 世界探索与奖励
 
@@ -114,7 +114,7 @@
 | [主世界普通怪掉落与 Boss 领奖资格](../requirements/REVIEW.md#主世界普通怪掉落与-boss-领奖资格) | 已修正。真实 PostgreSQL 和双宿主 GNS `TestPostgresWorldCombatLocksRankAndPartyPerEncounter` 验证不同地图中的短线保留席仍分到地面素材，另一地图的玩家拥有 Boss 资格，返回原地图可领取两类奖励，后来访客领不到旧奖励。 |
 | [地图重开后的地面掉落与 Boss 领奖](../requirements/REVIEW.md#地图重开后的地面掉落与-boss-领奖) | 已修正。真实 PostgreSQL `TestPostgresGroundDropsReopenWithWorldAndMap` 与 `TestPostgresWorldBossLocksRosterAndRedeemsAtomically` 用不同房间和 epoch 在原地图领取，验证坐标和原期限保留、过期清除与已领回执重试。 |
 | [地面拾取与 Boss 领奖的服务端校验](../requirements/REVIEW.md#地面拾取与-boss-领奖的服务端校验) | 已修正。真实 GNS `TestPostgresWorldCombatLocksRankAndPartyPerEncounter` 在远离原点的情况下通过 HTTP 领取自己的两类奖励，拒绝他人掉落、错误地图和迟到者。PostgreSQL 回归核对背包不足不入账也不寄信、Boss 体力和奖励只结算一次。交互范围归客户端。 |
-| [房主与访客重进时的大世界 Boss 状态](../requirements/REVIEW.md#房主与访客重进时的大世界-boss-状态) | 待核对。 |
+| [房主与访客重进时的大世界 Boss 状态](../requirements/REVIEW.md#房主与访客重进时的大世界-boss-状态) | 已修正。真实 PostgreSQL 与 GNS `TestPostgresWorldBossReentryUsesOwnerAndNearbyAllies` 核对访客重进保留受伤 Boss、房主传送返回时按附近存活队友判定是否刷新、房主重新登录后刷新断线时的主地图或附属地图 Boss。原奖励兑换点与资格保留。 |
 
 ### 任务
 
@@ -173,7 +173,7 @@
 
 | 子单元 | 验收状态与证据 |
 | --- | --- |
-| [家园的世界归属](../requirements/REVIEW.md#家园的世界归属) | 待核对。 |
-| [家园来访的场景和回程](../requirements/REVIEW.md#家园来访的场景和回程) | 待核对。 |
-| [家园的血量与阵亡](../requirements/REVIEW.md#家园的血量与阵亡) | 待核对。 |
-| [家园中的秘境准备](../requirements/REVIEW.md#家园中的秘境准备) | 待核对。 |
+| [家园的世界归属](../requirements/REVIEW.md#家园的世界归属) | 已修正。`TestCatalogHomeRequiresExplicitEnablement` 核对首版关闭、显式启用后独立挂载。真实 PostgreSQL `TestPostgresPersistentWorldScopesRoundTrip` 核对家园独立 ID、家具、来访档位和角色坐标归档。 |
+| [家园来访的场景和回程](../requirements/REVIEW.md#家园来访的场景和回程) | 已修正。双宿主 `TestPostgresDungeonPartyReadyFromIndependentHome` 核对主世界与家园互通、非好友拒绝、获批后离线房主的家园可来访，以及主动结束来访或原席失效后返回最初的家园坐标。`TestPostgresProductionWorldLifecycles/home_visits` 核对改档后原访客可重连、解除好友后收回席位。 |
+| [家园的血量与阵亡](../requirements/REVIEW.md#家园的血量与阵亡) | 已修正。`TestPostgresDungeonPartyReadyFromIndependentHome` 核对家园 GNS 快照无血量和复活状态，离开家园后按持久冒险血量入场。地图加载拒绝家园敌人和战斗配置。`TestPostgresProductionWorldLifecycles` 核对开箱、机关和家具操作。血量显示归客户端。 |
+| [家园中的秘境准备](../requirements/REVIEW.md#家园中的秘境准备) | 已修正。双宿主 `TestPostgresDungeonPartyReadyFromIndependentHome` 核对已接受邀请者从家园准备、入口集合票可重试，随后进入同一场秘境。出秘境后通过来访回程恢复原家园位置。准备界面归客户端。 |

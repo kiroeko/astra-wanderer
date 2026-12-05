@@ -15,6 +15,10 @@ CREATE TABLE player_world_safe_points (
 );
 CREATE INDEX player_world_safe_points_account ON player_world_safe_points (account_id);
 
+CREATE TABLE player_home_worlds (
+    world_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES world_states(id) ON DELETE CASCADE
+);
+
 CREATE TABLE player_saves (
     account_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
     protagonist_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
@@ -31,6 +35,7 @@ CREATE TABLE player_saves (
     dungeon_room VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
     quest_landing JSONB CHECK (quest_landing IS NULL OR jsonb_typeof(quest_landing)='object'),
     visit_origin JSONB CHECK (visit_origin IS NULL OR jsonb_typeof(visit_origin)='object'),
+    home_landing JSONB CHECK (home_landing IS NULL OR jsonb_typeof(home_landing)='object'),
     quest_revision BIGINT NOT NULL DEFAULT 0 CHECK (quest_revision >= 0),
     formation_revision BIGINT NOT NULL DEFAULT 0 CHECK (formation_revision >= 0),
     CHECK (world_level<=unlocked_world_level AND world_level>=unlocked_world_level-1)
@@ -45,7 +50,7 @@ CREATE TABLE player_world_visit_moves (
     session_id VARCHAR(64) COLLATE "C" NOT NULL,
     character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
     source JSONB NOT NULL CHECK (jsonb_typeof(source)='object'),
-    target_world VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_main_worlds(world_id) ON DELETE CASCADE,
+    target_world VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
     target JSONB NOT NULL CHECK (jsonb_typeof(target)='object'),
     own_return BOOLEAN NOT NULL DEFAULT FALSE,
     released BOOLEAN NOT NULL DEFAULT FALSE,
@@ -488,7 +493,7 @@ CREATE TABLE exploration_guard_refreshes (
     map_key VARCHAR(64) COLLATE "C" NOT NULL,
     spawn_key VARCHAR(64) COLLATE "C" NOT NULL,
     defeated_at TIMESTAMPTZ(6) NOT NULL,
-    ready_at TIMESTAMPTZ(6) CHECK (ready_at > defeated_at),
+    ready_at TIMESTAMPTZ(6) CHECK (ready_at >= defeated_at),
     PRIMARY KEY (world_id,map_key,spawn_key)
 );
 

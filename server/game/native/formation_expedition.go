@@ -154,9 +154,13 @@ func (w *formationExpedition) stageSeats(input netcode.TickInput, translated *ne
 		}
 		body := form.Fighters[form.Active]
 		body.Profile.Passage = profile.Passage
+		if profile.WorldBossEntry != combat.KeepWorldBosses {
+			body.Profile.WorldBossEntry, body.Profile.CampaignPrincipal = profile.WorldBossEntry, profile.CampaignPrincipal
+		}
 		if err := w.joinBody(translated, body, profile.Spawn, form.Activity); err != nil {
 			return err
 		}
+		body.Profile.WorldBossEntry, body.Profile.CampaignPrincipal = combat.KeepWorldBosses, ""
 		w.forms[change.Actor] = form
 	}
 	return nil
@@ -431,8 +435,10 @@ func (w *formationExpedition) projectFormation(frame *netcode.Frame) {
 					view.ReviveAtTick, view.RecoveryAccident = uint64(form.Revival.Due), form.Revival.Accident
 				}
 				*actor = combat.WithView(*actor, view)
-				progress.Health[id] = view.Health
-			} else if fighter.Profile.Health != nil {
+				if !w.layout.Home {
+					progress.Health[id] = view.Health
+				}
+			} else if !w.layout.Home && fighter.Profile.Health != nil {
 				progress.Health[id] = *fighter.Profile.Health
 			}
 		}
@@ -441,7 +447,7 @@ func (w *formationExpedition) projectFormation(frame *netcode.Frame) {
 			progress.Threatened, progress.BossEncounter = w.explorationThreat(seat, *actor)
 			progress.ReviveReady = form.Revival.ready(w.tick)
 			progress.Accident = form.Revival.Accident
-			if progress.Health[form.Active] == 0 && !progress.AllDefeated() {
+			if health, known := progress.Health[form.Active]; known && health == 0 && !progress.AllDefeated() {
 				view := combat.ReadView(*actor)
 				view.AwaitingFormationSwitch = true
 				*actor = combat.WithView(*actor, view)

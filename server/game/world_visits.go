@@ -39,12 +39,12 @@ func (s *Service) requestPlayerWorld(w http.ResponseWriter, r *http.Request, use
 		if err != nil {
 			return struct{}{}, err
 		}
-		if mapKey == "" {
-			if s.DepartEnteredWorld != nil {
-				if _, err := s.visitSource(ctx, tx, user, character); err != nil {
-					return struct{}{}, err
-				}
+		if s.DepartEnteredWorld != nil {
+			if _, err := s.visitSource(ctx, tx, user, character); err != nil {
+				return struct{}{}, err
 			}
+		}
+		if mapKey == "" {
 			return struct{}{}, admission.RequestTimedVisitTx(ctx, tx, world, user.ID, user.SessionID)
 		}
 		return struct{}{}, admission.RequestVisitTx(ctx, tx, world, user.ID, mapKey)
@@ -60,21 +60,36 @@ func (s *Service) enterPlayerWorld(w http.ResponseWriter, r *http.Request, user 
 	if !keys.Valid(owner, 64) || mapKey != "" && !keys.Valid(mapKey, 64) || mapKey == "" && owner == user.ID || r.URL.RawQuery != "" {
 		return postgres.ErrInvalid
 	}
-	if s.VisitSavedWorld == nil {
+	if s.VisitSavedWorldAt == nil {
 		return postgres.ErrNotFound
 	}
-	world, character, err := s.visitDestination(ctx, s.Store.DB(), owner, user.ID, mapKey)
+	var world string
+	var err error
+	if owner == user.ID && s.enabledHomes[mapKey] {
+		world, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (string, error) {
+			if err := identity.LockGameSession(ctx, tx, user); err != nil {
+				return "", err
+			}
+			save, err := readPlayerSave(ctx, tx, user.ID)
+			if err != nil {
+				return "", err
+			}
+			if _, err := s.visitSource(ctx, tx, user, save.ProtagonistID); err != nil {
+				return "", err
+			}
+			home, err := openHomeWorldTx(ctx, tx, user.ID, mapKey)
+			return home.ID, err
+		})
+	} else {
+		world, _, err = s.visitDestination(ctx, s.Store.DB(), owner, user.ID, mapKey)
+	}
 	if postgres.IsMissing(err) {
 		return postgres.ErrNotFound
 	}
 	if err != nil {
 		return err
 	}
-	if mapKey == "" {
-		return s.movePlayerWorld(w, r, user, world, false)
-	}
-	grant, err := s.VisitSavedWorld(ctx, user, character, world, mapKey)
-	return httpjson.OK(w, grant, err)
+	return s.movePlayerWorld(w, r, user, world, false)
 }
 
 func (s *Service) movePlayerWorld(w http.ResponseWriter, r *http.Request, user identity.Identity, world string, returning bool) error {
@@ -93,7 +108,7 @@ func (s *Service) movePlayerWorld(w http.ResponseWriter, r *http.Request, user i
 	}
 	grant, err := s.runVisitMove(ctx, move.id)
 	if err != nil && !errors.Is(err, identity.ErrUnauthorized) && !errors.Is(err, identity.ErrForbidden) &&
-		!errors.Is(err, admission.ErrForbidden) && !errors.Is(err, admission.ErrVisitsClosed) {
+		!errors.Is(err, admission.ErrForbidden) && !errors.Is(err, admission.ErrVisitsClosed) && !errors.Is(err, admission.ErrWorldOwnerOffline) {
 		err = errVisitMoving
 	}
 	return httpjson.OK(w, grant, err)
@@ -118,12 +133,11 @@ func (s *Service) visitDestination(ctx context.Context, q interface {
 			owner, account).Scan(&world, &character)
 		return world, character, err
 	}
-	layout := s.layouts[mapKey]
-	if layout == nil || !layout.Home {
+	if !s.enabledHomes[mapKey] {
 		return "", "", postgres.ErrNotFound
 	}
-	err := q.QueryRowContext(ctx, `SELECT p.world_id,guest.protagonist_id FROM player_main_worlds p
+	err := q.QueryRowContext(ctx, `SELECT p.world_id,guest.protagonist_id FROM player_home_worlds p
 		JOIN world_states w ON w.id=p.world_id JOIN player_saves guest ON guest.account_id=$2
-		WHERE w.owner_id=$1 AND w.mode_key=$3 AND w.retired_at IS NULL`, owner, account, layout.Parent).Scan(&world, &character)
+		WHERE w.owner_id=$1 AND w.mode_key=$3 AND w.retired_at IS NULL`, owner, account, mapKey).Scan(&world, &character)
 	return world, character, err
 }

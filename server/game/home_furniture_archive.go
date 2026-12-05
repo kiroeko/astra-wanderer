@@ -25,7 +25,7 @@ func validArchivedHomeFurniture(start PlayerStart, world accountWorldExport) boo
 		coordinates := site{item.Map, item.Position}
 		id := [2]string{item.Map, item.ID}
 		counts[item.Map]++
-		if world.Quest != "" || start.homeParents[item.Map] != world.Mode || !keys.Valid(item.ID, 64) || !keys.Valid(item.Item, 64) ||
+		if !world.Home || !start.homes[world.Mode] || item.Map != world.Mode || !keys.Valid(item.ID, 64) || !keys.Valid(item.Item, 64) ||
 			item.Heading < 0 || item.Heading >= 360 || counts[item.Map] > exploration.MaxHomeFurniture || sites[coordinates] || ids[id] {
 			return false
 		}

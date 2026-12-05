@@ -78,6 +78,9 @@ func (s *Service) enterDungeonParty(w http.ResponseWriter, r *http.Request, call
 func (s *Service) gatherDungeonPartyMember(w http.ResponseWriter, r *http.Request, caller identity.Identity,
 	routes GameplayRoutes, party DungeonParty, entrance DungeonEntrance, input passagePlayer) error {
 	ctx, room := r.Context(), r.PathValue("room")
+	if grant, handled, err := s.gatherDungeonFromHome(ctx, caller, party, entrance, input.Character, room); handled || err != nil {
+		return httpjson.OK(w, grant, err)
+	}
 	request := "dungeon-gather-" + party.ID
 	r.Header.Set("Idempotency-Key", request)
 	hostRoom, forwarded, err := s.routePassage(w, r, routes, caller, dungeonGatherPassage, input)
@@ -111,6 +114,79 @@ func (s *Service) gatherDungeonPartyMember(w http.ResponseWriter, r *http.Reques
 			}), nil
 		})
 	return httpjson.OK(w, grant, err)
+}
+
+func (s *Service) gatherDungeonFromHome(ctx context.Context, caller identity.Identity, party DungeonParty, entrance DungeonEntrance,
+	character, room string,
+) (admission.Grant, bool, error) {
+	if len(s.enabledHomes) == 0 {
+		return admission.Grant{}, false, nil
+	}
+	const prior = `SELECT ` + worldVisitMoveFields + ` FROM player_world_visit_moves WHERE account_id=$1 AND session_id=$2
+		AND source->>'Room'=$3 AND target_world=$4 AND expires_at>statement_timestamp()`
+	move, err := scanWorldVisitMove(s.Store.DB().QueryRowContext(ctx, prior, caller.ID, caller.SessionID, room, party.World))
+	if err == nil && s.enabledHomes[move.source.Mode] {
+		grant, err := s.runVisitMove(ctx, move.id)
+		return grant, true, err
+	}
+	if err != nil && !postgres.IsMissing(err) {
+		return admission.Grant{}, false, err
+	}
+	held, err := s.ActivityRooms.CharacterRoom(ctx, character)
+	if err != nil {
+		if dungeonRoomMissing(err) {
+			return admission.Grant{}, false, nil
+		}
+		return admission.Grant{}, false, err
+	}
+	if held.ID != room || !s.enabledHomes[held.Mode] {
+		return admission.Grant{}, false, nil
+	}
+	move, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (worldVisitMove, error) {
+		if err := identity.LockGameSession(ctx, tx, caller); err != nil {
+			return worldVisitMove{}, err
+		}
+		current, err := lockActiveDungeonParty(ctx, tx, party.ID, caller.ID)
+		if err != nil {
+			return worldVisitMove{}, err
+		}
+		if !current.Started || current.member(caller.ID).Character != character {
+			return worldVisitMove{}, identity.ErrForbidden
+		}
+		position := worlds.PersonalPosition(entrance.Position)
+		clear, err := s.worldLandingClear(ctx, tx, party.World, entrance.Map, position)
+		if err != nil {
+			return worldVisitMove{}, err
+		}
+		if !clear {
+			return worldVisitMove{}, errInteractionOutOfRange
+		}
+		if caller.ID != party.Owner {
+			if err := admission.AuthorizeConfirmedVisitTx(ctx, tx, party.World, party.Owner, caller.ID, caller.SessionID); err != nil {
+				return worldVisitMove{}, err
+			}
+		}
+		move, err := s.stageWorldVisitTx(ctx, tx, caller, party.World, false)
+		if err != nil {
+			return worldVisitMove{}, err
+		}
+		if move.source.Room != held.ID || !s.enabledHomes[move.source.Mode] || move.character != character {
+			return worldVisitMove{}, identity.ErrForbidden
+		}
+		if !move.released {
+			move.target = QuestLanding{Mode: entrance.Map, Position: position}
+			raw, _ := json.Marshal(move.target)
+			if _, err := tx.ExecContext(ctx, `UPDATE player_world_visit_moves SET target=$2::jsonb WHERE id=$1`, move.id, raw); err != nil {
+				return worldVisitMove{}, err
+			}
+		}
+		return move, nil
+	})
+	if err != nil {
+		return admission.Grant{}, true, err
+	}
+	grant, err := s.runVisitMove(ctx, move.id)
+	return grant, true, err
 }
 
 func (s *Service) placeAtDungeonEntrance(ctx context.Context, room string, caller identity.Identity, character string,

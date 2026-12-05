@@ -42,6 +42,7 @@ type spatialSeat struct {
 	CampaignPrincipal    string       `json:",omitempty"`
 	LastBeacon           string       `json:",omitempty"`
 	Revival              revivalClock `json:",omitzero"`
+	bossEntry            combat.WorldBossEntry
 }
 
 type protectionDenial struct {
@@ -311,7 +312,8 @@ func (w *spatialExpedition) join(change netcode.SeatChange) error {
 	if !w.validSpatialActivity(profile.Activity) {
 		return netcode.ErrInvalidAdmission
 	}
-	seat := &spatialSeat{Position: w.mapDef.Camp, Activity: profile.Activity, CampaignPrincipal: profile.CampaignPrincipal}
+	seat := &spatialSeat{Position: w.mapDef.Camp, Activity: profile.Activity, CampaignPrincipal: profile.CampaignPrincipal,
+		bossEntry: profile.WorldBossEntry}
 	if w.layout.UsesSpatialFormation() {
 		if profile.Formation == nil || w.state.NextFighter >= spatialGuardBase {
 			return errors.New("spatial campaign admission requires a formation and an available body identity")
@@ -394,10 +396,15 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 	}
 	dungeon := w.state.Dungeon
 	wasReturning := dungeon != nil && dungeon.Phase == combat.DungeonReturning
+	var bossEntries []worldBossEntry
 	for _, change := range input.Seats {
 		if change.Join {
 			if err := w.join(change); err != nil {
 				return netcode.Frame{}, err
+			}
+			if seat := w.state.Seats[change.Actor]; seat.bossEntry != combat.KeepWorldBosses {
+				bossEntries = append(bossEntries, worldBossEntry{change.Actor, seat.bossEntry})
+				seat.bossEntry = combat.KeepWorldBosses
 			}
 		} else {
 			delete(w.state.Seats, change.Actor)
@@ -410,6 +417,7 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 		}
 	}
 	results := w.applySpatialSignals(input)
+	bossResets := w.applyBossEntry(bossEntries, input.Players)
 	w.state.GuardActivations.advance(input.Tick, nil)
 	started := dungeon.prepare(w.layout.Dungeon, input, w.config.MaxPlayers, w.config.TicksPerSecond,
 		func(id netcode.ActorID) bool { return w.state.Seats[id] != nil })
@@ -455,6 +463,7 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 		w.activateWholeDungeon()
 	}
 	frame := netcode.Frame{CommandApplied: make([]bool, len(input.Commands)), SignalResults: results}
+	frame.Events = bossResetEvents(frame.Events, bossResets)
 	if fighting && (w.layout.SpatialCampaign || dungeon != nil) {
 		w.advanceSpatialGuardFocus()
 	}

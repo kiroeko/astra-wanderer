@@ -46,7 +46,7 @@ func (c *Catalog) configurePlayerEntry(settings Settings, activities map[string]
 		mode := &c.modes[i]
 		rule, offered := activities[mode.Key]
 		if special[mode.Key] {
-			if mode.Parent != "" || questModes[mode.Key] || offered && !defaults {
+			if mode.Parent != "" || mode.IndependentVisitPolicy || questModes[mode.Key] || offered && !defaults {
 				return fmt.Errorf("mode %q cannot combine special room entry with linked, quest or activity entry", mode.Key)
 			}
 			continue

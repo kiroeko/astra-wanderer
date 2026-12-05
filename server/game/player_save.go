@@ -43,6 +43,7 @@ type PlayerSave struct {
 	Dialogue          *QuestDialogue          `json:"dialogue,omitempty"`
 	questLanding      *questLandingReceipt
 	visitOrigin       *visitOrigin
+	homeLanding       *visitOrigin
 	dungeonRoom       string
 }
 
@@ -68,7 +69,7 @@ type PlayerStart struct {
 	inventory       assets.InventoryRules
 	shop            []ShopOffer
 	worldPolicies   map[string]WorldPolicy
-	homeParents     map[string]string
+	homes           map[string]bool
 }
 
 type PlayerStartDefinition struct {
@@ -98,7 +99,7 @@ func NewPlayerStart(templates TemplateCatalog, templateKey string, layout explor
 		return PlayerStart{}, fmt.Errorf("gameplay.starting_character %q must name an available starter template", templateKey)
 	}
 	spawn := mapStart(&layout)
-	if layout.Parent != "" || !layout.ValidDungeonPosition(spatial.Point(spawn)) {
+	if layout.Parent != "" || layout.Home || !layout.ValidDungeonPosition(spatial.Point(spawn)) {
 		return PlayerStart{}, fmt.Errorf("starting world %q must be a personal map with a walkable starting point", layout.Key)
 	}
 	start := PlayerStart{template: spec.public(), mode: layout.Key,
@@ -189,14 +190,14 @@ func readPlayerSave(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, account string) (PlayerSave, error) {
 	var save PlayerSave
-	var questLanding, origin []byte
+	var questLanding, origin, homeLanding []byte
 	err := db.QueryRowContext(ctx, `SELECT s.protagonist_id,s.world_id,w.mode_key,s.resume_map_key,s.world_level,
 		s.player_experience,s.unlocked_world_level,s.world_change_after,
 		COALESCE(s.resume_character_id,s.protagonist_id),s.away,safe.map_key,safe.x,safe.y,safe.z,
 		COALESCE(beacon.map_key,''),COALESCE(beacon.point_key,''),v.health,
 		CASE WHEN s.away THEN safe.x ELSE COALESCE(p.x,safe.x) END,
 		CASE WHEN s.away THEN safe.y ELSE COALESCE(p.y,safe.y) END,
-		CASE WHEN s.away THEN safe.z ELSE COALESCE(p.z,safe.z) END,s.quest_landing,s.visit_origin,s.dungeon_room
+		CASE WHEN s.away THEN safe.z ELSE COALESCE(p.z,safe.z) END,s.quest_landing,s.visit_origin,s.home_landing,s.dungeon_room
 		FROM player_saves s JOIN world_states w ON w.id=s.world_id
 		JOIN player_world_safe_points safe ON safe.world_id=w.id AND safe.account_id=s.account_id
 		LEFT JOIN personal_world_positions p ON p.world_id=w.id AND p.mode_key=s.resume_map_key AND p.character_id=COALESCE(s.resume_character_id,s.protagonist_id)
@@ -205,7 +206,7 @@ func readPlayerSave(ctx context.Context, db interface {
 		&save.WorldLevel, &save.PlayerExperience, &save.UnlockedWorldLevel, &save.WorldChangeAfter,
 		&save.ResumeCharacterID, &save.Away, &save.SafeMap, &save.SafePosition.X, &save.SafePosition.Y,
 		&save.SafePosition.Z, &save.RevivalMap, &save.RevivalPoint, &save.Health,
-		&save.Position.X, &save.Position.Y, &save.Position.Z, &questLanding, &origin, &save.dungeonRoom)
+		&save.Position.X, &save.Position.Y, &save.Position.Z, &questLanding, &origin, &homeLanding, &save.dungeonRoom)
 	if err == nil && len(questLanding) != 0 {
 		err = json.Unmarshal(questLanding, &save.questLanding)
 		if save.questLanding != nil {
@@ -214,6 +215,9 @@ func readPlayerSave(ctx context.Context, db interface {
 	}
 	if err == nil && len(origin) != 0 {
 		err = json.Unmarshal(origin, &save.visitOrigin)
+	}
+	if err == nil && len(homeLanding) != 0 {
+		err = json.Unmarshal(homeLanding, &save.homeLanding)
 	}
 	return save, err
 }
@@ -257,6 +261,12 @@ func (s *Service) continuePlayer(w http.ResponseWriter, r *http.Request, user id
 		if err != nil {
 			return err
 		}
+	}
+	if home := save.homeLanding; home != nil && s.enabledHomes[home.Mode] && save.RequiredQuest == nil && save.MainQuest == nil {
+		grant, err := s.VisitSavedWorldAt(ctx, user, save.ProtagonistID, home.World, home.Mode, home.Position)
+		return httpjson.OK(w, struct {
+			Grant admission.Grant `json:"grant"`
+		}{grant}, err)
 	}
 	enter, mode := s.OpenOwnedWorld, save.WorldMode
 	if save.RequiredQuest == nil {

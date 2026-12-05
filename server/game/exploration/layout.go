@@ -222,6 +222,21 @@ func (m Layout) CanEnter(portal Portal, actor netcode.ActorState) bool {
 		WithinRadius(portal.Position, actor, portal.Radius)
 }
 
+// ActorCanInteract applies the map's availability rule to an admitted actor.
+func (m Layout) ActorCanInteract(actor netcode.ActorState) bool {
+	return m.Home || combat.ReadView(actor).GetHealth() > 0
+}
+
+func (m Layout) CanInteractAt(actor netcode.ActorState, point spatial.Point, radius int32) bool {
+	if !m.ActorCanInteract(actor) {
+		return false
+	}
+	if m.Spatial != nil {
+		return m.Spatial.CanInteract(spatial.Point{X: actor.X, Y: actor.Y, Z: actor.Z}, point, actor.Space, radius)
+	}
+	return actor.Space == 0 && WithinRadius(Point{X: point.X, Z: point.Z}, actor, radius)
+}
+
 func WithinRadius(point Point, actor netcode.ActorState, radius int32) bool {
 	x, z, limit := int64(point.X)-int64(actor.X), int64(point.Z)-int64(actor.Z), int64(radius)
 	return x >= -limit && x <= limit && z >= -limit && z <= limit && x*x+z*z <= limit*limit
@@ -467,8 +482,12 @@ func Load(path string) ([]Layout, error) {
 		byKey[m.Key] = *m
 	}
 	for _, m := range catalog.Maps {
-		if m.Home && (m.Parent == "" || m.Spatial != nil) {
-			return nil, fmt.Errorf("home map %q must be a personal world's linked map", m.Key)
+		if m.Home && m.HasWorldLoot() {
+			return nil, fmt.Errorf("map %q must belong to a permanent adventure world to configure ground loot or Boss rewards", m.Key)
+		}
+		if m.Home && (m.Parent != "" || m.Spatial != nil || len(m.Guards) != 0 || len(m.RevivalPoints) != 0 ||
+			len(m.RecoveryHazards) != 0 || len(m.RangedSkills) != 0) {
+			return nil, fmt.Errorf("home map %q requires an independent map without combat or revival content", m.Key)
 		}
 		for _, p := range m.Portals {
 			dest, found := byKey[p.Destination]
@@ -479,8 +498,8 @@ func Load(path string) ([]Layout, error) {
 		}
 		if m.Parent != "" {
 			parent, found := byKey[m.Parent]
-			if !found || parent.Parent != "" || !m.Home && (len(m.Portals) == 0 ||
-				!slices.ContainsFunc(parent.Portals, func(portal Portal) bool { return portal.Destination == m.Key })) {
+			if !found || parent.Home || parent.Parent != "" || len(m.Portals) == 0 ||
+				!slices.ContainsFunc(parent.Portals, func(portal Portal) bool { return portal.Destination == m.Key }) {
 				return nil, fmt.Errorf("invalid parent or missing return portal in %q", m.Key)
 			}
 		}

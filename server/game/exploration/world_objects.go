@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
@@ -61,14 +60,8 @@ func (c *CollisionCatalog) WorldObject(key string) (WorldObject, bool) {
 }
 
 func (m Layout) CanActivate(object WorldObject, actor netcode.ActorState) bool {
-	if m.Spatial != nil {
-		position := spatial.Point{X: actor.X, Y: actor.Y, Z: actor.Z}
-		return combat.ReadView(actor).GetHealth() > 0 &&
-			m.Spatial.CanInteract(position, object.SpatialPoint(), actor.Space, object.Radius)
-	}
-	return combat.ReadView(actor).GetHealth() > 0 &&
-		m.InterestGrid().InView(actor, 0, object.Position.X, object.Position.Z) &&
-		WithinRadius(object.Position, actor, object.Radius)
+	return m.CanInteractAt(actor, object.SpatialPoint(), object.Radius) &&
+		(m.Spatial != nil || m.InterestGrid().InView(actor, 0, object.Position.X, object.Position.Z))
 }
 
 func (o WorldObject) MechanismView(id string, active bool) *WorldObjectsGraphMechanism {

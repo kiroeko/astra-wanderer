@@ -13,7 +13,7 @@ func SetMapVisitPolicyTx(ctx context.Context, tx *sql.Tx, world, owner, mapKey s
 		return nil, err
 	}
 	if policy == worlds.VisitsClosed {
-		return cancelGuestVisitsTx(ctx, tx, world, owner, mapKey, false, false)
+		return cancelGuestVisitsTx(ctx, tx, world, owner, mapKey, false, true)
 	}
 	if previous != worlds.FriendsMayVisit || policy != worlds.FriendsMayRequest {
 		return nil, nil

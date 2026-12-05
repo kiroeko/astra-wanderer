@@ -84,7 +84,6 @@
     {
       "key": "forest-home",
       "name": "林地家园",
-      "parent": "expedition",
       "home": true,
       "capacity": 8,
       "furnishing": { "capacity": 128, "items": [{ "item": "forest-planter", "name": "林地花盆" }] },

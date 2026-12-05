@@ -215,6 +215,9 @@ func (r *Rooms) joinPersonalWorld(ctx context.Context, world PersonalWorld, user
 		}
 		mapKey = membership.MapKey
 	}
+	if mapKey == world.Mode {
+		mapKey = ""
+	}
 	destinationMode := mode
 	if mapKey != "" {
 		destinationMode = r.modes[mapKey]

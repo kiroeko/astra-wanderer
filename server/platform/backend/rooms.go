@@ -91,6 +91,8 @@ type Mode struct {
 	RequireOnlineOwnerForVisitors bool
 	// IndependentVisitPolicy gives this linked map its own visit permissions.
 	IndependentVisitPolicy bool
+	// KeepWhileWorldOccupied retains a saved map's live state while a sibling is occupied.
+	KeepWhileWorldOccupied bool
 	PreparePersonalRoom    func(context.Context, PersonalRoom, netcode.RoomOptions) (netcode.RoomOptions, error)
 	// LoadPersonalRoomStart reads committed first-tick data for a fresh
 	// personal instance after the previous room's ordered results settled.
@@ -1336,6 +1338,12 @@ func (r *Rooms) roomsHoldingDescendants() map[string]bool {
 // Called with mu held. Recheck this list after closing the transition barrier.
 func (r *Rooms) roomsDueToRetire(now time.Time) []string {
 	parentsWithVisitors := r.roomsHoldingDescendants()
+	occupiedWorlds := make(map[string]bool)
+	for _, item := range r.items {
+		if item.worldID != "" && !item.room.Closed() && occupied(item.room.Occupancy()) {
+			occupiedWorlds[item.worldID] = true
+		}
+	}
 	var due []string
 	for id, item := range r.items {
 		if r.creatingParent == id {
@@ -1356,8 +1364,10 @@ func (r *Rooms) roomsDueToRetire(now time.Time) []string {
 			timeout = matchIdleTimeout
 		}
 		occupancy := item.room.Occupancy()
-		retireEmpty := r.modes[item.definition.Mode].RetireWhenEmpty
-		if occupied(occupancy) || occupancy.PendingWorldWork || parentsWithVisitors[id] {
+		mode := r.modes[item.definition.Mode]
+		retireEmpty := mode.RetireWhenEmpty
+		if occupied(occupancy) || occupancy.PendingWorldWork || parentsWithVisitors[id] ||
+			mode.KeepWhileWorldOccupied && occupiedWorlds[item.worldID] {
 			item.idleSince = now
 			r.items[id] = item
 		} else if item.used && retireEmpty != nil && retireEmpty(item.definition) || now.Sub(item.idleSince) >= timeout {

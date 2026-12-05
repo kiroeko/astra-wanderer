@@ -130,7 +130,7 @@ func (s *Service) resumeAfterDungeon(ctx context.Context, user identity.Identity
 		if err != nil {
 			return PlayerSave{}, err
 		}
-		if err := writeVisitReturn(ctx, tx, user.ID, current.WorldID, landing); err != nil {
+		if err := s.writeVisitReturn(ctx, tx, user.ID, current.WorldID, landing); err != nil {
 			return PlayerSave{}, err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET dungeon_room='' WHERE account_id=$1`, user.ID); err != nil {

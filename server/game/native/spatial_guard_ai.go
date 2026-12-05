@@ -63,7 +63,7 @@ func (w *spatialExpedition) spatialGuardTargets() []spatialGuardTarget {
 func (w *spatialExpedition) advanceSpatialGuardFocus() {
 	for id := range w.state.GuardFocus {
 		if _, active := w.active[id]; !active {
-			w.resetSpatialGuard(id)
+			w.dropSpatialGuardFocus(id)
 		}
 	}
 	if len(w.active) == 0 {
@@ -87,13 +87,22 @@ func (w *spatialExpedition) advanceSpatialGuardFocus() {
 		}
 		if target == nil {
 			if focused {
-				w.resetSpatialGuard(id)
+				w.dropSpatialGuardFocus(id)
 			}
 			continue
 		}
 		w.setGuardFocus(id, *target)
 		w.moveSpatialGuard(id, *target)
 	}
+}
+
+func (w *spatialExpedition) dropSpatialGuardFocus(id uint32) {
+	if w.layout.IsWorldBoss(spatialGuardBase + netcode.ActorID(id)) {
+		delete(w.state.GuardFocus, id)
+		delete(w.state.GuardEngaged, id)
+		return
+	}
+	w.resetSpatialGuard(id)
 }
 
 func (w *spatialExpedition) retainedFocus(id uint32, previous spatialGuardFocus, targets []spatialGuardTarget) *spatialGuardTarget {

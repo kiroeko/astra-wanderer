@@ -37,6 +37,9 @@ func (start PlayerStart) validateQuestWorldUnlocks(layouts map[string]*explorati
 			}
 		}
 		for _, key := range quest.UnlockWorlds {
+			if start.homes[key] {
+				return fmt.Errorf("quest %q cannot unlock Home %q as a main world", quest.Key, key)
+			}
 			if start.worldPolicies[key].Lifetime != WorldPermanent {
 				return fmt.Errorf("quest %q unlocks an undefined permanent world %q", quest.Key, key)
 			}

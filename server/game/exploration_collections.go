@@ -15,7 +15,6 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
-	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -85,7 +84,7 @@ func (s *Service) nearbyCollections(ctx context.Context, place lootLocation, pro
 		guards = append(guards, node.RequiresGuard)
 		indices[node.Key] = index
 		locked := node.RequiresMechanism != "" && !opened[node.RequiresMechanism] ||
-			!s.canUseExplorationSkill(place.member.Actor, node.RequiresExplorationSkill)
+			!s.canUseExplorationSkill(place, node.RequiresExplorationSkill)
 		views[index] = CollectionNodeView{Key: node.Key, Name: node.Name, Kind: node.Kind, Position: node.Position, Height: node.Height,
 			Radius: node.Radius, Generation: 1, Ready: !locked, Locked: locked, RequiredSkill: node.RequiresExplorationSkill,
 			PreviewItem: assets.ItemStack{Key: node.Reward.Item, Quantity: node.Reward.Quantity}}
@@ -138,13 +137,14 @@ func (s *Service) nearbyCollections(ctx context.Context, place lootLocation, pro
 	return slices.DeleteFunc(views, func(view CollectionNodeView) bool { return view.Key == "" }), nil
 }
 
-func (s *Service) canUseExplorationSkill(actor netcode.ActorState, skill string) bool {
+func (s *Service) canUseExplorationSkill(place lootLocation, skill string) bool {
 	if skill == "" {
 		return true
 	}
+	actor := place.member.Actor
 	view := combat.ReadView(actor)
 	template, found := s.templates.lookup(view.GetCharacterTemplate())
-	return found && view.GetHealth() > 0 && template.ExplorationSkill.Key == skill
+	return found && s.layouts[place.mapKey].ActorCanInteract(actor) && template.ExplorationSkill.Key == skill
 }
 
 func collectionTime(value sql.NullTime) *time.Time {
@@ -181,7 +181,7 @@ func (s *Service) claimCollection(ctx context.Context, room string, caller ident
 		}
 		actor := place.member.Actor
 		inRange := grid.InView(actor, actor.Space, node.Position.X, node.Position.Z) &&
-			withinDungeonPoint(layout, actor, node.SpatialPoint(), node.Radius)
+			layout.CanInteractAt(actor, node.SpatialPoint(), node.Radius)
 		receipt, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (CollectionReceipt, error) {
 			profile, err := member.LockCharacter(ctx, tx)
 			if err != nil {
@@ -253,7 +253,7 @@ func (s *Service) claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootL
 			return CollectionReceipt{}, errCollectionLocked
 		}
 	}
-	if !s.canUseExplorationSkill(place.member.Actor, node.RequiresExplorationSkill) {
+	if !s.canUseExplorationSkill(place, node.RequiresExplorationSkill) {
 		return CollectionReceipt{}, errCollectionSkill
 	}
 	if !reachable {

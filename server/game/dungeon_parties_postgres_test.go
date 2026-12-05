@@ -24,7 +24,7 @@ func TestPostgresDungeonPartyReadsReadinessAfterLock(t *testing.T) {
 		if err != nil {
 			return DungeonParty{}, err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE dungeon_party_members SET character_id=$3,ready_formation='{}'
+		_, err = tx.ExecContext(ctx, `UPDATE dungeon_party_members SET accepted_at=statement_timestamp(),character_id=$3,ready_formation='{}'
 			WHERE party_id=$1 AND account_id=$2`, party.ID, guest.AccountID, guest.ID)
 		return party, err
 	})

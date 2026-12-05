@@ -228,6 +228,9 @@ func describeExpedition(c *Catalog, _ Settings, declaration modeDeclaration, con
 	personalAdmission := game.PersonalPositionAdmission(c.templates, c.growth)
 	actions := append(native.ExpeditionActions(layout.ProjectileSkills()), netcode.ActionRegistration{
 		Kind: combat.SwitchFighterAction, Name: "switch-character", PayloadBytes: []int{1}})
+	if layout.Home {
+		actions = slices.DeleteFunc(actions, func(action netcode.ActionRegistration) bool { return action.Kind != combat.SwitchFighterAction })
+	}
 	signals := []string{combat.ActivitySignal, combat.ReviveInPlaceSignal, combat.EditFormationSignal}
 	if layout.Dungeon != nil {
 		actions = slices.DeleteFunc(actions, func(action netcode.ActionRegistration) bool { return action.Kind == native.ArenaRestart })

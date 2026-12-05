@@ -646,20 +646,22 @@ struct Arena::State {
         }
     }
 
-    [[nodiscard]] bool reset_defeated_npc(Combatant id, Position spawn, bool keep_awake) {
+    [[nodiscard]] bool reset_npc(Combatant id, Position spawn, bool keep_awake, bool rebuild) {
         if (!stream_npcs || !is_npc(id)) {
             throw std::invalid_argument("Expected a streamed NPC identifier.");
         }
         const auto entry = active_npcs.find(id);
         if (entry == active_npcs.end()) {
             const auto dormant = dormant_npcs.find(id);
-            if (dormant == dormant_npcs.end() || dormant->second.health > 0) {
+            if (!rebuild && (dormant == dormant_npcs.end() || dormant->second.health > 0)) {
                 throw std::invalid_argument("Expected a defeated dormant NPC.");
             }
-            dormant_npcs.erase(dormant);
+            if (dormant != dormant_npcs.end()) {
+                dormant_npcs.erase(dormant);
+            }
             return false;
         }
-        if (alive(id)) {
+        if (!rebuild && alive(id)) {
             throw std::invalid_argument("Expected a defeated active NPC.");
         }
         cancel_impacts_targeting(id);
@@ -1421,8 +1423,8 @@ void Arena::park_npc(Combatant id) {
     (void)state_->sleep_npc(id, true);
 }
 
-bool Arena::reset_defeated_npc(Combatant id, Position spawn, bool keep_awake) {
-    return state_->reset_defeated_npc(id, spawn, keep_awake);
+bool Arena::reset_npc(Combatant id, Position spawn, bool keep_awake, bool rebuild) {
+    return state_->reset_npc(id, spawn, keep_awake, rebuild);
 }
 
 std::span<const Combatant> Arena::active_npcs() const noexcept {

@@ -497,7 +497,7 @@ func (s *Service) applyQuestAction(ctx context.Context, tx *sql.Tx, writer asset
 		cursor.Playing = true
 	} else {
 		if step.Reach != nil {
-			if !withinDungeonPoint(s.layouts[step.Mode], member.Actor, step.Reach.Position, step.Reach.Radius) {
+			if !s.layouts[step.Mode].CanInteractAt(member.Actor, step.Reach.Position, step.Reach.Radius) {
 				return questCursor{}, errQuestObjective
 			}
 		} else if at := step.Interaction; at != nil {
@@ -606,7 +606,7 @@ func checkQuestPosition(member RoomObservation, quest QuestDefinition, step Ques
 
 func (s *Service) questInteractionAt(ctx context.Context, tx *sql.Tx, member RoomObservation, position spatial.Point, radius int32, reject error) error {
 	layout := s.layouts[member.Mode]
-	if layout == nil || !member.HasActor || !withinDungeonPoint(layout, member.Actor, position, radius) {
+	if layout == nil || !member.HasActor || !layout.CanInteractAt(member.Actor, position, radius) {
 		return reject
 	}
 	reachable, err := interactionReachability(ctx, tx, layout, member)

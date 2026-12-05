@@ -22,7 +22,11 @@ func (a *API) listPersonalMaps(w http.ResponseWriter, _ *http.Request, _ Identit
 	for _, key := range slices.Sorted(maps.Keys(a.rooms.modes)) {
 		mode := a.rooms.modes[key]
 		if mode.IndependentVisitPolicy {
-			items = append(items, mapView{Key: key, Name: mode.Name, WorldMode: mode.Parent})
+			root := mode.Parent
+			if root == "" {
+				root = mode.Key
+			}
+			items = append(items, mapView{Key: key, Name: mode.Name, WorldMode: root})
 		}
 	}
 	return Respond(w, items, nil)
@@ -52,14 +56,14 @@ func (r *Rooms) personalMap(ctx context.Context, worldID, mapKey string) (Person
 		return PersonalWorld{}, ErrInvalid
 	}
 	mode := r.modes[mapKey]
-	if !mode.PersonalWorld || !mode.IndependentVisitPolicy || mode.Parent == "" {
+	if !mode.PersonalWorld || !mode.IndependentVisitPolicy {
 		return PersonalWorld{}, ErrNotFound
 	}
 	world, err := r.store.readPersonalWorld(ctx, worldID)
 	if err != nil {
 		return PersonalWorld{}, err
 	}
-	if mode.Parent != world.Mode || world.Temporary {
+	if world.Temporary || mode.Parent != world.Mode && (mode.Parent != "" || mode.Key != world.Mode) {
 		return PersonalWorld{}, ErrNotFound
 	}
 	return world, nil
