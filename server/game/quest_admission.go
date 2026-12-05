@@ -51,7 +51,7 @@ func (s *Service) PreparePlayerAdmission(ctx context.Context, room directory.Roo
 				records && (cursor.WorldID == "" || cursor.WorldID != room.WorldID) {
 				return nil, errQuestActivity
 			}
-			if !cursor.Entered {
+			if !cursor.Entered || cursor.Origin == nil {
 				cursors, err = s.prepareQuestVariant(ctx, profile.AccountID, quest.Key, cursor.Attempt, true)
 				if err != nil {
 					return nil, err
@@ -179,6 +179,11 @@ func (s *Service) prepareQuestVariant(ctx context.Context, account, key string, 
 		}
 		if s.worldPolicies[quest.RoomVariant].RecordChanges {
 			if err := createQuestWorld(ctx, tx, account, quest, &cursor); err != nil {
+				return nil, err
+			}
+		}
+		if enter {
+			if err := s.recordQuestOrigin(ctx, tx, account, &cursor); err != nil {
 				return nil, err
 			}
 		}

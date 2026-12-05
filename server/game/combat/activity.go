@@ -67,8 +67,9 @@ func (stage GuardStage) Allows(spawn uint32) bool {
 }
 
 type ActivityUpdate struct {
-	Seat   netcode.ActorID `json:"seat"`
-	Policy ActivityPolicy  `json:"policy"`
+	Seat    netcode.ActorID          `json:"seat"`
+	Policy  ActivityPolicy           `json:"policy"`
+	Landing *netcode.SpatialPosition `json:"landing,omitempty"`
 }
 
 type ReviveInPlace struct {

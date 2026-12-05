@@ -27,6 +27,18 @@ func (w *spatialExpedition) updateSpatialActivity(payload []byte) bool {
 	if seat == nil {
 		return false
 	}
+	if update.Landing != nil && (seat.Activity == nil || seat.Activity.Revision < update.Policy.Revision) {
+		point := spatial.Point(*update.Landing)
+		if !w.allowsPosition(point, point, seat) {
+			return false
+		}
+		seat.Position, seat.Space = point, w.spaceAt(point)
+		if form := seat.Formation; form != nil {
+			form.Bodies[form.Active].Motion++
+		} else {
+			seat.DefaultMotion++
+		}
+	}
 	if seat.Activity == nil || seat.Activity.Revision <= update.Policy.Revision {
 		seat.Activity = &update.Policy
 		w.setSpatialGuardStage(update.Policy.GuardStage, update.Policy.Revision)

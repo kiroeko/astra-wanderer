@@ -20,6 +20,7 @@ CREATE TABLE player_saves (
     resume_character_id VARCHAR(64) COLLATE "C" REFERENCES characters(id) ON DELETE SET NULL,
     resume_map_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (resume_map_key <> ''),
     away BOOLEAN NOT NULL DEFAULT FALSE,
+    quest_landing JSONB CHECK (quest_landing IS NULL OR jsonb_typeof(quest_landing)='object'),
     quest_revision BIGINT NOT NULL DEFAULT 0 CHECK (quest_revision >= 0),
     formation_revision BIGINT NOT NULL DEFAULT 0 CHECK (formation_revision >= 0),
     CHECK (world_level<=unlocked_world_level AND world_level>=unlocked_world_level-1)
@@ -258,13 +259,12 @@ CREATE TABLE player_quests (
     playing BOOLEAN NOT NULL DEFAULT FALSE,
     objective_count INTEGER NOT NULL DEFAULT 0 CHECK (objective_count BETWEEN 0 AND 10000),
     reward_receipt JSONB CHECK (reward_receipt IS NULL OR (completed AND jsonb_typeof(reward_receipt) = 'object')),
+    origin JSONB CHECK (origin IS NULL OR jsonb_typeof(origin)='object'),
     step_since TIMESTAMPTZ(6) NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (account_id, quest_key),
     CHECK (NOT (completed AND entered)),
     CHECK (NOT playing OR entered)
 );
-CREATE UNIQUE INDEX player_quests_dialogue ON player_quests (account_id) WHERE playing;
-
 CREATE TABLE player_quest_room_projections (
     room_id VARCHAR(64) COLLATE "C" NOT NULL,
     account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES player_saves(account_id) ON DELETE CASCADE,

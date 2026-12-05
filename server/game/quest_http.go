@@ -12,6 +12,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
@@ -62,7 +63,7 @@ func (s *Service) playerSaveView(ctx context.Context, account string) (PlayerSav
 				save.MainQuest = &view
 			}
 		}
-		if cursor.Playing && quest.Kind == "main" && view.Current != nil {
+		if cursor.Playing && view.Status == "entered" && view.Current != nil {
 			step := view.Current
 			save.Dialogue = &QuestDialogue{Quest: quest.Key, Step: step.Key, Mode: step.Mode, Scene: step.Scene, Node: step.Dialogue}
 		}
@@ -250,7 +251,15 @@ func (s *Service) changeRoomQuest(w http.ResponseWriter, r *http.Request, user i
 				return err
 			}
 			retire := quest.RoomVariant == member.Mode && view.Status != "entered"
-			projection, err = saveQuestRoomProjection(ctx, tx, member, user.ID, policy, retire)
+			var landing *netcode.SpatialPosition
+			if policy.Revision != 0 && view.Status == "completed" && quest.CompletionReturn != nil && !retire {
+				if quest.CompletionReturn.Mode == member.Mode {
+					landing = &quest.CompletionReturn.Position
+				} else {
+					retire = true
+				}
+			}
+			projection, err = saveQuestRoomProjection(ctx, tx, member, user.ID, policy, retire, landing)
 			return err
 		}
 		var err error
@@ -360,7 +369,8 @@ func (s *Service) changeRoomQuestTx(ctx context.Context, tx *sql.Tx, account, st
 	}
 	if action == startQuestDialogue {
 		for key, other := range cursors {
-			if key != quest.Key && other.Playing {
+			otherQuest, defined := s.quests.find(key)
+			if defined && key != quest.Key && other.Playing && otherQuest.Kind == quest.Kind {
 				return QuestView{}, policy, postgres.ErrConflict
 			}
 		}
@@ -375,6 +385,7 @@ func (s *Service) changeRoomQuestTx(ctx context.Context, tx *sql.Tx, account, st
 	changed := active.Key != next.Key && (active.Area != nil || next.Area != nil)
 	changed = changed || (stage != nil || previousStage != nil) &&
 		(stage == nil || previousStage == nil || !slices.Equal(previousStage.Enabled, stage.Enabled))
+	changed = changed || !cursor.Completed && updated.Completed && quest.CompletionReturn != nil
 	if changed {
 		_, err = tx.ExecContext(ctx, `UPDATE player_saves SET quest_revision=quest_revision+1 WHERE account_id=$1`, account)
 	}
@@ -427,10 +438,21 @@ func (s *Service) advanceQuest(ctx context.Context, tx *sql.Tx, writer assets.Wr
 		}
 	}
 	if action == exitQuest || updated.Completed {
+		if cursor.Entered {
+			if err := s.stageQuestLanding(ctx, tx, account, quest, cursor, member, updated.Completed); err != nil {
+				return questCursor{}, err
+			}
+		}
 		if err := retireQuestWorld(ctx, tx, account, cursor); err != nil {
 			return questCursor{}, err
 		}
 		updated.WorldID = ""
+		if cursor.Origin != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE player_quests SET origin=NULL WHERE account_id=$1 AND quest_key=$2`, account, quest.Key); err != nil {
+				return questCursor{}, err
+			}
+			updated.Origin = nil
+		}
 	}
 	return updated, nil
 }

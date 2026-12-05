@@ -179,7 +179,9 @@ func (w *spatialExpedition) appendSeatActors(actors []netcode.ActorState, id net
 	f := seat.Formation
 	if f == nil {
 		body := seat.fighter()
-		return append(actors, combat.WithView(spatialActor(id, seat.Position, seat.Space, body.Speed), w.fighterView(body, seat.DefaultProfile)))
+		actor := spatialActor(id, seat.Position, seat.Space, body.Speed)
+		actor.MotionRevision = seat.DefaultMotion
+		return append(actors, combat.WithView(actor, w.fighterView(body, seat.DefaultProfile)))
 	}
 	progress := combat.FormationProgress{ID: f.ID, Revision: f.Revision, Active: f.Bodies[f.Active].ID,
 		Slots: make([]string, 0, len(f.Bodies)), Health: make(map[string]int32, len(f.Bodies)+len(f.Benched)),

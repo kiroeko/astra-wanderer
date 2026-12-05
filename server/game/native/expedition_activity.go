@@ -24,6 +24,26 @@ func (e *expedition) updateActivity(payload []byte, admissions *[]netcode.SeatCh
 	if seat < 0 {
 		return e.updatePendingActivity(update, admissions)
 	}
+	if update.Landing != nil && update.Policy.Revision > e.activities[seat].Revision {
+		point := combat.SpawnPosition{X: update.Landing.X, Z: update.Landing.Z}
+		if update.Landing.Y != 0 || !e.catalog.WalkableWithDoors(0, point, e.worldObjects.active) {
+			return false, nil
+		}
+		health := e.fighters[seat].health
+		if e.lib.setExpeditionPlayer(e.handle, seat, nil) != 0 {
+			return false, errors.New("cannot remove actor for task return")
+		}
+		profile := e.profiles[seat]
+		profile.fields |= nativeProfilePosition
+		profile.x, profile.z = point.X, point.Z
+		if err := e.spawn(seat, profile); err != nil {
+			return false, err
+		}
+		if e.lib.restoreExpeditionPlayer(e.handle, seat, health, 0) != 0 {
+			return false, errors.New("cannot restore actor health for task return")
+		}
+		e.fighters[seat].x, e.fighters[seat].z = point.X, point.Z
+	}
 	if update.Policy.Revision >= e.activities[seat].Revision {
 		if err := e.setGuardStage(update.Policy.GuardStage, update.Policy.Revision); err != nil {
 			return false, err
@@ -50,6 +70,10 @@ func (e *expedition) updatePendingActivity(update combat.ActivityUpdate, admissi
 		return true, nil
 	}
 	profile.Activity = &update.Policy
+	if update.Landing != nil {
+		profile.Spawn = &combat.SpawnPosition{X: update.Landing.X, Z: update.Landing.Z}
+		profile.SpawnY = update.Landing.Y
+	}
 	initial, err := json.Marshal(profile)
 	if err != nil {
 		return false, err

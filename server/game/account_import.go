@@ -192,9 +192,17 @@ func restorePlayerSave(ctx context.Context, tx *sql.Tx, account string, archive 
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO player_quests (account_id,quest_key,step_key,entered,completed,playing,objective_count,world_id,entry_authorized,reward_receipt)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,$10::jsonb)`, account, cursor.Key, cursor.Step, cursor.Entered,
-			cursor.Completed, cursor.Playing, cursor.Count, questWorlds[cursor.Key], cursor.EntryAuthorized, receipt); err != nil {
+		var origin []byte
+		if cursor.Origin != nil {
+			var err error
+			origin, err = json.Marshal(cursor.Origin)
+			if err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO player_quests (account_id,quest_key,step_key,entered,completed,playing,objective_count,world_id,entry_authorized,reward_receipt,origin)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,$10::jsonb,$11::jsonb)`, account, cursor.Key, cursor.Step, cursor.Entered,
+			cursor.Completed, cursor.Playing, cursor.Count, questWorlds[cursor.Key], cursor.EntryAuthorized, receipt, origin); err != nil {
 			return err
 		}
 		if quest, _ := catalog.find(cursor.Key); cursor.Entered && quest.Kind == "main" {
@@ -340,13 +348,14 @@ func validImportedQuests(catalog questCatalog, cursors []questCursor) bool {
 		return false
 	}
 	seen := make(map[string]bool, len(cursors))
-	entered, main, playing := false, false, false
+	entered, main := false, false
+	playing := make(map[string]bool, 2)
 	for _, cursor := range cursors {
 		quest, found := catalog.find(cursor.Key)
 		index := quest.stepIndex(cursor.Step)
 		if !found || seen[cursor.Key] || index < 0 || cursor.Completed && (cursor.Entered || index != len(quest.Steps)-1) ||
 			quest.entryTrigger() == questEnterInteract && cursor.Entered && !cursor.EntryAuthorized ||
-			cursor.Playing && (playing || !cursor.Entered || quest.Steps[index].Dialogue == "") ||
+			cursor.Playing && (playing[quest.Kind] || !cursor.Entered || quest.Steps[index].Dialogue == "") ||
 			cursor.Count < 0 || cursor.Count > quest.Steps[index].Defeats ||
 			cursor.Entered && quest.Kind == "main" && main ||
 			cursor.Entered && quest.Kind != "main" && quest.restrictsActivity() && entered ||
@@ -358,7 +367,7 @@ func validImportedQuests(catalog questCatalog, cursors []questCursor) bool {
 		}
 		entered = entered || cursor.Entered && quest.Kind != "main" && quest.restrictsActivity()
 		main = main || cursor.Entered && quest.Kind == "main"
-		playing = playing || cursor.Playing
+		playing[quest.Kind] = playing[quest.Kind] || cursor.Playing
 		seen[cursor.Key] = true
 	}
 	for _, quest := range catalog {

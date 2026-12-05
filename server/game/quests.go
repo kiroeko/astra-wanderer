@@ -12,30 +12,32 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 )
 
 // QuestDefinition describes content and participation rules. Each accepted
 // quest has its own cursor and completion record in the player's save.
 type QuestDefinition struct {
-	Key          string             `json:"key"`
-	Name         string             `json:"name"`
-	Kind         string             `json:"kind"`
-	AutoAccept   bool               `json:"auto_accept,omitempty"`
-	Required     bool               `json:"required,omitempty"`
-	Abandonable  bool               `json:"abandonable,omitempty"`
-	LockTravel   bool               `json:"lock_travel,omitempty"`
-	RoomVariant  string             `json:"room_variant,omitempty"`
-	Appearance   string             `json:"appearance,omitempty"`
-	Dungeon      *DungeonRule       `json:"dungeon,omitempty"`
-	PlayerXP     int64              `json:"player_xp,omitempty"`
-	Requirements *QuestRequirements `json:"requirements,omitempty"`
-	Reward       *QuestReward       `json:"reward,omitempty"`
-	Entry        *QuestEntry        `json:"entry,omitempty"`
-	Area         *QuestArea         `json:"area,omitempty"`
-	Steps        []QuestStep        `json:"steps"`
-	UnlockWorlds []string           `json:"unlock_worlds,omitempty"`
-	UnlockGates  []QuestGateUnlock  `json:"unlock_gates,omitempty"`
+	Key              string             `json:"key"`
+	Name             string             `json:"name"`
+	Kind             string             `json:"kind"`
+	AutoAccept       bool               `json:"auto_accept,omitempty"`
+	Required         bool               `json:"required,omitempty"`
+	Abandonable      bool               `json:"abandonable,omitempty"`
+	LockTravel       bool               `json:"lock_travel,omitempty"`
+	RoomVariant      string             `json:"room_variant,omitempty"`
+	Appearance       string             `json:"appearance,omitempty"`
+	Dungeon          *DungeonRule       `json:"dungeon,omitempty"`
+	PlayerXP         int64              `json:"player_xp,omitempty"`
+	Requirements     *QuestRequirements `json:"requirements,omitempty"`
+	Reward           *QuestReward       `json:"reward,omitempty"`
+	Entry            *QuestEntry        `json:"entry,omitempty"`
+	Area             *QuestArea         `json:"area,omitempty"`
+	CompletionReturn *QuestLanding      `json:"completion_return,omitempty"`
+	Steps            []QuestStep        `json:"steps"`
+	UnlockWorlds     []string           `json:"unlock_worlds,omitempty"`
+	UnlockGates      []QuestGateUnlock  `json:"unlock_gates,omitempty"`
 }
 
 type QuestArea struct {
@@ -92,6 +94,7 @@ type questCursor struct {
 	EntryAuthorized bool                `json:"entry_authorized"`
 	Completed       bool                `json:"completed"`
 	Playing         bool                `json:"playing"`
+	Origin          *QuestLanding       `json:"origin,omitempty"`
 	Count           int                 `json:"count"`
 	RewardReceipt   *QuestRewardReceipt `json:"reward_receipt,omitempty"`
 }
@@ -121,7 +124,8 @@ func defaultQuests(layout exploration.Layout, spawn spatial.Point) []QuestDefini
 	}
 	quests := []QuestDefinition{{
 		Key: "first-steps", Name: "新手教程", Kind: "main", AutoAccept: true, Required: true, PlayerXP: 20,
-		Area: &QuestArea{Mode: layout.Key, Bounds: bounds},
+		Area:             &QuestArea{Mode: layout.Key, Bounds: bounds},
+		CompletionReturn: &QuestLanding{Mode: layout.Key, Position: netcode.SpatialPosition(target)},
 		Steps: []QuestStep{
 			{Key: "opening", Text: "观看开场", Mode: layout.Key, Scene: "arrival", Dialogue: "arrival"},
 			{Key: "waypoint", Text: "走到指引位置", Mode: layout.Key, Reach: &QuestReach{Position: target, Radius: 450}},
@@ -204,15 +208,18 @@ type questReader interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
-const questCursorColumns = "quest_key,attempt,step_key,COALESCE(world_id,''),COALESCE(retry_room_id,''),entered,entry_authorized,completed,playing,objective_count,reward_receipt"
+const questCursorColumns = "quest_key,attempt,step_key,COALESCE(world_id,''),COALESCE(retry_room_id,''),entered,entry_authorized,completed,playing,objective_count,reward_receipt,origin"
 
 func scanQuestCursor(row interface{ Scan(...any) error }) (questCursor, error) {
 	var cursor questCursor
-	var receipt []byte
+	var receipt, origin []byte
 	err := row.Scan(&cursor.Key, &cursor.Attempt, &cursor.Step, &cursor.WorldID, &cursor.RetryRoom, &cursor.Entered, &cursor.EntryAuthorized,
-		&cursor.Completed, &cursor.Playing, &cursor.Count, &receipt)
+		&cursor.Completed, &cursor.Playing, &cursor.Count, &receipt, &origin)
 	if err == nil && len(receipt) != 0 {
 		err = json.Unmarshal(receipt, &cursor.RewardReceipt)
+	}
+	if err == nil && len(origin) != 0 {
+		err = json.Unmarshal(origin, &cursor.Origin)
 	}
 	return cursor, err
 }
@@ -267,7 +274,8 @@ func (start PlayerStart) WithQuests(content []QuestDefinition, layouts map[strin
 	variants := make(map[string]bool)
 	required := 0
 	inventory := start.inventoryRules()
-	for _, quest := range start.quests {
+	for i := range start.quests {
+		quest := &start.quests[i]
 		if !keys.Valid(quest.Key, 64) || seen[quest.Key] || quest.Name == "" || len(quest.Name) > 192 || len(quest.Steps) == 0 || len(quest.Steps) > 64 ||
 			quest.Kind != "main" && quest.Kind != "side" || quest.PlayerXP < 0 || quest.PlayerXP > exploration.MaxPlayerXPAward {
 			return PlayerStart{}, fmt.Errorf("invalid quest definition %q", quest.Key)
@@ -295,6 +303,12 @@ func (start PlayerStart) WithQuests(content []QuestDefinition, layouts map[strin
 				!quest.Area.Bounds.ContainsPosition(start.position.X, start.position.Y, start.position.Z) {
 				return PlayerStart{}, fmt.Errorf("required quest %q must start automatically within the starting map", quest.Key)
 			}
+			if quest.CompletionReturn == nil {
+				quest.CompletionReturn = &QuestLanding{Mode: start.mode, Position: start.position}
+			}
+		}
+		if landing := quest.CompletionReturn; landing != nil && (!landing.valid(layouts) || !quest.Required && quest.RoomVariant == "") {
+			return PlayerStart{}, fmt.Errorf("quest %q needs a valid permanent-map return location", quest.Key)
 		}
 		if quest.Area != nil {
 			layout := layouts[quest.Area.Mode]
@@ -374,6 +388,11 @@ func (start PlayerStart) WithQuests(content []QuestDefinition, layouts map[strin
 	if required != 1 {
 		return PlayerStart{}, fmt.Errorf("exactly one required starting quest is needed")
 	}
+	for _, quest := range start.quests {
+		if landing := quest.CompletionReturn; landing != nil && variants[landing.Mode] {
+			return PlayerStart{}, fmt.Errorf("quest %q cannot return to a private quest variant", quest.Key)
+		}
+	}
 	return start, nil
 }
 
@@ -400,6 +419,10 @@ func cloneQuests(quests []QuestDefinition) questCatalog {
 	result := slices.Clone(quests)
 	for i := range result {
 		quest := &result[i]
+		if quest.CompletionReturn != nil {
+			landing := *quest.CompletionReturn
+			quest.CompletionReturn = &landing
+		}
 		quest.Reward = quest.Reward.clone()
 		quest.Dungeon = quest.Dungeon.clone()
 		if quest.Requirements != nil {

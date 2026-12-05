@@ -106,6 +106,6 @@ func (s *Service) applyQuestDungeonOutcome(ctx context.Context, tx *sql.Tx, save
 			return false, err
 		}
 	}
-	_, err = saveQuestRoomProjection(ctx, tx, member, owner, combat.ActivityPolicy{}, true)
+	_, err = saveQuestRoomProjection(ctx, tx, member, owner, combat.ActivityPolicy{}, true, nil)
 	return err == nil, err
 }

@@ -29,7 +29,7 @@ type questRoomProjection struct {
 }
 
 func saveQuestRoomProjection(ctx context.Context, tx *sql.Tx, member RoomObservation, account string,
-	policy combat.ActivityPolicy, retire bool) (questRoomProjection, error) {
+	policy combat.ActivityPolicy, retire bool, landing *netcode.SpatialPosition) (questRoomProjection, error) {
 	if !retire && policy.Revision == 0 {
 		return questRoomProjection{}, nil
 	}
@@ -40,7 +40,7 @@ func saveQuestRoomProjection(ctx context.Context, tx *sql.Tx, member RoomObserva
 			seat = member.Actor.ID
 		}
 		var err error
-		activity, err = json.Marshal(combat.ActivityUpdate{Seat: seat, Policy: policy})
+		activity, err = json.Marshal(combat.ActivityUpdate{Seat: seat, Policy: policy, Landing: landing})
 		if err != nil {
 			return questRoomProjection{}, err
 		}

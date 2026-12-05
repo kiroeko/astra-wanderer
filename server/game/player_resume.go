@@ -26,7 +26,7 @@ func (s *Service) hasCampaignVitals(room directory.RoomView) bool {
 // SavePlayerActor records only authority-approved actor data. A separate safe
 // point survives progress in child maps, private tasks and visitor worlds.
 func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room directory.RoomView,
-	profile characters.Profile, actor netcode.ActorState, departing bool) error {
+	profile characters.Profile, actor netcode.ActorState, _ bool) error {
 	save, err := readPlayerSave(ctx, tx, profile.AccountID)
 	if postgres.IsMissing(err) {
 		return nil
@@ -38,16 +38,6 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 	// samples. A visitor or a transient activity keeps the previous own world.
 	if err := tx.QueryRowContext(ctx, `SELECT world_id FROM player_saves WHERE account_id=$1 FOR UPDATE`, profile.AccountID).Scan(&save.WorldID); err != nil {
 		return err
-	}
-	if departing {
-		for _, quest := range s.quests {
-			if quest.Kind != "main" && quest.Dungeon == nil && quest.RoomVariant == room.Mode {
-				if _, err := tx.ExecContext(ctx, `UPDATE player_quests SET entered=FALSE,playing=FALSE
-					WHERE account_id=$1 AND quest_key=$2 AND entered`, profile.AccountID, quest.Key); err != nil {
-					return err
-				}
-			}
-		}
 	}
 	save, err = readPlayerSave(ctx, tx, profile.AccountID)
 	if err != nil {
@@ -105,11 +95,26 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 		} else if err := saveCharacterHealth(ctx, tx, profile.AccountID, active, fighter.GetHealth()); err != nil {
 			return err
 		}
-		if ownMain && fighter.GetHealth() > 0 && (layout.Spatial == nil && layout.SafeToReturn(point) ||
+		if ownMain && save.questLanding == nil && fighter.GetHealth() > 0 && (layout.Spatial == nil && layout.SafeToReturn(point) ||
 			layout.Spatial != nil && layout.SafeToReturnSpatial(spatial.Point{X: actor.X, Y: actor.Y, Z: actor.Z})) {
 			if _, err := tx.ExecContext(ctx, `UPDATE player_main_worlds SET safe_x=$2,safe_y=$3,safe_z=$4
 				WHERE world_id=$1 AND (safe_x,safe_y,safe_z) IS DISTINCT FROM ($2,$3,$4)`, home.ID, actor.X, actor.Y, actor.Z); err != nil {
 				return err
+			}
+		}
+	}
+	if landing := save.questLanding; landing != nil {
+		if !ownPermanent || room.Mode != landing.Mode || room.ID == landing.SourceRoom && actor.MotionRevision <= landing.SourceRevision {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE player_saves SET quest_landing=NULL WHERE account_id=$1`, profile.AccountID); err != nil {
+			return err
+		}
+	}
+	if !ownPermanent {
+		for _, quest := range s.quests {
+			if quest.RoomVariant == room.Mode {
+				return nil
 			}
 		}
 	}
@@ -177,6 +182,10 @@ func (s *Service) restorePlayerActor(ctx context.Context, room directory.RoomVie
 	}
 	layout := s.layouts[room.Mode]
 	if home.ID != "" && (home.Mode == room.Mode || layout.Parent == home.Mode) {
+		if landing := save.questLanding; landing != nil && home.ID == save.WorldID && room.Mode == landing.Mode {
+			restore.Spawn = &combat.SpawnPosition{X: landing.Position.X, Z: landing.Position.Z}
+			restore.SpawnY = landing.Position.Y
+		}
 		returning := home.ID == save.WorldID && save.Away
 		if layout.Spatial != nil {
 			var opened map[string]bool

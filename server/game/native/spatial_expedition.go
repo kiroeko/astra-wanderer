@@ -30,6 +30,7 @@ type spatialSeat struct {
 	Position             spatial.Point
 	Space                uint32 `json:",omitempty"`
 	DefaultFighter       spatialFighter
+	DefaultMotion        uint32 `json:",omitempty"`
 	DefaultProfile       combat.PlayerProfile
 	Formation            *spatialFormation      `json:",omitempty"`
 	Activity             *combat.ActivityPolicy `json:",omitempty"`

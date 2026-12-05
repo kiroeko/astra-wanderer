@@ -3,6 +3,7 @@ package game
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -39,6 +40,7 @@ type PlayerSave struct {
 	MainQuest         *QuestView              `json:"main_quest,omitempty"`
 	ActiveQuests      []QuestView             `json:"active_quests,omitempty"`
 	Dialogue          *QuestDialogue          `json:"dialogue,omitempty"`
+	questLanding      *questLandingReceipt
 }
 
 type QuestDialogue struct {
@@ -184,13 +186,14 @@ func readPlayerSave(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, account string) (PlayerSave, error) {
 	var save PlayerSave
+	var questLanding []byte
 	err := db.QueryRowContext(ctx, `SELECT s.protagonist_id,s.world_id,w.mode_key,s.resume_map_key,s.world_level,
 		s.player_experience,s.unlocked_world_level,s.world_change_after,
 		COALESCE(s.resume_character_id,s.protagonist_id),s.away,home.safe_x,home.safe_y,home.safe_z,
 		COALESCE(beacon.map_key,''),COALESCE(beacon.point_key,''),v.health,
 		CASE WHEN s.away THEN home.safe_x ELSE COALESCE(p.x,home.safe_x) END,
 		CASE WHEN s.away THEN home.safe_y ELSE COALESCE(p.y,home.safe_y) END,
-		CASE WHEN s.away THEN home.safe_z ELSE COALESCE(p.z,home.safe_z) END
+		CASE WHEN s.away THEN home.safe_z ELSE COALESCE(p.z,home.safe_z) END,s.quest_landing
 		FROM player_saves s JOIN world_states w ON w.id=s.world_id
 		JOIN player_main_worlds home ON home.world_id=w.id
 		LEFT JOIN personal_world_positions p ON p.world_id=w.id AND p.mode_key=s.resume_map_key AND p.character_id=COALESCE(s.resume_character_id,s.protagonist_id)
@@ -199,7 +202,13 @@ func readPlayerSave(ctx context.Context, db interface {
 		&save.WorldLevel, &save.PlayerExperience, &save.UnlockedWorldLevel, &save.WorldChangeAfter,
 		&save.ResumeCharacterID, &save.Away, &save.SafePosition.X, &save.SafePosition.Y,
 		&save.SafePosition.Z, &save.RevivalMap, &save.RevivalPoint, &save.Health,
-		&save.Position.X, &save.Position.Y, &save.Position.Z)
+		&save.Position.X, &save.Position.Y, &save.Position.Z, &questLanding)
+	if err == nil && len(questLanding) != 0 {
+		err = json.Unmarshal(questLanding, &save.questLanding)
+		if save.questLanding != nil {
+			save.Position = save.questLanding.Position
+		}
+	}
 	return save, err
 }
 
@@ -239,6 +248,8 @@ func (s *Service) continuePlayer(w http.ResponseWriter, r *http.Request, user id
 		}
 		if active != nil && active.Current != nil {
 			mode = active.Current.Mode
+		} else if save.Dialogue != nil {
+			mode = save.Dialogue.Mode
 		}
 		if active != nil && mode == active.RoomVariant {
 			enter = func(ctx context.Context, user identity.Identity, character, mode string) (admission.Grant, error) {

@@ -83,15 +83,18 @@ func (start PlayerStart) WithWorldPolicies(policies map[string]WorldPolicy, layo
 	if err := start.validateQuestWorldUnlocks(layouts); err != nil {
 		return PlayerStart{}, err
 	}
+	rootOf := func(mode string) string {
+		if parent := layouts[mode].Parent; parent != "" {
+			return parent
+		}
+		return mode
+	}
 	for _, quest := range start.quests {
+		if landing := quest.CompletionReturn; landing != nil && start.worldPolicies[rootOf(landing.Mode)].Lifetime != WorldPermanent {
+			return PlayerStart{}, fmt.Errorf("quest %q must return to a permanent world", quest.Key)
+		}
 		if quest.Kind != "main" || quest.Required {
 			continue
-		}
-		rootOf := func(mode string) string {
-			if parent := layouts[mode].Parent; parent != "" {
-				return parent
-			}
-			return mode
 		}
 		root := rootOf(quest.Entry.Location.Mode)
 		if start.worldPolicies[root].Lifetime != WorldPermanent {

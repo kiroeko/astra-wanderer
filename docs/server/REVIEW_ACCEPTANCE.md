@@ -22,9 +22,9 @@
 | [安全点的记录条件](../requirements/REVIEW.md#安全点的记录条件) | 待核对。 |
 | [重新入场的安全落点](../requirements/REVIEW.md#重新入场的安全落点) | 待核对。 |
 | [从他人世界返回自己主世界的位置](../requirements/REVIEW.md#从他人世界返回自己主世界的位置) | 待核对。 |
-| [主线进入秘境前的存档进度](../requirements/REVIEW.md#主线进入秘境前的存档进度) | 待核对。 |
-| [主线和支线的任务场景续玩](../requirements/REVIEW.md#主线和支线的任务场景续玩) | 待核对。 |
-| [带动画演出的剧情对话续接](../requirements/REVIEW.md#带动画演出的剧情对话续接) | 待核对。 |
+| [主线进入秘境前的存档进度](../requirements/REVIEW.md#主线进入秘境前的存档进度) | 原已有入场前节点和权威结算边界。真实 PostgreSQL＋GNS `TestPostgresSpatialDungeonEntryAndClear/quest_clear_reward` 从主线交互进入，超时后从同一节点开启新场，凭据和奖励在权威通关时才结算。 |
+| [主线和支线的任务场景续玩](../requirements/REVIEW.md#主线和支线的任务场景续玩) | 已修正支线退出游戏时被结束参与的路径。真实 PostgreSQL＋GNS `TestPostgresSpatialDungeonEntryAndClear/side_dialogue_resume_and_exit` 验证原席短时重连和原席释放后正常续玩都保留同一个任务场景；主线节点另由 `quest_clear_reward`、`TestPostgresQuestMainExplicitRestart` 验证。 |
+| [带动画演出的剧情对话续接](../requirements/REVIEW.md#带动画演出的剧情对话续接) | 服务端已修正。`side_dialogue_resume_and_exit` 核对 `POST /v1/player-save/continue` 返回原支线地图、场景与对话节点。`TestPostgresQuestMainExplicitRestart` 核对主线对话续接及主动重置。动画播放归客户端。 |
 
 ### 玩家资料卡
 
@@ -120,8 +120,8 @@
 
 | 子单元 | 验收状态与证据 |
 | --- | --- |
-| [离开任务地图时的回程落点](../requirements/REVIEW.md#离开任务地图时的回程落点) | 待核对。 |
-| [主线动画剧情的场景边界](../requirements/REVIEW.md#主线动画剧情的场景边界) | 待核对。 |
+| [离开任务地图时的回程落点](../requirements/REVIEW.md#离开任务地图时的回程落点) | 已修正。真实 PostgreSQL＋GNS `tutorial_landing` 验证教程原场移动和再入场，`quest_clear_reward` 验证主线通关后的配置落点，`side_dialogue_resume_and_exit` 验证主动退出后返回起始地图的实际出发坐标。 |
+| [主线动画剧情的场景边界](../requirements/REVIEW.md#主线动画剧情的场景边界) | 原已有任务内容校验。`TestMainQuestDungeonCannotContainAnimatedDialogue` 确认设在秘境外的对话可装载，同一个节点移入秘境后配置被拒绝。 |
 
 ### 秘境
 

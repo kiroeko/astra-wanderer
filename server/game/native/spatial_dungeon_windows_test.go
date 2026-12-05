@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
@@ -60,7 +62,9 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 	puzzle.Key = "skyway-puzzle"
 	questMap := trial
 	questMap.Key = "skyway-quest"
-	layouts = append(layouts, sourceLayout, trial, puzzle, questMap)
+	dialogueMap := trial
+	dialogueMap.Key = "skyway-scene"
+	layouts = append(layouts, sourceLayout, trial, puzzle, questMap, dialogueMap)
 	rawMaps, err := json.Marshal(map[string]any{"format_version": 1, "maps": layouts})
 	if err != nil {
 		t.Fatal(err)
@@ -74,14 +78,20 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 		Grant: game.DungeonAssets{Item: assets.ItemStack{Key: "skyway-medal", Quantity: 1}}}
 	questRewards := []assets.ItemStack{{Key: "bridge-quest-keepsake", Quantity: 1}}
 	const questKey = "bridge-quest"
+	const dialogueQuest = "bridge-dialogue"
 	const questPass = "bridge-quest-pass"
+	returnPoint := netcode.SpatialPosition{X: -1500, Z: -10800}
 	quests := []game.QuestDefinition{
 		{Key: "first-steps", Name: "Tutorial", Kind: "main", AutoAccept: true, Required: true,
 			Area: &game.QuestArea{Mode: "expedition", Bounds: combat.ActivityBounds{
 				Min: exploration.Point{X: -2000, Z: -11000}, Max: exploration.Point{X: -1000, Z: -10000}}},
-			Steps: []game.QuestStep{{Key: "waypoint", Text: "Arrive", Mode: "expedition", Scene: "arrival", Dialogue: "greeting"}}},
-		{Key: questKey, Name: "The upper bridge", Kind: "side", RoomVariant: questMap.Key, Entry: &game.QuestEntry{Trigger: "on_accept"},
-			Reward: &game.QuestReward{Items: questRewards},
+			CompletionReturn: &game.QuestLanding{Mode: "expedition", Position: returnPoint},
+			Steps:            []game.QuestStep{{Key: "waypoint", Text: "Arrive", Mode: "expedition", Scene: "arrival", Dialogue: "greeting"}}},
+		{Key: questKey, Name: "The upper bridge", Kind: "main", RoomVariant: questMap.Key,
+			Entry: &game.QuestEntry{Trigger: "interact", Location: &game.QuestEntryLocation{Mode: "expedition",
+				Interaction: "start-bridge", Position: netcode.SpatialPosition{X: -1500, Z: -10600}, Radius: 800}},
+			CompletionReturn: &game.QuestLanding{Mode: "expedition", Position: returnPoint},
+			Reward:           &game.QuestReward{Items: questRewards},
 			Area: &game.QuestArea{Mode: questMap.Key, Bounds: combat.ActivityBounds{
 				Min: combat.SpawnPosition{X: -2000, Z: -1000}, Max: combat.SpawnPosition{X: 1000, Z: 1000}, MinY: 3500, MaxY: 4500}},
 			Dungeon: &game.DungeonRule{TimeLimitSeconds: 4,
@@ -91,13 +101,17 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 				{Key: "solve", Text: "Inspect the upper bridge", Mode: questMap.Key, DungeonClear: true,
 					RequiredItems: []game.QuestStepItem{{Key: questPass, Quantity: 1, Consume: true}}},
 			}},
+		{Key: dialogueQuest, Name: "Bridge memories", Kind: "side", RoomVariant: dialogueMap.Key,
+			Steps: []game.QuestStep{{Key: "memory", Text: "Listen", Mode: dialogueMap.Key, Scene: "bridge", Dialogue: "memory-start"}}},
 	}
 	settings, err := json.Marshal(map[string]any{"format_version": 1, "database": map[string]string{"dsn": dsn},
 		"host": map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true, "dll": dll,
 			"cluster_key": rand.Text() + rand.Text(), "exploration_config": mapFile, "effect_journal_directory": filepath.Join(work, "effects")},
-		"gameplay": map[string]any{"enabled_modes": []string{"expedition", "forest-chamber", sourceLayout.Key, trial.Key, puzzle.Key, questMap.Key},
+		"gameplay": map[string]any{"enabled_modes": []string{"expedition", "forest-chamber", sourceLayout.Key, trial.Key, puzzle.Key, questMap.Key, dialogueMap.Key},
 			"quests": quests,
-			"worlds": map[string]game.WorldPolicy{sourceLayout.Key: {Lifetime: game.WorldPermanent}},
+			"worlds": map[string]game.WorldPolicy{
+				sourceLayout.Key: {Lifetime: game.WorldPermanent}, dialogueMap.Key: {Lifetime: game.WorldTemporary, RecordChanges: true},
+			},
 			"objectives": []game.ObjectiveDefinition{
 				{Key: "warden-guard", Name: "Bridge warden", Kind: "achievement", Event: "guard_defeat",
 					Map: trial.Key, Source: "bridge-warden", Target: 1, Reward: []assets.ItemStack{{Key: "warden-achievement", Quantity: 1}}},
@@ -131,6 +145,35 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 	origin, _ := startProductionRecoveryHost(t, ctx, bin, config, work, rand.Text())
 	fixture := dungeonRewardFixture{ctx: ctx, origin: origin, store: store}
 	client := testSockets(t)
+	t.Run("tutorial_landing", func(t *testing.T) {
+		username, password := strings.ToLower(rand.Text()), rand.Text()
+		fixture.call(t, http.MethodPost, "/v1/accounts", "", map[string]string{
+			"username": username, "password": password, "display_name": "Tutorial pilot",
+		}, nil, http.StatusCreated)
+		var session backend.Session
+		fixture.call(t, http.MethodPost, "/v1/sessions", "", map[string]string{"username": username, "password": password}, &session, http.StatusCreated)
+		var save game.PlayerSave
+		fixture.call(t, http.MethodGet, "/v1/player-save", session.AccessToken, nil, &save, http.StatusOK)
+		var entry struct{ Grant admission.Grant }
+		fixture.call(t, http.MethodPost, "/v1/player-save/continue", session.AccessToken, struct{}{}, &entry, http.StatusOK)
+		link, _, welcome := joinCampaignFixture(t, ctx, client, entry.Grant, nil)
+		before := controlledFixtureActor(welcome.Baseline)
+		base := "/v1/rooms/" + entry.Grant.Room.ID + "/quests/first-steps/steps/waypoint/"
+		input := map[string]any{"character_id": save.ProtagonistID, "attempt": save.RequiredQuest.Attempt}
+		fixture.call(t, http.MethodPut, base+"dialogue", session.AccessToken, input, nil, http.StatusOK)
+		fixture.call(t, http.MethodPut, base+"complete", session.AccessToken, input, nil, http.StatusOK)
+		waitForUDP(t, ctx, link, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(packet *wire.Packet) bool {
+			actor := controlledFixtureActor(packet.GetSnapshot())
+			return actor != nil && actor.GetX() == returnPoint.X && actor.GetZ() == returnPoint.Z && actor.MotionRevision > before.MotionRevision
+		})
+		fixture.call(t, http.MethodDelete, "/v1/personal-worlds/"+save.WorldID+"/presence/"+save.ProtagonistID, session.AccessToken, nil, nil, http.StatusNoContent)
+		link.Close()
+		fixture.call(t, http.MethodPost, "/v1/player-save/continue", session.AccessToken, struct{}{}, &entry, http.StatusOK)
+		_, _, back := joinCampaignFixture(t, ctx, client, entry.Grant, nil)
+		if actor := controlledFixtureActor(back.Baseline); actor.GetX() != returnPoint.X || actor.GetZ() != returnPoint.Z {
+			t.Fatalf("tutorial landing did not survive re-entry: %+v", actor)
+		}
+	})
 	t.Run("linked_combat", func(t *testing.T) {
 		owner, guest := fixture.createPilot(t), fixture.createPilot(t)
 		world, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (worlds.Snapshot, error) {
@@ -286,6 +329,8 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 		var entry struct{ Grant admission.Grant }
 		fixture.call(t, http.MethodPost, "/v1/player-save/continue", token, struct{}{}, &entry, http.StatusOK)
 		mainLink, _, _ := joinCampaignFixture(t, ctx, client, entry.Grant, nil)
+		fixture.call(t, http.MethodPut, "/v1/rooms/"+entry.Grant.Room.ID+"/quests/"+questKey+"/participation", token,
+			map[string]any{"character_id": pilot.character, "attempt": quest.Attempt, "interaction_key": "start-bridge"}, &quest, http.StatusOK)
 		fixture.call(t, http.MethodPut, "/v1/rooms/"+entry.Grant.Room.ID+"/quests/"+questKey+"/steps/meet/complete", token, character, &quest, http.StatusOK)
 		fixture.call(t, http.MethodDelete, "/v1/personal-worlds/"+entry.Grant.Room.WorldID+"/presence/"+pilot.character, token, nil, nil, http.StatusNoContent)
 		mainLink.Close()
@@ -346,7 +391,9 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 		if quantity(questRewards[0].Key) != 0 || quantity(questPass) != 1 {
 			t.Fatal("failed attempt changed the reward or requirement items")
 		}
-		fixture.call(t, http.MethodPost, questPath+"/enter-world", token, character, &grant, http.StatusOK)
+		var retry struct{ Grant admission.Grant }
+		fixture.call(t, http.MethodPost, "/v1/player-save/continue", token, struct{}{}, &retry, http.StatusOK)
+		grant = retry.Grant
 		if grant.Room.WorldID == failedWorld {
 			t.Fatal("retry reused the failed quest dungeon")
 		}
@@ -366,10 +413,77 @@ func TestPostgresSpatialDungeonEntryAndClear(t *testing.T) {
 		if quantity(questRewards[0].Key) != 1 || quantity(questPass) != 0 {
 			t.Fatal("the quest dungeon's completion did not consume the pass and credit the reward")
 		}
+		awaitRecovery(t, ctx, func() bool {
+			var held bool
+			err := store.DB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM hosted_seats WHERE room_id=$1 AND character_id=$2)`,
+				grant.Room.ID, pilot.character).Scan(&held)
+			return err == nil && !held
+		})
+		fixture.call(t, http.MethodPost, "/v1/player-save/continue", token, struct{}{}, &entry, http.StatusOK)
+		_, _, back := joinCampaignFixture(t, ctx, client, entry.Grant, nil)
+		if actor := controlledFixtureActor(back.Baseline); entry.Grant.Room.Mode != "expedition" ||
+			actor.GetX() != returnPoint.X || actor.GetY() != returnPoint.Y || actor.GetZ() != returnPoint.Z {
+			t.Fatalf("wrong configured quest completion return: %+v / %+v", entry.Grant.Room, actor)
+		}
 		var available []game.Activity
 		fixture.call(t, http.MethodGet, "/v1/activities", token, nil, &available, http.StatusOK)
 		if slices.ContainsFunc(available, func(activity game.Activity) bool { return activity.Key == questMap.Key }) {
 			t.Fatal("quest dungeon appeared in the public activity list")
+		}
+	})
+	t.Run("side_dialogue_resume_and_exit", func(t *testing.T) {
+		pilot := fixture.createPilot(t)
+		token := pilot.session.AccessToken
+		var entry struct {
+			Grant    admission.Grant
+			Dialogue *game.QuestDialogue
+		}
+		fixture.call(t, http.MethodPost, "/v1/player-save/continue", token, struct{}{}, &entry, http.StatusOK)
+		main, conn, welcome := joinCampaignFixture(t, ctx, client, entry.Grant, nil)
+		spawn := controlledFixtureActor(welcome.Baseline)
+		sendUDP(t, main, conn, &wire.Packet{Body: &wire.Packet_Move{Move: &wire.Move{
+			Epoch: welcome.Baseline.Epoch, Sequence: 1, X: 1,
+		}}})
+		waitForUDP(t, ctx, main, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(packet *wire.Packet) bool {
+			actor := controlledFixtureActor(packet.GetSnapshot())
+			return actor != nil && actor.GetX() != spawn.X
+		})
+		fixture.call(t, http.MethodDelete, "/v1/personal-worlds/"+entry.Grant.Room.WorldID+"/presence/"+pilot.character, token, nil, nil, http.StatusNoContent)
+		main.Close()
+		var origin game.PlayerSave
+		fixture.call(t, http.MethodGet, "/v1/player-save", token, nil, &origin, http.StatusOK)
+		if origin.Position.X == spawn.X {
+			t.Fatal("no departure position was captured in the main map")
+		}
+		questPath := "/v1/quests/" + dialogueQuest
+		var quest game.QuestView
+		fixture.call(t, http.MethodPut, questPath, token, nil, &quest, http.StatusOK)
+		character := map[string]any{"character_id": pilot.character, "attempt": quest.Attempt}
+		var grant admission.Grant
+		fixture.call(t, http.MethodPost, questPath+"/enter-world", token, character, &grant, http.StatusOK)
+		link, _, scene := joinCampaignFixture(t, ctx, client, grant, nil)
+		base := "/v1/rooms/" + grant.Room.ID + "/quests/" + dialogueQuest
+		fixture.call(t, http.MethodPut, base+"/steps/memory/dialogue", token, character, nil, http.StatusOK)
+		link.Close()
+		again, _, restored := joinCampaignFixture(t, ctx, client, grant, scene.ResumeToken)
+		if restored.ActorId != scene.ActorId {
+			t.Fatal("short disconnect replaced the original seat")
+		}
+		fixture.call(t, http.MethodDelete, "/v1/personal-worlds/"+grant.Room.WorldID+"/presence/"+pilot.character, token, nil, nil, http.StatusNoContent)
+		again.Close()
+		entry.Dialogue = nil
+		fixture.call(t, http.MethodPost, "/v1/player-save/continue", token, struct{}{}, &entry, http.StatusOK)
+		if entry.Grant.Room.Mode != dialogueMap.Key || entry.Dialogue == nil || entry.Dialogue.Node != "memory-start" || entry.Dialogue.Scene != "bridge" {
+			t.Fatalf("side quest scene or dialogue was lost after releasing its seat: %+v", entry)
+		}
+		joinCampaignFixture(t, ctx, client, entry.Grant, nil)
+		base = "/v1/rooms/" + entry.Grant.Room.ID + "/quests/" + dialogueQuest
+		fixture.call(t, http.MethodDelete, base+"/participation", token, character, nil, http.StatusOK)
+		fixture.call(t, http.MethodPost, "/v1/player-save/continue", token, struct{}{}, &entry, http.StatusOK)
+		_, _, back := joinCampaignFixture(t, ctx, client, entry.Grant, nil)
+		actor := controlledFixtureActor(back.Baseline)
+		if entry.Grant.Room.Mode != origin.ResumeMap || actor.GetX() != origin.Position.X || actor.GetY() != origin.Position.Y || actor.GetZ() != origin.Position.Z {
+			t.Fatalf("wrong origin on voluntary task exit: %+v / %+v", origin.Position, actor)
 		}
 	})
 }
