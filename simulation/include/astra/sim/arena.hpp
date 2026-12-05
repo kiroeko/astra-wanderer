@@ -112,6 +112,7 @@ enum class Combatant : std::uint32_t {
     player,
     npc,
     second_player,
+    external_projectile = 0xffffffffu,
 };
 
 // Stable fighter codes reserve a range for authored NPCs independently of the

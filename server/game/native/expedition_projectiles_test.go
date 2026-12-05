@@ -185,6 +185,52 @@ func TestExpeditionArrowKeepsGrowthDamageAfterRestore(t *testing.T) {
 	}
 }
 
+func TestExpeditionDetachedArrowHitsAfterRestoreAndSeatReuse(t *testing.T) {
+	layout := residencyLayout(0)
+	layout.Blockers = nil
+	layout.Guards = []exploration.Point{{X: 1_600, Z: layout.Camp.Z}}
+	lib := expeditionLibrary(t)
+	world := residencyWorld(t, lib, layout)
+	frame := residencyStep(t, world, netcode.TickInput{Seats: []netcode.SeatChange{
+		{Actor: 1, Join: true, Initial: []byte(`{"ranged_damage_bonus":26}`)}}, Players: []netcode.PlayerInput{{Actor: 1, Observing: true}}})
+	shot := netcode.Command{Actor: 1, Kind: ExpeditionBow, Sequence: 1,
+		Payload: expeditionArrowPayload(residencyActor(t, frame, 1).MotionRevision, projectile.Point{X: 1})}
+	frame = residencyStep(t, world, netcode.TickInput{Players: []netcode.PlayerInput{{Actor: 1, Observing: true}}, Commands: []netcode.Command{shot}})
+	if !frame.CommandApplied[0] {
+		t.Fatal("the shooter could not launch an arrow")
+	}
+	frame = residencyStep(t, world, netcode.TickInput{Seats: []netcode.SeatChange{{Actor: 1}}})
+	if !frame.PendingWorldWork {
+		t.Fatal("a vacancy could retire the source map before the arrow stops")
+	}
+	saved, err := world.SaveReplayState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resumed := residencyWorld(t, lib, layout)
+	if err := resumed.RestoreReplayState(saved); err != nil {
+		t.Fatal(err)
+	}
+	seed, err := resumed.InitialFrame()
+	if err != nil || !seed.PendingWorldWork || len(seed.RegionChanges) != 1 {
+		t.Fatalf("recovery lost the detached flight: %+v %v", seed, err)
+	}
+	observers := []netcode.PlayerInput{{Actor: 2, Observing: true}}
+	frame = residencyStep(t, resumed, netcode.TickInput{Seats: []netcode.SeatChange{{Actor: 2, Join: true}}, Players: observers})
+	for range 3 {
+		for _, event := range frame.Events {
+			if event.Kind == ArenaHitEvent && event.Target == ArenaNPC {
+				if event.Source != 1 || event.Value != 50 || frame.PendingWorldWork {
+					t.Fatalf("seat reuse changed source, damage, or flight lifetime: %+v", event)
+				}
+				return
+			}
+		}
+		frame = residencyStep(t, resumed, netcode.TickInput{Players: observers})
+	}
+	t.Fatal("the detached arrow did not hit")
+}
+
 func TestExpeditionSupportsAuthorizedOrdinaryCadenceWithOverlappingFlights(t *testing.T) {
 	layout := residencyLayout(0)
 	layout.Blockers = nil

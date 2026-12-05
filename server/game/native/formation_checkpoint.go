@@ -39,7 +39,7 @@ func (w *formationExpedition) RestoreReplayState(data []byte) error {
 	for seat, form := range state.Forms {
 		if seat == 0 || form == nil || len(form.Slots) == 0 ||
 			len(form.Slots) > combat.FormationSize || !slices.Contains(form.Slots, form.Active) ||
-			form.BeaconPrincipal != "" && !keys.Valid(form.BeaconPrincipal, 64) {
+			form.CampaignPrincipal != "" && !keys.Valid(form.CampaignPrincipal, 64) {
 			return errors.New("invalid formation in checkpoint")
 		}
 		for _, slot := range form.Slots {

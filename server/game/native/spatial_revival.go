@@ -48,7 +48,7 @@ func (w *spatialExpedition) recoverSpatialBeacons(players []netcode.PlayerInput,
 		}
 		beacon, protected := w.layout.RevivalAtSpatial(seat.Position, seat.Space, w.worldObjects.active, w.state.BeaconUnlocks)
 		if seat.fighter().Health > 0 {
-			enterBeacon(seat.fighter().Actor, seat.BeaconPrincipal, beacon.Key, &seat.LastBeacon, frame)
+			enterBeacon(seat.fighter().Actor, seat.CampaignPrincipal, beacon.Key, &seat.LastBeacon, frame)
 		}
 		for i := range seat.Formation.Bodies {
 			body := &seat.Formation.Bodies[i]

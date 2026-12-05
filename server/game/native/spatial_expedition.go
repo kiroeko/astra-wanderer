@@ -39,7 +39,7 @@ type spatialSeat struct {
 	Vaults               map[uint32]uint8
 	LandingTick          netcode.Tick `json:",omitempty"`
 	NextProtectionSample netcode.Tick `json:",omitempty"`
-	BeaconPrincipal      string       `json:",omitempty"`
+	CampaignPrincipal    string       `json:",omitempty"`
 	LastBeacon           string       `json:",omitempty"`
 	Revival              revivalClock `json:",omitzero"`
 }
@@ -292,7 +292,7 @@ func (w *spatialExpedition) InitialFrame() (netcode.Frame, error) {
 	for _, flight := range w.state.Flights {
 		changes = append(changes, flight.region())
 	}
-	return netcode.Frame{Actors: w.actors(), RegionChanges: changes}, nil
+	return netcode.Frame{Actors: w.actors(), RegionChanges: changes, PendingWorldWork: w.keepsProjectileWork()}, nil
 }
 
 func (w *spatialExpedition) join(change netcode.SeatChange) error {
@@ -312,7 +312,7 @@ func (w *spatialExpedition) join(change netcode.SeatChange) error {
 	if !w.validSpatialActivity(profile.Activity) {
 		return netcode.ErrInvalidAdmission
 	}
-	seat := &spatialSeat{Position: w.mapDef.Camp, Activity: profile.Activity, BeaconPrincipal: profile.BeaconPrincipal}
+	seat := &spatialSeat{Position: w.mapDef.Camp, Activity: profile.Activity, CampaignPrincipal: profile.CampaignPrincipal}
 	if w.layout.UsesSpatialFormation() {
 		if profile.Formation == nil || w.state.NextFighter >= spatialGuardBase {
 			return errors.New("spatial campaign admission requires a formation and an available body identity")
@@ -519,6 +519,7 @@ func (w *spatialExpedition) Step(input netcode.TickInput, _ netcode.History) (ne
 		w.state.Seats[deniedActor].NextProtectionSample = input.Tick + netcode.Tick(w.config.TicksPerSecond)
 	}
 	frame.Actors = w.actors()
+	frame.PendingWorldWork = w.keepsProjectileWork()
 	return frame, nil
 }
 
@@ -637,8 +638,10 @@ func (w *spatialExpedition) hitSpatialGuard(target uint32, seat, fighter netcode
 	w.lockSpatialGuardEncounter(target)
 	damage = min(w.health(target), damage)
 	w.damageGuard(target, damage)
-	w.addGuardContributor(target, seat)
-	w.provokeSpatialGuard(target, seat, fighter)
+	if seat != 0 {
+		w.addGuardContributor(target, seat)
+		w.provokeSpatialGuard(target, seat, fighter)
+	}
 	if w.health(target) == 0 {
 		w.state.Dungeon.recordDefeat(w.layout.Dungeon, target+1, fighter)
 		w.recordSpatialGuardDefeat(target, seat, fighter, events)

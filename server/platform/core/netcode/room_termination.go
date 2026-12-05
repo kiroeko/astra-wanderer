@@ -43,7 +43,7 @@ var (
 )
 
 func (r *Room) vacated() bool {
-	if !r.endWhenVacant || !r.hadLivePlayer || len(r.byPeer) != 0 {
+	if !r.endWhenVacant || !r.hadLivePlayer || len(r.byPeer) != 0 || r.pendingWorldWork {
 		return false
 	}
 	for _, seat := range r.seats {

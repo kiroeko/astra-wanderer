@@ -9,8 +9,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/projectile"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
@@ -249,8 +251,10 @@ type expeditionProjectileImage struct {
 
 type expeditionFlightImage struct {
 	Flight    projectile.Flight
-	Seat      int
-	Revision  uint32
+	OwnerSeat netcode.ActorID
+	Principal string `json:",omitempty"`
+	Damage    int32
+	Element   combat.AttackElement
 	Sequence  uint64
 	BasisTick netcode.Tick
 	Origin    projectile.Point
@@ -275,7 +279,8 @@ type expeditionChargeImage struct {
 func (p *expeditionProjectiles) checkpoint() expeditionProjectileImage {
 	saved := expeditionProjectileImage{NextID: p.nextID}
 	for _, shot := range p.flights {
-		saved.Flights = append(saved.Flights, expeditionFlightImage{Flight: shot.Flight, Seat: shot.seat, Revision: shot.revision,
+		saved.Flights = append(saved.Flights, expeditionFlightImage{Flight: shot.Flight, OwnerSeat: shot.ownerSeat,
+			Principal: shot.principal, Damage: shot.damage, Element: shot.element,
 			Sequence: shot.sequence, BasisTick: shot.basisTick, Origin: shot.origin, Published: shot.published, Action: shot.action})
 	}
 	for _, action := range p.actions {
@@ -300,23 +305,21 @@ func (e *expedition) restoreProjectiles(saved expeditionProjectileImage) error {
 	}
 	p.nextID = saved.NextID
 	grid := e.RecordGrid()
-	type flightSlot struct {
-		seat   int
-		action uint32
-	}
-	counts := make(map[flightSlot]int)
 	var previous uint64
 	for _, shot := range saved.Flights {
 		flight := shot.Flight
-		skill := p.skills[shot.Action]
+		skill, known := p.skills[shot.Action]
 		cell := grid.ChunkAt(flight.Space, flight.Position.X, flight.Position.Z)
 		published := grid.ChunkAt(flight.Space, shot.Published.X, shot.Published.Z)
 		position := exploration.Point{X: flight.Position.X, Z: flight.Position.Z}
 		origin := exploration.Point{X: shot.Origin.X, Z: shot.Origin.Z}
 		placement := exploration.Point{X: shot.Published.X, Z: shot.Published.Z}
-		if shot.Seat < 0 || shot.Seat >= len(e.players) || flight.ID <= previous || flight.ID > p.nextID ||
-			flight.Owner == 0 || e.players[shot.Seat] != flight.Owner || e.revisions[shot.Seat] != shot.Revision ||
-			!p.canUse(shot.Action, e.projectileGrants[shot.Seat]) ||
+		limit := int32(uint32(skill.Speed) / e.rate)
+		speed := int64(flight.Velocity.X)*int64(flight.Velocity.X) + int64(flight.Velocity.Z)*int64(flight.Velocity.Z)
+		if !known || flight.ID <= previous || flight.ID > p.nextID ||
+			flight.Owner == 0 || flight.Owner >= ArenaNPC || shot.OwnerSeat == 0 || shot.OwnerSeat >= firstFormationActor ||
+			shot.Principal != "" && !keys.Valid(shot.Principal, 64) || !shot.Element.Valid() ||
+			shot.Damage < skill.Damage || shot.Damage > 1_000_000 || speed <= 0 || speed > int64(limit+2)*int64(limit+2) ||
 			shot.BasisTick == 0 || shot.BasisTick > e.tick || flight.ExpiresAt <= e.tick ||
 			flight.ExpiresAt-shot.BasisTick != skill.LifetimeTicks(e.rate) ||
 			flight.Velocity == (projectile.Point{}) || cell != published || !e.ChunkExists(cell) ||
@@ -328,15 +331,12 @@ func (e *expedition) restoreProjectiles(saved expeditionProjectileImage) error {
 			int64(shot.Origin.Z)+int64(flight.Velocity.Z)*elapsed != int64(flight.Position.Z) {
 			return errors.New("projectile does not match its trajectory in expedition checkpoint")
 		}
-		slot := flightSlot{shot.Seat, shot.Action}
-		counts[slot]++
-		if counts[slot] > skill.MaxLiveFlights() {
-			return errors.New("projectile seat exceeds its flight timings in expedition checkpoint")
-		}
-		p.flights = append(p.flights, expeditionProjectile{Flight: flight, seat: shot.Seat, revision: shot.Revision,
+		p.flights = append(p.flights, expeditionProjectile{Flight: flight, ownerSeat: shot.OwnerSeat,
+			principal: shot.Principal, damage: shot.Damage, element: shot.Element,
 			sequence: shot.Sequence, basisTick: shot.BasisTick, origin: shot.Origin, published: shot.Published, action: shot.Action})
 		previous = flight.ID
 	}
+	pending := len(saved.Flights)
 	for _, item := range saved.Skills {
 		seat := item.Seat
 		if seat < 0 || seat >= len(e.players) || e.players[seat] == 0 || !p.canUse(item.Action, e.projectileGrants[seat]) ||
@@ -346,6 +346,7 @@ func (e *expedition) restoreProjectiles(saved expeditionProjectileImage) error {
 		}
 		state := projectileSkillState{ready: item.Ready}
 		if charge := item.Charge; charge != nil {
+			pending++
 			skill := p.skills[item.Action]
 			if charge.Revision != e.revisions[seat] || charge.ReleaseTick <= e.tick ||
 				charge.ReleaseTick-e.tick > skill.ChargeTicks(e.rate) || charge.Velocity == (projectile.Point{}) || item.Ready > e.tick {
@@ -354,6 +355,9 @@ func (e *expedition) restoreProjectiles(saved expeditionProjectileImage) error {
 			state.charge = expeditionCharge{charge.Revision, charge.Sequence, charge.ReleaseTick, charge.Velocity}
 		}
 		p.states[item.Action][seat] = state
+	}
+	if pending > p.skills.ProjectileCapacity(len(e.players)) {
+		return errors.New("expedition checkpoint exceeds pending projectile capacity")
 	}
 	return nil
 }

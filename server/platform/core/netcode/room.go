@@ -180,6 +180,7 @@ type Room struct {
 	observe            func(RoomEvents) error
 	observeSeats       func(SeatLifecycleEvent)
 	endWhenVacant      bool
+	pendingWorldWork   bool
 	hadLivePlayer      bool
 	visible            func(receiver, other ActorState) bool
 	visibleRecord      func(receiver ActorState, record RoomRecord) bool
@@ -390,6 +391,7 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 	if err != nil {
 		return nil, plugins.shutdown(world, 0, err)
 	}
+	room.pendingWorldWork = initial.PendingWorldWork
 	room.updateOccupancy()
 	return room, nil
 }
@@ -977,6 +979,7 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 		return errRoomAuthorityLost
 	}
 	r.stageDeferredActions(input, frame, &actions)
+	r.pendingWorldWork = frame.PendingWorldWork
 	r.updateOccupancy()
 	var batch RoomEvents
 	hasEvents := len(frame.Events) != 0 && (r.commitEvents != nil || r.observe != nil)

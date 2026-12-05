@@ -429,7 +429,7 @@ func (trial DungeonTrial) profile() (combat.PlayerProfile, error) {
 	var profile combat.PlayerProfile
 	if err := json.Unmarshal(trial.Profile, &profile); err != nil || profile.Validate() != nil ||
 		profile.Formation != nil || profile.Activity != nil || profile.Passage != nil ||
-		profile.Spawn != nil || profile.SpawnY != 0 || profile.BeaconPrincipal != "" {
+		profile.Spawn != nil || profile.SpawnY != 0 || profile.CampaignPrincipal != "" {
 		return combat.PlayerProfile{}, fmt.Errorf("invalid dungeon trial profile %q", trial.Key)
 	}
 	profile.Campaign = true

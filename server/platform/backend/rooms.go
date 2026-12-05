@@ -1357,7 +1357,7 @@ func (r *Rooms) roomsDueToRetire(now time.Time) []string {
 		}
 		occupancy := item.room.Occupancy()
 		retireEmpty := r.modes[item.definition.Mode].RetireWhenEmpty
-		if occupied(occupancy) || parentsWithVisitors[id] {
+		if occupied(occupancy) || occupancy.PendingWorldWork || parentsWithVisitors[id] {
 			item.idleSince = now
 			r.items[id] = item
 		} else if item.used && retireEmpty != nil && retireEmpty(item.definition) || now.Sub(item.idleSince) >= timeout {

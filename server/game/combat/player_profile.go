@@ -18,15 +18,15 @@ const (
 // PlayerProfile carries the attributes understood by the current native
 // combat worlds. An absent value uses the world's authored default.
 type PlayerProfile struct {
-	Spawn           *SpawnPosition    `json:"spawn,omitempty"`
-	SpawnY          int32             `json:"spawn_y,omitempty"`
-	Attributes      FighterAttributes `json:"attributes,omitzero"`
-	Passage         *PassageCombat    `json:"passage,omitempty"`
-	Activity        *ActivityPolicy   `json:"activity,omitempty"`
-	Health          *int32            `json:"health,omitempty"`
-	Campaign        bool              `json:"campaign,omitempty"`
-	BeaconPrincipal string            `json:"beacon_principal,omitempty"`
-	Element         AttackElement     `json:"attack_element,omitempty"`
+	Spawn             *SpawnPosition    `json:"spawn,omitempty"`
+	SpawnY            int32             `json:"spawn_y,omitempty"`
+	Attributes        FighterAttributes `json:"attributes,omitzero"`
+	Passage           *PassageCombat    `json:"passage,omitempty"`
+	Activity          *ActivityPolicy   `json:"activity,omitempty"`
+	Health            *int32            `json:"health,omitempty"`
+	Campaign          bool              `json:"campaign,omitempty"`
+	CampaignPrincipal string            `json:"campaign_principal,omitempty"`
+	Element           AttackElement     `json:"attack_element,omitempty"`
 	// ProjectileActions comes from the admitted character's authored template.
 	ProjectileActions     []uint32            `json:"projectile_actions,omitempty"`
 	MeleeDamageBonus      int32               `json:"melee_damage_bonus,omitempty"`
@@ -142,7 +142,7 @@ func (p PlayerProfile) Validate() error {
 	if !p.Element.Valid() {
 		return errors.New("invalid attack element")
 	}
-	if p.BeaconPrincipal != "" && (!p.Campaign || !keys.Valid(p.BeaconPrincipal, 64)) {
+	if p.CampaignPrincipal != "" && (!p.Campaign || !keys.Valid(p.CampaignPrincipal, 64)) {
 		return errors.New("invalid beacon visit principal")
 	}
 	if p.Formation != nil {

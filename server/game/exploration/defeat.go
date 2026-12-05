@@ -17,12 +17,26 @@ func GuardDefeatEvent(event netcode.WorldEvent, point Point, finisher netcode.Ac
 }
 
 type guardDefeatServerData struct {
-	Finisher     netcode.ActorID              `json:"finisher"`
-	Participants []netcode.ActorID            `json:"participants"`
-	WorldLevel   uint32                       `json:"level"`
-	Height       int32                        `json:"height"`
-	Space        uint32                       `json:"space"`
-	Rosters      map[netcode.ActorID][]string `json:"rosters,omitempty"`
+	Finisher         netcode.ActorID              `json:"finisher"`
+	Participants     []netcode.ActorID            `json:"participants"`
+	WorldLevel       uint32                       `json:"level"`
+	Height           int32                        `json:"height"`
+	Space            uint32                       `json:"space"`
+	Rosters          map[netcode.ActorID][]string `json:"rosters,omitempty"`
+	DetachedFinisher string                       `json:"detached_finisher,omitempty"`
+}
+
+// A projectile can outlive the original seat. Preserve its stable combat
+// credit without treating that player as a member of the defeat-time roster.
+func AttachDetachedFinisher(event *netcode.WorldEvent, principal string) {
+	if !keys.Valid(principal, 64) {
+		return
+	}
+	defeat, valid := decodeGuardDefeat(*event)
+	if valid {
+		defeat.DetachedFinisher = principal
+		event.ServerData, _ = json.Marshal(defeat.guardDefeatServerData)
+	}
 }
 
 func GuardDefeatAt(event netcode.WorldEvent, point netcode.SpatialPosition, space uint32, finisher netcode.ActorID, participants []netcode.ActorID, level uint32) netcode.WorldEvent {
@@ -61,7 +75,8 @@ func decodeGuardDefeat(event netcode.WorldEvent) (guardDefeatInfo, bool) {
 	var info guardDefeatInfo
 	if len(event.Payload) != 8 || len(event.ServerData) > 16*1024 ||
 		json.Unmarshal(event.ServerData, &info.guardDefeatServerData) != nil ||
-		!ValidWorldLevel(info.WorldLevel) || len(info.Participants) > netcode.MaxRoomPlayers {
+		!ValidWorldLevel(info.WorldLevel) || len(info.Participants) > netcode.MaxRoomPlayers ||
+		info.DetachedFinisher != "" && !keys.Valid(info.DetachedFinisher, 64) {
 		return guardDefeatInfo{}, false
 	}
 	for seat, roster := range info.Rosters {

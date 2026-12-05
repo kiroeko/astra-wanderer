@@ -80,9 +80,9 @@ func TestExpeditionPassageCarriesWoundsAndCooldownsOnDestinationClock(t *testing
 	if !residencyStep(t, destination, destinationInput).CommandApplied[0] {
 		t.Fatal("the transferred cooldown did not release on the expected tick")
 	}
-	residencyStep(t, source, netcode.TickInput{Seats: []netcode.SeatChange{{Actor: sourceActor}}})
-	if len(source.projectiles.flights) != 0 || source.projectiles.states[ExpeditionBow][0] != (projectileSkillState{}) {
-		t.Fatal("source-room projectiles or cooldowns survived seat departure")
+	frame := residencyStep(t, source, netcode.TickInput{Seats: []netcode.SeatChange{{Actor: sourceActor}}})
+	if len(source.projectiles.flights) != 1 || !frame.PendingWorldWork || source.projectiles.states[ExpeditionBow][0] != (projectileSkillState{}) {
+		t.Fatal("seat departure did not retain only the released arrow in the source room")
 	}
 }
 
@@ -158,9 +158,9 @@ func TestExpeditionPassageKeepsChargedCooldownWithoutTransferringFlight(t *testi
 	if !residencyStep(t, destination, destinationInput).CommandApplied[0] {
 		t.Fatal("the charged cooldown did not expire on the destination's clock")
 	}
-	residencyStep(t, source, netcode.TickInput{Seats: []netcode.SeatChange{{Actor: sourceActor}}})
-	if len(source.projectiles.flights) != 0 {
-		t.Fatal("the charged flight survived the source actor's departure")
+	frame := residencyStep(t, source, netcode.TickInput{Seats: []netcode.SeatChange{{Actor: sourceActor}}})
+	if len(source.projectiles.flights) != 1 || !frame.PendingWorldWork {
+		t.Fatal("the released charged flight disappeared from the source room")
 	}
 }
 

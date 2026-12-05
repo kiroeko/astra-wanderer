@@ -132,6 +132,7 @@ if os.name == "nt":
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresSpatialDungeonEntryAndClear/mechanism_state"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresSpatialDungeonEntryAndClear/quest_clear_reward"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestPostgresSpatialCampaignTravelFormationAndBeacon"))
+    REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestExpeditionDetachedArrowHitsAfterRestoreAndSeatReuse"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestSpatialCampaignUsesFighterStatsAndIndependentActionCooldowns"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestSpatialProjectileSweepsHeightBlockerAndKeepsOriginalCaster/thin-wall"))
     REQUIRED_SERVER_TESTS.add((f"{SERVER_MODULE}/game/native", "TestSpatialFormationEditAndNextLivingSlot"))

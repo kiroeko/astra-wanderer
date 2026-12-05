@@ -112,6 +112,7 @@ type RoomOccupancy struct {
 	Reconnecting          int
 	Reserved              int
 	Accepting             bool
+	PendingWorldWork      bool
 	ReservationTTL        time.Duration
 	nextReservationExpiry time.Time
 }
@@ -420,7 +421,7 @@ func (r *Room) detachSeat(s *seat, tick Tick, departure RoomPluginDeparture) err
 func (r *Room) updateOccupancy() {
 	view := RoomOccupancy{
 		Capacity: r.seatLimit, Accepting: r.accepting && !r.waitingForResume, Reserved: len(r.reservations), ReservationTTL: r.reservationTTL,
-		Connected: len(r.byPeer), Reconnecting: len(r.seats) - len(r.byPeer),
+		Connected: len(r.byPeer), Reconnecting: len(r.seats) - len(r.byPeer), PendingWorldWork: r.pendingWorldWork,
 	}
 	previous := r.occupancy.Load()
 	if r.membersChanged {

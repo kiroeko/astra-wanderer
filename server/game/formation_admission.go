@@ -117,8 +117,8 @@ func (s *Service) PrepareFormationAdmission(ctx context.Context, room directory.
 	if err != nil {
 		return nil, err
 	}
-	if room.Personal && !s.layouts[room.Mode].Home && len(s.layouts[room.Mode].RevivalPoints) != 0 {
-		profile.BeaconPrincipal = anchor.ID
+	if room.Personal && !s.layouts[room.Mode].Home {
+		profile.CampaignPrincipal = anchor.ID
 	}
 	active := save.ResumeCharacterID
 	if !slices.Contains(selected.Characters, active) {

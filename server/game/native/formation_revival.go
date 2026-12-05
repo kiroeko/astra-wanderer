@@ -137,7 +137,7 @@ func (w *formationExpedition) recoverAtBeacons(players []netcode.PlayerInput, fr
 		state := w.fighters[active]
 		beacon, close := w.layout.RevivalAt(exploration.Point{X: state.x, Z: state.z}, w.beaconUnlocks)
 		if state.health > 0 {
-			enterBeacon(form.Fighters[form.Active].Actor, form.BeaconPrincipal, beacon.Key, &form.LastBeacon, frame)
+			enterBeacon(form.Fighters[form.Active].Actor, form.CampaignPrincipal, beacon.Key, &form.LastBeacon, frame)
 		}
 		for _, id := range form.Slots {
 			body := form.Fighters[id]

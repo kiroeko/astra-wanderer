@@ -23,17 +23,17 @@ type formationFighter struct {
 }
 
 type formationSeat struct {
-	ID              string
-	Revision        uint64
-	Active          string
-	Slots           []string
-	Fighters        map[string]*formationFighter
-	LastCombat      netcode.Tick
-	Activity        *combat.ActivityPolicy
-	LastBeacon      string              `json:",omitempty"`
-	Revival         revivalClock        `json:",omitzero"`
-	Growth          *combat.GrowthLease `json:",omitempty"`
-	BeaconPrincipal string              `json:",omitempty"`
+	ID                string
+	Revision          uint64
+	Active            string
+	Slots             []string
+	Fighters          map[string]*formationFighter
+	LastCombat        netcode.Tick
+	Activity          *combat.ActivityPolicy
+	LastBeacon        string              `json:",omitempty"`
+	Revival           revivalClock        `json:",omitzero"`
+	Growth            *combat.GrowthLease `json:",omitempty"`
+	CampaignPrincipal string              `json:",omitempty"`
 }
 
 type formationExpedition struct {
@@ -146,7 +146,7 @@ func (w *formationExpedition) stageSeats(input netcode.TickInput, translated *ne
 			return err
 		}
 		f := profile.Formation
-		form := &formationSeat{ID: f.ID, Revision: f.Revision, Active: f.Active, Activity: profile.Activity, BeaconPrincipal: profile.BeaconPrincipal,
+		form := &formationSeat{ID: f.ID, Revision: f.Revision, Active: f.Active, Activity: profile.Activity, CampaignPrincipal: profile.CampaignPrincipal,
 			Fighters: make(map[string]*formationFighter, len(f.Members))}
 		for _, character := range f.Members {
 			form.Slots = append(form.Slots, character.ID)
@@ -210,7 +210,7 @@ func (w *formationExpedition) hasPendingEffects(actor netcode.ActorID) bool {
 			return true
 		}
 	}
-	return slices.ContainsFunc(w.projectiles.flights, func(f expeditionProjectile) bool { return f.Owner == actor })
+	return false
 }
 
 func (w *formationExpedition) switchBody(input *netcode.TickInput, form *formationSeat, id string) (bool, error) {
@@ -404,7 +404,9 @@ func (w *formationExpedition) Step(input netcode.TickInput, history netcode.Hist
 
 func (w *formationExpedition) indexRewardSeats() {
 	w.rewardSeats = make(map[netcode.ActorID]netcode.ActorID)
+	w.projectilePrincipals = make(map[netcode.ActorID]string, len(w.forms))
 	for seat, form := range w.forms {
+		w.projectilePrincipals[seat] = form.CampaignPrincipal
 		for _, fighter := range form.Fighters {
 			if fighter.Actor != 0 {
 				w.rewardSeats[fighter.Actor] = seat

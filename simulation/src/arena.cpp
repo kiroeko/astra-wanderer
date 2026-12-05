@@ -66,11 +66,12 @@ struct DormantNpc {
 };
 
 constexpr bool is_npc(Combatant id) noexcept {
-    return id == Combatant::npc || static_cast<std::uint32_t>(id) >= arena_first_extra_npc_code;
+    return id == Combatant::npc ||
+        (id != Combatant::external_projectile && static_cast<std::uint32_t>(id) >= arena_first_extra_npc_code);
 }
 
 constexpr std::optional<std::size_t> player_slot(Combatant id) noexcept {
-    if (is_npc(id)) {
+    if (is_npc(id) || id == Combatant::external_projectile) {
         return std::nullopt;
     }
     return id == Combatant::player ? 0 : static_cast<std::size_t>(id) - 1;
@@ -1042,7 +1043,8 @@ struct Arena::State {
     }
 
     [[nodiscard]] bool damage_npc(Combatant owner, Combatant target, std::int32_t damage) {
-        if (damage <= 0 || is_npc(owner) || entity_for(owner) == entt::null || !is_npc(target) || !alive(target)) {
+        if (damage <= 0 || is_npc(owner) ||
+            (owner != Combatant::external_projectile && entity_for(owner) == entt::null) || !is_npc(target) || !alive(target)) {
             return false;
         }
         start_encounter(active_npcs.at(target));
@@ -1279,6 +1281,9 @@ void Arena::restore_checkpoint(std::span<const std::uint8_t> bytes) {
 
     const auto event_id = [&] {
         const auto id = read_id();
+        if (id == Combatant::external_projectile) {
+            return id;
+        }
         if (const auto slot = player_slot(id)) {
             require(*slot < next->players.size());
         } else {
@@ -1334,7 +1339,11 @@ void Arena::restore_checkpoint(std::span<const std::uint8_t> bytes) {
         const auto source = event_id();
         const auto target = event_id();
         const auto damage = reader.integer();
-        require(damage >= 0 && is_npc(source) != is_npc(target));
+        require(damage >= 0 && is_npc(source) != is_npc(target) && target != Combatant::external_projectile);
+        if (source == Combatant::external_projectile) {
+            require(kind == static_cast<std::uint8_t>(CombatEventKind::attack_hit) ||
+                kind == static_cast<std::uint8_t>(CombatEventKind::defeated));
+        }
         next->events.push_back({static_cast<CombatEventKind>(kind), next->tick, source, target, damage});
     }
     require(reader.remaining() == 0);

@@ -64,6 +64,7 @@ type expedition struct {
 	events                    []arenaEvent
 	hits                      map[netcode.ActorID]map[netcode.ActorID]struct{}
 	rewardSeats               map[netcode.ActorID]netcode.ActorID
+	projectilePrincipals      map[netcode.ActorID]string
 	criticalGuards            map[uint32]struct{}
 	guardInstances            map[netcode.ActorID]guardInstance
 	guardActivations          guardActivations
@@ -238,7 +239,7 @@ func (e *expedition) InitialFrame() (netcode.Frame, error) {
 	if e.lib.readExpedition(e.handle, &e.last, e.fighters, e.applied, e.npcs, e.events) != 0 {
 		return netcode.Frame{}, errors.New("cannot read the initial expedition state")
 	}
-	return netcode.Frame{Actors: e.frameActors(), RegionChanges: e.regionSeed()}, nil
+	return netcode.Frame{Actors: e.frameActors(), RegionChanges: e.regionSeed(), PendingWorldWork: e.keepsProjectileWork()}, nil
 }
 
 func (e *expedition) changeSeat(change netcode.SeatChange) error {
@@ -436,7 +437,10 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 	if damaged && e.lib.readExpedition(e.handle, &e.last, e.fighters, e.applied, e.npcs, e.events) != 0 {
 		return netcode.Frame{}, fmt.Errorf("cannot read expedition damage at tick %d", input.Tick)
 	}
-	frame := e.frame(applied)
+	frame, err := e.frame(applied)
+	if err != nil {
+		return netcode.Frame{}, err
+	}
 	frame.CommandDeferredUntil = deferred
 	frame.SignalResults = signals
 	frame.RegionChanges = append(regional, projectileRecords...)
@@ -501,13 +505,37 @@ func expeditionGuardCode(ordinal uint32) uint32 {
 	return expeditionGuardCodeBase + ordinal - 1
 }
 
-func (e *expedition) frame(applied []bool) netcode.Frame {
-	frame := netcode.Frame{Actors: e.frameActors(), CommandApplied: applied}
+func (e *expedition) keepsProjectileWork() bool {
+	return e.layout.Dungeon == nil && len(e.projectiles.flights) != 0
+}
+
+func (e *expedition) frame(applied []bool) (netcode.Frame, error) {
+	frame := netcode.Frame{Actors: e.frameActors(), CommandApplied: applied, PendingWorldWork: e.keepsProjectileWork()}
+	var shot expeditionProjectile
+	var impact int
 	for _, event := range e.events[:e.last.count] {
 		world := netcode.WorldEvent{
 			Kind: event.kind, Source: e.actorID(event.source), Target: e.actorID(event.target), Value: event.value,
 		}
-		if world.Kind == ArenaHitEvent && world.Source != 0 && world.Source < ArenaNPC {
+		finisher := e.rewardSeats[world.Source]
+		if finisher == 0 {
+			finisher = world.Source
+		}
+		var detached string
+		if event.source == expeditionProjectileSource {
+			// Each successful damage call emits one hit followed by an optional defeat.
+			if event.kind == ArenaHitEvent && impact < len(e.projectiles.impacts) {
+				shot = e.projectiles.impacts[impact]
+				impact++
+				world.Payload = combat.EncodeHit(shot.element, shot.action)
+			} else if event.kind != ArenaDefeatedEvent || shot.Owner == 0 {
+				return netcode.Frame{}, errors.New("native projectile event has no matching cast")
+			}
+			world.Source, finisher = shot.Owner, shot.ownerSeat
+			if !e.projectileOwnerPresent(shot) {
+				finisher, detached = 0, shot.principal
+			}
+		} else if world.Kind == ArenaHitEvent && world.Source != 0 && world.Source < ArenaNPC {
 			if seat := slices.Index(e.players, world.Source); seat >= 0 {
 				world.Payload = combat.EncodeHit(e.elements[seat], 0)
 			}
@@ -516,11 +544,15 @@ func (e *expedition) frame(applied []bool) netcode.Frame {
 			e.markGuardDefeat(world.Target)
 		}
 		if world.Source != 0 && world.Source < ArenaNPC && world.Target >= ArenaNPC {
-			e.trackDefeat(&world)
+			e.trackDefeat(&world, finisher)
+			exploration.AttachDetachedFinisher(&world, detached)
 		}
 		frame.Events = append(frame.Events, world)
 	}
-	return frame
+	if impact != len(e.projectiles.impacts) {
+		return netcode.Frame{}, errors.New("native projectile damage has no matching event")
+	}
+	return frame, nil
 }
 
 func (e *expedition) frameActors() []netcode.ActorState {
@@ -549,27 +581,19 @@ func (e *expedition) frameActors() []netcode.ActorState {
 	return actors
 }
 
-func (e *expedition) trackDefeat(event *netcode.WorldEvent) {
+func (e *expedition) trackDefeat(event *netcode.WorldEvent, finisher netcode.ActorID) {
 	switch event.Kind {
 	case ArenaHitEvent:
-		if event.Value > 0 {
+		if event.Value > 0 && finisher != 0 {
 			if e.hits[event.Target] == nil {
 				e.hits[event.Target] = make(map[netcode.ActorID]struct{})
 			}
-			source := event.Source
-			if seat := e.rewardSeats[source]; seat != 0 {
-				source = seat
-			}
-			e.hits[event.Target][source] = struct{}{}
+			e.hits[event.Target][finisher] = struct{}{}
 		}
 	case ArenaDefeatedEvent:
 		for _, npc := range e.npcs[:e.last.npcCount] {
 			if e.actorID(npc.code) == event.Target {
 				participants := slices.Sorted(maps.Keys(e.hits[event.Target]))
-				finisher := event.Source
-				if seat := e.rewardSeats[finisher]; seat != 0 {
-					finisher = seat
-				}
 				*event = exploration.GuardDefeatEvent(*event, exploration.Point{X: npc.fighter.x, Z: npc.fighter.z}, finisher, participants,
 					e.guardWorldLevel(npc))
 				break

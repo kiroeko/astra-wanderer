@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/projectile"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -24,12 +25,16 @@ const (
 	ExpeditionChargeCanceled   = 42
 	expeditionProjectileRadius = 180
 	projectileAimLimit         = 2_000_000
+	// Native combat applies the damage. The world still owns the cast identity.
+	expeditionProjectileSource = ^uint32(0)
 )
 
 type expeditionProjectile struct {
 	projectile.Flight
-	seat      int
-	revision  uint32
+	ownerSeat netcode.ActorID
+	principal string
+	damage    int32
+	element   combat.AttackElement
 	sequence  uint64
 	basisTick netcode.Tick
 	origin    projectile.Point
@@ -53,6 +58,7 @@ type expeditionProjectiles struct {
 	skills  exploration.RangedSkills
 	actions []uint32
 	flights []expeditionProjectile
+	impacts []expeditionProjectile
 	states  map[uint32][]projectileSkillState
 	nextID  uint64
 }
@@ -87,6 +93,7 @@ func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, app
 	grid := e.RecordGrid()
 	bounds := projectileBounds(e.layout.Bounds)
 	remaining := p.flights[:0]
+	p.impacts = p.impacts[:0]
 	var targets expeditionProjectileTargets
 	if len(p.flights) != 0 {
 		targets = newExpeditionProjectileTargets(e)
@@ -94,26 +101,21 @@ func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, app
 	for _, arrow := range p.flights {
 		before := arrow.Position
 		previousCell := grid.ChunkAt(arrow.Space, before.X, before.Z)
-		result := projectile.Result{Path: projectile.Segment{From: before, To: before}, Stop: projectile.Expired}
-		if e.players[arrow.seat] == arrow.Owner && e.revisions[arrow.seat] == arrow.revision {
-			result = arrow.Advance(input.Tick, bounds, func(path projectile.Segment, add func(projectile.Collider)) {
-				queryProjectileTerrain(e, arrow.Space, path, add)
-				targets.visit(path, add)
-			})
-		}
+		result := arrow.Advance(input.Tick, bounds, func(path projectile.Segment, add func(projectile.Collider)) {
+			queryProjectileTerrain(e, arrow.Space, path, add)
+			targets.visit(path, add)
+		})
 		if result.Stop == projectile.Hit {
 			index, found := targets.byActor[result.Target]
 			if !found {
 				return nil, nil, false, fmt.Errorf("expedition projectile %d resolved an unknown guard %d", arrow.ID, result.Target)
 			}
 			guard := &targets.guards[index]
-			// A flight belongs to the admission revision. The growth bonus stays
-			// fixed for that revision, including across checkpoint restoration.
-			damage := e.projectileDamage(arrow.seat, arrow.action)
-			switch health := e.lib.damageExpeditionNPC(e.handle, expeditionOwnerCode(arrow.seat), guard.code, damage); {
+			switch health := e.lib.damageExpeditionNPC(e.handle, expeditionProjectileSource, guard.code, arrow.damage); {
 			case health >= 0:
 				damaged = true
 				guard.health = health
+				p.impacts = append(p.impacts, arrow)
 			case health == -2:
 				result.Stop, result.Target = projectile.Expired, 0
 			default:
@@ -129,7 +131,14 @@ func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, app
 			remaining = append(remaining, arrow)
 		} else {
 			changes = append(changes, netcode.RegionChange{Record: projectile.RecordKey(arrow.ID), Remove: true})
-			events = append(events, arrow.resultEvent(result))
+			if e.projectileOwnerPresent(arrow) {
+				notice := arrow.resultEvent(result)
+				notice.Recipients.Only[0] = arrow.ownerSeat
+				if notice.Origin != nil {
+					notice.Origin.Actor = arrow.ownerSeat
+				}
+				events = append(events, notice)
+			}
 		}
 		if notice, visible := arrow.observerEvent(e, grid, result); visible {
 			events = append(events, notice)
@@ -137,6 +146,7 @@ func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, app
 	}
 	p.flights = remaining
 
+	charging := 0
 	for _, action := range p.actions {
 		if p.skills[action].ChargeMS == 0 {
 			continue
@@ -154,6 +164,8 @@ func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, app
 			if input.Tick >= charge.releaseTick {
 				p.states[action][seat].charge = expeditionCharge{}
 				changes = append(changes, p.launch(e, seat, charge.sequence, input.Tick, charge.velocity, action))
+			} else {
+				charging++
 			}
 		}
 	}
@@ -166,7 +178,8 @@ func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, app
 		seat := slices.Index(e.players, command.Actor)
 		if command.Actor == 0 || seat < 0 || e.fighters[seat].health <= 0 ||
 			binary.LittleEndian.Uint32(command.Payload) != e.revisions[seat] ||
-			!p.canUse(command.Kind, e.projectileGrants[seat]) {
+			!p.canUse(command.Kind, e.projectileGrants[seat]) ||
+			len(p.flights)+charging >= p.skills.ProjectileCapacity(len(e.players)) {
 			continue
 		}
 		velocity, valid := expeditionProjectileVelocity(e.rate, skill.Speed, command.Payload[roundRevisionBytes:])
@@ -187,6 +200,7 @@ func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, app
 		if skill.ChargeMS != 0 {
 			state.charge = expeditionCharge{revision: e.revisions[seat], sequence: command.Sequence,
 				releaseTick: input.Tick + skill.ChargeTicks(e.rate), velocity: velocity}
+			charging++
 		} else {
 			changes = append(changes, p.launch(e, seat, command.Sequence, input.Tick, velocity, command.Kind))
 		}
@@ -201,15 +215,27 @@ func (p *expeditionProjectiles) launch(e *expedition, seat int, sequence uint64,
 	position := projectile.Point{X: fighter.x, Z: fighter.z}
 	skill := p.skills[action]
 	owner := e.players[seat]
+	ownerSeat := e.rewardSeats[owner]
+	if ownerSeat == 0 {
+		ownerSeat = owner
+	}
 	arrow := expeditionProjectile{
 		Flight: projectile.Flight{ID: p.nextID, Owner: owner, Position: position, Velocity: velocity,
 			ExpiresAt: tick + skill.LifetimeTicks(e.rate)},
-		seat: seat, revision: e.revisions[seat], sequence: sequence,
+		ownerSeat: ownerSeat, principal: e.projectilePrincipals[ownerSeat], damage: e.projectileDamage(seat, action),
+		element: e.elements[seat], sequence: sequence,
 		basisTick: tick, origin: position, published: position, action: action,
 	}
 	p.flights = append(p.flights, arrow)
 	p.states[action][seat].ready = tick + skill.CooldownTicks(e.rate)
 	return arrow.regionRecord()
+}
+
+func (e *expedition) projectileOwnerPresent(shot expeditionProjectile) bool {
+	if principal, joined := e.projectilePrincipals[shot.ownerSeat]; joined {
+		return principal == shot.principal
+	}
+	return shot.principal == "" && shot.Owner == shot.ownerSeat && slices.Contains(e.players, shot.Owner)
 }
 
 func (charge expeditionCharge) canceled(owner netcode.ActorID) netcode.WorldEvent {

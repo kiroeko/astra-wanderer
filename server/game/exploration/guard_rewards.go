@@ -135,6 +135,9 @@ func (m Layout) resolveGuardRewards(batch netcode.RoomEvents, defeated uint32, w
 				rosters = append(rosters, GuardRoster{Principal: member.Principal, Characters: formation})
 			}
 		}
+		if principal := defeat.DetachedFinisher; principal != "" && !slices.Contains(credited, principal) {
+			credited = append(credited, principal)
+		}
 		if existing, ok := seen[event.Target]; ok {
 			if existing.position != defeat.position || existing.space != defeat.Space || existing.finisher != defeat.Finisher || existing.worldLevel != defeat.WorldLevel ||
 				!slices.Equal(existing.credit, credited) || !slices.EqualFunc(existing.rosters, rosters, func(a, b GuardRoster) bool {

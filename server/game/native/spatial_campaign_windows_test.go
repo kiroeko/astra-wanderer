@@ -53,6 +53,15 @@ func TestPostgresSpatialCampaignTravelFormationAndBeacon(t *testing.T) {
 	root.SpatialSafeReturns = []spatial.Box{{Min: spatial.Point{X: -16_100, Y: 3800, Z: -500},
 		Max: spatial.Point{X: -15_300, Y: 4500, Z: 500}}}
 	root.Spatial.Simulation.Regions[1].Guards[0].Strike = &spatial.GuardStrike{Damage: 120, Range: 900, CooldownMS: 1800}
+	portalTarget := portal.Add(spatial.Point{X: 2000})
+	root.Spatial.Simulation.Regions = append(root.Spatial.Simulation.Regions, spatial.SimulationRegion{
+		ID: "portal-target", Bounds: spatial.Box{Min: portalTarget.Add(spatial.Point{X: -500, Y: -500, Z: -500}),
+			Max: portalTarget.Add(spatial.Point{X: 500, Y: 1800, Z: 500})},
+		Guards: []spatial.Guard{{Position: portalTarget, Health: 45}},
+	})
+	ordinary := root.RangedSkills[exploration.OrdinaryArrowAction]
+	ordinary.Speed, ordinary.LifetimeMS = 1000, 4000
+	root.RangedSkills[exploration.OrdinaryArrowAction] = ordinary
 	rawMaps, err := json.Marshal(map[string]any{"format_version": 1, "maps": []exploration.Layout{root, side}})
 	if err != nil {
 		t.Fatal(err)
@@ -165,6 +174,18 @@ func TestPostgresSpatialCampaignTravelFormationAndBeacon(t *testing.T) {
 	}
 	moveDungeonSpatial(t, ctx, guestLink, guestConn, guestWelcome, 3, portal)
 	moveDungeonSpatial(t, ctx, link, conn, welcome, 4, portal)
+	firing := waitForUDP(t, ctx, link, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(packet *wire.Packet) bool {
+		return packet.GetSnapshot().GetLastMoveSequence() >= 4
+	}).GetSnapshot()
+	shoot := binary.LittleEndian.AppendUint32(nil, 1000)
+	shoot = binary.LittleEndian.AppendUint64(shoot, 0)
+	sendUDP(t, link, conn, &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
+		Epoch: firing.Epoch, IssuedTick: firing.Tick, Sequence: 1, Kind: exploration.OrdinaryArrowAction, Payload: shoot,
+		ControlledActorId: firing.ControlledActorId,
+	}}})
+	waitForUDP(t, ctx, link, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(packet *wire.Packet) bool {
+		return packet.GetResult().GetSequence() == 1 && packet.GetResult().GetCode() == wire.ResultCode_RESULT_CODE_APPLIED
+	})
 	var entered, retried admission.Grant
 	fixture.call(t, http.MethodPost, base+"/portals/sanctum", token, ownerInput, &entered, http.StatusOK, "visit-sanctum")
 	fixture.call(t, http.MethodPost, base+"/portals/sanctum", token, ownerInput, &retried, http.StatusOK, "visit-sanctum")
@@ -175,6 +196,15 @@ func TestPostgresSpatialCampaignTravelFormationAndBeacon(t *testing.T) {
 	if actor := controlledFixtureActor(sanctum.Baseline); actor == nil || actor.X != beacon.X || actor.Y != beacon.Y {
 		t.Fatal("portal admission lost the authored altitude")
 	}
+	originalGuard := uint32(spatialGuardBase + 4)
+	waitForUDP(t, ctx, guestLink, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(packet *wire.Packet) bool {
+		return slices.ContainsFunc(packet.GetEvents().GetItems(), func(event *wire.WorldEvent) bool {
+			data := event.GetPayload()
+			return event.GetKind() == spatial.ProjectileImpactEvent && len(data) == 30 && event.GetValue() == 25 &&
+				binary.LittleEndian.Uint32(data[20:]) == firing.ControlledActorId &&
+				binary.LittleEndian.Uint32(data[24:]) == originalGuard && data[28] == 2
+		})
+	})
 	awaitRecovery(t, ctx, func() bool {
 		var save game.PlayerSave
 		fixture.call(t, http.MethodGet, "/v1/player-save", token, nil, &save, http.StatusOK)
@@ -187,8 +217,6 @@ func TestPostgresSpatialCampaignTravelFormationAndBeacon(t *testing.T) {
 	view := waitForUDP(t, ctx, link, func(e netcode.TransportEvent) bool { return e.Kind == netcode.Message }, func(packet *wire.Packet) bool {
 		return controlledFixtureActor(packet.GetSnapshot()) != nil
 	}).GetSnapshot()
-	shoot := binary.LittleEndian.AppendUint32(nil, 1000)
-	shoot = binary.LittleEndian.AppendUint64(shoot, 0)
 	sendUDP(t, link, conn, &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
 		Epoch: view.Epoch, IssuedTick: view.Tick, Sequence: 1, Kind: exploration.OrdinaryArrowAction, Payload: shoot,
 		ControlledActorId: view.ControlledActorId,

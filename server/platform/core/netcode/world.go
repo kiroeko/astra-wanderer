@@ -207,6 +207,9 @@ type WorldStateInput struct {
 type Frame struct {
 	Actors []ActorState
 	Events []WorldEvent
+	// PendingWorldWork keeps an otherwise empty room alive while a bounded
+	// authoritative effect already in progress completes.
+	PendingWorldWork bool `json:",omitempty"`
 	// One decision for each Command, in input order. False reports a rule rejection.
 	CommandApplied []bool
 	// Optional parallel decisions. A nonzero tick requests a new attempt with
