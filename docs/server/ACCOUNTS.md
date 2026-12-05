@@ -24,6 +24,8 @@
 
 确认成功返回 `201` 和新的访问、刷新令牌。旧令牌立即失效。存在可续接的原席时，响应额外包含 `handoff`，字段为 `room_id`、`character_id`、`resume_token`。新设备持新令牌向原席宿主查询接入地址，可用原席时以新凭据继续游戏。有效的大厅会话以在线心跳判断，有效的断线席位以房间原来的恢复期限判断。组队匹配按每位玩家的在线会话发席。[原席和恢复期限](PLAYER_WORLDS.md#断线与宿主更替)
 
+`GET /v1/rooms/{room}/session-handoff/{character}` 返回当前接入信息。已经入场的角色使用 `handoff.resume_token` 接回原 Actor。尚未使用的预留席位会轮换入场票，响应含 `ticket`，客户端以新票首次入场。两种凭据沿用原期限。待抵达的来访和秘境回程随新会话续办，当前目标仍可用时保留原落点。[交接阶段](../requirements/COMMON_RULES.md#目标世界和落点)
+
 ## 按 ID 批量读取账号
 
 受信 Go 服务可调用 `Store.LookupAccounts`。运营接口 `POST /v1/admin/accounts/lookup` 要求 `accounts.read`，请求为 `{"account_ids":["id-a","id-b"]}`。每次最多传 64 个 ID，结果 `accounts` 按第一次出现的顺序去重，跳过不存在或进入删除流程的账号。封禁账号仍可查询，空列表返回空数组。

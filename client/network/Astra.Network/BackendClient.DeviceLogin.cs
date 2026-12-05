@@ -31,6 +31,6 @@ public sealed partial class BackendClient
     {
         var path = $"v1/rooms/{Uri.EscapeDataString(handoff.RoomId)}/session-handoff/{Uri.EscapeDataString(handoff.CharacterId)}";
         var grant = await AuthorizedAsync<BackendGrant>(HttpMethod.Get, path, null, stop);
-        return grant with { ResumeToken = handoff.ResumeToken };
+        return string.IsNullOrEmpty(grant.Ticket) ? grant with { ResumeToken = handoff.ResumeToken } : grant;
     }
 }

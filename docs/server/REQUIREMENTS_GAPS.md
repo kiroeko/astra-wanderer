@@ -49,18 +49,18 @@
 
 另构建当前托管网络测试程序，尝试三项旧联测。跨区追击的启动夹具写了当前配置读取器拒绝的 `null`，在临时夹具中省略空字段后又触发 19 的每角色远程动作上限。八人接管和双人共享机关夹具都在房主实际进场前申请来访，触发 `world_visits_closed`。三项均未执行到玩法断言。家园的可选 Godot 子用例未运行。现有三项产品决定仍见[待确认的规则](#待确认的规则)。[追击夹具](../../server/game/native/expedition_seam_windows_test.go#L121) · [八人联测程序](../../client/network/Astra.Network.Tests/PersonalWorldRecoveryChecks.cs#L35) · [双人机关联测程序](../../client/network/Astra.Network.Tests/PersonalPuzzleChecks.cs#L25)
 
-## 可合并的四条共用规则
+## 第二轮修复与验收
 
-这是从当前需求和差异提炼出的设计建议。可以把共同判定写在共用玩法规则里，各模块只维护自己的配置、例外与验收场景。[现行共用玩法规则](../requirements/COMMON_RULES.md)
+状态归属、阶段与权限、关键事件及完整结算已合并到现行共用玩法规则。来访档位以对象、审批方式和房主条件表达。回程与发奖分别以共用的落点表及结算规则为准。[共用玩法规则](../requirements/COMMON_RULES.md) · [来访档位](../requirements/WORLD_VISITS.md)
 
-| 共用规则 | 统一回答的问题 | 可以合并的具体规则 |
+| 编号 | 已修正的行为 | 回归证据 |
 | --- | --- | --- |
-| **归属决定保存位置和寿命。** | 这份状态是谁的，场景关闭或换宿主后应当保留多久？ | 账号保存长期成长、背包、解锁和已领奖记录。各角色实例保存装备与自身状态。世界按地图和物件保存变化。任务专属状态随任务保存，普通秘境战斗及试用状态随本趟清理。个人安全点按玩家与世界保存。区域订阅和模拟驻留分别从这些状态决定读取、发送和计算范围。 |
-| **当前阶段和身份决定能做什么。** | 这个人处于哪个阶段，此刻有权执行哪个动作？ | 任务接取、参与和完成各有权限。秘境准备、锁队加载、挑战、领奖和关场各自规定能改队、离场或兑换的条件。来访档位由来访对象、是否审批和房主是否须在场三个条件表达。移动交接分别记来源已离场、目标已签票和本人已入场。 |
-| **关键事件固定当时的依据。** | 按什么时点取参与者、坐标和配置，后来的变化能影响哪一步？ | 首次命中固定遭遇强度，击杀或通关固定领奖名单与期限，出发时记来源和候选落点。续接同一次交接时保留原记录，再核对当前目标权限和落点可用性。角色切换变更操控对象，正在结算的战斗沿用原施放者与原受击者。 |
-| **一次操作完整结算并留下回执。** | 什么内容一起成功，重试时返回什么？ | 经验溢出、重复角色等转换先算出最终内容。扣费、发奖、次数、任务及存档变化随同一操作提交。直发奖励按整份判断容量，地面拾取或采集装不下时保留原机会。成功回执可重读，房间投影按已提交的记录补投。 |
+| 16 | 已入场席位轮换恢复凭据，未入场的预留席位轮换入场票。来访和秘境回程的目标房单独记录，实际抵达后才完成交接。新会话沿用原目的地和有效落点。 | `TestDeviceHandoffRotatesAnUnusedTicket` 检查旧票失效、期限及入场数据保留。真实 GNS 用例覆盖已签票的秘境回程和已批准的来访在换设备后入原目标房，以及源房关闭后的回程补办。 [预留票回归](../../server/platform/core/netcode/reconnect_retention_test.go) · [秘境](../../server/game/native/dungeon_lifecycle_windows_test.go) · [来访](../../server/game/native/world_visit_moves_windows_test.go) |
+| 17 | 任务及宝箱把满级经验产生的货币纳入该次奖励，先同币合并，再按整份判容量。进度、扣费、发放和领取回执保持原子提交。 | `TestPostgresPlayerExperienceSharesDirectReward` 覆盖已满级、跨过满级和正好满级，核对币种合并、附件期限、余额和重复领取。 [经验及直发回归](../../server/game/player_world_level_postgres_test.go) |
+| 18 | 机关按世界、地图和物件保存，机关状态、修订及交互回执在同一事务写入。房间加载自己地图的紧凑投影，仍按区域同步。账号档案和任务世界保存机关状态及激活时间。 | `check-config` 和真实房间都接受新增的 3,200 个分散机关。双宿主联测强停原宿主后，访客和房主按各自落点重进，3,200 个冷区状态仍存在，重复请求保留原机关奖励。PostgreSQL 回归另核对附图同名键、修订隔离及重复激活。 [容量回归](../../server/game/world_object_store_postgres_test.go) · [来访恢复](../../server/game/native/world_visit_moves_windows_test.go) · [同步回归](../../server/game/native/expedition_world_objects_udp_test.go) |
+| 19 | 三条技能成长线均可绑定远程动作。启动时检查场景效果。容量按可选角色和试用角色的实际技能配置计算，并在入场和恢复时守住该上界。 | `check-config` 接受全远程角色，拒绝缺失的动作并报出地图与角色。`TestSpatialFighterCastsAllThreeRangedSkillsWithSeparateCooldowns` 检查各自伤害、冷却和同拍释放。原有 96 席启动配置与八席投射物检查点回归通过。 [启动检查](../../server/cmd/astra/gameplay_test.go) · [战斗模拟](../../server/game/native/spatial_campaign_test.go) |
 
-现有来访档位可保留为预设。例如主世界好友直入和家园好友开放都以好友为对象、免审批，房主是否须在场由预设决定。新入场检查当前档位，已入场者按本次来访期限和资格续接。回程可共用一张判定表，由「离场原因、原场景、当前资格」决定目标、落点和保留状态。发奖可共用一套交付规则，由「资格时点、每人完整内容、交付方式」决定物品怎样到手。各领域继续维护自己的条件和事务入口。[现行来访档位](../requirements/WORLD_VISITS.md) · [现行回程表](../requirements/COMMON_RULES.md#目标世界和落点) · [现行奖励规则](../requirements/COMMON_RULES.md#领奖资格与结算)
+服务端与平台的 `go test -count=1 ./...` 通过。独立的 PostgreSQL 19 空库运行 `go -C server test -count=1 -json ./game`，81 项顶层用例实际通过，零跳过。另通过 9 项 PostgreSQL＋GNS 及 8 项原生战斗、检查点和区域同步用例。C# 网络 SDK 构建和自测通过，接管会根据宿主返回的信息使用新票或原席的替换凭据。数据库使用更新后的 v1 初始化。[平台验收入口](../../server/scripts/test_postgresql.py) · [GNS 联测目录](../../server/game/native/) · [客户端接管](../../client/network/Astra.Network/BackendClient.DeviceLogin.cs)
 
 ## 修复与验收记录
 

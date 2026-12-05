@@ -50,7 +50,7 @@ func TestExpeditionCheckpointContinuesNativeAndRegionalState(t *testing.T) {
 	}
 	input.Commands = nil
 	input.ChunkChanges = nil
-	input.WorldState = &netcode.WorldStateInput{Revision: 2, Data: []byte(`{"objects":{"residency":["gate-209"]}}`)}
+	input.WorldState = &netcode.WorldStateInput{Revision: 2, Data: projectedMechanism(t, layout, "gate-209")}
 	residencyStep(t, original, input)
 	input.WorldState = nil
 	if len(original.projectiles.flights) != 1 || len(original.worldObjects.pending.Pending()) == 0 ||

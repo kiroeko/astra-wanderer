@@ -37,6 +37,7 @@ func (m *Layout) PrepareSpatial() error {
 		portals[portal.Key] = i
 	}
 	m.portalIndex = portals
+	m.RangedSkills = m.ProjectileSkills()
 	if err := m.CheckSpatialProjectileCapacity(m.Capacity); err != nil {
 		return err
 	}

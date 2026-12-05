@@ -7,19 +7,10 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 type worldStateReader interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}
-
-func readOpenMechanisms(ctx context.Context, db worldStateReader, world, mapKey string) (map[string]bool, error) {
-	saved, err := worlds.ReadPersonal(ctx, db, world)
-	if err != nil {
-		return nil, worlds.StateError(err)
-	}
-	return exploration.OpenMechanisms(saved.Data, mapKey)
 }
 
 // Capture immutable terrain and the monotonic door state. A delayed portal

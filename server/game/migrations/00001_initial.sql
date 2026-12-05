@@ -51,6 +51,7 @@ CREATE TABLE player_world_visit_moves (
     character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
     source JSONB NOT NULL CHECK (jsonb_typeof(source)='object'),
     target_world VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
+    target_room VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
     redirected_from VARCHAR(64) COLLATE "C",
     target JSONB NOT NULL CHECK (jsonb_typeof(target)='object'),
     own_return BOOLEAN NOT NULL DEFAULT FALSE,
@@ -61,7 +62,7 @@ CREATE TABLE player_world_visit_moves (
     expires_at TIMESTAMPTZ(6) NOT NULL DEFAULT (clock_timestamp()+interval '90 seconds'),
     CHECK (redirected_from IS NULL OR (released AND own_return AND redirected_from<>target_world))
 );
-CREATE INDEX player_world_visit_moves_pending ON player_world_visit_moves(next_attempt) WHERE grant_data IS NULL;
+CREATE INDEX player_world_visit_moves_pending ON player_world_visit_moves(next_attempt) WHERE grant_data IS NULL AND NOT arrived;
 
 CREATE TABLE player_profiles (
     account_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES player_saves(account_id) ON DELETE CASCADE,
@@ -208,12 +209,13 @@ CREATE TABLE dungeon_returns (
     world_mode VARCHAR(64) COLLATE "C" NOT NULL,
     world_owner VARCHAR(64) COLLATE "C" NOT NULL,
     landing JSONB NOT NULL CHECK (jsonb_typeof(landing)='object'),
-    next_attempt TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    target_room VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
+    next_attempt TIMESTAMPTZ(6) DEFAULT statement_timestamp(),
     completed_at TIMESTAMPTZ(6),
     created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     PRIMARY KEY (source_room, character_id)
 );
-CREATE INDEX dungeon_returns_due ON dungeon_returns (next_attempt) WHERE completed_at IS NULL;
+CREATE INDEX dungeon_returns_due ON dungeon_returns (next_attempt) WHERE completed_at IS NULL AND next_attempt IS NOT NULL;
 CREATE INDEX dungeon_returns_account ON dungeon_returns (account_id);
 CREATE INDEX dungeon_returns_character ON dungeon_returns (character_id);
 
@@ -547,6 +549,15 @@ CREATE TABLE farm_actions (
     CHECK (operation IN ('plant', 'harvest'))
 );
 CREATE INDEX farm_actions_character_id_fk_idx ON farm_actions (character_id);
+
+CREATE TABLE expedition_object_states (
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
+    map_key VARCHAR(64) COLLATE "C" NOT NULL,
+    object_key VARCHAR(64) COLLATE "C" NOT NULL,
+    revision NUMERIC(20,0) NOT NULL CHECK (revision > 0 AND revision <= 18446744073709551615),
+    activated_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    PRIMARY KEY (world_id,map_key,object_key)
+);
 
 CREATE TABLE expedition_object_actions (
     id VARCHAR(64) COLLATE "C" PRIMARY KEY,

@@ -117,7 +117,7 @@ func (s *Service) stageWorldVisitTx(ctx context.Context, tx *sql.Tx, user identi
 		if sameRequest && !previous.arrived && (previous.grant == nil || previous.grant.ExpiresAt.After(time.Now())) {
 			return previous, nil
 		}
-		if previous.grant == nil {
+		if previous.grant == nil && !previous.arrived {
 			return worldVisitMove{}, errVisitMoving
 		}
 	} else if !postgres.IsMissing(err) {
@@ -159,7 +159,7 @@ func (s *Service) stageWorldVisitTx(ctx context.Context, tx *sql.Tx, user identi
 	return scanWorldVisitMove(tx.QueryRowContext(ctx, `INSERT INTO player_world_visit_moves
 		(account_id,id,session_id,character_id,source,target_world,target,own_return) VALUES($1,$2,$3,$4,$5::jsonb,$6,$7::jsonb,$8)
 		ON CONFLICT (account_id) DO UPDATE SET id=EXCLUDED.id,session_id=EXCLUDED.session_id,character_id=EXCLUDED.character_id,
-		source=EXCLUDED.source,target_world=EXCLUDED.target_world,redirected_from=NULL,target=EXCLUDED.target,own_return=EXCLUDED.own_return,
+		source=EXCLUDED.source,target_world=EXCLUDED.target_world,target_room='',redirected_from=NULL,target=EXCLUDED.target,own_return=EXCLUDED.own_return,
 		released=FALSE,arrived=FALSE,grant_data=NULL,next_attempt=EXCLUDED.next_attempt,expires_at=EXCLUDED.expires_at
 		RETURNING `+worldVisitMoveFields, user.ID, rand.Text(), user.SessionID, anchor, from, world, to, returning))
 }
@@ -210,7 +210,7 @@ func (s *Service) defaultVisitLanding(ctx context.Context, db worldStateReader, 
 
 func (s *Service) currentWorldVisit(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
 	move, err := scanWorldVisitMove(s.Store.DB().QueryRowContext(r.Context(), `SELECT `+worldVisitMoveFields+` FROM player_world_visit_moves
-		WHERE account_id=$1 AND session_id=$2 AND expires_at>statement_timestamp()`, user.ID, user.SessionID))
+		WHERE account_id=$1 AND session_id=$2 AND (NOT arrived OR grant_data IS NOT NULL) AND expires_at>statement_timestamp()`, user.ID, user.SessionID))
 	if postgres.IsMissing(err) {
 		return postgres.ErrNotFound
 	}
@@ -220,13 +220,32 @@ func (s *Service) currentWorldVisit(w http.ResponseWriter, r *http.Request, user
 	return httpjson.OK(w, move.grant, err)
 }
 
-func (s *Service) runVisitMove(ctx context.Context, id string) (admission.Grant, error) {
+func (s *Service) continueWorldPassage(ctx context.Context, user identity.Identity, save PlayerSave) (admission.Grant, error) {
+	if save.dungeonRoom != "" {
+		receipt, err := s.readDungeonReturn(ctx, save.dungeonRoom, user, save.ProtagonistID)
+		if err == nil && !receipt.Arrived {
+			return s.resumeDungeonReturnRequest(ctx, receipt)
+		}
+		if err != nil && !postgres.IsMissing(err) {
+			return admission.Grant{}, err
+		}
+	}
+	var move string
+	err := s.Store.DB().QueryRowContext(ctx, `SELECT id FROM player_world_visit_moves WHERE account_id=$1
+		AND session_id=$2 AND NOT arrived AND expires_at>clock_timestamp()`, user.ID, user.SessionID).Scan(&move)
+	if err != nil {
+		return admission.Grant{}, err
+	}
+	return s.runVisitMove(ctx, move, user.SessionID)
+}
+
+func (s *Service) runVisitMove(ctx context.Context, id, session string) (admission.Grant, error) {
 	move, err := scanWorldVisitMove(s.Store.DB().QueryRowContext(ctx, `UPDATE player_world_visit_moves
 		SET next_attempt=clock_timestamp()+interval '8 seconds' WHERE id=$1 AND next_attempt<=clock_timestamp()
-		AND expires_at>clock_timestamp() AND grant_data IS NULL RETURNING `+worldVisitMoveFields, id))
+		AND expires_at>clock_timestamp() AND grant_data IS NULL AND NOT arrived AND session_id=$2 RETURNING `+worldVisitMoveFields, id, session))
 	if postgres.IsMissing(err) {
 		move, err = scanWorldVisitMove(s.Store.DB().QueryRowContext(ctx, `SELECT `+worldVisitMoveFields+` FROM player_world_visit_moves
-			WHERE id=$1 AND grant_data IS NOT NULL AND expires_at>clock_timestamp()`, id))
+			WHERE id=$1 AND grant_data IS NOT NULL AND expires_at>clock_timestamp() AND session_id=$2`, id, session))
 		if postgres.IsMissing(err) {
 			err = errVisitMoving
 		}
@@ -271,8 +290,8 @@ func (s *Service) runVisitMove(ctx context.Context, id string) (admission.Grant,
 	}
 	raw, _ := json.Marshal(grant)
 	_, err = postgres.InTx(ctx, s.Store.DB(), func(tx *sql.Tx) (struct{}, error) {
-		result, err := tx.ExecContext(ctx, `UPDATE player_world_visit_moves SET grant_data=$2::jsonb,expires_at=$3
-			WHERE id=$1 AND session_id=$4 AND grant_data IS NULL`, move.id, raw, grant.ExpiresAt, move.session)
+		result, err := tx.ExecContext(ctx, `UPDATE player_world_visit_moves SET grant_data=$2::jsonb,expires_at=$3,target_room=$5
+			WHERE id=$1 AND session_id=$4 AND grant_data IS NULL`, move.id, raw, grant.ExpiresAt, move.session, grant.Room.ID)
 		if err := postgres.ChangedRevision(result, err); err != nil {
 			return struct{}{}, err
 		}
@@ -311,7 +330,7 @@ func (s *Service) redirectReleasedVisit(ctx context.Context, user identity.Ident
 		}
 		raw, _ := json.Marshal(landing)
 		redirected, err := scanWorldVisitMove(tx.QueryRowContext(ctx, `UPDATE player_world_visit_moves
-			SET redirected_from=target_world,target_world=$3,target=$4::jsonb,own_return=TRUE
+			SET redirected_from=target_world,target_world=$3,target_room='',target=$4::jsonb,own_return=TRUE
 			WHERE id=$1 AND session_id=$2 AND released AND grant_data IS NULL
 			RETURNING `+worldVisitMoveFields, move.id, user.SessionID, world, raw))
 		if err != nil {
@@ -418,22 +437,22 @@ func (s *Service) visitReturnLanding(ctx context.Context, db worldStateRows, use
 
 func (s *Service) RunWorldVisitMoves(ctx context.Context, logger *slog.Logger) {
 	jobs.Periodic(ctx, 400*time.Millisecond, 5*time.Second, nil, func(work context.Context) {
-		rows, err := s.Store.DB().QueryContext(work, `SELECT id FROM player_world_visit_moves WHERE grant_data IS NULL
+		rows, err := s.Store.DB().QueryContext(work, `SELECT id,session_id FROM player_world_visit_moves WHERE grant_data IS NULL AND NOT arrived
 			AND next_attempt<=clock_timestamp() AND expires_at>clock_timestamp() ORDER BY next_attempt LIMIT 16`)
 		if err != nil {
 			return
 		}
-		var ids []string
+		var pending []struct{ id, session string }
 		for rows.Next() {
-			var id string
-			if rows.Scan(&id) == nil {
-				ids = append(ids, id)
+			var move struct{ id, session string }
+			if rows.Scan(&move.id, &move.session) == nil {
+				pending = append(pending, move)
 			}
 		}
 		_ = rows.Close()
-		for _, id := range ids {
-			if _, err := s.runVisitMove(work, id); err != nil && !errors.Is(err, errVisitMoving) && work.Err() == nil {
-				logger.Warn("World visit movement deferred", "visit", id, "error", err)
+		for _, move := range pending {
+			if _, err := s.runVisitMove(work, move.id, move.session); err != nil && !errors.Is(err, errVisitMoving) && work.Err() == nil {
+				logger.Warn("World visit movement deferred", "visit", move.id, "error", err)
 			}
 		}
 	})

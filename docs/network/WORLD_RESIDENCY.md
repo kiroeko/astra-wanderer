@@ -80,13 +80,17 @@ C# SDK 预取角色所在区块和八邻格，保留最近经过的一圈供纠�
 
 ### 远程攻击配置
 
-可在 `host.exploration_config` 指向的地图目录里，为某张地图填写完整的 `ranged_skills`，以动作编号为键。每张地图最多 8 个动作，编号从 `8` 起，每项填写唯一的 `key`。同一个编号在各地图使用相同的 `key`。省略时采用上表的数值，填写 `{}` 则该地图关闭投射物动作。`requires_grant: true` 时需要角色模板列出该编号。`speed` 以地图单位每秒计，`lifetime_ms`、`cooldown_ms` 和 `charge_ms` 以毫秒计，`charge_ms: 0` 表示立即发射。服务器按房间频率向上换算各个时长，客户端使用同一组数值预测。示例中的普通箭冷却为 125 毫秒，单席可同时保留 4 支。
+可在 `host.exploration_config` 指向的地图目录里，为某张地图填写完整的 `ranged_skills`，以动作编号为键。每张地图最多 8 个动作，编号从 `8` 起，每项填写唯一的 `key`。同一投射物动作在各地图使用相同的 `key`。省略时采用内置技能，填写 `{}` 则该地图关闭投射物动作。`requires_grant: true` 时，角色的技能或额外授权须包含该动作。`speed` 以地图单位每秒计，`lifetime_ms` 和 `cooldown_ms` 以毫秒计，蓄力用 `hold` 配置。服务器按房间频率向上换算各个时长，客户端使用同一组数值预测。示例中的普通箭冷却为 125 毫秒，单席可同时保留 4 支。
+
+普攻、主动技能和大招各自绑定已有的近战或远程动作。地图缺少角色配置的动作时，`check-config` 会指出地图、角色模板和技能。房间从角色及试用角色可用技能的最长寿命、最短冷却和最大出战规模推导投射物容量，区域记录和事件使用现有容量约束。[角色技能](../requirements/CHARACTERS.md#探索技能和战斗技能) · [飞行容量计算](../../server/game/exploration/ranged_skills.go)
 
 ```json
 {
   "ranged_skills": {
-    "8": {"key": "ordinary-bow", "speed": 24000, "lifetime_ms": 500, "cooldown_ms": 125, "charge_ms": 0, "damage": 24},
-    "9": {"key": "charged-bow", "requires_grant": true, "speed": 24000, "lifetime_ms": 6000, "cooldown_ms": 8000, "charge_ms": 1000, "damage": 55}
+    "8": {"key": "ordinary-bow", "speed": 24000, "lifetime_ms": 500, "cooldown_ms": 125, "damage": 24},
+    "9": {"key": "charged-bow", "requires_grant": true, "speed": 24000, "lifetime_ms": 500, "held_flight_ms": 6000, "cooldown_ms": 8000, "damage": 55,
+      "hold": {"tiers": [{"hold_ms": 1000, "cooldown_ms": 8000, "power_percent": 150}]}},
+    "10": {"key": "burst", "requires_grant": true, "speed": 24000, "lifetime_ms": 500, "cooldown_ms": 12000, "damage": 65}
   }
 }
 ```

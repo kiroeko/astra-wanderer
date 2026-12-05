@@ -75,11 +75,11 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		data, _, err := exploration.ActivateWorldObject(state.Data, dream, "dream-gate")
+		_, _, err = recordWorldObjectTx(ctx, tx, state, dream, "dream-gate")
 		if err != nil {
 			return err
 		}
-		_, err = worlds.SaveTx(ctx, tx, state, data)
+		_, err = worlds.SaveTx(ctx, tx, state, state.Data)
 		return err
 	})
 	dreamRoom := directory.RoomView{ID: "dream-run", WorldID: dreamID, Owner: account,
@@ -91,8 +91,9 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 	transact(func(tx *sql.Tx) error { return s.SavePlayerActor(ctx, tx, dreamRoom, profile, actor, true) })
 	reopened, err := s.prepareQuestVariant(ctx, account, quest.Key, cursors[quest.Key].Attempt, true)
 	saved, loadErr := worlds.ReadPersonal(ctx, store.DB(), dreamID)
-	if err != nil || loadErr != nil || reopened[quest.Key].WorldID != dreamID || !strings.Contains(string(saved.Data), "dream-gate") {
-		t.Fatalf("room shutdown reset a live quest world: %v %v %s", err, loadErr, saved.Data)
+	active, stateErr := readOpenMechanisms(ctx, store.DB(), dreamID, dream)
+	if err != nil || loadErr != nil || stateErr != nil || reopened[quest.Key].WorldID != dreamID || !active["dream-gate"] {
+		t.Fatalf("room shutdown reset a live quest world: %v %v %v %+v", err, loadErr, stateErr, active)
 	}
 	observation := RoomObservation{ID: dreamRoom.ID, WorldID: dreamID, Mode: dream, Personal: true, Actor: actor, HasActor: true}
 	advance := func(action questAction) {
@@ -129,7 +130,9 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 	importArchive()
 	imported, err := readQuestCursors(ctx, store.DB(), copyAccount.ID)
 	copyWorld, copyErr := worlds.ReadPersonal(ctx, store.DB(), imported[quest.Key].WorldID)
-	if err != nil || copyErr != nil || copyWorld.ID == dreamID || string(copyWorld.Data) != string(saved.Data) || !imported[quest.Key].Playing {
+	copiedMechanisms, mechanismErr := readOpenMechanisms(ctx, store.DB(), copyWorld.ID, dream)
+	if err != nil || copyErr != nil || mechanismErr != nil || !copiedMechanisms["dream-gate"] ||
+		copyWorld.ID == dreamID || string(copyWorld.Data) != string(saved.Data) || !imported[quest.Key].Playing {
 		t.Fatalf("import lost the cursor or used another player's quest world: %v %v %+v", err, copyErr, imported)
 	}
 	var visitsOpen bool
@@ -157,7 +160,7 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 	}
 	dreamID = cursors[quest.Key].WorldID
 	observation.WorldID = dreamID
-	if fresh, err := worlds.ReadPersonal(ctx, store.DB(), dreamID); err != nil || strings.Contains(string(fresh.Data), "dream-gate") {
+	if fresh, err := readOpenMechanisms(ctx, store.DB(), dreamID, dream); err != nil || fresh["dream-gate"] {
 		t.Fatalf("new attempt inherited a former scene change: %+v (%v)", fresh, err)
 	}
 	advance(startQuestDialogue)
@@ -167,8 +170,9 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 		t.Fatalf("completed quest still allowed reads of its prior instance: %v", err)
 	}
 	unlocked, err := worlds.ReadOwned(ctx, store.DB(), account, island, true)
-	if err != nil || unlocked.Revision != 2 || !strings.Contains(string(unlocked.Data), gate.Key) {
-		t.Fatalf("permanent world and gate did not unlock exactly once: %+v, %v", unlocked, err)
+	permanentGates, gateErr := readOpenMechanisms(ctx, store.DB(), unlocked.ID, island)
+	if err != nil || gateErr != nil || unlocked.Revision != 2 || !permanentGates[gate.Key] {
+		t.Fatalf("permanent world and gate did not unlock exactly once: %+v, %v / %v", unlocked, err, gateErr)
 	}
 	retired, err := worlds.RetiredTemporaryIDs(ctx, store.DB(), []string{dream}, 1)
 	if err != nil || len(retired) != 1 || retired[0] != dreamID {
@@ -233,6 +237,7 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 	}
 	importArchive()
 	loaded, err := readPlayerSave(ctx, store.DB(), copyAccount.ID)
+	copiedGates, copiedGateErr := readOpenMechanisms(ctx, store.DB(), loaded.WorldID, island)
 	var roots, collections, cooldowns int
 	countErr := store.DB().QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM player_main_worlds h JOIN world_states w ON w.id=h.world_id WHERE w.owner_id=$1),
@@ -241,10 +246,10 @@ func TestPostgresPersistentWorldScopesRoundTrip(t *testing.T) {
 			node_key='shore-mint' AND generation=2 AND available_at > statement_timestamp())),
 		(SELECT count(*) FROM exploration_guard_refreshes WHERE world_id=$2 AND spawn_key='shore-guard'
 			AND ready_at > statement_timestamp())`, copyAccount.ID, loaded.WorldID).Scan(&roots, &collections, &cooldowns)
-	if err != nil || countErr != nil || loaded.WorldMode != island || loaded.ResumeMap != island ||
+	if err != nil || countErr != nil || copiedGateErr != nil || !copiedGates[gate.Key] || loaded.WorldMode != island || loaded.ResumeMap != island ||
 		loaded.WorldID == unlocked.ID || loaded.Position != safe || roots != 2 || collections != 2 || cooldowns != 1 {
 		t.Fatalf("restored save lost a world or its resource state: %+v (%d worlds, %d collections, %d cooldowns) %v / %v",
-			loaded, roots, collections, cooldowns, err, countErr)
+			loaded, roots, collections, cooldowns, err, errors.Join(countErr, copiedGateErr))
 	}
 	var copiedHome string
 	var copiedHomePosition worlds.PersonalPosition

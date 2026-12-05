@@ -106,7 +106,7 @@ func (s *Service) movePlayerWorld(w http.ResponseWriter, r *http.Request, user i
 	if move.grant != nil {
 		return httpjson.OK(w, move.grant, nil)
 	}
-	grant, err := s.runVisitMove(ctx, move.id)
+	grant, err := s.runVisitMove(ctx, move.id, user.SessionID)
 	if err != nil && !errors.Is(err, identity.ErrUnauthorized) && !errors.Is(err, identity.ErrForbidden) &&
 		!errors.Is(err, admission.ErrForbidden) && !errors.Is(err, admission.ErrVisitsClosed) && !errors.Is(err, admission.ErrWorldOwnerOffline) {
 		err = errVisitMoving

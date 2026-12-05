@@ -107,11 +107,30 @@ func TestPostgresWorldVisitApprovalMovesAcrossHostsAndPreservesOrigin(t *testing
 	if approved.Room.ID != ownerChild.Room.ID {
 		t.Fatalf("approval landed outside the owner's safe map: %+v", approved.Room)
 	}
+	replacement := replaceDungeonDevice(t, second, guest)
+	if replacement.Handoff == nil || replacement.Handoff.Room != approved.Room.ID {
+		t.Fatal("device replacement lost the newly approved visit")
+	}
+	var freshVisit admission.Grant
+	second.call(t, http.MethodGet, "/v1/rooms/"+approved.Room.ID+"/session-handoff/"+guest.character,
+		replacement.AccessToken, nil, &freshVisit, http.StatusOK)
+	if freshVisit.Ticket == "" || freshVisit.Ticket == approved.Ticket || freshVisit.Room.ID != approved.Room.ID {
+		t.Fatalf("new device did not receive a rotated ticket for the approved room: %+v", freshVisit.Room)
+	}
+	second.call(t, http.MethodGet, visits+"/current", guest.session.AccessToken, nil, nil, http.StatusUnauthorized)
+	guest.session = *replacement.Session
+	approved = freshVisit
 	_, _, arrived := joinCampaignFixture(t, ctx, client, approved, nil)
 	if actor := controlledFixtureActor(arrived.Baseline); actor.GetX() != 0 || actor.GetZ() != 0 {
 		t.Fatalf("approval ignored the owner's safe point: %+v", actor)
 	}
 	waitForEnteredVisitSeat(t, ctx, store.DB(), guest.character, approved.Room.ID)
+	awaitRecovery(t, ctx, func() bool {
+		var arrived bool
+		err := store.DB().QueryRowContext(ctx, `SELECT arrived FROM player_world_visit_moves WHERE account_id=$1 AND session_id=$2 AND target_room=$3`,
+			guest.session.ID, guest.session.SessionID, approved.Room.ID).Scan(&arrived)
+		return err == nil && arrived
+	})
 	front.call(t, http.MethodPost, "/v1/social/friends/"+guest.session.ID+"/request", other.session.AccessToken, nil, nil, http.StatusNoContent)
 	front.call(t, http.MethodPost, "/v1/social/friends/"+other.session.ID+"/accept", guest.session.AccessToken, nil, nil, http.StatusNoContent)
 	front.call(t, http.MethodPut, "/v1/personal-worlds/"+otherRoot.Room.WorldID+"/visit-policy", other.session.AccessToken,
@@ -245,6 +264,14 @@ func TestPostgresRecoverVisitedWorldUsesEachPlayersSafePoint(t *testing.T) {
 	maps := strings.Replace(personalRecoveryMap, `"world_objects":[`,
 		`"world_objects":[{"key":"guest-beacon","name":"Shared beacon","position":{"x":0,"z":0},"radius":1200,
 			"interaction":"members","reward_to":"owner","player_xp":17},`, 1)
+	const coldMechanisms = 3_200
+	var cold strings.Builder
+	for i := range coldMechanisms {
+		fmt.Fprintf(&cold, `{"key":"cold-%05d","name":"Cold mechanism","position":{"x":%d,"z":%d},"radius":200},`,
+			i, 40_000+i%40*4_200, 30_000+i/40*4_200)
+	}
+	maps = strings.Replace(maps, `"world_objects":[`, `"world_objects":[`+cold.String(), 1)
+	maps = strings.Replace(maps, `"max":{"x":8000,"z":8000}`, `"max":{"x":300000,"z":410000}`, 1)
 	maps = strings.Replace(maps, `"guards":[{"x":500,"z":0},{"x":1050,"z":0}], "detection_range":100,`,
 		`"guards":[{"x":500,"z":0},{"x":600,"z":1500}], "detection_range":250,
 		"revival_points":[{"key":"quest-rest","position":{"x":0,"z":700},"radius":200,"automatic":true}],`, 1)
@@ -285,6 +312,12 @@ func TestPostgresRecoverVisitedWorldUsesEachPlayersSafePoint(t *testing.T) {
 	origin, process := startProductionRecoveryHost(t, ctx, binary, config, work, rand.Text())
 	front := dungeonRewardFixture{ctx: ctx, store: store, origin: origin}
 	owner, guest := front.createPilot(t), front.createPilot(t)
+	if _, err := store.DB().ExecContext(ctx, `INSERT INTO expedition_object_states(world_id,map_key,object_key,revision)
+		SELECT w.id,w.mode_key,'cold-'||lpad(i::text,5,'0'),w.revision
+		FROM world_states w JOIN player_saves s ON s.world_id=w.id CROSS JOIN generate_series(0,$2::integer-1) i WHERE s.account_id=$1`,
+		owner.session.ID, coldMechanisms); err != nil {
+		t.Fatal(err)
+	}
 	giveFixtureVisitAccess(t, ctx, store, game.DefaultPlayerProgressRules().ExperienceThresholds[4], owner.session.ID, guest.session.ID)
 	sockets := testSockets(t)
 	enter := func(pilot dungeonRewardPilot) (admission.Grant, *wire.Welcome) {
@@ -401,6 +434,11 @@ func TestPostgresRecoverVisitedWorldUsesEachPlayersSafePoint(t *testing.T) {
 		guest.session.AccessToken, input, &activated, http.StatusOK, "shared-mechanism")
 	if experience(owner) != ownerXP+17 {
 		t.Fatal("the reopened room lost the existing mechanism receipt")
+	}
+	var savedCold int
+	if err := store.DB().QueryRowContext(ctx, `SELECT count(*) FROM expedition_object_states
+		WHERE world_id=$1 AND map_key=$2 AND object_key LIKE 'cold-%'`, original.Room.WorldID, original.Room.Mode).Scan(&savedCold); err != nil || savedCold != coldMechanisms {
+		t.Fatalf("the world did not retain all %d cold mechanisms: %d (%v)", coldMechanisms, savedCold, err)
 	}
 	target.call(t, http.MethodPut, "/v1/quests/bounded-side", owner.session.AccessToken, nil, nil, http.StatusConflict)
 	var view game.QuestView

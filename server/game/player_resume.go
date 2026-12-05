@@ -36,8 +36,7 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 		if err := admission.MarkVisitEnteredTx(ctx, tx, room.WorldID, room.ID, profile.ID, room.Mode); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE player_world_visit_moves SET arrived=TRUE WHERE account_id=$1
-			AND target_world=$2 AND NOT arrived AND grant_data->'room'->>'id'=$3`, profile.AccountID, room.WorldID, room.ID); err != nil {
+		if err := recordWorldVisitArrival(ctx, tx, profile.AccountID, room.WorldID, room.ID); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE player_saves SET home_landing=NULL WHERE account_id=$1
@@ -79,10 +78,13 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 				WHERE character_id=$1 AND grant_data->'room'->>'id'=$2`, profile.ID, room.ID); err != nil {
 				return err
 			}
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE player_world_visit_moves SET arrived=TRUE WHERE account_id=$1
-			AND target_world=$2 AND NOT arrived AND grant_data->'room'->>'id'=$3`, profile.AccountID, home.ID, room.ID); err != nil {
-			return err
+			if _, err := tx.ExecContext(ctx, `UPDATE dungeon_returns SET completed_at=statement_timestamp(),next_attempt=NULL
+				WHERE character_id=$1 AND world_id=$2 AND target_room=$3 AND completed_at IS NULL`, profile.ID, room.WorldID, room.ID); err != nil {
+				return err
+			}
+			if err := recordWorldVisitArrival(ctx, tx, profile.AccountID, home.ID, room.ID); err != nil {
+				return err
+			}
 		}
 	}
 	resumeMap := save.WorldMode
@@ -173,6 +175,12 @@ func (s *Service) SavePlayerActor(ctx context.Context, tx *sql.Tx, room director
 		WHERE account_id=$1 AND ((resume_character_id,away,world_id,resume_map_key,dungeon_room)
 			IS DISTINCT FROM ($2::varchar,$3,$4::varchar,$5::varchar,$6::varchar) OR ($7 AND home_landing IS NOT NULL))`,
 		profile.AccountID, active, away, save.WorldID, resumeMap, dungeonRoom, ownPermanent)
+	return err
+}
+
+func recordWorldVisitArrival(ctx context.Context, tx *sql.Tx, account, world, room string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE player_world_visit_moves SET arrived=TRUE WHERE account_id=$1
+		AND target_world=$2 AND target_room=$3 AND NOT arrived`, account, world, room)
 	return err
 }
 

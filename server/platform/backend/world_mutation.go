@@ -162,7 +162,7 @@ func (r *Rooms) updateWorld(ctx context.Context, member MemberRoom, beforeWorld 
 	if err != nil {
 		return err
 	}
-	if err := member.room.OfferWorldState(world.Revision, world.Data); !errors.Is(err, netcode.ErrRoomClosed) {
+	if err := offerWorldState(ctx, r.store.db, member.room, r.modes[member.Room.Mode], world); !errors.Is(err, netcode.ErrRoomClosed) {
 		return err
 	}
 	return nil

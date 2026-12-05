@@ -17,10 +17,10 @@ func ExpeditionEventBudget(seats, maxActors int, layout *exploration.Layout) (in
 		return 0, err
 	}
 	skills := layout.ProjectileSkills()
-	if err := catalog.CheckProjectileCapacity(skills, seats); err != nil {
+	if err := catalog.CheckProjectileCapacity(*layout, seats); err != nil {
 		return 0, err
 	}
-	flights := skills.ProjectileCapacity(seats)
+	flights := layout.ProjectileCapacity(seats)
 	activeActors := min(maxActors, seats+len(layout.Guards))
 	// Each existing flight can resolve two combat events, one owner result
 	// and one area effect. Each charged skill can also cancel on every seat.

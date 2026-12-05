@@ -106,6 +106,14 @@ func (r *Room) OfferWorldState(revision uint64, data []byte) error {
 	return nil
 }
 
+// OfferedWorldRevision lets a publisher skip loading data already queued or applied.
+func (r *Room) OfferedWorldRevision() uint64 {
+	if state := r.worldState.Load(); state != nil {
+		return state.Revision
+	}
+	return 0
+}
+
 type RoomOccupancy struct {
 	Capacity              int
 	Connected             int
@@ -169,8 +177,9 @@ type SeatReservation struct {
 }
 
 type pendingSeat struct {
-	admission Admission
-	grant     SeatReservation
+	admission   Admission
+	grant       SeatReservation
+	takeoverKey [32]byte
 }
 
 // ReserveSeats allocates the entire group, or leaves existing reservations as

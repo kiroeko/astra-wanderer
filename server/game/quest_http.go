@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
-	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/spatial"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -573,16 +572,12 @@ func (s *Service) applyQuestAction(ctx context.Context, tx *sql.Tx, writer asset
 			if !member.Personal || member.WorldID == "" {
 				return questCursor{}, errQuestObjective
 			}
-			saved, err := worlds.ReadPersonal(ctx, tx, member.WorldID)
-			if err != nil {
-				return questCursor{}, worlds.StateError(err)
-			}
-			active, err := exploration.ActiveWorldObjects(saved.Data, member.Mode)
+			active, err := readOpenMechanisms(ctx, tx, member.WorldID, member.Mode)
 			if err != nil {
 				return questCursor{}, err
 			}
 			for _, object := range step.WorldObjects {
-				if !slices.Contains(active, object) {
+				if !active[object] {
 					return questCursor{}, errQuestObjective
 				}
 			}

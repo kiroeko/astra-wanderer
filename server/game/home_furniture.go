@@ -189,7 +189,7 @@ func placeHomeFurniture(ctx context.Context, tx *sql.Tx, world worlds.Snapshot, 
 	if layout.FurnitureName(input.Item) == "" {
 		return HomeFurnitureReceipt{}, postgres.ErrNotFound
 	}
-	if err := checkFurnitureReach(world, layout, member, *input.Position); err != nil {
+	if err := checkFurnitureReach(ctx, tx, world.ID, layout, member, *input.Position); err != nil {
 		return HomeFurnitureReceipt{}, err
 	}
 	var count int
@@ -239,7 +239,7 @@ func reclaimHomeFurniture(ctx context.Context, tx *sql.Tx, world worlds.Snapshot
 	if holder.String != access.VisitHandle {
 		return HomeFurnitureReceipt{}, identity.ErrForbidden
 	}
-	if err := checkFurnitureReach(world, layout, member, piece.Position); err != nil {
+	if err := checkFurnitureReach(ctx, tx, world.ID, layout, member, piece.Position); err != nil {
 		return HomeFurnitureReceipt{}, err
 	}
 	if err := awardExplorationItem(ctx, tx, backpack, "home_furniture", result.ID, assets.ItemStack{Key: piece.Item, Quantity: 1}); err != nil {
@@ -249,7 +249,7 @@ func reclaimHomeFurniture(ctx context.Context, tx *sql.Tx, world worlds.Snapshot
 	return result, err
 }
 
-func checkFurnitureReach(world worlds.Snapshot, layout *exploration.Layout, member RoomObservation, position exploration.Point) error {
+func checkFurnitureReach(ctx context.Context, db worldStateReader, world string, layout *exploration.Layout, member RoomObservation, position exploration.Point) error {
 	actor := member.Actor
 	if !member.HasActor || !layout.CanInteractAt(actor, spatial.Point{X: position.X, Z: position.Z}, furnitureInteractionRange) {
 		return errInteractionOutOfRange
@@ -260,7 +260,7 @@ func checkFurnitureReach(world worlds.Snapshot, layout *exploration.Layout, memb
 	}
 	var opened map[string]bool
 	if catalog.HasPuzzleDoors() {
-		opened, err = exploration.OpenMechanisms(world.Data, layout.Key)
+		opened, err = readOpenMechanisms(ctx, db, world, layout.Key)
 		if err != nil {
 			return err
 		}

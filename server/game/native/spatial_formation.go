@@ -52,7 +52,7 @@ func SpatialExpeditionEventBudget(seats, actors int, layout *exploration.Layout)
 	guards := max(0, min(actors-fighters, layout.Spatial.Simulation.GuardCount()))
 	groups := max(1, (guards+spatialHitsPerNotice-1)/spatialHitsPerNotice)
 	events := fighters*len(layout.Spatial.Attacks)*groups + guards +
-		layout.RangedSkills.ProjectileCapacity(fighters)
+		layout.ProjectileCapacity(fighters)
 	for _, skill := range layout.RangedSkills {
 		if skill.Hold != nil {
 			events += fighters // One possible cancellation per fighter and action.
@@ -94,7 +94,7 @@ func (w *spatialExpedition) newSpatialFighter(profile combat.PlayerProfile, acto
 
 func (w *spatialExpedition) validateFormationProjectiles(formation combat.FormationAdmission) error {
 	for _, member := range formation.Members {
-		if err := w.layout.RangedSkills.ValidateFighterActions(member.Profile.ProjectileActions); err != nil {
+		if err := w.layout.ValidateProjectileAdmission(member.Profile.ProjectileActions); err != nil {
 			return err
 		}
 	}

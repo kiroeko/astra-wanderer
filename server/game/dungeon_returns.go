@@ -18,10 +18,12 @@ import (
 
 var errDungeonReturnPending = &httpapi.HTTPError{Status: http.StatusServiceUnavailable, Code: "dungeon_return_pending",
 	Message: "your return to the world is still being prepared"}
+var errDungeonReturnSuperseded = errors.New("the character has continued in another room")
 
 type dungeonReturn struct {
 	Source, Account, Character, Session, World, Mode, Owner string
 	Landing                                                 QuestLanding
+	Arrived                                                 bool
 }
 
 func (d dungeonReturn) caller() identity.Identity {
@@ -31,9 +33,9 @@ func (d dungeonReturn) caller() identity.Identity {
 func (s *Service) readDungeonReturn(ctx context.Context, room string, caller identity.Identity, character string) (dungeonReturn, error) {
 	receipt := dungeonReturn{Source: room, Account: caller.ID, Character: character, Session: caller.SessionID}
 	var raw []byte
-	err := s.Store.DB().QueryRowContext(ctx, `SELECT world_id,world_mode,world_owner,landing FROM dungeon_returns
+	err := s.Store.DB().QueryRowContext(ctx, `SELECT world_id,world_mode,world_owner,landing,completed_at IS NOT NULL FROM dungeon_returns
 		WHERE source_room=$1 AND character_id=$2 AND account_id=$3 AND session_id=$4`,
-		room, character, caller.ID, caller.SessionID).Scan(&receipt.World, &receipt.Mode, &receipt.Owner, &raw)
+		room, character, caller.ID, caller.SessionID).Scan(&receipt.World, &receipt.Mode, &receipt.Owner, &raw, &receipt.Arrived)
 	if err == nil {
 		err = json.Unmarshal(raw, &receipt.Landing)
 	}
@@ -49,8 +51,8 @@ func (s *Service) RebindGameDeviceTx(ctx context.Context, tx *sql.Tx, account, p
 		WHERE account_id=$1 AND session_id=$2 AND completed_at IS NULL`, account, previous, next); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE player_world_visit_moves SET session_id=$3,next_attempt=statement_timestamp()
-		WHERE account_id=$1 AND session_id=$2 AND NOT arrived AND grant_data IS NULL`,
+	_, err := tx.ExecContext(ctx, `UPDATE player_world_visit_moves SET session_id=$3,grant_data=NULL,next_attempt=statement_timestamp()
+		WHERE account_id=$1 AND session_id=$2 AND NOT arrived AND expires_at>statement_timestamp()`,
 		account, previous, next)
 	return err
 }
@@ -97,7 +99,7 @@ func (s *Service) stageDungeonReturn(ctx context.Context, room string, caller id
 				VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)
 				ON CONFLICT (source_room,character_id) DO UPDATE SET session_id=EXCLUDED.session_id, world_id=EXCLUDED.world_id,
 					world_mode=EXCLUDED.world_mode,world_owner=EXCLUDED.world_owner,landing=EXCLUDED.landing,
-					next_attempt=statement_timestamp(),completed_at=NULL
+					target_room='',next_attempt=statement_timestamp(),completed_at=NULL
 				WHERE dungeon_returns.session_id<>EXCLUDED.session_id`,
 				receipt.Source, receipt.Account, receipt.Character, receipt.Session, receipt.World, receipt.Mode, receipt.Owner, raw)
 			return struct{}{}, err
@@ -125,7 +127,7 @@ func (s *Service) resumeDungeonReturn(ctx context.Context, receipt dungeonReturn
 	if held.ID != "" && (!held.Personal || held.Owner != receipt.Owner || held.WorldID != receipt.World || held.Mode != receipt.Landing.Mode) {
 		// The player already resumed somewhere else. A delayed return must
 		// never move them out of a newer activity or a different saved map.
-		return admission.Grant{}, identity.ErrForbidden
+		return admission.Grant{}, errors.Join(errDungeonReturnSuperseded, identity.ErrForbidden)
 	}
 	grant, err := s.admitDungeonReturn(ctx, receipt, held.ID != "")
 	if receipt.Owner != caller.ID && dungeonReturnFallsBack(err) && held.ID == "" {
@@ -135,7 +137,7 @@ func (s *Service) resumeDungeonReturn(ctx context.Context, receipt dungeonReturn
 		}
 		if current.ID != "" {
 			if current.WorldID != receipt.World || current.Mode != receipt.Landing.Mode {
-				return admission.Grant{}, identity.ErrForbidden
+				return admission.Grant{}, errors.Join(errDungeonReturnSuperseded, identity.ErrForbidden)
 			}
 			grant, err = s.admitDungeonReturn(ctx, receipt, true)
 		} else {
@@ -149,9 +151,13 @@ func (s *Service) resumeDungeonReturn(ctx context.Context, receipt dungeonReturn
 	if err != nil {
 		return admission.Grant{}, err
 	}
-	_, err = s.Store.DB().ExecContext(ctx, `UPDATE dungeon_returns SET completed_at=COALESCE(completed_at,statement_timestamp())
-		WHERE source_room=$1 AND character_id=$2 AND session_id=$3`, receipt.Source, receipt.Character, receipt.Session)
-	return grant, err
+	return grant, s.recordDungeonReturnTicket(ctx, receipt, grant.Room.ID)
+}
+
+func (s *Service) recordDungeonReturnTicket(ctx context.Context, receipt dungeonReturn, room string) error {
+	result, err := s.Store.DB().ExecContext(ctx, `UPDATE dungeon_returns SET target_room=$4,next_attempt=NULL
+		WHERE source_room=$1 AND character_id=$2 AND session_id=$3`, receipt.Source, receipt.Character, receipt.Session, room)
+	return postgres.ChangedRevision(result, err)
 }
 
 func (s *Service) admitDungeonReturn(ctx context.Context, receipt dungeonReturn, held bool) (admission.Grant, error) {
@@ -212,7 +218,7 @@ func (s *Service) RunDungeonReturns(ctx context.Context, node string, logger *sl
 			if work.Err() != nil {
 				return
 			}
-			if _, err := s.resumeDungeonReturn(work, receipt); errors.Is(err, identity.ErrForbidden) {
+			if _, err := s.resumeDungeonReturn(work, receipt); errors.Is(err, errDungeonReturnSuperseded) {
 				// Another valid room or a superseded session owns this seat.
 				_, _ = s.Store.DB().ExecContext(work, `DELETE FROM dungeon_returns
 					WHERE source_room=$1 AND character_id=$2 AND session_id=$3`, receipt.Source, receipt.Character, receipt.Session)
@@ -261,7 +267,7 @@ func (s *Service) dueDungeonReturns(ctx context.Context, node string) ([]dungeon
 func (s *Service) PruneDungeonReturns(ctx context.Context) error {
 	_, err := s.Store.DB().ExecContext(ctx, `WITH expired AS (
 		DELETE FROM dungeon_returns d WHERE
-		d.completed_at<statement_timestamp()-INTERVAL '1 day' OR NOT EXISTS (
+		d.created_at<statement_timestamp()-INTERVAL '1 day' OR NOT EXISTS (
 			SELECT 1 FROM auth_sessions a WHERE a.id=d.session_id AND a.account_id=d.account_id
 				AND a.revoked_at IS NULL AND NOT a.room_access_revoked AND a.refresh_expires>statement_timestamp())
 	) DELETE FROM dungeon_entry_worlds e WHERE e.created_at<statement_timestamp()-INTERVAL '1 day'

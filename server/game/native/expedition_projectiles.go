@@ -181,7 +181,7 @@ func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, app
 			}
 			continue
 		}
-		if len(p.flights) >= p.skills.ProjectileCapacity(len(e.players)) {
+		if len(p.flights) >= e.layout.ProjectileCapacity(len(e.players)) {
 			continue
 		}
 		wait, damage := chargedTiming(skill.Hold, tier, skill.CooldownMS, e.projectileDamage(seat, command.Kind))

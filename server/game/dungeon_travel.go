@@ -126,7 +126,7 @@ func (s *Service) gatherDungeonFromHome(ctx context.Context, caller identity.Ide
 		AND source->>'Room'=$3 AND target_world=$4 AND expires_at>statement_timestamp()`
 	move, err := scanWorldVisitMove(s.Store.DB().QueryRowContext(ctx, prior, caller.ID, caller.SessionID, room, party.World))
 	if err == nil && s.enabledHomes[move.source.Mode] {
-		grant, err := s.runVisitMove(ctx, move.id)
+		grant, err := s.runVisitMove(ctx, move.id, caller.SessionID)
 		return grant, true, err
 	}
 	if err != nil && !postgres.IsMissing(err) {
@@ -185,7 +185,7 @@ func (s *Service) gatherDungeonFromHome(ctx context.Context, caller identity.Ide
 	if err != nil {
 		return admission.Grant{}, true, err
 	}
-	grant, err := s.runVisitMove(ctx, move.id)
+	grant, err := s.runVisitMove(ctx, move.id, caller.SessionID)
 	return grant, true, err
 }
 

@@ -37,26 +37,31 @@ func (s RangedSkills) Allows(action uint32, grants []uint32) bool {
 	return found && (!skill.RequiresGrant || slices.Contains(grants, action))
 }
 
-// ValidateFighterActions bounds the combination of shared map actions and
-// template grants used to reserve the room's projectile space.
-func (s RangedSkills) ValidateFighterActions(grants []uint32) error {
-	available := 0
-	for action := range s {
-		if s.Allows(action, grants) {
-			available++
-		}
-	}
-	if available > combat.MaxFighterProjectileActions {
-		return fmt.Errorf("a fighter has %d ranged actions on this map, maximum %d", available, combat.MaxFighterProjectileActions)
-	}
-	return nil
-}
-
 func (m Layout) ProjectileSkills() RangedSkills {
-	if m.RangedSkills != nil || m.Spatial != nil || m.Home {
+	if m.RangedSkills != nil || m.Home {
 		return m.RangedSkills
 	}
-	return DefaultRangedSkills()
+	skills := DefaultRangedSkills()
+	if m.Spatial != nil {
+		for _, attack := range m.Spatial.Attacks {
+			delete(skills, attack.Kind)
+		}
+	}
+	return skills
+}
+
+func (m Layout) DefinesCombatAction(action uint32) bool {
+	if m.Spatial == nil && action == combat.MeleeAction {
+		return true
+	}
+	if m.Spatial != nil {
+		for _, attack := range m.Spatial.Attacks {
+			if attack.Kind == action {
+				return true
+			}
+		}
+	}
+	return m.ProjectileSkills()[action].Key != ""
 }
 
 func (m Layout) CheckSpatialProjectileCapacity(seats int) error {
@@ -73,7 +78,7 @@ func (m Layout) CheckSpatialProjectileCapacity(seats int) error {
 	if m.UsesSpatialFormation() {
 		fighters *= combat.FormationSize
 	}
-	flights := skills.ProjectileCapacity(fighters)
+	flights := m.ProjectileCapacity(fighters)
 	grid := m.InterestGrid()
 	portals, err := m.PortalRecords()
 	if err != nil {
@@ -84,7 +89,7 @@ func (m Layout) CheckSpatialProjectileCapacity(seats int) error {
 		Collection: spatial.ProjectileCollection, ID: "18446744073709551615", Data: make([]byte, spatial.ProjectileRecordBytes)}}})
 	if base.Records+m.spatialObjects.cost.Records+flights > grid.RecordLimit() ||
 		base.Bytes+m.spatialObjects.cost.Bytes+int64(flights)*cost.Bytes > grid.ByteLimit() ||
-		skills.ProjectileChanges(fighters) > netcode.MaxRegionChangesPerTick-WorldObjectRecordsPerTick {
+		flights+len(skills)*fighters > netcode.MaxRegionChangesPerTick-WorldObjectRecordsPerTick {
 		return fmt.Errorf("spatial ranged skills cannot fit regional records for %d fighters", fighters)
 	}
 	return nil
@@ -114,7 +119,7 @@ func (s RangedSkills) validate() error {
 		}
 		keys[skill.Key] = true
 	}
-	return s.ValidateFighterActions(nil)
+	return nil
 }
 
 func (s RangedSkill) validate() error {
@@ -129,16 +134,35 @@ func (s RangedSkill) validate() error {
 // ProjectileCapacity reserves all flights that legal commands can leave in the
 // air. Rounding both durations up to whole ticks cannot increase this bound.
 func (s RangedSkills) ProjectileCapacity(seats int) int {
-	largest, other := 0, 0
+	flights := 0
 	for _, skill := range s {
-		switch flights := skill.MaxLiveFlights(); {
-		case flights >= largest:
-			largest, other = flights, largest
-		case flights > other:
-			other = flights
+		flights += skill.MaxLiveFlights()
+	}
+	return seats * flights
+}
+
+func (s RangedSkills) LiveFlightsFor(grants []uint32) int {
+	flights := 0
+	for action, skill := range s {
+		if s.Allows(action, grants) {
+			flights += skill.MaxLiveFlights()
 		}
 	}
-	return seats * (largest + other)
+	return flights
+}
+
+func (m Layout) ProjectileCapacity(fighters int) int {
+	if m.ProjectileFlightLimit > 0 {
+		return fighters * m.ProjectileFlightLimit
+	}
+	return m.ProjectileSkills().ProjectileCapacity(fighters)
+}
+
+func (m Layout) ValidateProjectileAdmission(grants []uint32) error {
+	if m.ProjectileFlightLimit > 0 && m.ProjectileSkills().LiveFlightsFor(grants) > m.ProjectileFlightLimit {
+		return fmt.Errorf("projectile admission exceeds the compiled fighter flight capacity for map %q", m.Key)
+	}
+	return nil
 }
 
 func (s RangedSkill) MaxLiveFlights() int {
@@ -151,21 +175,18 @@ func (s RangedSkill) MaxLiveFlights() int {
 	return ceilQuotient(int(max(s.LifetimeMS, s.HeldFlightMS)), int(wait))
 }
 
-func (s RangedSkills) ProjectileChanges(seats int) int {
-	return s.ProjectileCapacity(seats) + min(len(s), combat.MaxFighterProjectileActions)*seats
-}
-
 // CheckProjectileCapacity runs when the layout is built and again when the
 // effective seat count is known. A viable room never rejects a shot for load.
-func (c *CollisionCatalog) CheckProjectileCapacity(skills RangedSkills, seats int) error {
+func (c *CollisionCatalog) CheckProjectileCapacity(layout Layout, seats int) error {
 	if seats < 1 || seats > netcode.MaxRoomPlayers*combat.FormationSize {
 		return fmt.Errorf("invalid seat count %d for projectile projection", seats)
 	}
+	skills := layout.ProjectileSkills()
 	if err := skills.validate(); err != nil {
 		return err
 	}
-	flights := skills.ProjectileCapacity(seats)
-	if edits := skills.ProjectileChanges(seats); edits > netcode.MaxRegionChangesPerTick-WorldObjectRecordsPerTick {
+	flights := layout.ProjectileCapacity(seats)
+	if edits := flights + len(skills)*seats; edits > netcode.MaxRegionChangesPerTick-WorldObjectRecordsPerTick {
 		return fmt.Errorf("ranged skills at %d seats require %d regional changes per tick; adjust seat count or skill timings", seats, edits)
 	}
 	record := netcode.RegionChange{Record: netcode.RoomRecord{Collection: projectile.Collection,

@@ -25,7 +25,7 @@ func (s *Store) world(ctx context.Context, id string) (worlds.Snapshot, error) {
 	return world, WorldStateError(err)
 }
 
-func prepareRoomPublication(ctx context.Context, tx *sql.Tx, room *netcode.Room, initial worlds.Snapshot) error {
+func prepareRoomPublication(ctx context.Context, tx *sql.Tx, room *netcode.Room, mode Mode, initial worlds.Snapshot) error {
 	if room.Closed() {
 		return netcode.ErrRoomClosed
 	}
@@ -39,9 +39,24 @@ func prepareRoomPublication(ctx context.Context, tx *sql.Tx, room *netcode.Room,
 		return WorldStateError(err)
 	}
 	if latest.Revision > initial.Revision {
-		return room.OfferWorldState(latest.Revision, latest.Data)
+		return offerWorldState(ctx, tx, room, mode, latest)
 	}
 	return nil
+}
+
+func offerWorldState(ctx context.Context, db worlds.StateReader, room *netcode.Room, mode Mode, saved worlds.Snapshot) error {
+	if saved.Revision != 0 && room.OfferedWorldRevision() >= saved.Revision {
+		return nil
+	}
+	data := []byte(saved.Data)
+	if mode.ProjectWorldState != nil {
+		var err error
+		data, err = mode.ProjectWorldState(ctx, db, saved)
+		if err != nil {
+			return err
+		}
+	}
+	return room.OfferWorldState(saved.Revision, data)
 }
 
 // Reconcile a committed revision after an interrupted request or failed reply.
@@ -59,7 +74,7 @@ func (r *Rooms) refreshWorlds(ctx context.Context) error {
 	for _, item := range active {
 		saved, err := r.store.world(ctx, item.worldID)
 		if err == nil {
-			err = item.room.OfferWorldState(saved.Revision, saved.Data)
+			err = offerWorldState(ctx, r.store.db, item.room, r.modes[item.definition.Mode], saved)
 		}
 		if err != nil && !errors.Is(err, netcode.ErrRoomClosed) {
 			failures = append(failures, err)

@@ -17,6 +17,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 type modeCapacity struct {
@@ -264,6 +265,11 @@ func bindWorldRewards(mode *backend.Mode, declaration modeDeclaration, effects *
 	if persistRefreshes || layout.UsesWorldRank() || layout.HasGuardActivations() {
 		mode.LoadPersonalRoomStart = func(ctx context.Context, tx *sql.Tx, world string, rate uint32) ([]byte, error) {
 			return game.LoadExpeditionRoomStart(ctx, tx, world, layout, rate, persistRefreshes)
+		}
+	}
+	if len(layout.WorldObjects) != 0 {
+		mode.ProjectWorldState = func(ctx context.Context, db worlds.StateReader, world worlds.Snapshot) ([]byte, error) {
+			return game.ProjectWorldMechanisms(ctx, db, world, layout)
 		}
 	}
 	mode.PreparePersonalRoom = func(_ context.Context, personal backend.PersonalRoom, options netcode.RoomOptions) (netcode.RoomOptions, error) {

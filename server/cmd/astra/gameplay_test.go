@@ -64,9 +64,11 @@ func TestGameplayInvalidRules(t *testing.T) {
 		"no templates":              `"character_templates":[]`,
 		"duplicate templates": `"character_templates":[{"key":"a","name":"A","initial":{"level":1}},
 				{"key":"a","name":"B","initial":{"level":2}}]`,
-		"reserved projectile action":        `"character_templates":[{"key":"a","name":"A","initial":{},"projectile_actions":[4]}]`,
-		"duplicate projectile grant":        `"character_templates":[{"key":"a","name":"A","initial":{},"projectile_actions":[9,10,9]}]`,
-		"map grants a third ranged action":  `"character_templates":[{"key":"vanguard","name":"A","initial":{},"projectile_actions":[9,10]}]`,
+		"reserved projectile action": `"character_templates":[{"key":"a","name":"A","initial":{},"projectile_actions":[4]}]`,
+		"duplicate projectile grant": `"character_templates":[{"key":"a","name":"A","initial":{},"projectile_actions":[9,10,9]}]`,
+		"skill effect missing from map": `"character_templates":[{"key":"vanguard","name":"A","initial":{},"skill_growth":[
+			{"key":"normal-attack","name":"Normal","action":1},{"key":"skill","name":"Skill","action":250},
+			{"key":"ultimate","name":"Ultimate","action":10}]}]`,
 		"experience item is not a material": `"inventory":{"items":{"character-exp-small":{"category":"food"}}}`,
 		"save not object":                   `"character_templates":[{"key":"a","name":"A","initial":[] }]`,
 		"level range":                       `"character_templates":[{"key":"a","name":"A","initial":{"level":0}}]`,
@@ -88,6 +90,22 @@ func TestGameplayInvalidRules(t *testing.T) {
 				t.Fatal("accepted invalid gameplay configuration")
 			}
 		})
+	}
+}
+
+func TestGameplayCanBindThreeRangedSkills(t *testing.T) {
+	file := writeServeConfig(t, `{"format_version":1,"gameplay":{"character_templates":[
+		{"key":"vanguard","name":"Archer","initial":{},"skill_growth":[
+			{"key":"normal-attack","name":"Normal","action":8,"damage_per_level":1},
+			{"key":"skill","name":"Skill","action":9,"damage_per_level":2},
+			{"key":"ultimate","name":"Ultimate","action":10,"damage_per_level":3}]}]}}`)
+	settings, err := loadServeSettings([]string{"-config", file})
+	if err != nil {
+		t.Fatal(err)
+	}
+	archer := settings.catalog.Templates().Definitions()[0]
+	if archer.SkillGrowth[0].Action != 8 || !slices.Equal(archer.ProjectileActions, []uint32{8, 9, 10}) {
+		t.Fatalf("three ranged skills were not configured for use: %+v", archer)
 	}
 }
 

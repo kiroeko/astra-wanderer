@@ -8,11 +8,10 @@ import (
 )
 
 const (
-	MeleeAction                 = 1
-	MinProjectileAction         = 8 // Lower action IDs belong to other combat commands.
-	MaxProjectileActions        = 8
-	MaxFighterProjectileActions = 2
-	MaxSpatialMeleeActions      = 32
+	MeleeAction            = 1
+	MinProjectileAction    = 8 // Lower action IDs belong to other combat commands.
+	MaxProjectileActions   = 8
+	MaxSpatialMeleeActions = 32
 )
 
 // PlayerProfile carries the attributes understood by the current native

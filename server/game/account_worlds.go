@@ -28,6 +28,7 @@ type accountWorldExport struct {
 	RevivalVisits  []worldBeaconVisit            `json:"revival_visits"`
 	Positions      []accountWorldPosition        `json:"positions"`
 	Collections    []accountCollectionState      `json:"collections"`
+	Mechanisms     []accountMechanismState       `json:"mechanisms,omitempty"`
 	GuardRefreshes []guardRefresh                `json:"guard_refreshes"`
 }
 
@@ -42,6 +43,12 @@ type accountCollectionState struct {
 	Node        string     `json:"node"`
 	Generation  int64      `json:"generation"`
 	AvailableAt *time.Time `json:"available_at"`
+}
+
+type accountMechanismState struct {
+	Map         string    `json:"map"`
+	Object      string    `json:"object"`
+	ActivatedAt time.Time `json:"activated_at"`
 }
 
 func exportAccountWorlds(ctx context.Context, tx *sql.Tx, account string, rows, bytesLeft *int) ([]accountWorldExport, error) {
@@ -64,6 +71,8 @@ func exportAccountWorlds(ctx context.Context, tx *sql.Tx, account string, rows, 
 		COALESCE((SELECT json_agg(json_build_object('map',k.map_key,'node',k.node_key,'generation',k.generation,
 			'available_at',k.available_at) ORDER BY k.map_key,k.node_key)
 			FROM exploration_collection_states k WHERE k.world_id=w.id),'[]') AS collections,
+		COALESCE((SELECT json_agg(json_build_object('map',m.map_key,'object',m.object_key,'activated_at',m.activated_at)
+			ORDER BY m.map_key,m.object_key) FROM expedition_object_states m WHERE m.world_id=w.id),'[]') AS mechanisms,
 		COALESCE((SELECT json_agg(json_build_object('map',g.map_key,'spawn',g.spawn_key,
 			'defeated_at',g.defeated_at,'ready_at',g.ready_at) ORDER BY g.map_key,g.spawn_key)
 			FROM exploration_guard_refreshes g WHERE g.world_id=w.id AND g.ready_at > statement_timestamp()),'[]') AS guard_refreshes
@@ -175,6 +184,14 @@ func validArchivedWorldProgress(world accountWorldExport, characters []string) b
 		}
 		nodes[key] = true
 	}
+	mechanisms := make(map[[2]string]bool, len(world.Mechanisms))
+	for _, state := range world.Mechanisms {
+		key := [2]string{state.Map, state.Object}
+		if !keys.Valid(state.Map, 64) || !keys.Valid(state.Object, 64) || state.ActivatedAt.IsZero() || mechanisms[key] {
+			return false
+		}
+		mechanisms[key] = true
+	}
 	return validGuardRefreshes(world.GuardRefreshes, "", time.Time{})
 }
 
@@ -203,7 +220,11 @@ func restoreAccountWorlds(ctx context.Context, tx *sql.Tx, account string, archi
 		if err != nil {
 			return "", nil, worlds.StateError(err)
 		}
-		if !bytes.Equal(saved.Data, previous.State) {
+		mechanismsChanged, err := restoreMechanismsTx(ctx, tx, saved, previous.Mechanisms)
+		if err != nil {
+			return "", nil, err
+		}
+		if mechanismsChanged || !bytes.Equal(saved.Data, previous.State) {
 			if _, err := worlds.SaveTx(ctx, tx, saved, previous.State); err != nil {
 				return "", nil, worlds.StateError(err)
 			}

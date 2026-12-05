@@ -88,7 +88,7 @@ func (w *spatialExpedition) keepsProjectileWork() bool {
 }
 
 func (w *spatialExpedition) spatialFlightBudget() int {
-	return w.layout.RangedSkills.ProjectileCapacity(SpatialExpeditionBodies(w.config.MaxPlayers, w.layout))
+	return w.layout.ProjectileCapacity(SpatialExpeditionBodies(w.config.MaxPlayers, w.layout))
 }
 
 func spatialProjectileVelocity(speed int32, rate uint32, payload []byte) (spatial.Point, bool) {

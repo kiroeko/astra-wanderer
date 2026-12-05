@@ -2,24 +2,59 @@ package exploration
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 )
 
-func TestWorldObjectActivationKeepsOtherWorldFactsAndMapScope(t *testing.T) {
-	initial := json.RawMessage(`{"completed_encounters":{"expedition":["warden"]},"objects":{"farm":["same-key"]}}`)
-	updated, changed, err := ActivateWorldObject(initial, "expedition", "same-key")
-	if err != nil || !changed {
-		t.Fatalf("activate: %t %v", changed, err)
+func TestWorldObjectCatalogLoadsThousandsOfMechanismsAcrossMaps(t *testing.T) {
+	main := Layout{Key: "expedition", Name: "Open world", Capacity: 8, DetectionRange: 100,
+		Bounds:  Rect{Min: Point{X: -4000, Z: -4000}, Max: Point{X: 300000, Z: 410000}},
+		Portals: []Portal{{Key: "annex-door", Name: "Annex", Destination: "annex", Radius: 400}},
 	}
-	for _, mapKey := range []string{"expedition", "farm"} {
-		keys, err := ActiveWorldObjects(updated, mapKey)
-		if err != nil || !slices.Equal(keys, []string{"same-key"}) {
-			t.Fatalf("%s: %v %v", mapKey, keys, err)
-		}
+	annex := main
+	annex.Key, annex.Parent, annex.Name = "annex", main.Key, "Annex"
+	annex.Portals = []Portal{{Key: "world-door", Name: "Open world", Destination: main.Key, Radius: 400}}
+	for i := range 3_200 {
+		main.WorldObjects = append(main.WorldObjects, WorldObject{Key: fmt.Sprintf("region-mechanism-%05d", i), Name: "Mechanism",
+			Position: Point{X: 40_000 + int32(i%40)*4_200, Z: 30_000 + int32(i/40)*4_200}, Radius: 200})
 	}
-	original, err := ActiveWorldObjects(initial, "expedition")
+	annex.WorldObjects = []WorldObject{{Key: main.WorldObjects[0].Key, Name: "Annex mechanism", Position: Point{X: 500}, Radius: 200}}
+	encoded, err := json.Marshal(struct {
+		Version int      `json:"format_version"`
+		Maps    []Layout `json:"maps"`
+	}{1, []Layout{main, annex}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "maps.json")
+	if err := os.WriteFile(path, encoded, 0600); err != nil {
+		t.Fatal(err)
+	}
+	layouts, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(layouts) != 2 || len(layouts[0].WorldObjects) != 3_200 || len(layouts[1].WorldObjects) != 1 {
+		t.Fatalf("map catalogue lost authored mechanisms: %d maps", len(layouts))
+	}
+}
+
+func TestWorldObjectProjectionKeepsOtherWorldFacts(t *testing.T) {
+	layout := Layout{Key: "expedition", WorldObjects: []WorldObject{{Key: "same-key"}, {Key: "other"}}}
+	initial := json.RawMessage(`{"completed_encounters":{"expedition":["warden"]}}`)
+	updated, err := layout.ProjectMechanisms(initial, map[string]bool{"same-key": true, "unknown": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, err := layout.OpenMechanisms(updated)
+	if err != nil || len(active) != 1 || !active["same-key"] {
+		t.Fatalf("invalid active set: %+v (%v)", active, err)
+	}
+	original, err := layout.OpenMechanisms(initial)
 	if err != nil || len(original) != 0 {
 		t.Fatalf("activation mutated existing save bytes: %v %v", original, err)
 	}
@@ -27,8 +62,8 @@ func TestWorldObjectActivationKeepsOtherWorldFactsAndMapScope(t *testing.T) {
 	if err := json.Unmarshal(updated, &actual); err != nil || string(actual["completed_encounters"]) != `{"expedition":["warden"]}` {
 		t.Fatalf("other world facts changed: %s %v", updated, err)
 	}
-	if _, changed, err := ActivateWorldObject(updated, "expedition", "same-key"); changed || err != nil {
-		t.Fatalf("cannot activate a second time: %t %v", changed, err)
+	if _, err := layout.OpenMechanisms([]byte(`{"mechanisms":"/w=="}`)); err == nil {
+		t.Fatal("malformed bitmap named an object outside the map")
 	}
 }
 

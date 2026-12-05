@@ -220,7 +220,7 @@ func TestPostgresDungeonReturnResumesWhenWorldReopens(t *testing.T) {
 		var seated bool
 		err := fixture.store.DB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM dungeon_returns d
 			JOIN hosted_seats s ON s.character_id=d.character_id JOIN hosted_rooms h ON h.id=s.room_id
-			WHERE d.source_room=$1 AND d.character_id=$2 AND d.completed_at IS NOT NULL AND h.world_id=d.world_id)`,
+			WHERE d.source_room=$1 AND d.character_id=$2 AND d.target_room=s.room_id AND d.completed_at IS NULL AND h.world_id=d.world_id)`,
 			room, pilot.character).Scan(&seated)
 		return err == nil && seated
 	})
@@ -318,11 +318,36 @@ func TestPostgresSoloAndPublicDungeonReturnUseTheDepartedWorld(t *testing.T) {
 		return result
 	}
 	returned := exit(solo.Grant)
+	returnDevice := replaceDungeonDevice(t, fixture, guest)
+	if returnDevice.Handoff == nil || returnDevice.Handoff.Room != returned.Room.ID {
+		t.Fatal("device replacement lost the unmounted return seat")
+	}
+	var freshReturn admission.Grant
+	fixture.call(t, http.MethodGet, "/v1/rooms/"+returned.Room.ID+"/session-handoff/"+guest.character,
+		returnDevice.AccessToken, nil, &freshReturn, http.StatusOK)
+	if freshReturn.Ticket == "" || freshReturn.Ticket == returned.Ticket || freshReturn.Room.WorldID != returned.Room.WorldID {
+		t.Fatalf("new device did not get a fresh ticket for the original destination: %+v", freshReturn.Room)
+	}
+	fixture.call(t, http.MethodPut, "/v1/rooms/"+solo.Grant.Room.ID+"/activity-exit", guest.session.AccessToken,
+		map[string]string{"character_id": guest.character}, nil, http.StatusUnauthorized)
+	guest.session = *returnDevice.Session
+	var continued gameEntry
+	fixture.call(t, http.MethodPost, "/v1/player-save/continue", guest.session.AccessToken, struct{}{}, &continued, http.StatusOK)
+	if retry := exit(solo.Grant); retry.Ticket != freshReturn.Ticket || continued.Grant.Ticket != freshReturn.Ticket {
+		t.Fatal("continue and exit retry allocated different return tickets")
+	}
+	returned = freshReturn
 	_, _, at := joinCampaignFixture(t, ctx, sockets, returned, nil)
 	if returned.Room.WorldID != ownGrant.Room.WorldID || controlledFixtureActor(at.Baseline).GetX() != recorded {
 		t.Fatalf("solo return did not resume the approved visit at its own safe point: %+v, %v", returned.Room, at)
 	}
 	waitForEnteredVisitSeat(t, ctx, fixture.store.DB(), guest.character, returned.Room.ID)
+	awaitRecovery(t, ctx, func() bool {
+		var arrived bool
+		err := fixture.store.DB().QueryRowContext(ctx, `SELECT completed_at IS NOT NULL FROM dungeon_returns WHERE source_room=$1 AND character_id=$2`,
+			solo.Grant.Room.ID, guest.character).Scan(&arrived)
+		return err == nil && arrived
+	})
 	for _, player := range []dungeonRewardPilot{guest, opponent} {
 		fixture.call(t, http.MethodPost, enter, player.session.AccessToken, map[string]string{"play": "multiplayer"}, nil, http.StatusOK)
 	}

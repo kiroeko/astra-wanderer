@@ -278,7 +278,7 @@ func (e *expedition) changeSeat(change netcode.SeatChange) error {
 	if err != nil {
 		return err
 	}
-	if err := e.projectiles.skills.ValidateFighterActions(admission.ProjectileActions); err != nil {
+	if err := e.layout.ValidateProjectileAdmission(admission.ProjectileActions); err != nil {
 		return err
 	}
 	if err := e.spawn(seat, profile); err != nil {

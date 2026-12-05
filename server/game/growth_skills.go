@@ -31,10 +31,12 @@ type ExplorationSkillSpec struct {
 
 func (c TemplateCatalog) ValidateMapSkills(layouts []exploration.Layout) error {
 	for _, layout := range layouts {
-		if skills := layout.ProjectileSkills(); len(skills) > combat.MaxFighterProjectileActions {
+		if !layout.Home {
 			for _, spec := range c.entries {
-				if err := skills.ValidateFighterActions(spec.ProjectileActions); err != nil {
-					return fmt.Errorf("map %q template %q: %w", layout.Key, spec.Key, err)
+				for _, skill := range spec.SkillGrowth {
+					if !layout.DefinesCombatAction(skill.Action) {
+						return fmt.Errorf("map %q template %q skill %q has no combat action %d", layout.Key, spec.Key, skill.Key, skill.Action)
+					}
 				}
 			}
 		}
@@ -47,6 +49,14 @@ func (c TemplateCatalog) ValidateMapSkills(layouts []exploration.Layout) error {
 		}
 	}
 	return nil
+}
+
+func (c TemplateCatalog) ProjectileFlightLimit(skills exploration.RangedSkills) int {
+	limit := skills.LiveFlightsFor(nil)
+	for _, spec := range c.entries {
+		limit = max(limit, skills.LiveFlightsFor(spec.ProjectileActions))
+	}
+	return limit
 }
 
 type SkillGrowthSpec struct {
@@ -96,17 +106,17 @@ func (spec *TemplateSpec) prepareSkills() error {
 			{Key: "ultimate", Name: "大招", Action: ultimate, DamagePerLevel: 3},
 		}
 	}
-	if len(spec.SkillGrowth) != 3 || spec.SkillGrowth[0].Action != combat.MeleeAction {
+	if len(spec.SkillGrowth) != 3 {
 		return postgres.ErrInvalid
 	}
 	byKey, byAction := make(map[string]bool, 3), make(map[uint32]bool, 3)
-	for i, skill := range spec.SkillGrowth {
+	for _, skill := range spec.SkillGrowth {
 		if !keys.Valid(skill.Key, 64) || !keys.ValidDisplayName(skill.Name) || byKey[skill.Key] || byAction[skill.Action] ||
-			i > 0 && skill.Action < combat.MinProjectileAction || skill.DamagePerLevel < 0 || skill.DamagePerLevel > 1_000_000 {
+			skill.Action != combat.MeleeAction && skill.Action < combat.MinProjectileAction || skill.DamagePerLevel < 0 || skill.DamagePerLevel > 1_000_000 {
 			return postgres.ErrInvalid
 		}
 		byKey[skill.Key], byAction[skill.Action] = true, true
-		if i > 0 && !slices.Contains(spec.ProjectileActions, skill.Action) {
+		if skill.Action >= combat.MinProjectileAction && !slices.Contains(spec.ProjectileActions, skill.Action) {
 			spec.ProjectileActions = append(spec.ProjectileActions, skill.Action)
 		}
 	}

@@ -156,7 +156,7 @@ func TestPostgresReleasedVisitReturnsHomeWhenTargetCloses(t *testing.T) {
 		return admission.Grant{Room: directory.RoomView{ID: "safe-return", WorldID: world}, Character: character, ExpiresAt: time.Now().Add(time.Minute)}, nil
 	}
 	for range 2 {
-		grant, err := s.runVisitMove(ctx, moveID)
+		grant, err := s.runVisitMove(ctx, moveID, session.SessionID)
 		if err != nil || grant.Room.ID != "safe-return" {
 			t.Fatalf("return did not converge on one seat: %+v (%v)", grant, err)
 		}

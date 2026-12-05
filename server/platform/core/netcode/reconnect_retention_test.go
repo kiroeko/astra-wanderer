@@ -8,6 +8,38 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
 )
 
+func TestDeviceHandoffRotatesAnUnusedTicket(t *testing.T) {
+	room, err := newRoom("pending-handoff", RoomOptions{Config: DefaultRoomConfig(), NewWorld: makeTestWorld})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer room.finish(nil)
+	room.requireReservations = true
+	grants, err := room.reserve([]Admission{{Principal: "pilot", ActorData: []byte{42}}}, time.Minute, time.Now(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	room.accepting = false
+	hash := sha256.Sum256([]byte("replacement"))
+	var fresh, retry SeatReservation
+	for _, result := range []*SeatReservation{&fresh, &retry} {
+		advanceRecordControl(t, room, func() error {
+			var err error
+			*result, err = room.RebindSeatTicket(t.Context(), "pilot", hash)
+			return err
+		})
+	}
+	if fresh != retry || fresh.Ticket == grants[0].Ticket || !fresh.ExpiresAt.Equal(grants[0].ExpiresAt) || len(room.reservations) != 1 {
+		t.Fatal("rebind did not rotate just the ticket while preserving its deadline and reservation")
+	}
+	if _, ok := room.consumeReservation(grants[0].Ticket[:], time.Now()); ok {
+		t.Fatal("the replaced ticket could still enter the room")
+	}
+	if admission, ok := room.consumeReservation(fresh.Ticket[:], time.Now()); !ok || admission.Principal != "pilot" || admission.ActorData[0] != 42 {
+		t.Fatal("the replacement did not retain the original admission")
+	}
+}
+
 func TestDeviceHandoffKeepsASuspendedSeatAndItsOriginalDeadline(t *testing.T) {
 	for _, live := range []bool{true, false} {
 		name := "existing disconnect"

@@ -12,6 +12,15 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
+func projectedMechanism(t *testing.T, layout exploration.Layout, key string) []byte {
+	t.Helper()
+	data, err := layout.ProjectMechanisms([]byte(`{}`), map[string]bool{key: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
 func TestExpeditionWorldObjectProjectionUsesPersistedStateAndAOI(t *testing.T) {
 	layouts, err := exploration.Load("")
 	if err != nil {
@@ -66,7 +75,7 @@ func TestExpeditionWorldObjectProjectionUsesPersistedStateAndAOI(t *testing.T) {
 		t.Fatalf("public expedition projected a personal object: %+v", changes)
 	}
 	requireView(step(&netcode.WorldStateInput{Revision: 1, Data: []byte(`{}`)}, nearby), false, true)
-	loaded := &netcode.WorldStateInput{Revision: 2, Data: []byte(`{"objects":{"expedition":["survey-beacon"]}}`)}
+	loaded := &netcode.WorldStateInput{Revision: 2, Data: projectedMechanism(t, *layout, "survey-beacon")}
 	requireView(step(loaded, nearby), true, false)
 	if changes := step(nil, nearby); len(changes) > 0 {
 		t.Fatalf("steady state emitted redundant changes: %+v", changes)
@@ -140,7 +149,7 @@ func TestExpeditionWorldObjectGraphDrainsWholeRootsInDenseCells(t *testing.T) {
 	if len(changes) == 0 || len(projection.resident) >= hotCount {
 		t.Fatal("dense warm-up did not use a bounded publication batch")
 	}
-	state = &netcode.WorldStateInput{Revision: 2, Data: []byte(fmt.Sprintf(`{"objects":{"%s":["%s"]}}`, layout.Key, activeKey))}
+	state = &netcode.WorldStateInput{Revision: 2, Data: projectedMechanism(t, *layout, activeKey)}
 	for range 10 {
 		changes = step(state, nearby)
 		state = nil
@@ -196,7 +205,7 @@ func TestExpeditionPuzzleDoorOpensMovementAndSurvivesReload(t *testing.T) {
 		t.Fatal("closed door did not block the authoritative simulation")
 	}
 	input.Seats = nil
-	input.WorldState = &netcode.WorldStateInput{Revision: 2, Data: []byte(`{"objects":{"residency":["switch"]}}`)}
+	input.WorldState = &netcode.WorldStateInput{Revision: 2, Data: projectedMechanism(t, layout, "switch")}
 	frame := residencyStep(t, e, input)
 	if residencyActor(t, frame, player).X <= 1_010 {
 		t.Fatal("activating the mechanism did not open the door for C++ movement")
@@ -223,7 +232,7 @@ func TestExpeditionPuzzleDoorOpensMovementAndSurvivesReload(t *testing.T) {
 	}
 	fresh := residencyWorld(t, lib, layout)
 	input.Seats = []netcode.SeatChange{{Actor: player, Join: true}}
-	input.WorldState = &netcode.WorldStateInput{Revision: 2, Data: []byte(`{"objects":{"residency":["switch"]}}`)}
+	input.WorldState = &netcode.WorldStateInput{Revision: 2, Data: projectedMechanism(t, layout, "switch")}
 	input.Players[0].Move.X = 1
 	if frame := residencyStep(t, fresh, input); residencyActor(t, frame, player).X <= 1_010 {
 		t.Fatal("reopening the personal world forgot its previously unlocked door")

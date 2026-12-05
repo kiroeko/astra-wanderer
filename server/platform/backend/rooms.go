@@ -97,6 +97,9 @@ type Mode struct {
 	// LoadPersonalRoomStart reads committed first-tick data for a fresh
 	// personal instance after the previous room's ordered results settled.
 	LoadPersonalRoomStart func(context.Context, *sql.Tx, string, uint32) ([]byte, error)
+	// ProjectWorldState produces the committed snapshot needed by this room mode.
+	// Its reads must be bounded by the supplied revision.
+	ProjectWorldState func(context.Context, worlds.StateReader, worlds.Snapshot) ([]byte, error)
 	// PendingRoomResults reports locally accepted persistent effects of this
 	// room. Closing retains their authority after removing the live route.
 	PendingRoomResults func(string) (pending bool, ordered []netcode.Tick)
@@ -160,6 +163,7 @@ type placement struct {
 	visitMap             string
 	access               admission.AccessState
 	takeoverResumeHash   [32]byte
+	takeoverTicket       bool
 	progress             *characterProgress
 	passage              *passageReceipt
 	reconnectReleaseTick netcode.Tick
@@ -465,7 +469,7 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 		return roomdirectory.RoomView{}, err
 	}
 	if request.Personal {
-		if err := room.OfferWorldState(saved.Revision, saved.Data); err != nil {
+		if err := offerWorldState(ctx, r.store.db, room, mode, saved); err != nil {
 			r.network.RemoveRoom(room.Name())
 			return roomdirectory.RoomView{}, err
 		}
@@ -479,7 +483,7 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 	}
 	if r.directory != nil {
 		cleanup, err := r.directory.publishCreation(ctx, view, requestID, joinFilterKey, matchRoom, func(tx *sql.Tx) error {
-			if err := prepareRoomPublication(ctx, tx, room, saved); err != nil {
+			if err := prepareRoomPublication(ctx, tx, room, mode, saved); err != nil {
 				return err
 			}
 			return loadWorldStart(tx)
@@ -923,13 +927,14 @@ func (r *Rooms) reservationGrants(roomID string, mode Mode, characters []Charact
 	r.mu.RUnlock()
 	grants := make([]admission.Grant, len(reserved))
 	for index, seat := range reserved {
-		id := characters[index].ID
-		grants[index] = admission.Grant{
-			Room: view, Character: id, Ticket: base64.RawURLEncoding.EncodeToString(seat.Ticket[:]), ExpiresAt: seat.ExpiresAt,
-			Map: slices.Clone(mode.PublicMap), AuthorityGeneration: r.recoveryGeneration(view),
-		}
+		grants[index] = r.reservationGrant(view, mode, characters[index].ID, seat)
 	}
 	return grants
+}
+
+func (r *Rooms) reservationGrant(view roomdirectory.RoomView, mode Mode, character string, seat netcode.SeatReservation) admission.Grant {
+	return admission.Grant{Room: view, Character: character, Ticket: base64.RawURLEncoding.EncodeToString(seat.Ticket[:]), ExpiresAt: seat.ExpiresAt,
+		Map: slices.Clone(mode.PublicMap), AuthorityGeneration: r.recoveryGeneration(view)}
 }
 
 func (r *Rooms) admission(ctx context.Context, view roomdirectory.RoomView, mode Mode, character Character, personal *personalReservation) (netcode.Admission, error) {

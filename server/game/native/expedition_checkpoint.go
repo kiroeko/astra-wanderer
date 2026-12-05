@@ -237,7 +237,7 @@ func (e *expedition) restoreExpeditionActors(saved expeditionCheckpoint) error {
 		if err := profile.Validate(); err != nil {
 			return fmt.Errorf("invalid expedition checkpoint seat attributes: %w", err)
 		}
-		if err := e.projectiles.skills.ValidateFighterActions(profile.ProjectileActions); err != nil {
+		if err := e.layout.ValidateProjectileAdmission(profile.ProjectileActions); err != nil {
 			return err
 		}
 		if !e.validGuardStage(seat.Activity.GuardStage) {

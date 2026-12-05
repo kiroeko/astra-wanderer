@@ -323,7 +323,7 @@ func (w *spatialExpedition) join(change netcode.SeatChange) error {
 		}
 		seat.Formation = w.createFormation(profile.Formation, w.state.Tick)
 	} else {
-		if err := w.layout.RangedSkills.ValidateFighterActions(profile.ProjectileActions); err != nil {
+		if err := w.layout.ValidateProjectileAdmission(profile.ProjectileActions); err != nil {
 			return err
 		}
 		seat.DefaultProfile = profile

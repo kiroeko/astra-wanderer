@@ -35,7 +35,7 @@ func (p VisitPolicy) RequiresFriendship() bool {
 	return p == FriendsMayVisit || p == FriendsMayRequest
 }
 
-func ReadMapEditPermission(ctx context.Context, db rowReader, world, account, mapKey string) (bool, error) {
+func ReadMapEditPermission(ctx context.Context, db StateReader, world, account, mapKey string) (bool, error) {
 	var allowed bool
 	err := db.QueryRowContext(ctx, `SELECT owner_id=$2 OR EXISTS (SELECT 1 FROM personal_world_map_editors e
 		WHERE e.world_id=$1 AND e.account_id=$2 AND e.map_key=$3) FROM world_states WHERE id=$1`,

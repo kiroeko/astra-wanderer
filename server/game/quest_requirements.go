@@ -2,13 +2,10 @@ package game
 
 import (
 	"context"
-	"net/http"
-	"slices"
-
-	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"net/http"
 )
 
 var errQuestLocked = &httpapi.HTTPError{Status: http.StatusForbidden, Code: "quest_locked",
@@ -48,21 +45,16 @@ func (r QuestRequirements) met(ctx context.Context, db questRowReader, account s
 		return false, nil
 	}
 	for _, region := range r.Regions {
-		var state []byte
-		err := db.QueryRowContext(ctx, `SELECT w.state_data FROM player_main_worlds h
+		var unlocked bool
+		err := db.QueryRowContext(ctx, `SELECT $4='' OR EXISTS(SELECT 1 FROM expedition_object_states o
+			WHERE o.world_id=w.id AND o.map_key=$3 AND o.object_key=$4) FROM player_main_worlds h
 			JOIN world_states w ON w.id=h.world_id WHERE w.owner_id=$1 AND w.mode_key=$2`,
-			account, region.World).Scan(&state)
+			account, region.World, region.Map, region.Gate).Scan(&unlocked)
 		if postgres.IsMissing(err) {
 			return false, nil
 		}
-		if err != nil {
+		if err != nil || !unlocked {
 			return false, err
-		}
-		if region.Gate != "" {
-			open, err := exploration.ActiveWorldObjects(state, region.Map)
-			if err != nil || !slices.Contains(open, region.Gate) {
-				return false, err
-			}
 		}
 	}
 	return true, nil

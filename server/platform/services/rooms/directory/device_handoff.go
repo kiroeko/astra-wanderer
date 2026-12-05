@@ -41,10 +41,14 @@ func RebindDeviceSeatsTx(ctx context.Context, tx *sql.Tx, account, previous, nex
 	}
 	// A completed departure can still prove the source of an activity return.
 	// Change its session binding without granting a new membership token.
-	_, err := tx.ExecContext(ctx, `UPDATE personal_world_memberships m SET session_id=$3,updated_at=statement_timestamp()
+	if _, err := tx.ExecContext(ctx, `UPDATE personal_world_memberships m SET session_id=$3,updated_at=statement_timestamp()
 		FROM characters c WHERE c.id=m.character_id AND c.account_id=$1 AND m.session_id=$2
 		AND (m.token<>'' OR m.entered_at IS NOT NULL)`,
-		account, previous, next)
+		account, previous, next); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE personal_world_visit_requests SET applicant_session=$3
+		WHERE account_id=$1 AND applicant_session=$2`, account, previous, next)
 	return err
 }
 

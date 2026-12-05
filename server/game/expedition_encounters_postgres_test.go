@@ -199,7 +199,7 @@ func TestPostgresSpawnActivationUsesCommittedConditionAndReopens(t *testing.T) {
 		if err != nil {
 			return struct{}{}, err
 		}
-		data, _, err := exploration.ActivateWorldObject(saved.Data, layout.Key, "switch")
+		_, _, err = recordWorldObjectTx(ctx, tx, saved, layout.Key, "switch")
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -208,7 +208,7 @@ func TestPostgresSpawnActivationUsesCommittedConditionAndReopens(t *testing.T) {
 		if err != nil {
 			return struct{}{}, err
 		}
-		_, err = worlds.SaveTx(ctx, tx, saved, data)
+		_, err = worlds.SaveTx(ctx, tx, saved, saved.Data)
 		return struct{}{}, err
 	}); err != nil {
 		t.Fatal(err)

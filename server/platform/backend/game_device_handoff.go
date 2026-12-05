@@ -89,7 +89,7 @@ func (r *Rooms) heldDeviceSeatTx(ctx context.Context, tx *sql.Tx, account string
 			continue
 		}
 		for _, member := range placed.room.Members() {
-			if member.Principal == character && member.State != netcode.MemberReserved {
+			if member.Principal == character {
 				session := placed.access.Session
 				next, err := gameaccess.ReplacementDevice(ctx, tx, account, session)
 				if err != nil {
@@ -126,6 +126,10 @@ func (r *Rooms) applyDeviceReplacement(ctx context.Context, character string, pl
 		}
 	}
 	_, err = placed.room.RebindSeatResume(ctx, character, next.ResumeHash)
+	placed.takeoverTicket = errors.Is(err, netcode.ErrSeatNotResumable)
+	if placed.takeoverTicket {
+		_, err = placed.room.RebindSeatTicket(ctx, character, next.ResumeHash)
+	}
 	if errors.Is(err, netcode.ErrSeatNotResumable) || errors.Is(err, netcode.ErrRoomClosed) {
 		return false, nil
 	}
@@ -185,6 +189,20 @@ func (r *Rooms) gameRoomHandoff(ctx context.Context, room, character string, use
 	}
 	if placed.access.Session != user.SessionID || placed.takeoverResumeHash == [32]byte{} {
 		return admission.Grant{}, ErrNotFound
+	}
+	if placed.takeoverTicket {
+		ticket, err := placed.room.RebindSeatTicket(ctx, character, placed.takeoverResumeHash)
+		if errors.Is(err, netcode.ErrSeatNotResumable) || errors.Is(err, netcode.ErrRoomClosed) {
+			return admission.Grant{}, ErrNotFound
+		}
+		if err != nil {
+			return admission.Grant{}, err
+		}
+		view, err := r.Get(room)
+		if err != nil {
+			return admission.Grant{}, err
+		}
+		return r.reservationGrant(view, r.modes[view.Mode], character, ticket), nil
 	}
 	expires, err := placed.room.RebindSeatResume(ctx, character, placed.takeoverResumeHash)
 	if errors.Is(err, netcode.ErrSeatNotResumable) || errors.Is(err, netcode.ErrRoomClosed) {

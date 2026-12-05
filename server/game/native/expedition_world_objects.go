@@ -46,7 +46,7 @@ func (r *expeditionWorldObjects) applyState(layout *exploration.Layout, catalog 
 		r.doors = make(map[string]bool)
 		r.pending = new(netcode.RegionUpdateQueue)
 	}
-	active, err := exploration.OpenMechanisms(state.Data, layout.Key)
+	active, err := layout.OpenMechanisms(state.Data)
 	if err != nil {
 		return nil, false, err
 	}

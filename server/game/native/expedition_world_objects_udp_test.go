@@ -106,7 +106,7 @@ func TestExpeditionWorldObjectGraphTwoSeatsOverUDP(t *testing.T) {
 		t.Fatalf("initial mechanism graph escaped its audience: near=%v far=%v", near.records, far.records)
 	}
 	near.upserts = nil
-	if err := room.OfferWorldState(2, []byte(fmt.Sprintf(`{"objects":{"%s":[%q]}}`, layout.Key, key))); err != nil {
+	if err := room.OfferWorldState(2, projectedMechanism(t, *layout, key)); err != nil {
 		t.Fatal(err)
 	}
 	await("the active-only update", func() bool { return near.records[activeRecord] == "true" })

@@ -216,7 +216,7 @@ func (r Repository) BeginPersonalVisit(ctx context.Context, world, character, se
 	if !permanent {
 		err = tx.QueryRowContext(ctx, `SELECT m.world_id,m.token,m.room_id,m.visit_map FROM authorized_personal_world_memberships m
 			WHERE m.character_id=$1 AND m.world_id=$2 AND m.session_id=$3 AND m.visit_map=$4
-			AND (m.room_id='' OR
+			AND (m.room_id='' OR (m.entered_room<>m.room_id AND m.visit_approved_until>statement_timestamp()) OR
 			(m.room_id<>'' AND (m.host_incarnation='' OR EXISTS (SELECT 1 FROM hosted_seats s
 				JOIN hosted_rooms r ON r.id=s.room_id JOIN room_hosts h ON h.id=r.host_id
 				WHERE s.character_id=m.character_id AND s.room_id=m.room_id AND s.access_session_id=m.session_id

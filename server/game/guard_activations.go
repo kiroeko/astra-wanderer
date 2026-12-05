@@ -31,15 +31,15 @@ func loadGuardActivations(ctx context.Context, tx *sql.Tx, world string, layout 
 	// transition starts the delay even if the room stops before seeing it.
 	if _, err := tx.ExecContext(ctx, `INSERT INTO exploration_guard_activations(world_id,map_key,spawn_key,ready_at)
 		SELECT w.id,$2,rule.spawn,
-			COALESCE(GREATEST(chest.claimed_at, CASE WHEN rule.mechanism<>'' THEN COALESCE(used.activated_at,w.updated_at) END),
+			COALESCE(GREATEST(chest.claimed_at, used.activated_at),
 				statement_timestamp())+make_interval(secs => rule.delay)
 		FROM world_states w CROSS JOIN unnest($3::varchar[],$4::varchar[],$5::varchar[],$6::integer[]) rule(spawn,chest,mechanism,delay)
 		LEFT JOIN exploration_guard_activations prior ON prior.world_id=w.id AND prior.map_key=$2 AND prior.spawn_key=rule.spawn
-		LEFT JOIN expedition_object_actions used ON used.world_id=w.id AND used.map_key=$2 AND used.object_key=rule.mechanism
+		LEFT JOIN expedition_object_states used ON used.world_id=w.id AND used.map_key=$2 AND used.object_key=rule.mechanism
 		LEFT JOIN LATERAL (SELECT min(c.claimed_at) claimed_at FROM exploration_collection_receipts c
 			WHERE c.world_id=w.id AND c.map_key=$2 AND c.node_key=rule.chest AND c.generation=1) chest ON rule.chest<>''
 		WHERE w.id=$1 AND prior.spawn_key IS NULL AND (rule.chest='' OR chest.claimed_at IS NOT NULL)
-			AND (rule.mechanism='' OR w.state_data->'objects'->$2::text ? rule.mechanism)
+			AND (rule.mechanism='' OR used.object_key IS NOT NULL)
 		ON CONFLICT DO NOTHING`, world, layout.Key, keys, chests, mechanisms, delays); err != nil {
 		return nil, err
 	}

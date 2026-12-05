@@ -17,6 +17,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 func TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration(t *testing.T) {
@@ -274,11 +275,16 @@ func TestPostgresWorldCollectionClaimsHaveOneOwnerAndGeneration(t *testing.T) {
 	if _, err := claimCache(firstWorld, owner, true); !errors.Is(err, errCollectionLocked) {
 		t.Fatalf("claim ignored the closed shared prerequisite: %v", err)
 	}
-	activated, changed, err := exploration.ActivateWorldObject([]byte(`{}`), layout.Key, cache.RequiresMechanism)
-	if err != nil || !changed {
-		t.Fatalf("could not prepare authoritative unlock: %t, %v", changed, err)
-	}
-	if _, err := store.DB().ExecContext(ctx, `UPDATE world_states SET state_data=$2, revision=revision+1 WHERE id=$1`, firstWorld.worldID, activated); err != nil {
+	if _, err := postgres.InTx(ctx, store.DB(), func(tx *sql.Tx) (worlds.Snapshot, error) {
+		saved, err := worlds.LockPersonalTx(ctx, tx, firstWorld.worldID)
+		if err != nil {
+			return worlds.Snapshot{}, err
+		}
+		if _, _, err := recordWorldObjectTx(ctx, tx, saved, layout.Key, cache.RequiresMechanism); err != nil {
+			return worlds.Snapshot{}, err
+		}
+		return worlds.SaveTx(ctx, tx, saved, saved.Data)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if view := cacheView(firstWorld, owner); view.Locked || !view.Ready {

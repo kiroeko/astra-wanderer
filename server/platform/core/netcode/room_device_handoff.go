@@ -2,6 +2,7 @@ package netcode
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"time"
@@ -10,6 +11,33 @@ import (
 )
 
 var ErrSeatNotResumable = errors.New("the room no longer holds a resumable seat")
+
+// RebindSeatTicket replaces an unused ticket without moving the expiration or
+// changing its admission data. The same device replacement can read it again.
+func (r *Room) RebindSeatTicket(ctx context.Context, principal string, hash [sha256.Size]byte) (SeatReservation, error) {
+	if !validAdmission(Admission{Principal: principal}) || hash == [sha256.Size]byte{} {
+		return SeatReservation{}, ErrInvalidAdmission
+	}
+	return callRoom(ctx, r, func(_ *TickInput) (SeatReservation, error) {
+		now := time.Now()
+		for key, pending := range r.reservations {
+			if pending.admission.Principal != principal || !now.Before(pending.grant.ExpiresAt) {
+				continue
+			}
+			if pending.takeoverKey == hash {
+				return pending.grant, nil
+			}
+			if _, err := rand.Read(pending.grant.Ticket[:]); err != nil {
+				return SeatReservation{}, err
+			}
+			delete(r.reservations, key)
+			pending.takeoverKey = hash
+			r.reservations[pending.grant.Ticket] = pending
+			return pending.grant, nil
+		}
+		return SeatReservation{}, ErrSeatNotResumable
+	})
+}
 
 // RebindSeatResume replaces one seat's reconnect credential at a tick boundary.
 // A previously disconnected seat keeps its original wall and tick deadlines.

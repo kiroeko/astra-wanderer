@@ -293,7 +293,7 @@ func (p *expeditionProjectiles) checkpoint() expeditionProjectileImage {
 
 func (e *expedition) restoreProjectiles(saved expeditionProjectileImage) error {
 	p := &e.projectiles
-	if len(saved.Flights) > p.skills.ProjectileCapacity(len(e.players)) || len(saved.Skills) > len(e.players)*len(p.actions) {
+	if len(saved.Flights) > e.layout.ProjectileCapacity(len(e.players)) || len(saved.Skills) > len(e.players)*len(p.actions) {
 		return errors.New("expedition checkpoint exceeds projectile capacity")
 	}
 	p.nextID = saved.NextID

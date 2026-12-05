@@ -251,6 +251,13 @@ func (s *Service) continuePlayer(w http.ResponseWriter, r *http.Request, user id
 	} else if !postgres.IsMissing(err) {
 		return err
 	}
+	if grant, err := s.continueWorldPassage(ctx, user, save); err == nil {
+		return httpjson.OK(w, struct {
+			Grant admission.Grant `json:"grant"`
+		}{Grant: grant}, nil)
+	} else if !postgres.IsMissing(err) {
+		return err
+	}
 	if save.dungeonRoom != "" {
 		save, err = s.resumeAfterDungeon(ctx, user, save)
 		if err != nil {

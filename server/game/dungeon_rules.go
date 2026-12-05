@@ -137,7 +137,7 @@ func (d DungeonRule) Compile(layout *exploration.Layout, start PlayerStart, layo
 		d.Quota.Reset != "weekly" && (d.Quota.Reset != "event" || d.Schedule == nil)) {
 		return nil, fmt.Errorf("invalid dungeon reward quota")
 	}
-	if err := d.Lineup.validate(templates, layout.ProjectileSkills()); err != nil {
+	if err := d.Lineup.validate(templates, layout); err != nil {
 		return nil, err
 	}
 	used := make(map[string]bool, len(d.Entrances))
@@ -396,7 +396,7 @@ func (l *DungeonLineup) clone() *DungeonLineup {
 	return &copy
 }
 
-func (l *DungeonLineup) validate(templates TemplateCatalog, skills exploration.RangedSkills) error {
+func (l *DungeonLineup) validate(templates TemplateCatalog, layout *exploration.Layout) error {
 	if l == nil {
 		return nil
 	}
@@ -413,8 +413,10 @@ func (l *DungeonLineup) validate(templates TemplateCatalog, skills exploration.R
 		if err != nil {
 			return err
 		}
-		if err := skills.ValidateFighterActions(profile.ProjectileActions); err != nil {
-			return fmt.Errorf("dungeon trial %q: %w", trial.Key, err)
+		for _, action := range profile.ProjectileActions {
+			if !layout.DefinesCombatAction(action) {
+				return fmt.Errorf("dungeon trial %q has no combat action %d on map %q", trial.Key, action, layout.Key)
+			}
 		}
 		trials[trial.Key] = true
 	}
@@ -428,6 +430,21 @@ func (l *DungeonLineup) validate(templates TemplateCatalog, skills exploration.R
 		delete(trials, key)
 	}
 	return nil
+}
+
+func (l *DungeonLineup) ProjectileFlightLimit(skills exploration.RangedSkills) (int, error) {
+	if l == nil {
+		return 0, nil
+	}
+	limit := 0
+	for _, trial := range l.Trials {
+		profile, err := trial.profile()
+		if err != nil {
+			return 0, err
+		}
+		limit = max(limit, skills.LiveFlightsFor(profile.ProjectileActions))
+	}
+	return limit, nil
 }
 
 func (trial DungeonTrial) profile() (combat.PlayerProfile, error) {

@@ -125,6 +125,42 @@ func TestSpatialCampaignUsesFighterStatsAndIndependentActionCooldowns(t *testing
 	}
 }
 
+func TestSpatialFighterCastsAllThreeRangedSkillsWithSeparateCooldowns(t *testing.T) {
+	layout := spatialCampaignLayout(t)
+	world := openSpatialCampaign(t, layout)
+	actions := []uint32{exploration.OrdinaryArrowAction, exploration.ChargedArrowAction, exploration.BurstAction}
+	archer := combat.FormationMember{ID: "archer", Template: "archer", Profile: combat.PlayerProfile{
+		ProjectileActions: actions, ProjectileDamageBonus: map[uint32]int32{actions[0]: 3, actions[1]: 5, actions[2]: 7},
+	}}
+	player := netcode.PlayerInput{Actor: 1, Observing: true, Position: &netcode.SpatialPosition{X: -400, Y: 4000}}
+	frame := stepSpatialCampaign(t, world, netcode.TickInput{Tick: 1,
+		Seats: []netcode.SeatChange{spatialCampaignJoin(t, archer.ID, archer)}, Players: []netcode.PlayerInput{player}})
+	actor := dungeonFighter(t, frame, 1)
+	aim := binary.LittleEndian.AppendUint32(nil, 1000)
+	aim = binary.LittleEndian.AppendUint64(aim, 0)
+	commands := make([]netcode.Command, len(actions))
+	for i, action := range actions {
+		commands[i] = netcode.Command{Actor: 1, ControlledActor: actor.ID, Sequence: uint64(i + 1), Kind: action, Payload: aim}
+	}
+	frame = stepSpatialCampaign(t, world, netcode.TickInput{Tick: 2, Players: []netcode.PlayerInput{player}, Commands: commands})
+	if !slices.Equal(frame.CommandApplied, []bool{true, true, true}) || len(world.state.Flights) != len(actions) {
+		t.Fatalf("three distinct ranged skills did not launch in one tick: %+v", frame.CommandApplied)
+	}
+	for i, action := range actions {
+		skill := layout.RangedSkills[action]
+		flight := world.state.Flights[i]
+		if flight.Action != action || flight.Damage != skill.Damage+archer.Profile.ActionDamageBonus(action) ||
+			world.state.Seats[1].fighter().Ready[action] != 2+skill.CooldownTicks(world.TickRate()) {
+			t.Fatalf("action %d lost its own damage or cooldown: %+v", action, flight)
+		}
+		commands[i].Sequence += uint64(len(actions))
+	}
+	frame = stepSpatialCampaign(t, world, netcode.TickInput{Tick: 3, Players: []netcode.PlayerInput{player}, Commands: commands})
+	if !slices.Equal(frame.CommandApplied, []bool{false, false, false}) {
+		t.Fatalf("repeated inputs ignored skill cooldowns: %+v", frame.CommandApplied)
+	}
+}
+
 func TestSpatialProjectileSweepsHeightBlockerAndKeepsOriginalCaster(t *testing.T) {
 	for _, blocked := range []bool{false, true} {
 		name := "hit"
@@ -261,10 +297,7 @@ func TestSpatialCheckpointRestoresSharedMechanismProjection(t *testing.T) {
 	start := []byte("{}")
 	stepSpatialCampaign(t, world, netcode.TickInput{Tick: 1, Seats: []netcode.SeatChange{spatialCampaignJoin(t, hero.ID, hero)},
 		Players: []netcode.PlayerInput{player}, WorldState: &netcode.WorldStateInput{Revision: 1, Data: start}})
-	opened, changed, err := exploration.ActivateWorldObject(start, layout.Key, "gate")
-	if err != nil || !changed {
-		t.Fatal("cannot create committed mechanism data")
-	}
+	opened := projectedMechanism(t, layout, "gate")
 	frame := stepSpatialCampaign(t, world, netcode.TickInput{Tick: 2, Players: []netcode.PlayerInput{player},
 		WorldState: &netcode.WorldStateInput{Revision: 2, Data: opened}})
 	if len(frame.RegionChanges) != 1 {

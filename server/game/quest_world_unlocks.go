@@ -88,12 +88,12 @@ func (s *Service) finishQuestWorldUnlocks(ctx context.Context, tx *sql.Tx, accou
 		if err != nil {
 			return worlds.StateError(err)
 		}
-		data, changed, err := exploration.ActivateWorldObject(saved.Data, unlock.Map, unlock.Gate)
+		_, changed, err := recordWorldObjectTx(ctx, tx, saved, unlock.Map, unlock.Gate)
 		if err != nil {
 			return err
 		}
 		if changed {
-			if _, err := worlds.SaveTx(ctx, tx, saved, data); err != nil {
+			if _, err := worlds.SaveTx(ctx, tx, saved, saved.Data); err != nil {
 				return worlds.StateError(err)
 			}
 		}

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"math/bits"
 	"slices"
 	"strconv"
 
@@ -12,8 +13,6 @@ import (
 )
 
 const (
-	worldObjectStateKey       = "objects"
-	maxWorldObjectBytes       = netcode.MaxWorldStateBytes / 2
 	WorldObjectRecordsPerTick = 448
 	WorldObjectBytesPerTick   = 32 << 10
 )
@@ -169,73 +168,52 @@ func (c *CollisionCatalog) ForEachWorldObject(cell netcode.ChunkID, visit func(W
 	}
 }
 
-// Reserve part of the room-state budget for other world facts. Validate the
-// document for every activated object in the family before admitting players.
-func validateWorldObjectBudgets(layouts []Layout) error {
-	families := make(map[string]map[string][]string)
-	for _, m := range layouts {
-		if len(m.WorldObjects) == 0 {
-			continue
-		}
-		family := m.Key
-		if m.Parent != "" {
-			family = m.Parent
-		}
-		if families[family] == nil {
-			families[family] = make(map[string][]string)
-		}
-		for _, object := range m.WorldObjects {
-			families[family][m.Key] = append(families[family][m.Key], object.Key)
-		}
-	}
-	for family, maps := range families {
-		data, err := json.Marshal(maps)
-		if err != nil {
-			return err
-		}
-		if len(data) > maxWorldObjectBytes {
-			return fmt.Errorf("exploration world %q exceeds the %d-byte object save budget", family, maxWorldObjectBytes)
-		}
-	}
-	return nil
-}
-
-func ActiveWorldObjects(state []byte, mapKey string) ([]string, error) {
-	var doc struct {
-		Objects map[string][]string `json:"objects"`
-	}
-	if err := json.Unmarshal(state, &doc); err != nil {
-		return nil, fmt.Errorf("decode personal world objects: %w", err)
-	}
-	return doc.Objects[mapKey], nil
-}
-
-// ActivateWorldObject preserves every other field in the v1 world document.
-// changed is false when the irreversible effect was already committed.
-func ActivateWorldObject(state json.RawMessage, mapKey, key string) (data json.RawMessage, changed bool, err error) {
+// ProjectMechanisms adds the active objects of this authored map to a room
+// snapshot. The catalogue order is fixed by the room's release fingerprint.
+func (m Layout) ProjectMechanisms(state []byte, active map[string]bool) ([]byte, error) {
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(state, &doc); err != nil || doc == nil {
-		return nil, false, fmt.Errorf("invalid personal world document")
+		return nil, fmt.Errorf("invalid personal world document")
 	}
-	objects := make(map[string][]string)
-	if raw := doc[worldObjectStateKey]; len(raw) != 0 {
-		if err := json.Unmarshal(raw, &objects); err != nil || objects == nil {
-			return nil, false, fmt.Errorf("invalid personal world object state")
+	if len(active) == 0 {
+		delete(doc, "mechanisms")
+		return json.Marshal(doc)
+	}
+	bits := make([]byte, (len(m.WorldObjects)+7)/8)
+	for idx, object := range m.WorldObjects {
+		if active[object.Key] {
+			bits[idx/8] |= 1 << (idx % 8)
 		}
 	}
-	if slices.Contains(objects[mapKey], key) {
-		return nil, false, nil
-	}
-	objects[mapKey] = append(objects[mapKey], key)
-	slices.Sort(objects[mapKey])
-	encoded, err := json.Marshal(objects)
+	encoded, err := json.Marshal(bits)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	if len(encoded) > maxWorldObjectBytes {
-		return nil, false, fmt.Errorf("personal world object save exceeds its budget")
+	doc["mechanisms"] = encoded
+	return json.Marshal(doc)
+}
+
+func (m Layout) OpenMechanisms(state []byte) (map[string]bool, error) {
+	var doc struct {
+		Mechanisms []byte `json:"mechanisms"`
 	}
-	doc[worldObjectStateKey] = encoded
-	data, err = json.Marshal(doc)
-	return data, err == nil, err
+	if err := json.Unmarshal(state, &doc); err != nil {
+		return nil, fmt.Errorf("decode room mechanisms: %w", err)
+	}
+	active := make(map[string]bool)
+	if len(doc.Mechanisms) == 0 {
+		return active, nil
+	}
+	if len(doc.Mechanisms) != (len(m.WorldObjects)+7)/8 ||
+		len(m.WorldObjects)%8 != 0 && doc.Mechanisms[len(doc.Mechanisms)-1]>>(len(m.WorldObjects)%8) != 0 {
+		return nil, fmt.Errorf("invalid mechanism bitmap for %q", m.Key)
+	}
+	for i, mask := range doc.Mechanisms {
+		for mask != 0 {
+			index := i*8 + bits.TrailingZeros8(mask)
+			active[m.WorldObjects[index].Key] = true
+			mask &= mask - 1
+		}
+	}
+	return active, nil
 }

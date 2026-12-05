@@ -96,6 +96,7 @@ type Layout struct {
 	GuardLoot                   []GuardLootRule           `json:"guard_loot,omitempty"`
 	BossRewards                 []BossRewardRule          `json:"boss_rewards,omitempty"`
 	RangedSkills                RangedSkills              `json:"ranged_skills,omitzero"`
+	ProjectileFlightLimit       int                       `json:"compiled_projectile_flight_limit,omitempty"`
 	CollisionLayers             []CollisionLayer          `json:"collision_layers,omitempty"`
 	CollisionTransitions        []CollisionTransition     `json:"collision_transitions,omitempty"`
 	Spatial                     *spatial.Definition       `json:"spatial,omitempty"`
@@ -284,7 +285,7 @@ func (m Layout) RoomInitial() ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := catalog.CheckProjectileCapacity(m.ProjectileSkills(), m.Capacity); err != nil {
+		if err := catalog.CheckProjectileCapacity(m, m.Capacity); err != nil {
 			return nil, fmt.Errorf("exploration map %q: %w", m.Key, err)
 		}
 		m.RangedSkills = m.ProjectileSkills()
@@ -411,7 +412,7 @@ func (m Layout) compileCollision() (*CollisionCatalog, error) {
 	if err := collision.indexWorldObjects(m.WorldObjects); err != nil {
 		return nil, fmt.Errorf("exploration map %q: %w", m.Key, err)
 	}
-	if err := collision.CheckProjectileCapacity(m.ProjectileSkills(), m.Capacity); err != nil {
+	if err := collision.CheckProjectileCapacity(m, m.Capacity); err != nil {
 		return nil, fmt.Errorf("exploration map %q: %w", m.Key, err)
 	}
 	if err := collision.indexCollectionNodes(m.CollectionNodes); err != nil {
@@ -450,6 +451,9 @@ func Load(path string) ([]Layout, error) {
 		}
 		if m.SpatialCampaign {
 			return nil, fmt.Errorf("map %q: saved world policy belongs in gameplay.worlds", m.Key)
+		}
+		if m.ProjectileFlightLimit != 0 {
+			return nil, fmt.Errorf("map %q: projectile flight capacity is derived from combat skills and characters", m.Key)
 		}
 		grid := m.InterestGrid()
 		m.RecordGrid = &grid
@@ -503,9 +507,6 @@ func Load(path string) ([]Layout, error) {
 				return nil, fmt.Errorf("invalid parent or missing return portal in %q", m.Key)
 			}
 		}
-	}
-	if err := validateWorldObjectBudgets(catalog.Maps); err != nil {
-		return nil, err
 	}
 	return catalog.Maps, nil
 }

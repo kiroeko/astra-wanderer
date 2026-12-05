@@ -89,15 +89,3 @@ func (c *CollisionCatalog) InteractionSegmentClear(from, to Point, opened map[st
 	})
 	return clearPath
 }
-
-func OpenMechanisms(state []byte, mapKey string) (map[string]bool, error) {
-	keys, err := ActiveWorldObjects(state, mapKey)
-	if err != nil {
-		return nil, err
-	}
-	active := make(map[string]bool, len(keys))
-	for _, key := range keys {
-		active[key] = true
-	}
-	return active, nil
-}

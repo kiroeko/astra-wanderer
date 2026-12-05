@@ -199,6 +199,20 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			declaration.layout = compiled
 			questLayouts[declaration.key] = compiled
 		}
+		if layout := declaration.layout; layout != nil && !layout.Home {
+			compiled := *layout
+			skills := compiled.ProjectileSkills()
+			compiled.ProjectileFlightLimit = templates.ProjectileFlightLimit(skills)
+			if declaration.dungeon != nil {
+				trialLimit, err := declaration.dungeon.Lineup.ProjectileFlightLimit(skills)
+				if err != nil {
+					return nil, fmt.Errorf("map %q trial combat: %w", compiled.Key, err)
+				}
+				compiled.ProjectileFlightLimit = max(compiled.ProjectileFlightLimit, trialLimit)
+			}
+			declaration.layout = &compiled
+			questLayouts[declaration.key] = &compiled
+		}
 	}
 	configs, err := settings.roomConfigs(declarations, defaults, overrides, properties, stringProperties, confirmationSeconds, waitStages)
 	if err != nil {

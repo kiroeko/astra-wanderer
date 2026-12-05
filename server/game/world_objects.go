@@ -82,16 +82,12 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller i
 		if !reachable(member.Actor, object.SpatialPoint()) {
 			return nil, errInteractionOutOfRange
 		}
-		data, changed, err := exploration.ActivateWorldObject(world.Data, layout.Key, object.Key)
+		revision, changed, err := recordWorldObjectTx(ctx, tx, world, layout.Key, object.Key)
 		if err != nil {
 			return nil, err
 		}
 		if !changed {
 			return nil, postgres.ErrConflict
-		}
-		revision, err := world.NextRevision()
-		if err != nil {
-			return nil, worlds.StateError(err)
 		}
 		receipt = WorldObjectReceipt{ID: rand.Text(), WorldID: world.ID, MapKey: layout.Key, ObjectKey: object.Key,
 			Active: true, Revision: revision}
@@ -111,7 +107,7 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller i
 		if err := s.awardPlayerExperience(ctx, tx, rewardAccount, "object/"+receipt.ID, object.PlayerXP); err != nil {
 			return nil, err
 		}
-		return data, s.objectives.record(ctx, tx, objectiveEvent{Kind: objectiveWorldObject, Map: layout.Key, Source: object.Key,
+		return world.Data, s.objectives.record(ctx, tx, objectiveEvent{Kind: objectiveWorldObject, Map: layout.Key, Source: object.Key,
 			Key: receipt.ID, At: time.Now().UTC(), Account: caller.ID})
 	})
 	if err != nil {

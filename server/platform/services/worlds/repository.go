@@ -65,7 +65,7 @@ type Change struct {
 	Data     json.RawMessage
 }
 
-type rowReader interface {
+type StateReader interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
@@ -94,15 +94,15 @@ func scan(row *sql.Row) (Snapshot, error) {
 	return saved, nil
 }
 
-func Read(ctx context.Context, db rowReader, id string) (Snapshot, error) {
+func Read(ctx context.Context, db StateReader, id string) (Snapshot, error) {
 	return scan(db.QueryRowContext(ctx, selectID, id))
 }
 
-func ReadPersonal(ctx context.Context, db rowReader, id string) (Snapshot, error) {
+func ReadPersonal(ctx context.Context, db StateReader, id string) (Snapshot, error) {
 	return scan(db.QueryRowContext(ctx, selectID+` AND personal`, id))
 }
 
-func ReadOwned(ctx context.Context, db rowReader, owner, mode string, personal bool) (Snapshot, error) {
+func ReadOwned(ctx context.Context, db StateReader, owner, mode string, personal bool) (Snapshot, error) {
 	return scan(db.QueryRowContext(ctx, selectOwner, owner, mode, personal))
 }
 
